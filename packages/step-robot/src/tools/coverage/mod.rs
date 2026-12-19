@@ -823,11 +823,15 @@ pub const CITED_SOURCES: [&str; 10] = [
 /// A quoted citation: a repository path, a space and the quoted text of one
 /// of its lines in backticks (`` packages/x/src/a.rs `pub field: Option<String>` ``).
 /// Text found more than once is narrowed by the text before it, with `>`:
-/// `` a.rs `impl Status {` > `self.early = new;` `` is the first `self.early = new;`
-/// after the one `impl Status {`.
-static QUOTED_CITATION: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"([\w./-]+\.\w+) (`[^`\n]+`(?: > `[^`\n]+`)*)"));
-static QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"`([^`\n]+)`"));
+/// `` a.rs `impl Status {` > `self.early = new;` `` is the one `self.early = new;`
+/// in the block `impl Status {` opens (or the block it is in:
+/// [`cited_code::chain_bound`]).
+/// Text that holds a backtick is quoted as Markdown does, in two backticks
+/// and a space: ``` `` source={`presentation.x`} `` ```.
+static QUOTED_CITATION: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"([\w./-]+\.\w+) ((?:`` [^\n]+? ``|`[^`\n]+`)(?: > (?:`` [^\n]+? ``|`[^`\n]+`))*)")
+});
+static QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"`` ([^\n]+?) ``|`([^`\n]+)`"));
 
 /// What the quoted citations of one rationale show.
 #[derive(Debug, Default)]
@@ -838,8 +842,10 @@ pub struct Quoted {
     pub errors: Vec<String>,
 }
 
-/// Where a chain of quotes points in `text`: the byte offset of the last one.
-fn locate(text: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
+/// Where a chain of quotes points in `text` (a file of `extension`): the byte
+/// offset of the last one. The first is in the file once; each next one is
+/// once between the one before it and that one's [`cited_code::chain_bound`].
+fn locate(text: &str, extension: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
     let Some((first, rest)) = quotes.split_first() else {
         return Err("quotes nothing".into());
     };
@@ -857,11 +863,22 @@ fn locate(text: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
     let mut previous = *first;
     for quote in rest {
         let from = at + previous.len();
-        match text[from..].find(quote) {
-            Some(offset) => at = from + offset,
-            None => {
+        let bound = cited_code::chain_bound(text, extension, at, previous.len()).max(from);
+        let found: Vec<usize> = text[from..bound]
+            .match_indices(quote)
+            .map(|(offset, _)| from + offset)
+            .collect();
+        match found.as_slice() {
+            [only] => at = *only,
+            [] => {
                 return Err(format!(
-                    "no longer holds the quoted text `{quote}` after `{previous}`"
+                    "no longer holds the quoted text `{quote}` within the block of `{previous}`"
+                ))
+            }
+            many => {
+                return Err(format!(
+                    "holds the quoted text `{quote}` {} times within the block of `{previous}`; quote more of the line",
+                    many.len()
                 ))
             }
         }
@@ -910,7 +927,7 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
         let path = &captures[1];
         let quotes: Vec<&str> = QUOTE
             .captures_iter(&captures[2])
-            .filter_map(|quote| quote.get(1).map(|m| m.as_str()))
+            .filter_map(|quote| quote.get(1).or_else(|| quote.get(2)).map(|m| m.as_str()))
             .collect();
         if let Some(refused) = uncitable(path) {
             quoted
@@ -927,10 +944,17 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
         }
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
         let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
-        match locate(&text, &quotes) {
-            Ok(at) if cited_code::refused_place(&text, extension, at).is_some() => {
-                let why = cited_code::refused_place(&text, extension, at).unwrap_or_default();
-                let quote = quotes.last().copied().unwrap_or_default();
+        if extension == "rs" && cited_code::test_only_module(root, path) {
+            quoted.errors.push(format!(
+                "{place}: cites {path}, which only a #[cfg(test)] mod declares: a test's code, not the product's"
+            ));
+            continue;
+        }
+        let quote = quotes.last().copied().unwrap_or_default();
+        match locate(&text, extension, &quotes) {
+            Ok(at) if cited_code::refused_place(&text, extension, at, quote.len()).is_some() => {
+                let why = cited_code::refused_place(&text, extension, at, quote.len())
+                    .unwrap_or_default();
                 quoted
                     .errors
                     .push(format!("{place}: {path} `{quote}` is cited, {why}"));

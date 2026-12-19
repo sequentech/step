@@ -547,7 +547,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a paper count with more votes than its census and stores no count",
-    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that no sheet is stored. The reason is not observable; its origin is the content validation total_votes_exceeds_census (packages/sequent-core/src/services/tally_sheet_validation.rs `\"total_votes_exceeds_census\",`), answered by packages/harvest/src/routes/tally_sheets.rs `format!(\"Invalid tally sheet content: {messages}\"),`."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that no sheet is stored. The reason is not observable; its origin is the content validation total_votes_exceeds_census (packages/sequent-core/src/services/tally_sheet_validation.rs `if total_votes > census {`), answered by packages/harvest/src/routes/tally_sheets.rs `format!(\"Invalid tally sheet content: {messages}\"),`."
   },
   {
     "scope": "tally_sheet",

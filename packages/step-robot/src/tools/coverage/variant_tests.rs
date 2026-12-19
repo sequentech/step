@@ -447,7 +447,7 @@ fn a_citation_quotes_product_code() {
     for (quote, why) in [
         ("alphabetical is never written", "a comment"),
         ("alphabetical never", "a string literal"),
-        ("fn alphabetical_unused", "#[cfg(test)] module"),
+        ("fn alphabetical_unused", "#[cfg(test)] item"),
     ] {
         let problems = compare(
             repo.path(),
@@ -554,9 +554,50 @@ fn a_citation_quotes_its_line_and_survives_edits_above_it() {
     assert!(
         problems(&missing)
             .iter()
-            .any(|p| p.contains("`Custom` after `impl Order {`")),
+            .any(|p| p.contains("`Custom` within the block of `impl Order {`")),
         "{:?}",
         problems(&missing)
+    );
+    // Text that holds a backtick is quoted in two backticks and a space.
+    std::fs::write(
+        &source,
+        "const a = 1;\n    <TextInput source={`presentation.alphabetical`} />\n",
+    )
+    .unwrap();
+    let templated = cite(
+        "No writer (packages/sequent-core/src/long.rs `` <TextInput source={`presentation.alphabetical`} /> ``).",
+    );
+    assert!(
+        problems(&templated).is_empty(),
+        "{:?}",
+        problems(&templated)
+    );
+    // Review round 7: a narrowed quote was the first match anywhere after its
+    // anchor. Past the anchor's block it is not found, and twice within it is
+    // ambiguous.
+    std::fs::write(
+        &source,
+        "impl Order {\n    fn a() {}\n}\nimpl Sorted {\n    Alphabetical, // never written\n}\n",
+    )
+    .unwrap();
+    assert!(
+        problems(&narrowed)
+            .iter()
+            .any(|p| p.contains("within the block of `impl Order {`")),
+        "{:?}",
+        problems(&narrowed)
+    );
+    std::fs::write(
+        &source,
+        "impl Order {\n    Alphabetical, // never written\n    Alphabetical, // never read\n}\n",
+    )
+    .unwrap();
+    assert!(
+        problems(&narrowed)
+            .iter()
+            .any(|p| p.contains("2 times within the block")),
+        "{:?}",
+        problems(&narrowed)
     );
 }
 
