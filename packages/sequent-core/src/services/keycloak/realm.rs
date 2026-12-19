@@ -801,11 +801,13 @@ impl KeycloakAdminClient {
                 .client
                 .realm_put(&board_name, realm)
                 .await
+                .map(|_| ())
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
             Err(_) => self
                 .client
                 .post(realm)
                 .await
+                .map(|_| ())
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
         }
     }
@@ -817,6 +819,8 @@ mod tests {
         include_results_portal_in_client_condition, kiosk_voting_portal_url,
         results_portal_redirect_uris, voting_portal_redirect_uris,
     };
+    use crate::serialization::deserialize_with_path::deserialize_str;
+    use keycloak::types::RealmRepresentation;
 
     #[test]
     fn voting_portal_redirect_uris_exclude_the_results_portal() {
@@ -868,5 +872,31 @@ mod tests {
             ),
             "voting-portal,results-portal"
         );
+    }
+
+    /// Settings that Keycloak added after version 24 must reach the realm
+    /// that `upsert_realm` creates or updates.
+    #[test]
+    fn realm_settings_of_recent_keycloak_versions_survive_parsing() {
+        let realm: RealmRepresentation = deserialize_str(
+            r#"{
+                "realm": "event",
+                "bruteForceStrategy": "LINEAR",
+                "maxSecondaryAuthFailures": 7,
+                "maxTemporaryLockouts": 3,
+                "organizationsEnabled": true,
+                "adminPermissionsEnabled": true,
+                "verifiableCredentialsEnabled": true
+            }"#,
+        )
+        .expect("realm");
+        let written = serde_json::to_value(&realm).expect("realm as JSON");
+
+        assert_eq!(written["bruteForceStrategy"], "LINEAR");
+        assert_eq!(written["maxSecondaryAuthFailures"], 7);
+        assert_eq!(written["maxTemporaryLockouts"], 3);
+        assert_eq!(written["organizationsEnabled"], true);
+        assert_eq!(written["adminPermissionsEnabled"], true);
+        assert_eq!(written["verifiableCredentialsEnabled"], true);
     }
 }
