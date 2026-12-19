@@ -41,7 +41,7 @@ use windmill::postgres::results_event::{
 use windmill::postgres::tally_session_execution::get_event_tally_session_executions;
 use windmill::postgres::tally_session_resolution::{
     create_tally_session_resolution, get_pending_resolutions, get_resolution_by_tally_session,
-    submit_resolution, update_resolution,
+    submit_resolution, supersede_resolutions, update_resolution,
 };
 use windmill::services::export::export_tally::{
     export_results_election, export_results_election_area, export_results_event,
@@ -1765,6 +1765,84 @@ async fn every_resolution_of_a_session_is_listed_oldest_first() {
             (ROW_3, TallySessionResolutionStatus::Pending),
             (ROW_1, TallySessionResolutionStatus::Pending),
         ]
+    );
+    transaction.rollback().await.unwrap();
+}
+
+/// Review round 6, findings 1 and 2: records set aside become `superseded`
+/// with a note in their annotations, a superseded record keeps its first
+/// note, and a call for another event touches none.
+#[tokio::test]
+async fn superseded_resolutions_are_set_aside_with_a_note() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    for resolution in [
+        PENDING,
+        Resolution {
+            id: ROW_2,
+            status: "resolved",
+            ..PENDING
+        },
+        Resolution {
+            id: ROW_3,
+            ..PENDING
+        },
+    ] {
+        store_resolution(&transaction, resolution).await;
+    }
+    let ids = [ROW_1, ROW_2].map(str::to_string);
+    // Another event's records are out of reach.
+    let elsewhere = supersede_resolutions(
+        &transaction,
+        TENANT,
+        OTHER_EVENT,
+        &ids,
+        serde_json::json!({"reason": "elsewhere"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(elsewhere, 0);
+    let note = serde_json::json!({"reason": "earlier_decision_changed", "resolution_id": ROW_3});
+    let changed = supersede_resolutions(&transaction, TENANT, EVENT, &ids, note.clone())
+        .await
+        .unwrap();
+    assert_eq!(changed, 2);
+    // Already set aside: nothing changes and the first note stays.
+    let again = supersede_resolutions(
+        &transaction,
+        TENANT,
+        EVENT,
+        &ids,
+        serde_json::json!({"reason": "later"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, 0);
+    let listed: Vec<(
+        String,
+        TallySessionResolutionStatus,
+        Option<serde_json::Value>,
+    )> = get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.id, r.status, r.annotations))
+        .collect();
+    for (id, status, annotations) in listed {
+        if id == ROW_3 {
+            assert_eq!(status, TallySessionResolutionStatus::Pending);
+        } else {
+            assert_eq!(status, TallySessionResolutionStatus::Superseded, "{id}");
+            assert_eq!(annotations.unwrap()["superseded"], note, "{id}");
+        }
+    }
+    assert!(
+        get_pending_resolutions(&transaction, TENANT, EVENT, SESSION)
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.id == ROW_3)
     );
     transaction.rollback().await.unwrap();
 }

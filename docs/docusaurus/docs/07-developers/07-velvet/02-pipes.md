@@ -146,6 +146,15 @@ Only what was published is carried:
   draws, so a second tally session of the same election draws every tie from
   its own seed.
 
+Windmill reads the lots of every results event of the session on each run,
+and fails the run if one is missing. Nothing deletes a single results event:
+the stored results reference it (`ON DELETE RESTRICT`), no Hasura role may
+delete it, and the only code that deletes results events is the deletion of
+the whole election event, which deletes its tally sessions with them. A
+results event of a live tally session is therefore assumed to stay; one
+removed by hand from the database fails every later run of its session
+rather than letting it draw those ties again.
+
 The record is part of the output:
 
 - `velvet-do-tally/lot.json`: the seed of the run and where it came from
@@ -198,6 +207,25 @@ Windmill records the tie of a paused tally as a `tally_session_resolution` of
 type `irv_tie_break` for any counting algorithm: the stored value predates
 plurality ties and stays, as the database constraint and the admin portal
 know it (the Rust variant is `TallySessionResolutionType::TieBreak`).
+
+A tie for several seats left to an external procedure has one record per
+seat, each for the candidates the earlier seats left; velvet applies a
+decision only to the same tied candidates (round none). A rerun keeps a
+pending record only for the same tie (round, sorted tied candidates and
+votes) and creates one otherwise. A record becomes `superseded`, kept for
+the audit trail but never applied nor decided again, when:
+
+- the administrator changes the decision of an earlier seat or round of the
+  contest: every later record of the contest, resolved or pending, is set
+  aside (its `annotations.superseded` names the revised record), and the
+  rerun waits for those seats again in new records, so changing the earlier
+  decision back never brings a set-aside decision back without a pause; a
+  submission that also decides one of those later records is refused;
+- a rerun no longer meets the tie a pending record waits for (it names the
+  results event in `annotations.superseded`).
+
+A submission without any decision is refused: it would change nothing, yet
+resume or recount the tally.
 
 ### generate_db
 

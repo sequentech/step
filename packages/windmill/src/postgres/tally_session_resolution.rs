@@ -248,3 +248,48 @@ pub async fn update_resolution(
     info!("Updated resolution {}", resolution_id);
     Ok(())
 }
+
+/// Sets the tie-break records `resolution_ids` aside ('superseded'), with
+/// `note` (why, and what set them aside) merged into their annotations under
+/// `superseded`. Only pending or resolved records change: a record already
+/// set aside keeps its first note. Returns how many records changed.
+#[instrument(skip(hasura_transaction))]
+pub async fn supersede_resolutions(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    resolution_ids: &[String],
+    note: serde_json::Value,
+) -> Result<u64> {
+    if resolution_ids.is_empty() {
+        return Ok(0);
+    }
+    let ids = resolution_ids
+        .iter()
+        .map(|id| Uuid::parse_str(id))
+        .collect::<Result<Vec<Uuid>, _>>()?;
+    let query = r#"
+        UPDATE sequent_backend.tally_session_resolution
+        SET status = 'superseded',
+            last_updated_at = NOW(),
+            annotations = COALESCE(annotations, '{}'::jsonb)
+                || jsonb_build_object('superseded', $1::jsonb)
+        WHERE id = ANY($2)
+          AND tenant_id = $3
+          AND election_event_id = $4
+          AND status IN ('pending', 'resolved')
+    "#;
+    let affected = hasura_transaction
+        .execute(
+            query,
+            &[
+                &note,
+                &ids,
+                &Uuid::parse_str(tenant_id)?,
+                &Uuid::parse_str(election_event_id)?,
+            ],
+        )
+        .await?;
+    info!("Superseded {affected} tie-break resolution(s): {resolution_ids:?}");
+    Ok(affected)
+}

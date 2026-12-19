@@ -39,7 +39,12 @@ import {IPermissions} from "@/types/keycloak"
 import {ITallyExecutionStatus} from "@/types/ceremonies"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {ITieBreakingPolicy} from "@sequentech/ui-core"
-import {contestsWithSeveralRecords, tallyResolutionInputs} from "./utils"
+import {
+    contestsWithSeveralRecords,
+    resolutionPanelLists,
+    SUPERSEDED_RESOLUTION_STATUS,
+    tallyResolutionInputs,
+} from "./utils"
 
 const GLOBAL_AREA_ID = "__global__"
 
@@ -134,39 +139,19 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const areas = tallyData?.sequent_backend_area ?? []
 
-    // Keep only the latest pending resolution per contest (handles re-submissions)
-    const latestPendingResolutions = useMemo(() => {
-        const pending = (allResolutions ?? []).filter((r) => r.status === "pending")
-        const byContest = new Map<string, Sequent_Backend_Tally_Session_Resolution>()
-        for (const r of pending) {
-            if (!r.contest_id) continue
-            const existing = byContest.get(r.contest_id)
-            if (!existing || r.created_at > existing.created_at) {
-                byContest.set(r.contest_id, r)
-            }
-        }
-        return Array.from(byContest.values())
-    }, [allResolutions])
+    // The latest pending record per contest; the resolved records but for
+    // contests the tally waits on again; and the superseded records, which an
+    // earlier decision's change set aside: listed as such, never decided again.
+    const {
+        pending: latestPendingResolutions,
+        resolved: resolvedResolutions,
+        superseded: supersededResolutions,
+    } = useMemo(() => resolutionPanelLists(allResolutions ?? []), [allResolutions])
 
-    // All resolved resolutions, sorted most-recent first.
-    // Excludes contests that currently have a pending resolution — those are superseded.
-    const resolvedResolutions = useMemo(() => {
-        const pendingContestIds = new Set(
-            latestPendingResolutions.map((r) => r.contest_id).filter((id): id is string => !!id)
-        )
-        return (allResolutions ?? [])
-            .filter(
-                (r) =>
-                    r.status === "resolved" &&
-                    !(r.contest_id && pendingContestIds.has(r.contest_id))
-            )
-            .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    }, [allResolutions, latestPendingResolutions])
-
-    // Combined display list: pending first, then resolved
+    // Combined display list: pending first, then resolved, then superseded
     const allDisplayResolutions = useMemo(
-        () => [...latestPendingResolutions, ...resolvedResolutions],
-        [latestPendingResolutions, resolvedResolutions]
+        () => [...latestPendingResolutions, ...resolvedResolutions, ...supersededResolutions],
+        [latestPendingResolutions, resolvedResolutions, supersededResolutions]
     )
 
     // Contests listed with a record per seat: their items name the tied candidates.
@@ -316,6 +301,8 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                     if (status === "decided") return r.status === "pending" && isLocallyDecided
                     if (status === "pending") return r.status === "pending" && !isLocallyDecided
                     if (status === "resolved") return r.status === "resolved"
+                    if (status === SUPERSEDED_RESOLUTION_STATUS)
+                        return r.status === SUPERSEDED_RESOLUTION_STATUS
                     return false
                 })
                 if (!matchesAny) return false
@@ -488,6 +475,7 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const renderResolutionItem = (resolution: Sequent_Backend_Tally_Session_Resolution) => {
         const isPending = resolution.status === "pending"
+        const isSuperseded = resolution.status === SUPERSEDED_RESOLUTION_STATUS
         const isDecided = isPending && !!pendingSelections[resolution.id]
         const isResolvedRedecided =
             !isPending &&
@@ -498,11 +486,16 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         const subtitle = getResolutionSubtitle(resolution)
         const titleKey = isPending
             ? "tally.pendingResolutions.tieResolutionRequired"
-            : "tally.pendingResolutions.tieResolved"
+            : isSuperseded
+              ? "tally.pendingResolutions.tieSuperseded"
+              : "tally.pendingResolutions.tieResolved"
 
         let chipLabel: string
-        let chipColor: "warning" | "info" | "success"
-        if (isDecided || isResolvedRedecided) {
+        let chipColor: "warning" | "info" | "success" | "default"
+        if (isSuperseded) {
+            chipLabel = t("tally.pendingResolutions.supersededStatus")
+            chipColor = "default"
+        } else if (isDecided || isResolvedRedecided) {
             chipLabel = t("tally.pendingResolutions.pendingApplyStatus")
             chipColor = "info"
         } else if (isPending) {
@@ -562,7 +555,9 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                         borderRadius: "100px",
                         // White text on the warning orange and the info blue is below
                         // 4.5:1 contrast; black text on them is above it.
-                        ...(chipColor === "success" ? {} : {color: "common.black"}),
+                        ...(chipColor === "warning" || chipColor === "info"
+                            ? {color: "common.black"}
+                            : {}),
                     }}
                 />
                 <ChevronRightIcon fontSize="small" color="action" sx={{ml: 0.5, flexShrink: 0}} />
@@ -574,9 +569,14 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         {id: "pending", name: t("tally.pendingResolutions.pendingResolutionStatus")},
         {id: "decided", name: t("tally.pendingResolutions.pendingApplyStatus")},
         {id: "resolved", name: t("tally.pendingResolutions.resolvedStatus")},
+        {
+            id: SUPERSEDED_RESOLUTION_STATUS,
+            name: t("tally.pendingResolutions.supersededStatus"),
+        },
     ]
 
     const isPendingSelected = selectedResolution?.status === "pending"
+    const isSupersededSelected = selectedResolution?.status === SUPERSEDED_RESOLUTION_STATUS
     const isDecidedSelected =
         isPendingSelected && !!(selectedResolution && pendingSelections[selectedResolution.id])
     const isResolvedEditing =
@@ -841,6 +841,15 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                         percent: tiedVotePercent ?? "?",
                                     })}
                                 </Alert>
+                            ) : isSupersededSelected ? (
+                                <Alert severity="warning">
+                                    <AlertTitle>
+                                        {t("tally.pendingResolutions.supersededTitle")}
+                                    </AlertTitle>
+                                    {t("tally.pendingResolutions.supersededBody", {
+                                        candidates: tiedCandidateNames || "?",
+                                    })}
+                                </Alert>
                             ) : (
                                 <Alert severity="success">
                                     <AlertTitle>
@@ -932,7 +941,7 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                             flexShrink: 0,
                         }}
                     >
-                        {selectedResolution && (
+                        {selectedResolution && !isSupersededSelected && (
                             <>
                                 {isDecidedSelected ? (
                                     <Button

@@ -14,6 +14,7 @@ import {
     convertContestsArray,
     convertSequentContestToIContest,
     getTallyKeyRestoreEligibility,
+    resolutionPanelLists,
     orderItemsByIds,
     parseProcessResults,
     parseResultAnnotations,
@@ -268,5 +269,39 @@ describe("tallyResolutionInputs", () => {
     it("finds the contests with a record per seat", () => {
         expect(contestsWithSeveralRecords(records)).toEqual(new Set(["mayor"]))
         expect(contestsWithSeveralRecords(records.slice(1))).toEqual(new Set())
+    })
+})
+
+describe("resolutionPanelLists", () => {
+    // Ada, Bo and Cy tied for two seats of the mayor contest. The first seat
+    // went to Ada and the second to Bo; revising the first seat for Cy set the
+    // second seat's decision aside, and the rerun waits for Ada or Bo.
+    const records = [
+        {id: "seat-1", contest_id: "mayor", status: "resolved", created_at: "2026-01-01T10:00"},
+        {id: "seat-2", contest_id: "mayor", status: "superseded", created_at: "2026-01-01T10:05"},
+        {id: "seat-2b", contest_id: "mayor", status: "pending", created_at: "2026-01-01T10:10"},
+        {id: "council", contest_id: "council", status: "resolved", created_at: "2026-01-01T09:00"},
+        {id: "old", contest_id: "council", status: "superseded", created_at: "2026-01-01T08:00"},
+    ]
+
+    it("lists a superseded decision as superseded, never as a live one", () => {
+        const lists = resolutionPanelLists(records)
+        expect(lists.pending.map((r) => r.id)).toEqual(["seat-2b"])
+        expect(lists.resolved.map((r) => r.id)).toEqual(["council"])
+        expect(lists.superseded.map((r) => r.id)).toEqual(["seat-2", "old"])
+    })
+
+    it("lists the resolved seats again once nothing waits", () => {
+        const done = records.map((r) => (r.id === "seat-2b" ? {...r, status: "resolved"} : r))
+        const lists = resolutionPanelLists(done)
+        expect(lists.pending).toEqual([])
+        expect(lists.resolved.map((r) => r.id)).toEqual(["seat-2b", "seat-1", "council"])
+        expect(lists.superseded.map((r) => r.id)).toEqual(["seat-2", "old"])
+    })
+
+    it("never submits a decision on a superseded record", () => {
+        expect(tallyResolutionInputs({"seat-2": "bo", "seat-2b": "ada"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "ada", resolution_id: "seat-2b"},
+        ])
     })
 })

@@ -31,6 +31,8 @@ interface Scenario {
     submitFails: boolean
     /** Whether the ties are the two seats of one council tie instead. */
     seats: boolean
+    /** With `seats`: the first seat was revised, setting the second's decision aside. */
+    superseded: boolean
     onResolutionSubmitted: () => void
 }
 
@@ -123,6 +125,41 @@ const seatResolutions = [
     },
 ]
 
+// The first seat was then revised for Erin: the second seat's decision (Bob, of Bob
+// and Erin) was set aside, and the rerun waits for the seat Alice and Bob now tie for.
+const NEXT_SECOND_SEAT_ID = storyId(5, 6)
+const supersededSeatResolutions = [
+    {
+        ...seatResolutions[1],
+        resolution_data: {
+            ...seatResolutions[1].resolution_data,
+            resolved_by_candidate_id: ERIN_ID,
+        },
+    },
+    {
+        ...seatResolutions[0],
+        status: "superseded",
+        annotations: {
+            superseded: {reason: "earlier_decision_changed", resolution_id: FIRST_SEAT_ID},
+        },
+    },
+    {
+        ...scope,
+        id: NEXT_SECOND_SEAT_ID,
+        tally_session_id: STORY_IDS.tallySession,
+        contest_id: STORY_IDS.contest,
+        resolution_type: "tie_break",
+        status: "pending",
+        resolution_data: {
+            tied_candidate_ids: [STORY_IDS.candidate, STORY_IDS.secondCandidate],
+            vote_count: 20,
+            method_used: "external-procedure",
+        },
+        created_at: "2025-01-01T11:00:00.000Z",
+        last_updated_at: FIXED_TIME,
+    },
+]
+
 /** The tally data with Erin standing for the council beside Alice and Bob. */
 const seatsTallyData = () => {
     const tally = tallyData()
@@ -163,13 +200,21 @@ const sessionContests = [
 const meta = {
     title: "Admin/Tally/TallyResolutionPanel",
     component: TallyResolutionPanel,
-    args: {ties: true, submitFails: false, seats: false, onResolutionSubmitted: fn()},
+    args: {
+        ties: true,
+        submitFails: false,
+        seats: false,
+        superseded: false,
+        onResolutionSubmitted: fn(),
+    },
     argTypes: {onResolutionSubmitted: {table: {disable: true}}},
     beforeEach: async ({args}) => {
         data = resourceBoundary({
             sequent_backend_tally_session_resolution: args.ties
                 ? args.seats
-                    ? seatResolutions
+                    ? args.superseded
+                        ? supersededSeatResolutions
+                        : seatResolutions
                     : resolutions
                 : [],
             sequent_backend_tally_session_contest: sessionContests,
@@ -378,6 +423,33 @@ export const ReviseTheFirstSeatOfATie: Story = {
                 ],
             ])
         )
+    },
+}
+
+const NEXT_SECOND_SEAT_TITLE =
+    /^Tie Resolution Required: Council \| Members \| Global \| Tied: Alice, Bob$/
+const SUPERSEDED_SEAT_TITLE =
+    /^Tie Decision Superseded: Council \| Members \| Global \| Tied: Bob, Erin$/
+
+export const ASupersededSeatDecision: Story = {
+    args: {seats: true, superseded: true},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        // The rerun waits for the seat Alice and Bob tie for; the decision the
+        // revision set aside is listed as superseded, not as a live one.
+        await expect(await item(canvasElement, NEXT_SECOND_SEAT_TITLE)).toBeVisible()
+        await expect(await item(canvasElement, SUPERSEDED_SEAT_TITLE)).toBeVisible()
+        await expect(canvas.getByText("Superseded")).toBeVisible()
+        await expect(canvas.queryByText("Resolved")).toBeNull()
+        await userEvent.click(await item(canvasElement, SUPERSEDED_SEAT_TITLE))
+        await expect(canvas.getByText("Decision superseded")).toBeVisible()
+        await expect(canvas.getByText(/among Bob, Erin was set aside/)).toBeVisible()
+        // It shows the decision it held and cannot be decided again.
+        await expect(canvas.getByRole("combobox")).toHaveValue("Bob")
+        await expect(canvas.getByRole("combobox")).toBeDisabled()
+        expect(canvas.queryByRole("button", {name: "Undo Resolution"})).toBeNull()
+        expect(canvas.queryByRole("button", {name: "Save"})).toBeNull()
+        await expect(applyButton(canvasElement)).toBeDisabled()
     },
 }
 
