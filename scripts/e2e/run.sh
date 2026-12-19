@@ -124,7 +124,7 @@ has_project_lock() {
 # file lies in one of this checkout's step-robot directories: STEP_E2E_BIN_DIR, an image tag's
 # bin directory or the cargo target's debug directory.
 recorded_step_robot() {
-    local record=$1 path directory allowed target=${CARGO_TARGET_DIR:-target}
+    local record=$1 path directory output allowed target=${CARGO_TARGET_DIR:-target}
     [[ -f $record ]] || return 0
     [[ $target == /* ]] || target=$root/packages/$target
     path=$(< "$record")
@@ -133,6 +133,13 @@ recorded_step_robot() {
         return 0
     fi
     directory=$(cd -P -- "$(dirname -- "$path")" 2> /dev/null && pwd -P) || return 0
+    # The output directory holds the record and is the driver's to write: nothing in it is
+    # run, whatever it is named (a project called bin has the bin directory as its output).
+    output=$(cd -P -- "$(dirname -- "$record")" 2> /dev/null && pwd -P) || return 0
+    if [[ $directory == "$output" || $directory == "$output"/* ]]; then
+        echo "Not using the step-robot recorded in $record: $path is in the run's output directory" >&2
+        return 0
+    fi
     for allowed in "${STEP_E2E_BIN_DIR:-}" "$root/.cache/robot-election/bin/$(basename -- "$directory")" "$target/debug" "$root/packages/target/debug"; do
         [[ -n $allowed && -d $allowed ]] || continue
         if [[ $directory == "$(cd -P -- "$allowed" && pwd -P)" ]]; then

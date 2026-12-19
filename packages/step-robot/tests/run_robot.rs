@@ -1222,6 +1222,41 @@ fn a_step_robot_without_project_lock_is_refused() {
     t.assert_no_python();
 }
 
+/// Review round 9: a step-robot recorded in the run's own output directory is never run, even
+/// when that directory is also a bin directory (a project named `bin`).
+#[test]
+fn down_runs_no_step_robot_from_the_output_directory() {
+    let Some(t) = Robot::new() else { return };
+    let cargo = t.failing_cargo();
+    t.keep();
+    let ran = t.root.join("planted-ran");
+    let planted = t.output().join("tool");
+    support::executable(
+        &planted,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 2\n", ran.display()),
+    );
+    std::fs::write(
+        t.output().join(".robot-step-robot"),
+        format!("{}\n", planted.display()),
+    )
+    .unwrap();
+    let output = t.output();
+    let result = t.run_sh(
+        &["--down"],
+        &[
+            ("STEP_E2E_STEP_ROBOT", ""),
+            ("STEP_E2E_BIN_DIR", output.to_str().unwrap()),
+        ],
+    );
+    assert!(!ran.exists(), "the step-robot in the output directory ran");
+    assert!(
+        stderr(&result).contains("is in the run's output directory"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(!cargo.exists(), "--down built step-robot");
+}
+
 /// Review round 8: a --down given a step-robot with project-lock uses it and leaves the kept
 /// run's record alone: it neither runs nor reports it.
 #[test]
