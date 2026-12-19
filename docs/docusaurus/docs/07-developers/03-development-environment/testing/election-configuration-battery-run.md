@@ -76,7 +76,8 @@ administrator and registers and enrols the trustees.
 The runner's own tests are step-robot's Rust tests, with shell fakes for Docker:
 `cargo test -p step-robot --test run_battery --test project_lock --test sample_memory` from
 `packages` (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
-skipping them).
+skipping them). The project lock is inherited by every process the run starts, the memory sampler
+and the lane watchdog included, so a project stays claimed until the last of them ends.
 
 ## First start
 
@@ -187,8 +188,12 @@ to those battery directories; an entry may also name one suite file, such as
 `portal/ballot-layout.robot`. `--include TAG`,
 `--exclude TAG` and `--test NAME` narrow every lane. A selection that picks no case fails, in the
 dry run and after the run. `--skip-images` and `--skip-build` reuse what an earlier run built.
-`--build-only` builds and stops. `--keep` leaves the stack running; remove it with
-`STEP_E2E_PROJECT=<name> scripts/e2e/run-battery.sh --down`.
+`--build-only` builds and stops. `--keep` leaves the stack running and prints the command that
+removes it, `STEP_E2E_PROJECT=<name> STEP_E2E_OUTPUT_DIR=<results> STEP_E2E_STEP_ROBOT=<its
+step-robot> scripts/e2e/run-battery.sh --down`. `--down` uses that step-robot, or the one the kept
+run recorded in its results, or `STEP_E2E_BIN_DIR`'s, provided it has `project-lock`; with none of
+them it takes the same project lock with `flock(1)` (`scripts/e2e/flock-claim.sh`) and removes
+the stack all the same, without building anything.
 
 `STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
