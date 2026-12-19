@@ -137,8 +137,9 @@ case "$credential_issuer" in
     test) filters+=(--exclude needs-no-credential-issuer) ;;
     *) echo 'STEP_E2E_CREDENTIAL_ISSUER must be none or test' >&2; exit 2 ;;
 esac
-# The host's step-robot runs the harness tools: STEP_E2E_STEP_ROBOT; with --skip-build, the one
-# in STEP_E2E_BIN_DIR when it runs on this host; else this checkout's, built here with cargo.
+# The host's step-robot runs the harness tools and holds the project lock: STEP_E2E_STEP_ROBOT;
+# with --skip-build or --down, the one in STEP_E2E_BIN_DIR when it runs on this host; else this
+# checkout's, built here with cargo.
 step_robot_tools() {
     local reused=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}/step-robot target
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
