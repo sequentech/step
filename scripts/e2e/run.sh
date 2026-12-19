@@ -10,9 +10,12 @@
 #   STEP_E2E_PRODUCT        ovcs or release-10.1 (default: scripts/e2e/product); every lane
 #                           excludes the cases tagged product:<the other product>
 #   STEP_E2E_STEP_ROBOT     the host's step-robot, which runs the harness tools and holds the
-#                           project lock. Default: with --skip-build or --down,
-#                           STEP_E2E_BIN_DIR/step-robot if it runs on this host; else this
-#                           checkout's, built with cargo
+#                           project lock; it must have project-lock. Default: for --down, the
+#                           one the kept run recorded; with --skip-build or --down,
+#                           STEP_E2E_BIN_DIR/step-robot if it runs on this host and has
+#                           project-lock; else this checkout's, built with cargo. --down with
+#                           none of them claims the project with flock(1) instead
+#                           (scripts/e2e/flock-claim.sh) and removes the stack all the same
 #   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the
 #                           seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first
@@ -94,29 +97,59 @@ done
 # --lanes , names no lane: nothing would run, and a run that runs nothing must not pass.
 [[ -n ${lanes//,/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
 battery=scripts/e2e/robot/battery
+# Whether $1 runs on this host and has project-lock: without arguments it prints its usage and
+# exits 2; a step-robot built before it took the word for a suite path (exit 252).
+has_project_lock() {
+    local status=0
+    [[ -n $1 && -x $1 ]] || return 1
+    "$1" project-lock > /dev/null 2>&1 || status=$?
+    ((status == 2))
+}
 # The host's step-robot runs the harness tools and holds the project lock: STEP_E2E_STEP_ROBOT;
-# with --skip-build or --down, the one in STEP_E2E_BIN_DIR (or the image tag's binaries, the
-# local tag's for --down) when it runs on this host; else this checkout's, built here with cargo.
+# for --down, the one the kept run recorded; with --skip-build or --down, the one in
+# STEP_E2E_BIN_DIR (or the image tag's binaries, the local tag's for --down); else this
+# checkout's, built here with cargo. Each must run here and have project-lock. --down with none
+# of them leaves STEP_ROBOT empty when flock(1) is at hand: it claims the project with flock(1)
+# instead, as removing the stack needs only Docker.
 step_robot_tools() {
-    local bin_dir=${STEP_E2E_BIN_DIR:-} reused='' target tag=${STEP_E2E_IMAGE_TAG:-}
+    local bin_dir=${STEP_E2E_BIN_DIR:-} reused='' recorded='' candidate target tag=${STEP_E2E_IMAGE_TAG:-}
+    STEP_ROBOT=''
     if $down; then tag=${tag:-local}; fi
     if [[ -z $bin_dir && -n $tag ]]; then
         bin_dir=$root/.cache/robot-election/bin/$tag
     fi
     [[ -n $bin_dir ]] && reused=$bin_dir/step-robot
+    if $down && [[ -n ${STEP_E2E_PROJECT:-} ]]; then
+        recorded=${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/$STEP_E2E_PROJECT}/.robot-step-robot
+        if [[ -f $recorded ]]; then recorded=$(< "$recorded"); else recorded=''; fi
+    fi
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
-        STEP_ROBOT=$STEP_E2E_STEP_ROBOT
-    elif { ! $build || $down; } && [[ -n $reused && -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
-        STEP_ROBOT=$reused
-    else
+        if has_project_lock "$STEP_E2E_STEP_ROBOT"; then
+            STEP_ROBOT=$STEP_E2E_STEP_ROBOT
+        elif $down; then
+            echo "Not using $STEP_E2E_STEP_ROBOT: it does not run here or has no project-lock" >&2
+        else
+            echo "STEP_E2E_STEP_ROBOT=$STEP_E2E_STEP_ROBOT does not run here or has no project-lock; rebuild it" >&2
+            exit 2
+        fi
+    fi
+    if [[ -z $STEP_ROBOT ]] && { ! $build || $down; }; then
+        for candidate in "$recorded" "$reused"; do
+            if has_project_lock "$candidate"; then STEP_ROBOT=$candidate; break; fi
+        done
+    fi
+    if [[ -z $STEP_ROBOT ]] && $down && command -v flock > /dev/null 2>&1; then return 0; fi
+    if [[ -z $STEP_ROBOT ]]; then
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
         (cd packages && cargo build --locked --quiet -p step-robot) ||
             { echo 'Could not build step-robot; set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
         target=${CARGO_TARGET_DIR:-target}
         [[ $target == /* ]] || target=$root/packages/$target
         STEP_ROBOT=$target/debug/step-robot
+        has_project_lock "$STEP_ROBOT" || { echo "No step-robot with project-lock at $STEP_ROBOT" >&2; exit 2; }
     fi
-    [[ -x $STEP_ROBOT ]] || { echo "No step-robot at $STEP_ROBOT" >&2; exit 2; }
+    # Absolute, for the kept run's record.
+    STEP_ROBOT=$(cd -- "$(dirname -- "$STEP_ROBOT")" && pwd)/$(basename -- "$STEP_ROBOT")
 }
 # --down needs it too: it holds the project lock.
 step_robot_tools
@@ -215,9 +248,18 @@ if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
 fi
 export STEP_E2E_PROJECT=${STEP_E2E_PROJECT:-step-robot-10-1-$(id -u)-$$-$RANDOM}
 # Hold the claim through the stack start, every lane and the cleanup (step-robot project-lock:
-# a private lock file per project, inherited by build.sh and every process the run starts).
-if ! "$STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT"; then
-    exec "$STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" -- "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
+# a private lock file per project, inherited by build.sh and every process the run starts, the
+# memory sampler and the lane watchdog included: while one of them outlives a killed run it may
+# still act on the project, so the project stays claimed until it ends).
+if [[ -n $STEP_ROBOT ]]; then
+    if ! "$STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT"; then
+        exec "$STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" -- "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
+    fi
+else
+    # --down without a step-robot that has project-lock: the same claim, with flock(1).
+    echo "No step-robot with project-lock here: claiming $STEP_E2E_PROJECT with flock(1)" >&2
+    . "$root/scripts/e2e/flock-claim.sh"
+    flock_claim "$STEP_E2E_PROJECT" || exit 1
 fi
 
 # Uncommitted changes get their own images: the tag adds a digest of them.
@@ -243,6 +285,8 @@ if ! $down; then
     echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
+# A kept run records its step-robot beside the marker, for --down.
+retained_step_robot="$STEP_E2E_OUTPUT_DIR/.robot-step-robot"
 # The browser lane runs against the portals: with no overlay named, it brings the portal
 # overlay itself, so a selected browser lane always runs.
 if selected browser && [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
@@ -284,7 +328,7 @@ teardown() {
         echo "Compose cannot read the configuration of $STEP_E2E_PROJECT; nothing was removed" >&2
         return 1
     fi
-    compose down --volumes --remove-orphans --timeout 20 && rm -f -- "$marker"
+    compose down --volumes --remove-orphans --timeout 20 && rm -f -- "$marker" "$retained_step_robot"
 }
 if $down; then
     [[ -f "$marker" && $(cat "$marker") == "$STEP_E2E_PROJECT" ]] || {
@@ -582,8 +626,9 @@ finish() {
         ((status)) || status=1
     fi
     if $keep; then
-        printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' \
-            "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT"
+        printf '%s\n' "$STEP_ROBOT" > "$retained_step_robot"
+        printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q STEP_E2E_STEP_ROBOT=%q scripts/e2e/run.sh --down\n' \
+            "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT" "$STEP_ROBOT"
     else
         teardown > "$STEP_E2E_OUTPUT_DIR/down.log" 2>&1 || status=1
     fi

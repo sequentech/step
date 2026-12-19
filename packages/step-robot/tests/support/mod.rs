@@ -9,7 +9,7 @@
 //! where it installs every tool, it fails instead, so a skip never hides that
 //! a test did not run.
 
-#![allow(dead_code, clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +17,10 @@ use std::path::{Path, PathBuf};
 pub const REQUIRE_TOOLS: &str = "STEP_E2E_REQUIRE_TOOLS";
 
 /// The checkout this test crate belongs to.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -25,6 +29,10 @@ pub fn root() -> PathBuf {
 }
 
 /// The step-robot this crate built.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn step_robot() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_step-robot"))
 }
@@ -73,6 +81,10 @@ pub fn missing_any(tools: &[&str]) -> bool {
 }
 
 /// Writes `text` to `path` as an executable, its directory made if needed.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn executable(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     if let Some(parent) = path.parent() {
@@ -83,6 +95,10 @@ pub fn executable(path: &Path, text: &str) {
 }
 
 /// Copies the checkout's `relative` to the same place under `to`, keeping it executable.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn copy_from_checkout(relative: &str, to: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let target = to.join(relative);
@@ -92,8 +108,12 @@ pub fn copy_from_checkout(relative: &str, to: &Path) {
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The lock file `step-robot project-lock` (and `scripts/e2e/project_lock.py`) takes for
+/// The lock file `step-robot project-lock` (and `scripts/e2e/flock-claim.sh`) takes for
 /// `project`, its private directory made if needed.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn project_lock_path(project: &str) -> PathBuf {
     use std::os::unix::fs::DirBuilderExt;
     let directory = PathBuf::from(format!(
@@ -109,6 +129,10 @@ pub fn project_lock_path(project: &str) -> PathBuf {
 }
 
 /// Holds `project`'s lock, as another run would, until the returned file is dropped.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
 pub fn hold_project_lock(project: &str) -> std::fs::File {
     let file = std::fs::OpenOptions::new()
         .create(true)

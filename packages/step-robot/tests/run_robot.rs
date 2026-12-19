@@ -34,13 +34,23 @@ const PORTAL_OVERLAY: &str = ".devcontainer/docker-compose-robot-portal.yml";
 /// ended by \x1e. Compose's configuration names the stack's services (FAKE_SERVICES and the
 /// driver; the portals' too when the portal overlay is given); a lane writes an output.xml with
 /// FAKE_LANE_SELECTED cases (default 1), or none at all with FAKE_DOCKER_MODE=no-output; with
-/// FAKE_DOCKER_MODE=overrun it runs until the watchdog interrupts it.
+/// FAKE_DOCKER_MODE=overrun it runs until the watchdog interrupts it. With FAKE_PROJECT_LOCK,
+/// every Compose call checks that it runs under the run's claim of that lock file.
 const FAKE_DOCKER: &str = r#"#!/usr/bin/env bash
 us=$'\037' rs=$'\036'
 record= separator=
 for arg in "$@"; do record+="$separator$arg"; separator=$us; done
 printf '%s%s' "$record" "$rs" >> "$FAKE_DOCKER_LOG"
 mode=${FAKE_DOCKER_MODE:-success}
+if [[ $1 == compose && -n ${FAKE_PROJECT_LOCK:-} ]]; then
+    # The inherited descriptor is the lock file's and holds its lock (as step-robot checks it),
+    # and no other run can claim the project meanwhile.
+    [[ /dev/fd/${STEP_E2E_PROJECT_LOCK_FD:-none} -ef $FAKE_PROJECT_LOCK ]] || exit 102
+    "$FAKE_REAL_STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT" || exit 102
+    if env -u STEP_E2E_PROJECT_LOCK_FD "$FAKE_REAL_STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" true 2> /dev/null; then
+        exit 103
+    fi
+fi
 has() {
     local wanted=$1 arg
     shift
@@ -315,7 +325,7 @@ impl Robot {
             .tempdir()
             .unwrap();
         let root = temporary.path().to_path_buf();
-        for name in ["run.sh", "free_space.sh", "product"] {
+        for name in ["run.sh", "free_space.sh", "product", "flock-claim.sh"] {
             support::copy_from_checkout(&format!("scripts/e2e/{name}"), &root);
         }
         let e2e = root.join("scripts/e2e");
@@ -980,4 +990,178 @@ fn a_missing_step_robot_skips_locally_and_fails_under_ci() {
     );
     assert!(support::lacking_under(None, "bash"));
     assert!(support::lacking_under(Some(""), "bash"));
+}
+
+/// A step-robot built before `project-lock`: it runs, answers `--version`, and takes any other
+/// word for a suite path that does not exist.
+const OLD_STEP_ROBOT: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nexit 252\n";
+
+impl Robot {
+    /// A `cargo` that fails, each call logged: `--down` must not need a build.
+    fn failing_cargo(&self) -> PathBuf {
+        let log = self.root.join("cargo.log");
+        support::executable(
+            &self.root.join("fakebin/cargo"),
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+        );
+        log
+    }
+
+    /// The results directory of this test's run.
+    fn output(&self) -> PathBuf {
+        self.root
+            .join(".cache/robot-election")
+            .join(self.project("robot-run-test"))
+    }
+
+    /// Keeps a stack lane's stack and returns the printed "To remove:" line.
+    fn keep(&self) -> String {
+        let result = self.run_sh(
+            &[
+                "--lanes",
+                "stack",
+                "--keep",
+                "--skip-build",
+                "--skip-images",
+            ],
+            &[],
+        );
+        passed(&result);
+        stdout(&result)
+            .lines()
+            .find(|line| line.starts_with("Retained "))
+            .unwrap_or_else(|| panic!("no Retained line: {}", stdout(&result)))
+            .to_string()
+    }
+
+    /// The fake step-robot's calls.
+    fn step_robot_logged(&self) -> String {
+        std::fs::read_to_string(self.root.join("step-robot.log")).unwrap_or_default()
+    }
+
+    /// The Compose calls that remove the stack.
+    fn downs(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|call| call[0] == "compose" && has(call, "down"))
+            .count()
+    }
+}
+
+/// Review round 7: a kept run names its step-robot in the "To remove:" line and records it
+/// beside .robot-project, so --down finds a step-robot with project-lock without
+/// STEP_E2E_BIN_DIR, the image tag or a cargo build; one that predates project-lock is not
+/// taken for one.
+#[test]
+fn a_kept_run_records_the_step_robot_its_down_uses() {
+    let Some(t) = Robot::new() else { return };
+    let cargo = t.failing_cargo();
+    let line = t.keep();
+    let fake = t.root.join("fake-step-robot");
+    assert!(
+        line.contains(&format!("STEP_E2E_STEP_ROBOT={}", fake.display())),
+        "{line}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(t.output().join(".robot-step-robot")).unwrap(),
+        format!("{}\n", fake.display())
+    );
+    assert_eq!(t.downs(), 0);
+    // The image tag's binaries hold a step-robot from before project-lock.
+    support::executable(&t.root.join("bin/step-robot"), OLD_STEP_ROBOT);
+    let _ = std::fs::remove_file(t.root.join("step-robot.log"));
+    let result = t.run_sh(&["--down"], &[("STEP_E2E_STEP_ROBOT", "")]);
+    passed(&result);
+    assert_eq!(t.downs(), 1);
+    let logged = t.step_robot_logged();
+    assert!(
+        logged.contains(&format!(
+            "project-lock --check {}",
+            t.project("robot-run-test")
+        )),
+        "the recorded step-robot holds the lock: {logged}"
+    );
+    assert!(!cargo.exists(), "--down built step-robot");
+    assert!(!t.output().join(".robot-step-robot").exists());
+    assert!(!t.output().join(".robot-project").exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: with no step-robot that has project-lock (the recorded one gone, the image
+/// tag's too old) and no cargo, --down still removes the stack, under the same claim taken
+/// with flock(1), which no other run can take meanwhile.
+#[test]
+fn down_without_a_step_robot_claims_the_project_with_flock_and_removes_the_stack() {
+    let Some(t) = Robot::new() else { return };
+    if support::missing_any(&["flock"]) {
+        return;
+    }
+    let cargo = t.failing_cargo();
+    t.keep();
+    std::fs::remove_file(t.output().join(".robot-step-robot")).unwrap();
+    support::executable(&t.root.join("bin/step-robot"), OLD_STEP_ROBOT);
+    let lock = support::project_lock_path(&t.project("robot-run-test"));
+    let result = t.run_sh(
+        &["--down"],
+        &[
+            ("STEP_E2E_STEP_ROBOT", ""),
+            ("FAKE_PROJECT_LOCK", lock.to_str().unwrap()),
+        ],
+    );
+    passed(&result);
+    assert!(
+        stderr(&result).contains("with flock(1)"),
+        "{}",
+        stderr(&result)
+    );
+    assert_eq!(t.downs(), 1);
+    assert!(!cargo.exists(), "--down built step-robot");
+    assert!(!t.output().join(".robot-project").exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: the flock(1) claim excludes a run that holds the project, as step-robot's.
+#[test]
+fn down_without_a_step_robot_refuses_a_project_another_run_holds() {
+    let Some(t) = Robot::new() else { return };
+    if support::missing_any(&["flock"]) {
+        return;
+    }
+    let cargo = t.failing_cargo();
+    t.keep();
+    std::fs::remove_file(t.output().join(".robot-step-robot")).unwrap();
+    std::fs::remove_file(&t.log).unwrap();
+    let holder = support::hold_project_lock(&t.project("robot-run-test"));
+    let result = t.run_sh(&["--down"], &[("STEP_E2E_STEP_ROBOT", "")]);
+    drop(holder);
+    assert_eq!(code(&result), 1, "{}", stderr(&result));
+    assert!(
+        stderr(&result).contains("already claimed"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(t.calls().is_empty());
+    assert!(!cargo.exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: a named step-robot that predates project-lock passes a `--version` probe
+/// but cannot hold the lock: the run refuses it before Docker.
+#[test]
+fn a_step_robot_without_project_lock_is_refused() {
+    let Some(t) = Robot::new() else { return };
+    let old = t.root.join("old-step-robot");
+    support::executable(&old, OLD_STEP_ROBOT);
+    let result = t.run_sh(
+        &["--lanes", "core", "--skip-build"],
+        &[("STEP_E2E_STEP_ROBOT", old.to_str().unwrap())],
+    );
+    assert_eq!(code(&result), 2, "{}", stderr(&result));
+    assert!(
+        stderr(&result).contains("has no project-lock"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(t.calls().is_empty());
+    t.assert_no_python();
 }

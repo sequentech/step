@@ -1149,7 +1149,9 @@ fn the_native_suites_and_an_unknown_product_are_refused() {
         &[("STEP_E2E_STEP_ROBOT", "/nonexistent/step-robot")],
     );
     assert_eq!(status(&result), 2);
-    assert!(stderr(&result).contains("No step-robot at /nonexistent/step-robot"));
+    assert!(stderr(&result).contains(
+        "STEP_E2E_STEP_ROBOT=/nonexistent/step-robot does not run here or has no project-lock"
+    ));
 }
 
 #[test]
@@ -1195,8 +1197,12 @@ fn every_lane_runs_step_robot_and_leaves_out_the_other_products_cases() {
         assert!(!script.contains(gone), "{gone}");
     }
     assert!(script.contains(
-        "if ! \"$STEP_ROBOT\" project-lock --check \"$STEP_E2E_PROJECT\"; then\n    exec \"$STEP_ROBOT\" project-lock \"$STEP_E2E_PROJECT\" -- \"$root/scripts/e2e/run.sh\""
+        "    if ! \"$STEP_ROBOT\" project-lock --check \"$STEP_E2E_PROJECT\"; then\n        exec \"$STEP_ROBOT\" project-lock \"$STEP_E2E_PROJECT\" -- \"$root/scripts/e2e/run.sh\""
     ));
+    // --down without such a step-robot: the same claim with flock(1), still no Python.
+    assert!(script.contains("    flock_claim \"$STEP_E2E_PROJECT\" || exit 1"));
+    let fallback = read("scripts/e2e/flock-claim.sh");
+    assert!(!fallback.to_lowercase().contains("python"));
     assert!(script.contains(
         "bootstrap() { compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap; }"
     ));
@@ -1224,16 +1230,23 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
         assert!(!workflow.contains(gone), "{gone}");
     }
     // No Python: the run script's, the project lock's and the memory sampler's tests are
-    // step-robot's, and missing host tools fail them.
+    // step-robot's, run once with the rest, and missing host tools fail them.
     assert!(!workflow.to_lowercase().contains("python"));
+    assert_eq!(
+        workflow
+            .matches("cargo test --locked -p step-robot")
+            .count(),
+        1
+    );
     let step = &checks[checks
-        .find("name: Check that run.sh runs every selected lane")
+        .find("name: Test step-robot, the Rust runner of the .robot suites")
         .unwrap()..];
     let step = &step[..step.find("\n      - ").unwrap()];
     assert!(step.contains("STEP_E2E_REQUIRE_TOOLS: \"1\""), "{step}");
-    assert!(step.contains(
-        "run: cargo test --locked -p step-robot --test run_robot --test project_lock --test sample_memory"
-    ));
+    assert!(
+        step.contains("\n          cargo test --locked -p step-robot\n"),
+        "{step}"
+    );
 }
 
 /// Review round 4: the benchmark overlay's memory limits added up to 26 GiB
@@ -1344,4 +1357,39 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         explorer_step.contains("sudo apt-get install --yes zip unzip"),
         "{explorer_step}"
     );
+}
+
+/// Review round 7: no battery file tells its reader to run Robot Framework or Python; the
+/// battery runs on step-robot.
+#[test]
+fn no_battery_file_sends_its_reader_to_robot_framework_or_python() {
+    fn walk(directory: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                for hint in ["--pythonpath", "pip install", "python3 ", "python -m"] {
+                    if text.contains(hint) {
+                        found.push(format!("{}: {hint}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&root().join("scripts/e2e/robot"), &mut found);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Review round 7: the driver's runtime image (packages/Dockerfile.cargo-packages) installs no
+/// Python: software-properties-common, which nothing in the image uses, brought python3 in.
+#[test]
+fn the_runtime_image_installs_no_python() {
+    let dockerfile = read("packages/Dockerfile.cargo-packages");
+    assert!(!dockerfile.contains("software-properties-common"));
+    assert!(!dockerfile.to_lowercase().contains("python"));
+    let compose = read(".devcontainer/docker-compose-robot.yml");
+    assert!(compose
+        .contains("x-runtime: &runtime ${STEP_E2E_RUNTIME_IMAGE:-step-robot-10-1-cargo:local}"));
 }
