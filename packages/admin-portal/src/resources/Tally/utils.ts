@@ -39,6 +39,52 @@ export const getTallyKeyRestoreEligibility = (
 export interface TieBreakRecord {
     id: string
     contest_id?: string | null
+    status?: string | null
+}
+
+/**
+ * Status of a tie-break record set aside: an earlier decision of its contest
+ * changed (an earlier seat or round), or the tie it waited for no longer comes
+ * up. It is kept for the audit trail, never applied nor decided again; the
+ * tally asks for the seat again in a new record.
+ */
+export const SUPERSEDED_RESOLUTION_STATUS = "superseded"
+
+/** A tie-break record as the resolution panel lists it. */
+export interface ListedTieBreakRecord extends TieBreakRecord {
+    created_at: string
+}
+
+/**
+ * The tie-break records of a tally session as the resolution panel lists
+ * them: the latest pending record of each contest; the resolved records,
+ * newest first, but for contests with a pending record (the tally waits on
+ * them again); and the superseded records, newest first, shown as such.
+ */
+export const resolutionPanelLists = <T extends ListedTieBreakRecord>(
+    records: readonly T[]
+): {pending: T[]; resolved: T[]; superseded: T[]} => {
+    const byContest = new Map<string, T>()
+    for (const record of records) {
+        if (record.status !== "pending" || !record.contest_id) continue
+        const existing = byContest.get(record.contest_id)
+        if (!existing || record.created_at > existing.created_at) {
+            byContest.set(record.contest_id, record)
+        }
+    }
+    const pending = Array.from(byContest.values())
+    const newestFirst = (a: T, b: T) => b.created_at.localeCompare(a.created_at)
+    const resolved = records
+        .filter(
+            (record) =>
+                record.status === "resolved" &&
+                !(record.contest_id && byContest.has(record.contest_id))
+        )
+        .sort(newestFirst)
+    const superseded = records
+        .filter((record) => record.status === SUPERSEDED_RESOLUTION_STATUS)
+        .sort(newestFirst)
+    return {pending, resolved, superseded}
 }
 
 /**
@@ -52,7 +98,8 @@ export const tallyResolutionInputs = (
 ): TallyResolutionInput[] =>
     records.flatMap((record) => {
         const selected = selections[record.id]
-        return record.contest_id && selected
+        // A superseded record is never decided again.
+        return record.contest_id && selected && record.status !== SUPERSEDED_RESOLUTION_STATUS
             ? [
                   {
                       contest_id: record.contest_id,
