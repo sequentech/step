@@ -29,6 +29,9 @@ const brief = test => ({id: test.id, name: test.name, suite: test.suite, status:
 const BATTERY = "scripts/e2e/robot/battery/"
 const ran = status => status === "passed" || status === "failed"
 
+// Whether `run` holds only part of what it was to run: still live, or stopped by a signal.
+const partial = run => run.complete === false || run.interrupted === true
+
 // What `report` ran, per lane: `Map(lane → {whole, paths, allBrowser})`, `paths` the
 // battery paths (or, for an older run, suite files) it ran. A report whose runs or a test's
 // lane are unknown says nothing: null.
@@ -41,6 +44,9 @@ function scopes(report) {
         if (!lane) return null
         if (!lanes.has(lane)) lanes.set(lane, {paths: [], whole: false, allBrowser: false})
         const scope = lanes.get(lane)
+        // A run a signal stopped (the lane's watchdog) or still live ran only the cases it
+        // holds: the cases it never reached were not run, not removed.
+        if (partial(run)) continue
         const paths = run.metadata?.Paths
         if (typeof paths === "string" && paths) scope.paths.push(...paths.split(","))
         else if (run.metadata?.Lane || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) scope.whole = true
@@ -60,14 +66,16 @@ export function plannedShards(plan, lane) {
 }
 
 // Whether `runs` hold every shard their full run's plan gave `lane`: its runs must all be
-// shards of one full run with one plan.
+// shards of one full run with one plan. A shard is present only when its run finished whole:
+// partial data (a live file, or a run a signal such as the lane's watchdog stopped) holds
+// only the cases before the stop.
 function everyPlannedShard(runs, lane) {
     const ofLane = runs.filter(run => run?.metadata?.Lane === lane)
     if (!ofLane.length || !ofLane.every(run => run.metadata.Scope === "full" && run.metadata.Plan && run.metadata.Shard)) return false
     const plans = new Set(ofLane.map(run => run.metadata.Plan))
     if (plans.size !== 1) return false
     const planned = plannedShards([...plans][0], lane)
-    const present = new Set(ofLane.map(run => run.metadata.Shard))
+    const present = new Set(ofLane.filter(run => !partial(run)).map(run => run.metadata.Shard))
     return !!planned && planned.every(shard => present.has(shard))
 }
 

@@ -24,8 +24,8 @@ services:
   # (packages/step-robot/tests/harness_tools.rs checks the sum).
   windmill:
     # Two CPUs: with one, a long import starves the task-queue lease renewal and
-    # Windmill stops its own worker mid-task. A peak of 1,143 MiB, judged
-    # against this limit only.
+    # Windmill stops its own worker mid-task. Judged against this limit only:
+    # a peak of 1,143 MiB before it, 1,192 MiB with it.
     cpus: 2.0
     mem_limit: 2560m
     environment:
@@ -35,7 +35,7 @@ services:
       KEYCLOAK_DB__POOL__MAX_SIZE: "8"
 
   trustee1:
-    # Peaks of 136 to 165 MiB.
+    # Peaks of 136 to 165 MiB before these limits, 182 MiB with them.
     cpus: 1.0
     mem_limit: 768m
 
@@ -44,7 +44,8 @@ services:
     mem_limit: 768m
 
   harvest:
-    # A peak of 132 MiB.
+    # Judged against this limit only: a peak of 132 MiB before it, 74 MiB with
+    # it.
     mem_limit: 512m
 
   keycloak:
@@ -54,22 +55,23 @@ services:
       # kc.sh sizes the heap at 70% of the container's memory (of the host's
       # without a limit) unless this is set: a fixed heap keeps the JVM's
       # footprint the same on every host, and its maximum plus the JVM's own
-      # memory under 80% of the limit. A peak of 1,701 MiB with 2 GiB.
+      # memory under 80% of the limit. A peak of 1,413 MiB with this limit and
+      # heap (1,701 MiB in an earlier run under other limits).
       JAVA_OPTS_KC_HEAP: -Xms512m -Xmx1536m
 
   postgres:
     # Judged against this limit only: its working set is mostly page cache.
-    # Peaks of 380 to 488 MiB.
+    # Peaks of 380 to 488 MiB before this limit, 519 MiB with it.
     mem_limit: 1536m
 
   postgres-b3:
     # Judged against this limit only: its working set is mostly page cache.
-    # A peak of 158 MiB.
+    # A peak of 158 MiB before this limit, 165 MiB with it.
     mem_limit: 512m
 
   immudb:
     # Judged against this limit only: its working set is mostly its index and
-    # page cache. Peaks of 929 to 1,050 MiB.
+    # page cache. Peaks of 929 to 1,050 MiB before this limit, 741 MiB with it.
     mem_limit: 1792m
 
   driver:

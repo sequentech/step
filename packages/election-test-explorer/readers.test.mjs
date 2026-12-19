@@ -130,8 +130,21 @@ test("benchmarks read each case's calibrations", () => {
         {case: "Tally", remeasured: false, drift: {single: 0.02}, before: {waited_seconds: 0, idle: null}},
     ])
     assert.equal(readBenchmarks(benchmark).cases, undefined)
+    // Review round 6: the bound, the busiest containers and the first calibration after the
+    // work; and whether the run read a history at all.
+    const busy = {case: "Tally", remeasured: true, drift: {}, idle: {
+        first_after: {waited_seconds: 180, idle: false, cores: 1.6, threshold: 0.75,
+            busiest: [{service: "graphql-engine", cores: 1.2}, {service: "windmill", cores: null}]},
+        after: {waited_seconds: 20, idle: false, cores: 1.5, threshold: 0.75, busiest: []}}}
+    assert.deepEqual(readBenchmarks({...benchmark, cases: [busy]}).cases[0], {case: "Tally", remeasured: true, drift: {},
+        first_after: {waited_seconds: 180, idle: false, cores: 1.6, threshold: 0.75,
+            busiest: [{service: "graphql-engine", cores: 1.2}, {service: "windmill"}]},
+        after: {waited_seconds: 20, idle: false, cores: 1.5, threshold: 0.75}})
+    assert.equal(readBenchmarks({...benchmark, history: false}).history, false)
+    assert.equal(readBenchmarks(benchmark).history, undefined)
     for (const bad of [{case: 3}, {case: "A", drift: {single: "x"}}, {case: "A", idle: {before: {waited_seconds: -1}}},
-        {case: "A", idle: {after: {waited_seconds: 1, idle: "yes"}}}]) {
+        {case: "A", idle: {after: {waited_seconds: 1, idle: "yes"}}},
+        {case: "A", idle: {after: {waited_seconds: 1, busiest: [{service: 3}]}}}]) {
         refused(readBenchmarks, {...benchmark, cases: [bad]})
     }
 })

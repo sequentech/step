@@ -361,6 +361,10 @@ jobs:
           # The Explorer records the commit under test: a pull request's head, as the history
           # does, not the merge commit the checkout holds.
           STEP_E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          RESET_HISTORY: ${{ inputs.reset_benchmark_history && 'true' || 'false' }}
+          # The workflow provides every tool: a benchmark case whose stack has no CPU samples to
+          # say whether it went idle fails instead of calibrating anyway.
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: |
           args=(--suite robot --lanes "$LANES" --skip-build --skip-images)
           if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
@@ -370,6 +374,11 @@ jobs:
           fi
           if [[ -f .cache/benchmarks/history.json ]]; then
             export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
+          elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
+            echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
+          elif [[ ,$LANES, == *,plurality,* ]]; then
+            # An expired or evicted cache would otherwise judge nothing without a word.
+            echo "::warning title=Benchmarks::No history: nothing judged. No recorded runs were restored (the benchmarks' cache expired, was evicted or was never saved), so every benchmark is no-baseline."
           fi
           scripts/e2e/run.sh "${args[@]}"
 

@@ -510,6 +510,19 @@ function benchmarksView() {
             benchmark.runner?.cpu && benchmark.runner.cpu + (benchmark.runner.cpus ? " × " + benchmark.runner.cpus : "")].filter(Boolean)
         box.append(make("p", facts.join(" · "), "time"))
         if (benchmark.discarded) box.append(make("p", "This run's measurements were discarded: they are shown but judge nothing.", "note"))
+        if (benchmark.history === false) {
+            const none = make("p", null, "note")
+            none.append(make("strong", "No history: nothing judged."), document.createTextNode(" The run read no recorded runs " +
+                "(on CI the benchmarks' cache expired or was evicted, or no push recorded one yet): every value is no-baseline."))
+            box.append(none)
+        }
+        const busy = (benchmark.cases || []).some(item => [item.before, item.first_after, item.after].some(idle => idle?.idle === false))
+        if (busy) {
+            const note = make("p", null, "note")
+            note.append(make("strong", "Stack not idle:"), document.createTextNode(" a case calibrated the runner on a stack still " +
+                "busy after the wait, which fails it."))
+            box.append(note)
+        }
         if (benchmark.unjudged) {
             box.append(make("p", "Runner too noisy to judge: a case's calibration moved too much between its calibrations " +
                 "on the idle stack, twice" + (Number.isFinite(benchmark.drift) ? " (" + number(benchmark.drift * 100) + "%)" : "") +
@@ -521,7 +534,10 @@ function benchmarksView() {
         if (benchmark.cases?.length) {
             const wait = idle => !idle ? "–" : idle.idle === null ? "not sampled" :
                 number(idle.waited_seconds, "s") + (idle.idle ? "" : ", still busy") +
-                (Number.isFinite(idle.cores) ? " (" + number(idle.cores) + " cores)" : "")
+                (Number.isFinite(idle.cores) ? " (" + number(idle.cores) + " cores" +
+                    (Number.isFinite(idle.threshold) ? " of " + number(idle.threshold) : "") + ")" : "") +
+                (idle.idle === false && idle.busiest ? ": " + idle.busiest.map(busy => busy.service + " " +
+                    (Number.isFinite(busy.cores) ? number(busy.cores) : "restarted")).join(", ") : "")
             const percent = value => Number.isFinite(value) ? number(value * 100) + "%" : "–"
             const calibrations = make("table", null, "grid")
             const head = make("tr")
@@ -532,7 +548,8 @@ function benchmarksView() {
             for (const item of benchmark.cases) {
                 const row = make("tr")
                 row.append(make("td", item.case + (item.remeasured ? " (calibrated again)" : "")), make("td", wait(item.before)),
-                    make("td", wait(item.after)), make("td", percent(item.drift.single)), make("td", percent(item.drift.multi)))
+                    make("td", (item.first_after ? wait(item.first_after) + "; again " : "") + wait(item.after)),
+                    make("td", percent(item.drift.single)), make("td", percent(item.drift.multi)))
                 tbody.append(row)
             }
             calibrations.append(thead, tbody)

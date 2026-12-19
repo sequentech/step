@@ -5,8 +5,10 @@ import {strict as assert} from "node:assert"
 import {test} from "node:test"
 import {hasTools, needs, requireTool} from "./test-support.mjs"
 
-// Review round 5: the Actions reader's tests skipped without zip, under CI too.
-test("a test whose tool is missing skips locally and runs, and fails, under CI", () => {
+// Review round 5: the Actions reader's tests skipped without zip, under CI too. Review round 6:
+// STEP_E2E_REQUIRE_TOOLS=1 decides, not CI=true.
+test("a test whose tool is missing skips, and runs and fails when the tools are required", () => {
+    assert.equal(needs(false, "zip and unzip", {CI: "true"}), "needs zip and unzip")
     assert.equal(needs(false, "zip and unzip", {}), "needs zip and unzip")
     assert.equal(needs(false, "zip and unzip", {STEP_E2E_REQUIRE_TOOLS: ""}), "needs zip and unzip")
     assert.equal(needs(false, "zip and unzip", {STEP_E2E_REQUIRE_TOOLS: "1"}), false)

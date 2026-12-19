@@ -6,7 +6,8 @@ Every selected lane must run, and a run whose lanes select no case must fail: a 
 browser case must never end in success having run nothing. The harness tools the fake does not
 stand in for (product, seed, image plan, retry, selection) are a built step-robot's:
 STEP_E2E_STEP_ROBOT, else packages/target/debug/step-robot; without one the tests skip, and fail
-under CI (CI=true), where a skip would hide that they never ran.
+when STEP_E2E_REQUIRE_TOOLS=1 (set by the robot-election workflow, which builds every tool),
+where a skip would hide that they never ran. CI=true alone decides nothing.
 """
 
 import json
@@ -27,7 +28,7 @@ PORTAL_OVERLAY = ".devcontainer/docker-compose-robot-portal.yml"
 # when the portal overlay is given); a lane writes an output.xml with FAKE_LANE_SELECTED cases
 # (default 1), or none at all with FAKE_DOCKER_MODE=no-output.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
@@ -39,6 +40,9 @@ if args[0] == "info":
 if args[0] == "kill" and mode == "overrun":
     # The watchdog's SIGINT reaches the lane's runner, which stops after its running case.
     Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted").write_text(" ".join(args))
+if args[0] == "kill" and mode == "ended":
+    # The lane's container is already gone: the interrupt reaches nothing.
+    sys.exit(1)
 if args[0] != "compose":
     sys.exit(0)
 portal = any("robot-portal" in arg for arg in args)
@@ -52,8 +56,18 @@ elif "config" in args and "json" in args:
     services["harvest"]["build"] = {"context": "."}
     services["keycloak"] = {"image": "keycloak:pinned"}
     print(json.dumps({"services": services}))
+elif "ps" in args and mode == "sampled" and "--quiet" in args:
+    # The stack's running containers: harvest has none.
+    if args[-1] != "harvest":
+        print("id-" + args[-1])
+elif "ps" in args and mode == "sampled" and "{{.Service}} {{.ID}}" in args:
+    for service in ("windmill", "graphql-engine", "beat"):
+        print(service, "id-" + service)
 elif "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
+    if mode == "ended":
+        # A lane that ends just after its budget: the watchdog's interrupt finds no container.
+        time.sleep(3)
     if mode == "overrun":
         # A lane that runs until the watchdog interrupts it, then passes every case it ran.
         import time
@@ -241,6 +255,14 @@ class RobotRun(unittest.TestCase):
                              FAKE_DOCKER_MODE="overrun", STEP_E2E_LANE_SECONDS="60")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Failed", result.stderr)
+        # Review round 6: the mark was written before the interrupt, so a lane that ended as
+        # its budget ran out failed though nothing interrupted it.
+        result = self.run_sh("--lanes", "core", "--skip-build", "--skip-images", STEP_E2E_PROJECT=project,
+                             FAKE_DOCKER_MODE="ended", STEP_E2E_LANE_SECONDS="1")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Lane core used its budget of 1 seconds", result.stderr)
+        self.assertNotIn("ran past its budget", result.stderr)
+        self.assertEqual(list(self.root.rglob(".lane-overran-*")), [])
 
     def test_a_run_interrupted_mid_lane_leaves_no_watchdog_behind(self):
         # Review round 4: a run interrupted mid-lane left the watchdog to kill a container
@@ -306,7 +328,8 @@ class RobotRun(unittest.TestCase):
 
     def test_a_lane_list_with_spaces_is_refused_rather_than_dropping_a_lane(self):
         # Review round 5: "core, stack" ran core alone, since " stack" matched no lane.
-        for lanes in ("core, stack", " core", "core ,stack", " , ", "core,stack "):
+        # Review round 6: read stopped at a newline, so "core<newline>stack" ran core alone.
+        for lanes in ("core, stack", " core", "core ,stack", " , ", "core,stack ", "core\nstack", "Core"):
             result = self.run_sh("--dry-run-only", "--lanes", lanes, STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))
             self.assertEqual(result.returncode, 2, (lanes, result.stderr))
             self.assertIn("without spaces", result.stderr)
@@ -318,6 +341,31 @@ class RobotRun(unittest.TestCase):
         (lane,) = [call for call in self.calls() if "--outputdir" in call]
         self.assertIn("STEP_ROBOT_ELECTORATE=1000", lane)
         self.assertIn("ELECTORATE:1000", lane)
+
+    # Review round 6: the sampler covers every container of the stack, names a required service
+    # that has none, and an OOM kill it counted fails the run even after the last case.
+    def test_the_plurality_lane_samples_the_whole_stack_and_fails_on_its_oom_kills(self):
+        sampler = self.root / "scripts/e2e/sample-memory.sh"
+        sampler.write_text('#!/bin/sh\necho "$@" > "$FAKE_DOCKER_ROOT/sampler-args"\n'
+                           'mkdir -p "$(dirname "$1")"\nprintf "%b" "$FAKE_SAMPLES" > "$1"\n')
+        sampler.chmod(0o755)
+        samples = "#\tinterval\t1\n1000\twindmill\t100\t200\t0\t5\n1000\tbeat\tcpu\t7\n"
+        for kills, code in (("0", 0), ("1", 1)):
+            with self.subTest(kills=kills):
+                output = self.root / ("out-" + kills)
+                result = self.run_sh("--lanes", "plurality", "--skip-build", "--skip-images",
+                                     STEP_E2E_OUTPUT_DIR=str(output), FAKE_DOCKER_MODE="sampled",
+                                     FAKE_SAMPLES=samples + f"2000\twindmill\t100\t200\t{kills}\t9\n")  # fmt: skip
+                self.assertEqual(result.returncode, code, result.stderr)
+                arguments = (self.root / "sampler-args").read_text().split()
+                self.assertEqual(arguments[0], str(output / "benchmarks/memory.tsv"))
+                self.assertIn("harvest=", arguments)
+                self.assertIn("immudb=id-immudb", arguments)
+                others = arguments[arguments.index("--") + 1:]
+                self.assertEqual(others, ["graphql-engine=id-graphql-engine", "beat=id-beat"])
+                if code:
+                    self.assertIn("for lack of memory since their containers started: windmill", result.stderr)
+                    self.assertIn("plurality-oom", result.stderr)
 
     def test_the_explorer_records_the_commit_it_is_given(self):
         commit = "0123456789abcdef0123456789abcdef01234567"
@@ -339,7 +387,7 @@ class MissingTools(unittest.TestCase):
                 try:
                     case.setUp()
                 except unittest.SkipTest as skipped:
-                    self.fail(f"skipped under CI: {skipped}")
+                    self.fail(f"skipped though STEP_E2E_REQUIRE_TOOLS=1: {skipped}")
                 except case.failureException as failure:
                     self.assertIn("which STEP_E2E_REQUIRE_TOOLS=1 requires", str(failure))
                 else:

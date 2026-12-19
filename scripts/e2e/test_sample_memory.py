@@ -157,6 +157,34 @@ class SampleMemory(unittest.TestCase):
         (self.cgroup / "windmill.scope" / "cpu.stat").unlink()
         self.until(self.last("windmill", lambda f: f[5] == "-"), "a missing cpu.stat was not -")
 
+    def test_every_other_container_is_sampled_for_its_cpu_and_a_missing_one_is_named(self):
+        """Review round 6: the idle check read only the limited services, and a required
+        service down when the sampler started was neither sampled nor named."""
+        self.container("windmill", pid=4100, limit=2684354560)
+        self.container("graphql-engine", pid=4300)
+        self.cgroup_files("graphql-engine", current=1, inactive=0, kills=0, cpu=5000)
+        self.container("minio", limit=0)
+        self.start("windmill=windmill", "keycloak=", "--", "graphql-engine=graphql-engine", "minio=minio")
+
+        def cpu(service, value):
+            def find(lines):
+                return any(f[1:] == [service, "cpu", value]
+                           for f in lines if len(f) == 4)
+            return find
+
+        self.until(cpu("graphql-engine", "5000"), "no CPU sample of graphql-engine")
+        self.until(cpu("minio", "-"), "minio's unknown CPU was not -")
+        headers = [line for line in self.lines() if line[0] == "#"]
+        self.assertEqual(headers, [["#", "interval", "0.05"],
+                                   ["#", "service", "windmill", "2684354560"],
+                                   ["#", "unsampled", "keycloak"],
+                                   ["#", "idle", "graphql-engine"],
+                                   ["#", "idle", "minio"]])  # fmt: skip
+        # A CPU-only service writes no memory line, and keycloak none at all.
+        self.until(self.last("windmill"), "no sample of windmill")
+        services = {fields[1] for fields in self.lines() if len(fields) == 6}
+        self.assertEqual(services, {"windmill"})
+
     def test_docker_stats_never_gives_the_hosts_memory_as_the_limit(self):
         self.container("keycloak", limit=0)
         self.container("harvest", limit=536870912)
