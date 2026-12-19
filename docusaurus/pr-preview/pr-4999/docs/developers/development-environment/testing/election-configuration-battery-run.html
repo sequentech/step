@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.c6adedf1.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.c29f82d8.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -147,7 +147,8 @@ built for the driver.</p>
 (<code>packages/step-robot/src/tools/</code>); <code>step-robot TOOL --help</code> lists a tool&#x27;s options.</p>
 <table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting, no Python under <code>scripts/e2e/robot</code></td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image build or pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>tree-tag</code></td><td>The image tag of a checkout: HEAD, plus a digest of uncommitted changes</td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr></tbody></table>
 <p><code>--lanes</code> takes lane names separated by commas, without spaces (<code>--lanes core,stack</code>): a name with a
-space is refused rather than dropped. Without <code>--nightly</code> the browser lane runs only the cases tagged
+space, a newline or a capital is refused rather than dropped (only lowercase letters, digits,
+dashes and commas pass). Without <code>--nightly</code> the browser lane runs only the cases tagged
 <code>pr</code>. <code>--paths event,tally</code> limits the
 core, stack and browser lanes to those battery directories; an entry may also name one suite file,
 such as <code>portal/ballot-layout.robot</code>. <code>step-robot check-harness</code> fails unless every lane-tagged case lands
@@ -356,8 +357,8 @@ Windmill&#x27;s beat reviews the boards, every 15 seconds by default on both lin
 (<code>review_boards_interval</code>), so their time moves by up to one tick with no change in the work: they
 may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
 the tolerance. The marginal cost is the difference of two such times, so it has two ticks.</p>
-<p>Report-only values are measured, shown and recorded, and fail only when the runner is too noisy to
-judge their case (below): the 99th percentile of a
+<p>Report-only values are measured, shown and recorded (unless their calibration drifted past the
+bound, below), and never fail: the 99th percentile of a
 minute&#x27;s casts, the sign-in, the import and the fill (on the uncapped services, which other work on
 a shared runner slows), the load case&#x27;s storage (a few thousand ballots, whose per-ballot size the
 tables&#x27; fixed overhead moves) and the tally&#x27;s time per ballot (which includes the tally&#x27;s fixed
@@ -398,34 +399,73 @@ the rate on one core; work spread over uncapped services (Keycloak, Hasura, harv
 the import, the fill, casting under load) by the rate on every core the driver sees. Sizes and
 memory are absolute and never scaled.</p>
 <p>Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates on a quiet host: before its work, and after it, each time once
-the stack has gone idle. The run script&#x27;s sampler writes each sampled service&#x27;s CPU time
-(<code>cpu.stat</code>&#x27;s <code>usage_usec</code>) beside its memory, and a calibration waits until those services have
-used less than 0.75 of a core together over the last 5 seconds (an idle release 10.1 stack used 0.44
-to 0.46), at most 180 seconds; past that it calibrates anyway and the case&#x27;s table row says the
-stack was still busy. So a stack still busy with the case&#x27;s work, or with a pull request that leaves
-it busy, never slows a calibration. Each wait is recorded in <code>run.json</code>&#x27;s <code>cases</code> and in the
-summary. A normalised value is scaled once, by the mean of its own calibration&#x27;s two rates (one core
-for a one-core metric, all cores for an all-core one), and its drift is how far that rate moved
-between them. The mean is within half the drift of either rate, so the value&#x27;s tolerance is widened
-by half its drift, never past the metric&#x27;s largest tolerance (20% for a time, 30% for the load),
-shown as &quot;tolerance widened by ... points for the runner&#x27;s drift&quot; in the table: at a 10% drift a
-tally may be 15% slower than its recorded runs scaled to this runner, so a 20% slower one fails.
-Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
+round. Each case measures both rates before its work and after it, each time once the whole stack
+has gone idle, and a case whose stack does not go idle fails. The run script&#x27;s sampler writes the
+CPU time (<code>cpu.stat</code>&#x27;s <code>usage_usec</code>) of every running container of the Compose project: the limited
+services beside their memory, and every other one (Hasura, the queues, the object store, the
+portals&#x27; backends...) on a CPU-only line. A calibration waits until those containers together have
+used less than the idle bound over the last 5 seconds. The bound is one core on the runner it was
+measured on, which signs about 9,700 signatures per second on one core: when the calibrations of
+an OVCS and a release 10.1 plurality lane found the whole stack idle it used 0.09 to 0.91 of a
+core (Windmill&#x27;s post-tally work up to 0.62 of it), so a bound of 0.75, which the seven limited
+services alone had kept under, would fail good runs, while a task a case leaves spinning takes a
+core on top of that background. On release 10.1 the benchmark overlay checks RabbitMQ&#x27;s health by
+connecting to its AMQP port: the base file&#x27;s <code>rabbitmq-diagnostics</code> healthcheck took 0.55 of a
+core, every 5 seconds, which would have left the bound no room. The bound is scaled up on a slower runner by how
+much slower its one-core rate is, since the same background work takes more of a slower core: at
+most three times, at most a quarter of the runner&#x27;s cores, never under one core (the run&#x27;s first one-core
+round, then the fastest one-core rate it measured, says how fast the runner is). A calibration
+waits at most 180 seconds; once one wait of the run has timed out, the later ones wait at most 20
+seconds, so a stack that never goes idle fails its cases without adding minutes per calibration.
+A calibration that did not find the stack idle fails its case, naming the busiest containers and
+their cores, and nothing of the case is recorded: a busy stack&#x27;s calibration does not measure the
+runner, and a stack that stays busy (a pull request that leaves a task spinning) is a regression
+of its own. So does a calibration without any CPU samples when <code>STEP_E2E_REQUIRE_TOOLS=1</code>, which
+CI sets; locally it calibrates and says so. Each wait (how long, whether the stack went idle, its
+cores, the bound and, when busy, the busiest containers) is recorded in <code>run.json</code>&#x27;s <code>cases</code> and in
+the summary.</p>
+<p>The idle level after a case is not compared with the level before it: the idle stack&#x27;s level
+around the same case moved by up to 0.53 of a core on the development host (0.74 before an OVCS
+load case, 0.21 after it), so a bound on the rise would fail good runs, while work a case leaves
+running (a core or more) keeps the stack above the bound and fails it.</p>
+<p>A normalised value is scaled once, by the mean of its own calibration&#x27;s two rates (one core for a
+one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
+them. The mean is within half the drift of either rate, so the value&#x27;s tolerance is widened by half
+its drift, never past the metric&#x27;s largest tolerance (20% for a time, 30% for the load), shown as
+&quot;tolerance widened by ... points for the runner&#x27;s drift&quot; in the table. The mean can itself be off
+by up to half the drift from the speed the runner had during the work, so at the 10% bound the
+worst case lets through more than the tolerance says: a time may be 20% over its recorded runs
+scaled by a mean up to 5% too slow, about 26% slower than the runner&#x27;s speed during the work
+(1.20 / 0.95), and casts per second may be 30% under a baseline scaled by a mean up to 5% too
+fast, about 33.5% lower (0.70 × 0.95). Without drift and with a steady history, a time more than
+10% slower (and more than one tick, for work Windmill&#x27;s beat advances) or a load more than 15% lower
+than its recorded runs fails.</p>
+<p>Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
 fails on every run, pull request or push, with &quot;the runner is too noisy to judge this case&quot;: its
-normalised values, report-only ones included, are <code>unjudged</code>, and nothing of the case is recorded.
-The absolute values are judged whatever the drift.</p>
+judged normalised values are <code>unjudged</code>, and nothing of the case is recorded. Only the rates the
+case&#x27;s judged values use count: a report-only value is never judged, so its calibration&#x27;s drift
+fails nothing (the 100,000-ballot case&#x27;s all-core values, the import and the fill, are all
+report-only) and the value is shown but not recorded. A drift of the all-core rate therefore never
+fails the 100,000-ballot case nor takes its marginal cost away. The absolute values are judged
+whatever the drift.</p>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="memory">Memory<a href="#memory" class="hash-link" aria-label="Direct link to Memory" title="Direct link to Memory" translate="no">​</a></h4>
 <p>While the plurality lane runs, the run script samples every second the working set of
 <code>windmill</code>, <code>trustee1</code>, <code>trustee2</code>, <code>harvest</code>, <code>postgres</code>, <code>postgres-b3</code> (the bulletin board), <code>immudb</code> (the electoral log) and <code>keycloak</code>: the cgroup&#x27;s <code>memory.current</code> less its inactive file cache, as <code>docker stats</code> shows it
 (<code>scripts/e2e/sample-memory.sh</code>, into <code>benchmarks/memory.tsv</code> in the results directory, which
 starts with one <code># service</code> line per service and its memory limit). The driver has no Docker access; each benchmark case reads the samples of its own window when it
 ends: every case fails on an OOM kill in its window, and the 100,000-ballot case also judges each
-service&#x27;s peak. A limited service with no sample in the 100,000-ballot case&#x27;s window fails it, a
-file that names no service fails every case, and so does a sampler that stopped: a last sample older
-than three of its intervals (the file&#x27;s <code># interval</code> line) before the case&#x27;s end fails the case
-rather than judge a partial window.
+service&#x27;s peak. A kill outside every case&#x27;s window is not lost: each case also fails on the kills
+since the previous case&#x27;s last calibration (or the lane&#x27;s start) up to its own work, and on those
+while its stack went idle and it calibrated after its work; and the run script fails the run
+(<code>plurality-oom</code>) on any kill the samples show during the lane, the time after the last case
+included. A required service with no running container when the sampler starts is written as a
+<code># unsampled</code> line and fails every benchmark case. A limited service with no sample in the
+100,000-ballot case&#x27;s window fails it, a file that names no service fails every case, and so does a
+sampler that stopped: a last sample older than three of its rounds before the case&#x27;s end fails the
+case rather than judge a partial window. A round&#x27;s spacing is the file&#x27;s <code># interval</code> line, or the
+median time between the rounds the file holds when that is longer (under the <code>docker stats</code>
+fallback a round takes a second or more per container), so a slow sampler is not read as stopped.
 <code>memory.peak</code> is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample&#x27;s interval can miss a
 peak shorter than a second.</p>
@@ -454,13 +494,16 @@ this run&#x27;s values) and <code>benchmarks/summary.md</code> (a table of metri
 the results directory. <code>STEP_ROBOT_BENCHMARK_HISTORY</code> names the history a run is judged against, a
 path in the checkout.</p>
 <p>A case records its values in the history only when nothing failed it (a refused cast, a missing
-value, an OOM kill, a stopped sampler, a runner too noisy to judge): a case with a missing value
+value, an OOM kill, a stopped sampler, a stack that did not go idle, a runner too noisy to judge): a
+case with a missing value
 records none of its values. A value of a commit the history already holds a value of the same key
 from is not recorded again, so a re-run of a push counts its commit once. A history that is not one
 (not JSON, another <code>version</code>, an entry without a key, a value or a calibration), or a
 <code>STEP_ROBOT_BENCHMARK_HISTORY</code> that names no file, fails every case of the run, and is never judged
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
-variable unset.</p>
+variable unset: nothing can then fail against a baseline, so the summary and the Explorer say <strong>No
+history: nothing judged</strong> in bold, <code>run.json</code> has <code>&quot;history&quot;: false</code>, and in CI the shard&#x27;s run step
+emits a <code>::warning</code> (a <code>::notice</code> on a dispatch that resets the history).</p>
 <p>In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
 jobs. When it reached a benchmark, it saves its history as the Actions cache <code>benchmarks-v1-&lt;product&gt;-&lt;run id&gt;-&lt;attempt&gt;</code> (<code>v1</code> is the history&#x27;s format, step-robot&#x27;s <code>benchmark::VERSION</code>, so a history of
 another format is never restored; one key per attempt, so a re-run saves too), and pull requests
@@ -481,13 +524,27 @@ push records a new history.</p>
 build. Only the voters who cast through the portal ever sign in.</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># One benchmark case</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> plurality </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;A hundred thousand*&#x27;</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># Judged against a recorded history, e.g. an earlier run&#x27;s</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">STEP_ROBOT_BENCHMARK_HISTORY</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">.cache/benchmarks/history.json scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> plurality </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;*recorded runs&#x27;</span><br></span></code></pre></div></div>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="measured">Measured<a href="#measured" class="hash-link" aria-label="Direct link to Measured" title="Direct link to Measured" translate="no">​</a></h4>
-<p>The latest run, with the rules and limits above (calibrations on the idle stack, half the drift,
+<p>The latest run, with the rules and limits above, judged against the recorded runs of the run below
+and the ones before it, on the same 16-CPU development host while other agents&#x27; work shared it
+(debug binaries). Each wait is the whole stack&#x27;s cores against the bound of one core:</p>
+<table><thead><tr><th>Case</th><th style="text-align:right">Wait for the idle stack, before / after</th><th style="text-align:right">Drift, one core / all cores</th><th>Result</th></tr></thead><tbody><tr><td>Load</td><td style="text-align:right">0 s (0.41 cores) / 41 s (0.88, Windmill and immudb 0.40 each)</td><td style="text-align:right">– / 2.4%</td><td>passed</td></tr><tr><td>10,000 ballots</td><td style="text-align:right">0 s (0.09) / 0 s (0.66)</td><td style="text-align:right">1.5% / –</td><td>passed</td></tr><tr><td>100,000 ballots</td><td style="text-align:right">0 s (0.25) / 0 s (0.79, Windmill 0.61)</td><td style="text-align:right">3.7% / –</td><td>passed</td></tr></tbody></table>
+<p>Every judged value was within: the 10,000-ballot tally 91.5 s (allowed 96.7), the 100,000-ballot
+tally 292 s (allowed 314), the key ceremony, the mixing and decryption per ballot, the stores&#x27;
+bytes per ballot and every service&#x27;s peak. Two earlier runs of these rules, with the base file&#x27;s
+RabbitMQ healthcheck, show why the overlay replaces it: RabbitMQ alone then took 0.45 to 0.83 of a
+core throughout, and the idle stack measured 0.74 to 0.95. The first, with a bound of 0.75, failed
+its load case as too noisy to judge (the all-core rate moved 15.2%, twice), as it should on a
+shared host; the second failed the 100,000-ballot tally at 309 s against 308 allowed while other
+work held the host&#x27;s cores. No OOM kill, and no service went unsampled.</p>
+<p>A run with the limits above and the rules before the idle check counted the whole stack, failed a
+case that did not go idle or let only judged values fail on drift (calibrations on the idle stack, half the drift,
 the 10% bound, Windmill judged against its limit, <code>keycloak</code> at 3 GiB with a 1,536 MiB heap),
 judged against the three runs further below, on the same 16-CPU development host (debug binaries):</p>
 <table><thead><tr><th>Case</th><th style="text-align:right">Wait for the idle stack, before / after</th><th style="text-align:right">Drift, one core / all cores</th><th>Result</th></tr></thead><tbody><tr><td>Load</td><td style="text-align:right">0 s (0.47 cores) / 37 s (0.59)</td><td style="text-align:right">– / 3.4%</td><td>passed</td></tr><tr><td>10,000 ballots</td><td style="text-align:right">0 s (0.07) / 0 s (0.64)</td><td style="text-align:right">0.6% / –</td><td>passed</td></tr><tr><td>100,000 ballots</td><td style="text-align:right">0 s (0.07) / 0 s (0.58)</td><td style="text-align:right">0.1% / 0.6%</td><td>failed: the ballot box&#x27;s bytes per ballot</td></tr></tbody></table>
-<table><thead><tr><th>Metric</th><th style="text-align:right">Value</th><th style="text-align:right">Allowed</th><th>Verdict</th></tr></thead><tbody><tr><td><code>6000x2-8voters-60s/casts_per_second</code></td><td style="text-align:right">52.5</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>6000x2-8voters-60s/cast_p50_ms</code>, <code>cast_p99_ms</code></td><td style="text-align:right">51, 84</td><td style="text-align:right">–</td><td>no-baseline, report-only</td></tr><tr><td><code>6000x2-8voters-60s/login_p50_ms</code></td><td style="text-align:right">103</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>6000x2-8voters-60s/ballot_box_bytes_per_ballot</code></td><td style="text-align:right">1,905</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>10000x10/tally_seconds</code></td><td style="text-align:right">91.6</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/voter_import_seconds</code>, <code>ballot_box_fill_seconds</code></td><td style="text-align:right">19.0, 21.6</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>100000x10/key_ceremony_seconds</code></td><td style="text-align:right">27.4</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/tally_seconds</code></td><td style="text-align:right">307</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/tally_marginal_ms_per_ballot</code></td><td style="text-align:right">2.39</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/mixing_ms_per_ballot</code>, <code>decryption_ms_per_ballot</code></td><td style="text-align:right">0.477, 2.05</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/ballot_box_bytes_per_ballot</code></td><td style="text-align:right">1,809</td><td style="text-align:right">1,791</td><td>slower</td></tr><tr><td><code>100000x10/bulletin_board_bytes_per_ballot</code></td><td style="text-align:right">868</td><td style="text-align:right">885</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_windmill</code></td><td style="text-align:right">1,192 MiB</td><td style="text-align:right">2,048 (80% of 2.5 GiB)</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_trustee1</code>, <code>trustee2</code></td><td style="text-align:right">182, 161 MiB</td><td style="text-align:right">242, 221</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_harvest</code></td><td style="text-align:right">74 MiB</td><td style="text-align:right">145</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_postgres</code></td><td style="text-align:right">519 MiB</td><td style="text-align:right">1,229 (80% of 1.5 GiB)</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_postgres_b3</code></td><td style="text-align:right">165 MiB</td><td style="text-align:right">410</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_immudb</code></td><td style="text-align:right">741 MiB</td><td style="text-align:right">1,434</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_keycloak</code></td><td style="text-align:right">1,413 MiB</td><td style="text-align:right">2,458 (80% of 3 GiB)</td><td>within</td></tr></tbody></table>
+<table><thead><tr><th>Metric</th><th style="text-align:right">Value</th><th style="text-align:right">Allowed</th><th>Verdict</th></tr></thead><tbody><tr><td><code>6000x2-8voters-60s/casts_per_second</code></td><td style="text-align:right">52.5</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>6000x2-8voters-60s/cast_p50_ms</code>, <code>cast_p99_ms</code></td><td style="text-align:right">51, 84</td><td style="text-align:right">–</td><td>no-baseline, report-only</td></tr><tr><td><code>6000x2-8voters-60s/login_p50_ms</code></td><td style="text-align:right">103</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>6000x2-8voters-60s/ballot_box_bytes_per_ballot</code></td><td style="text-align:right">1,905</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>10000x10/tally_seconds</code></td><td style="text-align:right">91.6</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/voter_import_seconds</code>, <code>ballot_box_fill_seconds</code></td><td style="text-align:right">19.0, 21.6</td><td style="text-align:right">–</td><td>report-only</td></tr><tr><td><code>100000x10/key_ceremony_seconds</code></td><td style="text-align:right">27.4</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/tally_seconds</code></td><td style="text-align:right">307</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/tally_marginal_ms_per_ballot</code></td><td style="text-align:right">2.39</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/mixing_ms_per_ballot</code>, <code>decryption_ms_per_ballot</code></td><td style="text-align:right">0.477, 2.05</td><td style="text-align:right">–</td><td>no-baseline</td></tr><tr><td><code>100000x10/ballot_box_bytes_per_ballot</code></td><td style="text-align:right">1,809</td><td style="text-align:right">1,791</td><td>slower</td></tr><tr><td><code>100000x10/bulletin_board_bytes_per_ballot</code></td><td style="text-align:right">868</td><td style="text-align:right">885</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_windmill</code></td><td style="text-align:right">1,192 MiB</td><td style="text-align:right">2,048 (80% of 2.5 GiB)</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_trustee1</code>, <code>trustee2</code></td><td style="text-align:right">182, 161 MiB</td><td style="text-align:right">242, 221</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_harvest</code></td><td style="text-align:right">74 MiB</td><td style="text-align:right">410 (80% of 512 MiB; then 145, against the recorded peaks)</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_postgres</code></td><td style="text-align:right">519 MiB</td><td style="text-align:right">1,229 (80% of 1.5 GiB)</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_postgres_b3</code></td><td style="text-align:right">165 MiB</td><td style="text-align:right">410</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_immudb</code></td><td style="text-align:right">741 MiB</td><td style="text-align:right">1,434</td><td>within</td></tr><tr><td><code>100000x10/peak_memory_keycloak</code></td><td style="text-align:right">1,413 MiB</td><td style="text-align:right">2,458 (80% of 3 GiB)</td><td>within</td></tr></tbody></table>
 <p>The host was quiet: every drift stayed under 4%, and the stack went idle at once except after the
-load, whose casts kept it busy for 37 seconds. Most normalised values have no baseline: the earlier
+load, whose casts kept it busy for 37 seconds (the idle levels are the seven limited services&#x27;; the
+idle check now counts every container of the stack). Most normalised values have no baseline: the earlier
 runs had most of them discarded for drift. The ballot box grew by 1,809 bytes per ballot against
 1,751 to 1,763 recorded: release/10.1 since added an index on <code>cast_vote</code>&#x27;s Ballot ID for the public
 &quot;Locate your ballot&quot; check (<code>hasura/migrations/backend-db/1796300000000_cast_vote_ballot_id_index</code>),
@@ -510,7 +567,11 @@ decryption (2.04 ms) per ballot, and the memory of Windmill, the trustees, harve
 memory limit and its JVM sizes its heap from the host&#x27;s memory) and <code>postgres</code>&#x27;s 488 MiB (allowed
 477, 64 MiB over the recorded 413). The 10,000-ballot tally took 106.6 s (allowed 106.5) while the
 rate on all cores fell 12% and the rate on one core held: other work took the host&#x27;s cores. Under
-the rules above that drift widens the tolerance by 12 points, so the tally would be within. In both tallies the results documents were already stored when first checked, right
+the rules above the tally is scaled by the one-core rate, which held, so that drift widens nothing
+and fails nothing: the 10,000-ballot tally has no all-core value. With three recorded runs at a
+median of 90.6 s it would be allowed one tick over, 105.6 s, and 106.6 s would be slower, as it was:
+other work held the cores the capped services wait for, which the one-core calibration does not
+see. In both tallies the results documents were already stored when first checked, right
 after the tally&#x27;s success: release 10.1&#x27;s tally stores them before it reports success, so their
 time is part of the tally&#x27;s and is not recorded.</p>
 <p>A third run with the overlay&#x27;s fixed memory limits and Keycloak&#x27;s fixed heap passed every value it
@@ -569,8 +630,10 @@ Each lane records the commit under test, a pull request&#x27;s head rather than 
 SIGINT to the lane&#x27;s step-robot inside its container. It stops
 and still writes its output: the interrupted case and
 every case it never reached are FAIL with &quot;Execution terminated by signal&quot;, and strict coverage
-reports them. The lane fails even when every case it ran passed. A container still running 15
-minutes later is killed.</p>
+reports them. The lane fails even when every case it ran passed, and its <code>explorer.json</code> says
+<code>&quot;interrupted&quot;: true</code>, so the Explorer&#x27;s diff never reads that shard as whole. A lane that ended on
+its own as the budget ran out (the interrupt found no container) does not fail for it. A container
+still running 15 minutes later is killed.</p>
 <p>The build job uploads the binaries as the artifact <code>robot-election-10-1-binaries</code>, and every shard
 downloads it and runs with <code>--skip-build</code>. The cargo cache only speeds up later build jobs: GitHub keeps
 at most 10 GB of caches per repository and evicts the least recently used. A failed or evicted save
@@ -718,7 +781,7 @@ keyword in it actually ran.</li>
 <li class=""><code>MISSING</code> when no such case exists.</li>
 </ul>
 <p>The report puts each row and each finite level in one class:</p>
-<table><thead><tr><th>Class</th><th>Meaning</th></tr></thead><tbody><tr><td>verified</td><td>An observed or read-back case passed</td></tr><tr><td>unreachable</td><td>Only a reason and its <code>file:line</code> or named external system exist; never counted as verified</td></tr><tr><td>known defect</td><td>A failing case tagged <code>known-defect</code>: an ordinary functional defect, reported apart from coverage</td></tr><tr><td>failed, skipped, not run in scope</td><td>The case belongs to this run&#x27;s lanes but did not pass</td></tr><tr><td>outside run scope</td><td>The case belongs to a lane or browser set this run did not include</td></tr><tr><td>missing case, no entry</td><td>The evidence names no existing case, or the row has no evidence</td></tr></tbody></table>
+<table><thead><tr><th>Class</th><th>Meaning</th></tr></thead><tbody><tr><td>verified</td><td>An observed or read-back case passed</td></tr><tr><td>unreachable</td><td>Only a reason and its quoted code citation or named external system exist; never counted as verified</td></tr><tr><td>known defect</td><td>A failing case tagged <code>known-defect</code>: an ordinary functional defect, reported apart from coverage</td></tr><tr><td>failed, skipped, not run in scope</td><td>The case belongs to this run&#x27;s lanes but did not pass</td></tr><tr><td>outside run scope</td><td>The case belongs to a lane or browser set this run did not include</td></tr><tr><td>missing case, no entry</td><td>The evidence names no existing case, or the row has no evidence</td></tr></tbody></table>
 <p>Each row and each release level also gets its strongest evidence, once over every entry and once
 over the entries whose case passed in this run:</p>
 <table><thead><tr><th>Evidence</th><th>Meaning</th></tr></thead><tbody><tr><td>behaviour</td><td>An observed case of the portal, service, tally or core-library layer</td></tr><tr><td>admin authoring only</td><td>Only the admin portal&#x27;s forms were observed</td></tr><tr><td>refusal only</td><td>Only an invalid value was refused, by the import (<code>refused: &quot;&lt;value&gt;&quot;</code>) or by the core library (<code>core-library refusal reason: &quot;&lt;value&gt;&quot;</code>, layer <code>core-library</code>); a valid level was never seen doing anything</td></tr><tr><td>read-back only</td><td>Only stored or published values were read back</td></tr></tbody></table>
@@ -729,8 +792,11 @@ first gives the raw counts, rows out of 225 and release levels out of 235 with s
 evidence. It then lists the inaccessible rows and levels and the remaining gaps by name, and shows
 native (all lanes) and integration level counts in two columns.</p>
 <p>A row or level is inaccessible only when an evidence entry marks it <code>unreachable</code> with a <code>reason</code>:</p>
-<table><thead><tr><th>Reason</th><th>Proof</th></tr></thead><tbody><tr><td><code>no-release-reader</code></td><td><code>file:line</code> in the rationale</td></tr><tr><td><code>no-release-writer</code></td><td><code>file:line</code> in the rationale</td></tr><tr><td><code>not-exposed-on-service-or-portal</code></td><td><code>file:line</code> in the rationale</td></tr><tr><td><code>external-system-not-in-stack</code></td><td>a <code>system</code> field from the fixed list: <code>telephony provider</code>, <code>SMS provider</code>, <code>email provider</code></td></tr></tbody></table>
-<p>Each cited <code>file:line</code> must name a file of the repository and lines within it. Any other
+<table><thead><tr><th>Reason</th><th>Proof</th></tr></thead><tbody><tr><td><code>no-release-reader</code></td><td>a quoted citation of the code in the rationale</td></tr><tr><td><code>no-release-writer</code></td><td>a quoted citation of the code in the rationale</td></tr><tr><td><code>not-exposed-on-service-or-portal</code></td><td>a quoted citation of the code in the rationale</td></tr><tr><td><code>external-system-not-in-stack</code></td><td>a <code>system</code> field from the fixed list: <code>telephony provider</code>, <code>SMS provider</code>, <code>email provider</code></td></tr></tbody></table>
+<p>Each citation quotes a line of the product&#x27;s code by its repository path
+(<code>packages/sequent-core/src/ballot.rs `pub collapsible_lists: Option&lt;String&gt;`</code>; see the
+coverage README): the text must be there, once, and in code, not in a comment, a string, a test,
+generated code or the harness&#x27;s own sources. A <code>file:line</code> citation fails in any rationale. Any other
 unreachable entry is a structural problem. With <code>--require-integration</code>, which the CI
 coverage job sets, strict mode also fails for any row or level that is not inaccessible and has no
 passing stack or browser case.</p>
