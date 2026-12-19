@@ -204,13 +204,19 @@ such as `portal/ballot-layout.robot`. `step-robot check-harness` fails unless ev
 in exactly one CI shard that runs its lane. `--build-only` builds the images and
 binaries and stops. `--include TAG`, `--exclude TAG` and `--test NAME` narrow every lane.
 Several `--include` options select the union. `--test` and `--include` together select their
-intersection. `--keep` leaves the stack running. Remove it later
-with `STEP_E2E_PROJECT=<name> scripts/e2e/run.sh --down`.
+intersection. `--keep` leaves the stack running and prints the command that removes it,
+`STEP_E2E_OUTPUT_DIR=<results> STEP_E2E_PROJECT=<name> STEP_E2E_STEP_ROBOT=<its step-robot>
+scripts/e2e/run.sh --down`. `--down` uses that step-robot, or the one the kept run recorded in its
+results, or the image tag's, provided it has `project-lock`; with none of them it takes the same
+project lock with `flock(1)` (`scripts/e2e/flock-claim.sh`) and removes the stack all the same,
+without building anything.
 
 `run.sh` and `build.sh` need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
 Bash 4 syntax in either script with `step-robot check-harness`. The scripts also need Docker with
 Compose v2 and git; no Python. step-robot holds the run's project lock (`step-robot project-lock`,
-a private lock file per Compose project that `build.sh` and every process of the run inherit), and
+a private lock file per Compose project that `build.sh` and every process of the run inherit, the
+memory sampler and the lane watchdog included, so a project stays claimed until the last of them
+ends), and
 the driver's step-robot bootstraps the stack (`step-robot bootstrap`: the super tenant, the
 administrator's password and enrolment, the Braid trustees), writing `bootstrap.json`.
 
@@ -899,11 +905,12 @@ The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): 
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
 (`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
 `step-robot check-harness` fails when a Python file or a pip requirements file appears under
-`scripts/e2e/robot`. The job then runs `run.sh`'s, the project lock's and the memory sampler's
-tests again with `STEP_E2E_REQUIRE_TOOLS=1`, so a host tool they need fails them instead of
-skipping them: with a shell fake for Docker they check that every selected lane of `run.sh` runs,
-that a selection of no case fails and that no Python runs (locally, from `packages`:
-`cargo test -p step-robot --test run_robot --test project_lock --test sample_memory`).
+`scripts/e2e/robot`. The tests run with `STEP_E2E_REQUIRE_TOOLS=1`, so a host tool they need fails
+them instead of skipping them; among them, `run.sh`'s, the project lock's and the memory
+sampler's check with a shell fake for Docker that every selected lane of `run.sh` runs, that a
+selection of no case fails and that no Python runs (locally, from `packages`:
+`cargo test -p step-robot --test run_robot --test project_lock --test sample_memory`). The driver's
+runtime image (`packages/Dockerfile.cargo-packages`) installs no Python either.
 
 The coverage job adds every run with every browser combination to the Explorer's history of full
 runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull

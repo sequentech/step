@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `step-robot project-lock`: holds a Compose project's claim across the run
-//! script's re-execution and every process it starts. Ported from
-//! `scripts/e2e/project_lock.py`, whose lock it is: the same file, the same
-//! `flock`, the same inherited descriptor, so the battery and any launcher
-//! still on the Python lock (OVCS's journeys) exclude each other.
+//! script's re-execution and every process it starts. It takes the lock OVCS's
+//! journeys launchers take with `scripts/e2e/project_lock.py`, and that
+//! `scripts/e2e/flock-claim.sh` takes with `flock(1)` where no step-robot is at
+//! hand: the same file, the same `flock`, the same inherited descriptor, so
+//! they all exclude each other.
 //!
 //! - `step-robot project-lock --check NAME`: exit 0 when this process inherited
 //!   the claim of `NAME` (`STEP_E2E_PROJECT_LOCK_FD` names a descriptor of its
@@ -17,9 +18,16 @@
 //!
 //! Wrong arguments exit 2; a name that is not a Compose project, a lock
 //! directory that is not private, or a command that cannot start exit 1.
+//!
+//! Every process the command starts inherits the descriptor, background ones
+//! included (the battery's memory sampler and lane watchdog): the claim ends
+//! when the last of them closes it. That is deliberate. A process that
+//! outlives a killed run script may still act on the project (the watchdog
+//! interrupts a lane's container), so the project must not be handed to a new
+//! run until it ends; such a process must therefore end on its own.
 
 use std::fs::File;
-use std::os::fd::{AsFd, BorrowedFd, IntoRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -28,7 +36,7 @@ use std::sync::LazyLock;
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
-use rustix::fs::{flock, FlockOperation, OFlags};
+use rustix::fs::{flock, fstat, stat, FlockOperation, OFlags};
 use rustix::io::{fcntl_setfd, Errno, FdFlags};
 
 /// The variable that hands the claim's descriptor to the processes the command starts.
@@ -72,22 +80,36 @@ pub fn lock_path(project: &str) -> Result<PathBuf> {
     Ok(directory.join(project))
 }
 
-/// The inherited descriptor, when it is `path`'s and holds (or now takes) its lock.
-fn inherited(path: &Path) -> Option<RawFd> {
+/// The descriptor `STEP_E2E_PROJECT_LOCK_FD` names, borrowed for the rest of the process.
+///
+/// The number comes from the process that started this one, so no safe constructor can vouch
+/// for it; this is the crate's only `unsafe`.
+#[allow(
+    unsafe_code,
+    reason = "an inherited descriptor number has no safe BorrowedFd constructor"
+)]
+fn inherited_descriptor() -> Option<BorrowedFd<'static>> {
     let descriptor: RawFd = std::env::var(DESCRIPTOR).ok()?.trim().parse().ok()?;
     if descriptor < 0 {
         return None;
     }
-    // The descriptor's own file, through the descriptor table: it is open when this succeeds.
-    let actual = std::fs::metadata(format!("/dev/fd/{descriptor}")).ok()?;
-    let expected = std::fs::metadata(path).ok()?;
-    if (actual.dev(), actual.ino()) != (expected.dev(), expected.ino()) {
+    // SAFETY: `borrow_raw` needs a descriptor that is not -1 (checked above) and that stays
+    // open while borrowed. This process never closes an inherited descriptor (the claim must
+    // outlive the exec that follows), so an open one stays open for good, hence 'static. One
+    // the parent did not leave open only makes `fstat` fail with EBADF, which reads as no
+    // claim; no memory is involved, only the number handed to the kernel.
+    Some(unsafe { BorrowedFd::borrow_raw(descriptor) })
+}
+
+/// The inherited descriptor, when it is `path`'s and holds (or now takes) its lock.
+fn inherited(path: &Path) -> Option<BorrowedFd<'static>> {
+    let descriptor = inherited_descriptor()?;
+    let actual = fstat(descriptor).ok()?;
+    let expected = stat(path).ok()?;
+    if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino) {
         return None;
     }
-    // SAFETY: the descriptor is open (its /dev/fd entry was just read) and nothing in this
-    // process closes it while the borrow lives: the borrow ends with this function.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
-    flock(borrowed, FlockOperation::NonBlockingLockExclusive).ok()?;
+    flock(descriptor, FlockOperation::NonBlockingLockExclusive).ok()?;
     Some(descriptor)
 }
 
@@ -133,21 +155,24 @@ fn request(args: &[String]) -> Option<Request<'_>> {
 
 fn claim_and_exec(project: &str, command: &str, rest: &[String]) -> Result<u8> {
     let path = lock_path(project)?;
+    let keep = |descriptor: BorrowedFd<'_>| {
+        fcntl_setfd(descriptor, FdFlags::empty()).context("keeping the lock across exec")
+    };
     let descriptor = match inherited(&path) {
-        Some(descriptor) => descriptor,
+        Some(descriptor) => {
+            keep(descriptor)?;
+            descriptor.as_raw_fd()
+        }
         None => {
             let Some(file) = claim(&path)? else {
                 eprintln!("Project {project} is already claimed by another run");
                 return Ok(1);
             };
+            keep(file.as_fd())?;
             // Never unlink the file: competing processes must keep locking the same inode.
             file.into_raw_fd()
         }
     };
-    // SAFETY: as in `inherited`, the descriptor is open in this process and stays open: it
-    // was just locked through it, and this process only goes on to exec.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
-    fcntl_setfd(borrowed, FdFlags::empty()).context("keeping the lock across exec")?;
     let error = Command::new(command)
         .args(rest)
         .env(DESCRIPTOR, descriptor.to_string())

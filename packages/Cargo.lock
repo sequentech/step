@@ -9490,6 +9490,7 @@ dependencies = [
  "signal-hook",
  "tar",
  "tempfile",
+ "toml 0.8.23",
  "tungstenite 0.21.0",
  "ureq",
  "url",

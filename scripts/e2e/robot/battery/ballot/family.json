@@ -3783,7 +3783,7 @@
         "Seed 1 background 3: every voter's ballot means the same with candidate order custom, Mayor listing B first, audit button show, cast confirmation on",
         "Seed 1 background 4: every voter's ballot means the same with candidate order alphabetical, Mayor listing A first, audit button show, cast confirmation on"
       ],
-      "replay": "robot --pythonpath . --variable BACKGROUND_SEED:<seed> scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+      "replay": "<battery runner> --lanes core --paths ballot/ballot-backgrounds.robot --seed <seed>, the runner being scripts/e2e/run-battery.sh (OVCS) or scripts/e2e/run.sh --suite robot (release 10.1); background-seed.json in the results names the exact command",
       "note": "Seeded cases are generated at run time (BallotBackgrounds) and are exploration on top of the two fixed cases; the evidence map names only the fixed cases."
     },
     "guards": "each case reads every background value back from the published style and requires the changed values to differ from the reference publication; a dropped write fails the case",
