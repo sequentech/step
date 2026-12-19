@@ -52,8 +52,22 @@ if [[ $1 == info ]]; then
     exit 0
 fi
 if [[ $1 == kill && $mode == overrun ]]; then
-    # The watchdog's SIGINT reaches the lane's runner, which stops after its running case.
+    # The watchdog's SIGINT reaches the lane's runner, which stops after its running case
+    # while docker kill is still returning.
     printf '%s' "$*" > "$FAKE_DOCKER_ROOT/interrupted"
+    sleep 1
+elif [[ $1 == kill && $mode == overrun-flaky ]] && has --signal "$@" && [[ ! -e $FAKE_DOCKER_ROOT/kill-failed ]]; then
+    # The first interrupt fails while the container runs on.
+    : > "$FAKE_DOCKER_ROOT/kill-failed"
+    exit 1
+elif [[ $1 == kill && $mode == overrun-stuck ]] && has --signal "$@"; then
+    # Every interrupt fails while the container runs on.
+    exit 1
+elif [[ $1 == kill && $mode == overrun-* ]]; then
+    printf '%s' "$*" > "$FAKE_DOCKER_ROOT/interrupted"
+elif [[ $1 == inspect && $mode == overrun-* ]]; then
+    echo true
+    exit 0
 fi
 # The lane's container is already gone: the interrupt reaches nothing.
 [[ $1 == kill && $mode == ended ]] && exit 1
@@ -106,7 +120,7 @@ elif has run "$@" && has --outputdir "$@"; then
     done
     # A lane that ends just after its budget: the watchdog's interrupt finds no container.
     [[ $mode != ended ]] || sleep 3
-    if [[ $mode == overrun ]]; then
+    if [[ $mode == overrun || $mode == overrun-* ]]; then
         # A lane that runs until the watchdog interrupts it, then passes every case it ran.
         interrupted=$FAKE_DOCKER_ROOT/interrupted
         started=$FAKE_DOCKER_ROOT/lane-started
@@ -700,6 +714,35 @@ fn a_lane_the_watchdog_interrupts_fails_even_when_its_cases_passed() {
     assert!(!printed.contains("ran past its budget"), "{printed}");
     let overran = named_under(&t.root, ".lane-overran-");
     assert!(overran.is_empty(), "{overran:?}");
+    // Review round 7: an interrupt that failed while the lane ran on left no mark and no
+    // hard kill. It is tried again; one that keeps failing kills the container, and the
+    // lane fails either way.
+    let container = format!("{project}-robot-core");
+    for (mode, killed) in [
+        ("overrun-flaky", format!("kill --signal INT {container}")),
+        ("overrun-stuck", format!("kill {container}")),
+    ] {
+        let _ = std::fs::remove_file(&interrupted);
+        let result = t.run_sh(
+            &["--lanes", "core", "--skip-build", "--skip-images"],
+            &[
+                ("STEP_E2E_PROJECT", &project),
+                ("FAKE_DOCKER_MODE", mode),
+                ("STEP_E2E_LANE_SECONDS", "1"),
+            ],
+        );
+        let printed = stderr(&result);
+        assert_eq!(code(&result), 1, "{mode}: {printed}");
+        assert_eq!(std::fs::read_to_string(&interrupted).unwrap(), killed);
+        assert!(
+            printed.contains("interrupting its container failed (attempt 1)"),
+            "{mode}: {printed}"
+        );
+        assert!(
+            printed.contains("Lane core ran past its budget: it fails"),
+            "{mode}: {printed}"
+        );
+    }
     t.assert_no_python();
 }
 

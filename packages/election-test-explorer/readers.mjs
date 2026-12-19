@@ -186,7 +186,7 @@ function runner(data) {
     return out
 }
 
-/** A wait for the idle stack before a calibration: `{waited_seconds, idle, cores, threshold, busiest}`. */
+/** A wait for the idle stack before a calibration: `{waited_seconds, idle, cores, threshold, busiest, unknown}`. */
 function idleWait(data, what) {
     check(isObject(data), what + " is not an object")
     const out = {waited_seconds: number(data.waited_seconds, what + " wait")}
@@ -204,6 +204,11 @@ function idleWait(data, what) {
             return item
         })
         if (busiest.length) out.busiest = busiest
+    }
+    // The containers no numeric CPU sample said anything of over its window.
+    if (data.unknown !== undefined && data.unknown !== null) {
+        const unknown = list(data.unknown, what + " unknown", 100).map(service => label(service, what + " unknown service", 200))
+        if (unknown.length) out.unknown = unknown
     }
     return out
 }

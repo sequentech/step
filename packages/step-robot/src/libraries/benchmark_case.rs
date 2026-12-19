@@ -50,27 +50,36 @@ const MEMORY_SAMPLE_WAIT: Duration = Duration::from_secs(10);
 /// How many of the sampler's intervals its last sample may lag the case's
 /// end before the sampler counts as stopped.
 const SAMPLER_LAG_INTERVALS: f64 = 3.0;
-/// The CPU the stack's containers may use together, in cores, for the stack
-/// to count as idle on the reference runner ([`REFERENCE_SINGLE_RATE`]). The
-/// whole stack's own background work (the databases' housekeeping, Windmill's
-/// beat, Keycloak, the trustees' polling) took 0.09 to 0.91 of a core when
-/// the calibrations of an OVCS and a release 10.1 plurality lane found it
-/// idle (Windmill's post-tally work up to 0.62 of it); a task a case leaves
-/// spinning takes a core on top of it. A slower runner needs
-/// more of a core for the same background work, so the bound scales with the
-/// runner ([`idle_threshold`]).
-pub const IDLE_CORES: f64 = 1.0;
-/// The one-core rate of the runner [`IDLE_CORES`] was measured on (a 16-CPU
-/// Intel Xeon Platinum 8581C signing 9,400 to 9,950 Ed25519 signatures per
-/// second on one core, step-robot's debug build as the battery runs it).
-pub const REFERENCE_SINGLE_RATE: f64 = 9_700.0;
-/// The most [`idle_threshold`] scales [`IDLE_CORES`] up by on a slow runner.
-const IDLE_MAX_SCALE: f64 = 3.0;
-/// The share of the runner's cores the idle bound may reach on a slow
-/// runner: past it a calibration would measure a runner the stack holds.
-const IDLE_MAX_SHARE: f64 = 0.25;
-/// The window the services' CPU is measured over.
+/// The CPU the stack's containers may use together, as a share of the
+/// runner's cores, for the stack to count as idle ([`idle_threshold`]). A load
+/// the stack keeps up through a case lowers both of its calibrations alike, so
+/// no drift shows it, and the all-core rate it lowers is a share of the
+/// runner's cores: the bound is that share. On CI's four-core runners the
+/// idle stack took 0.04 to 0.97 of a core (1% to 24% of the runner) in the
+/// 19 calibrations of three plurality lanes (OVCS run 50506344732, release
+/// 10.1 runs 50506348854 and 50515902206), Windmill's post-tally work most of
+/// the top of it: the bound is 1.2 cores there. The top of the idle level sits
+/// near it, so CI fails a busy calibration only on the pushes that record
+/// runs and warns on pull requests ([`BUSY_VARIABLE`]).
+pub const IDLE_SHARE: f64 = 0.30;
+/// The most the stack's idle CPU may change between a case's calibrations,
+/// as a share of the runner's cores: past it the calibrations measured two
+/// different loads beside the runner, not one runner. In the same lanes the
+/// level moved by 0 to 0.75 of a core (up to 19% of the runner) when the
+/// calibration after the work did not wait for it, and the stack fell back to
+/// 0.1 to 0.2 of a core within seconds of the work's end: the calibration after
+/// the work waits for the level before it plus this share ([`after_threshold`]),
+/// 0.6 of a core there, and a level that never comes back fails the case.
+pub const IDLE_CHANGE_SHARE: f64 = 0.15;
+/// The variable that says what a stack that is not idle (or whose idle level
+/// moved) does to its case: `fail` (the default, and on CI's recorded runs) or
+/// `warn` (CI's pull requests: the case is judged and its values shown, and
+/// the busy calibration is a warning).
+pub const BUSY_VARIABLE: &str = "STEP_ROBOT_BENCHMARK_BUSY";
+/// The window the services' CPU is measured over, at least: [`idle_window`].
 const IDLE_WINDOW: Duration = Duration::from_secs(5);
+/// How many of the sampler's rounds the window spans at least.
+const IDLE_WINDOW_ROUNDS: f64 = 4.0;
 /// How long a calibration waits for the stack to go idle. A stack that is not
 /// idle by then fails the case.
 pub const IDLE_WAIT: Duration = Duration::from_secs(180);
@@ -324,6 +333,9 @@ pub struct Quiet {
     pub threshold: f64,
     /// The busiest containers when it stopped waiting, busiest first, in cores.
     pub busiest: Vec<(String, f64)>,
+    /// The listed containers with no numeric CPU sample over its window
+    /// ([`benchmark::Busy::unknown`]): their CPU is not in `cores`.
+    pub unknown: Vec<String>,
 }
 
 /// How many of the busiest containers a wait names.
@@ -341,8 +353,9 @@ impl Quiet {
             waited: Duration::ZERO,
             idle: None,
             cores: None,
-            threshold: IDLE_CORES,
+            threshold: idle_threshold(runner_cores()),
             busiest: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -355,6 +368,7 @@ impl Quiet {
             "busiest": self.busiest.iter()
                 .map(|(service, cores)| json!({"service": service, "cores": rounded(*cores)}))
                 .collect::<Vec<_>>(),
+            "unknown": self.unknown,
         })
     }
 
@@ -374,6 +388,15 @@ impl Quiet {
     }
 
     pub fn describe(&self) -> String {
+        let unknown = if self.unknown.is_empty() {
+            String::new()
+        } else {
+            format!("; no CPU sample of {}", self.unknown.join(", "))
+        };
+        format!("{}{unknown}", self.describe_cores())
+    }
+
+    fn describe_cores(&self) -> String {
         let waited = self.waited.as_secs_f64();
         let bound = self.threshold;
         match (self.idle, self.cores) {
@@ -407,85 +430,69 @@ impl Quiet {
                 "No CPU samples said whether the stack was idle {when} ({REQUIRE_TOOLS_VARIABLE}=1 \
                  requires them: the run script samples every container's cgroup CPU time)."
             )),
+            Some(true) if require_samples && !self.unknown.is_empty() => Some(format!(
+                "No CPU sample of {} said whether it was idle {when}: its cgroup was not \
+                 resolved, its container was recreated, or it was not running when the sampler \
+                 started ({REQUIRE_TOOLS_VARIABLE}=1 requires a sample of every container).",
+                self.unknown.join(", ")
+            )),
             _ => None,
         }
     }
 }
 
-/// The CPU the stack may use, in cores, to count as idle on a runner that
-/// signs `single_rate` Ed25519 signatures per second on one core and has
-/// `cores` cores: [`IDLE_CORES`] scaled by how much slower than the
-/// reference runner it is (the stack's background work takes that much more
-/// of a core), at most [`IDLE_MAX_SCALE`] times and at most
-/// [`IDLE_MAX_SHARE`] of its cores, never under [`IDLE_CORES`]. A faster
-/// runner keeps [`IDLE_CORES`]: the work a case leaves behind still takes
-/// more.
-pub fn idle_threshold(single_rate: f64, cores: usize) -> f64 {
-    let scale = if single_rate.is_finite() && single_rate > 0.0 {
-        (REFERENCE_SINGLE_RATE / single_rate).clamp(1.0, IDLE_MAX_SCALE)
-    } else {
-        1.0
-    };
-    (IDLE_CORES * scale)
-        .min(IDLE_MAX_SHARE * cores as f64)
-        .max(IDLE_CORES)
+/// The CPU the stack may use, in cores, to count as idle on a runner of
+/// `cores` cores: [`IDLE_SHARE`] of them.
+pub fn idle_threshold(cores: usize) -> f64 {
+    IDLE_SHARE * cores.max(1) as f64
+}
+
+/// The runner's cores, as the driver sees them (four in the tests, as CI's runner).
+fn runner_cores() -> usize {
+    if cfg!(test) {
+        return 4;
+    }
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+}
+
+/// Whether a busy calibration only warns ([`BUSY_VARIABLE`]).
+fn busy_warns() -> bool {
+    std::env::var(BUSY_VARIABLE).is_ok_and(|value| value == "warn")
 }
 
 /// What the run's waits for the idle stack know so far.
 #[derive(Default)]
 struct IdleState {
-    /// The fastest one-core rate measured so far (other work only slows one).
-    single_rate: Option<f64>,
-    /// Whether a wait of this run timed out: later ones wait less.
+    /// Whether the run's last wait timed out: the next ones wait less.
     timed_out: bool,
 }
 
-static IDLE_STATE: Mutex<IdleState> = Mutex::new(IdleState {
-    single_rate: None,
-    timed_out: false,
-});
+static IDLE_STATE: Mutex<IdleState> = Mutex::new(IdleState { timed_out: false });
 
 /// Whether CI requires every tool (`STEP_E2E_REQUIRE_TOOLS=1`).
 fn require_tools() -> bool {
     std::env::var(REQUIRE_TOOLS_VARIABLE).is_ok_and(|value| value == "1")
 }
 
-/// The idle bound for this runner, from the fastest one-core rate the run
-/// measured (one quick round before the run's first calibration).
-fn current_threshold() -> f64 {
-    let known = IDLE_STATE.lock().ok().and_then(|state| state.single_rate);
-    let rate = known.unwrap_or_else(quick_single_rate);
-    if let Ok(mut state) = IDLE_STATE.lock() {
-        state.single_rate = Some(state.single_rate.map_or(rate, |known| known.max(rate)));
-    }
-    idle_threshold(
-        rate,
-        std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
-    )
-}
-
-/// One round of the one-core calibration.
-fn quick_single_rate() -> f64 {
-    #[cfg(test)]
-    return REFERENCE_SINGLE_RATE;
-    #[cfg(not(test))]
-    benchmark::single_core_round()
-}
-
 /// Waits until the stack's containers (every container the run script
 /// samples) have used less than [`idle_threshold`] together over the last
-/// [`IDLE_WINDOW`], at most [`IDLE_WAIT`] ([`IDLE_WAIT_AFTER_BUSY`] once a
-/// wait of the run timed out); at once when the samples hold no CPU time or
-/// the sampler stopped.
+/// [`idle_window`], at most [`IDLE_WAIT`] ([`IDLE_WAIT_AFTER_BUSY`] while
+/// the run's last wait timed out); at once when the samples hold no CPU time
+/// or the sampler stopped. With `require_samples` it also waits for a sample
+/// of every listed container.
 pub fn wait_until_idle() -> Quiet {
-    let threshold = current_threshold();
+    wait_until_idle_under(idle_threshold(runner_cores()))
+}
+
+/// [`wait_until_idle`] for the stack to use less than `threshold` cores.
+fn wait_until_idle_under(threshold: f64) -> Quiet {
     let timed_out = IDLE_STATE.lock().is_ok_and(|state| state.timed_out);
     let limit = idle_limit(timed_out);
-    let quiet = wait_for(threshold, limit);
-    if quiet.idle == Some(false) {
-        if let Ok(mut state) = IDLE_STATE.lock() {
-            state.timed_out = true;
-        }
+    let quiet = wait_for(threshold, limit, require_tools());
+    // A wait that timed out shortens the next ones; one that found the stack
+    // idle again gives them back their full wait.
+    if let (Some(idle), Ok(mut state)) = (quiet.idle, IDLE_STATE.lock()) {
+        state.timed_out = !idle;
     }
     quiet
 }
@@ -503,15 +510,18 @@ fn idle_limit(timed_out: bool) -> Duration {
     }
 }
 
-fn wait_for(threshold: f64, limit: Duration) -> Quiet {
+fn wait_for(threshold: f64, limit: Duration, require_samples: bool) -> Quiet {
     let path = directory().join(benchmark::MEMORY_FILE);
     let started = Instant::now();
-    let window = u64::try_from(IDLE_WINDOW.as_millis()).unwrap_or(u64::MAX);
     let quiet = |idle: Option<bool>, busy: Option<benchmark::Busy>| Quiet {
         waited: started.elapsed(),
         idle,
         cores: busy.as_ref().map(|busy| busy.cores),
         threshold,
+        unknown: busy
+            .as_ref()
+            .map(|busy| busy.unknown.clone())
+            .unwrap_or_default(),
         busiest: busy
             .map(|busy| busy.services.into_iter().take(BUSIEST_NAMED).collect())
             .unwrap_or_default(),
@@ -520,6 +530,7 @@ fn wait_for(threshold: f64, limit: Duration) -> Quiet {
         let samples = std::fs::read_to_string(&path).unwrap_or_default();
         let now = now_ms();
         let lag = sampler_lag_ms(&samples);
+        let window = idle_window(&samples);
         let stopped = benchmark::last_sample_ms(&samples)
             .is_none_or(|last| last.saturating_add(lag + window) < now);
         // No CPU samples, or a sampler that stopped (the case fails on it): no wait.
@@ -527,14 +538,64 @@ fn wait_for(threshold: f64, limit: Duration) -> Quiet {
             return quiet(None, None);
         }
         let busy = benchmark::busy_cores(&samples, now.saturating_sub(window), now, window / 2);
-        if busy.as_ref().is_some_and(|busy| busy.cores < threshold) {
+        let known = |busy: &benchmark::Busy| !require_samples || busy.unknown.is_empty();
+        if busy
+            .as_ref()
+            .is_some_and(|busy| busy.cores < threshold && known(busy))
+        {
             return quiet(Some(true), busy);
         }
+        // Time is up: idle by the containers it knows, which fails on the
+        // others (Quiet::failure), or busy.
         if started.elapsed() >= limit {
-            return quiet(Some(false), busy);
+            let idle = busy.as_ref().is_some_and(|busy| busy.cores < threshold);
+            return quiet(Some(idle), busy);
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// The bound a calibration after a case's work waits for on a runner of
+/// `cores` cores: the idle bound, and no more than [`IDLE_CHANGE_SHARE`] of the
+/// cores above the level the calibration before it found (`before`).
+fn after_threshold(before: &Quiet, cores: usize) -> f64 {
+    let bound = idle_threshold(cores);
+    match before.cores {
+        Some(level) if level.is_finite() => {
+            bound.min(level + IDLE_CHANGE_SHARE * cores.max(1) as f64)
+        }
+        _ => bound,
+    }
+}
+
+/// Why the stack's idle level moved too far between a case's calibrations
+/// (`before` and `after` its work) on a runner of `cores` cores, or `None`:
+/// more than [`IDLE_CHANGE_SHARE`] of its cores.
+fn idle_change(before: &Quiet, after: &Quiet, cores: usize) -> Option<String> {
+    let (Some(from), Some(to)) = (before.cores, after.cores) else {
+        return None;
+    };
+    let bound = IDLE_CHANGE_SHARE * cores.max(1) as f64;
+    let change = (to - from).abs();
+    (change.is_finite() && change > bound || !change.is_finite()).then(|| {
+        format!(
+            "The idle stack's CPU moved from {from:.2} to {to:.2} cores between the case's \
+             calibrations, more than {bound:.2} ({:.0}% of the runner's {cores} cores): the two \
+             calibrations measured the runner beside different loads.",
+            IDLE_CHANGE_SHARE * 100.0
+        )
+    })
+}
+
+/// The window the stack's CPU is measured over, in ms: [`IDLE_WINDOW`], or
+/// four of the sampler's rounds when they are further apart
+/// ([`benchmark::sample_spacing`]), so that it always holds samples at least
+/// half of it apart.
+fn idle_window(samples: &str) -> u64 {
+    let rounds = (benchmark::sample_spacing(samples) * IDLE_WINDOW_ROUNDS * 1000.0) as u64;
+    u64::try_from(IDLE_WINDOW.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(rounds)
 }
 
 /// How far the sampler's last sample may lag before it counts as stopped, in
@@ -553,17 +614,21 @@ pub struct Calibrated {
 
 impl Calibrated {
     fn measure() -> Self {
-        let quiet = wait_until_idle();
+        Self::measure_under(idle_threshold(runner_cores()))
+    }
+
+    /// A calibration after a case's work, whose calibration before it found
+    /// the stack at `before`: it waits for the stack to be idle and within
+    /// [`IDLE_CHANGE_SHARE`] of the runner's cores of that level
+    /// ([`after_threshold`]), so the work a case leaves behind is waited out
+    /// rather than calibrated beside.
+    fn measure_after(before: &Quiet) -> Self {
+        Self::measure_under(after_threshold(before, runner_cores()))
+    }
+
+    fn measure_under(threshold: f64) -> Self {
+        let quiet = wait_until_idle_under(threshold);
         let rates = measure_rates();
-        if let Ok(mut state) = IDLE_STATE.lock() {
-            if rates.single.is_finite() && rates.single > 0.0 {
-                state.single_rate = Some(
-                    state
-                        .single_rate
-                        .map_or(rates.single, |known| known.max(rates.single)),
-                );
-            }
-        }
         Self { quiet, rates }
     }
 }
@@ -601,6 +666,9 @@ pub struct Case {
     /// with any measured something other than what it meant to: its values
     /// are judged and shown, and never recorded.
     failures: Vec<String>,
+    /// Whether a calibration of a busy stack only warned ([`BUSY_VARIABLE`]):
+    /// the case passes on its values, which are not recorded.
+    unrecorded: bool,
 }
 
 /// The 10,000-ballot tally of the run, which the 100,000-ballot one's
@@ -716,6 +784,7 @@ impl Case {
             unmeasured: Vec::new(),
             required_memory: Vec::new(),
             failures: Vec::new(),
+            unrecorded: false,
         }
     }
 
@@ -778,7 +847,7 @@ impl Case {
             self.before.rates.single,
             self.before.rates.multi
         ));
-        let mut after = Calibrated::measure();
+        let mut after = Calibrated::measure_after(&self.before.quiet);
         ctx.info(format!(
             "After the case {}; the runner signed {:.0} and {:.0}.",
             after.quiet.describe(),
@@ -829,7 +898,7 @@ impl Case {
                 benchmark::MAX_DRIFT * 100.0
             ));
             first_after = Some(after);
-            after = Calibrated::measure();
+            after = Calibrated::measure_after(&self.before.quiet);
             remeasured = true;
             ctx.info(format!(
                 "Calibrated again: {}; the runner signed {:.0} and {:.0}.",
@@ -847,13 +916,27 @@ impl Case {
         } else {
             waits.push((&after.quiet, "after the case's work"));
         }
-        let idle_failures: Vec<String> = waits
+        let mut idle_failures: Vec<String> = waits
             .into_iter()
             .filter_map(|(quiet, when)| quiet.failure(when, require_samples))
             .collect();
-        self.failures.extend(idle_failures);
-        self.read_oom_between(session.oom_read_until, ended_ms);
-        session.oom_read_until = now_ms();
+        idle_failures.extend(idle_change(
+            &self.before.quiet,
+            &after.quiet,
+            runner_cores(),
+        ));
+        if busy_warns() && !idle_failures.is_empty() {
+            // A pull request's runner: the busy calibration is said, the case is judged as
+            // measured, and nothing of it is recorded.
+            for failure in &idle_failures {
+                ctx.warn(format!("{failure} ({BUSY_VARIABLE}=warn: a warning here.)"));
+            }
+            self.unrecorded = true;
+        } else {
+            self.failures.extend(idle_failures);
+        }
+        // The next case answers for the kills after what this one judged.
+        session.oom_read_until = self.read_oom_between(session.oom_read_until, ended_ms);
         let drift_of = |which: Calibration| before.drift(&after.rates, which);
         let mean_of = |which: Calibration| (before.of(which) + after.rates.of(which)) / 2.0;
         let noisy: Vec<String> = used
@@ -926,7 +1009,7 @@ impl Case {
         }
         // A case records its values only when nothing failed it: no failure
         // besides its metrics (the runner's noise included) and no missing value.
-        let valid = self.failures.is_empty() && missing.is_empty();
+        let valid = self.failures.is_empty() && missing.is_empty() && !self.unrecorded;
         if valid {
             for (key, _, value, calibration, drift, verdict) in &judged {
                 // A report-only value of a calibration that drifted past the
@@ -943,7 +1026,11 @@ impl Case {
                 }
             }
         } else {
-            ctx.warn("The case failed: none of its values are recorded.");
+            ctx.warn(if self.failures.is_empty() && missing.is_empty() {
+                "A calibration found the stack busy: none of the case's values are recorded."
+            } else {
+                "The case failed: none of its values are recorded."
+            });
         }
         if self.profile == Profile::ScalingTally {
             let tally_judged = judged.iter().any(|(_, name, _, _, _, verdict)| {
@@ -1081,12 +1168,15 @@ impl Case {
     /// start) to the case's start, which covers the wait between the cases and
     /// this case's calibration before its work, and from `ended_ms` (the end
     /// of its work) to now, after its own calibrations.
-    fn read_oom_between(&mut self, from_ms: u64, ended_ms: u64) {
+    /// Fails the case on the OOM kills between `from_ms` and its work, and
+    /// after its work (from `ended_ms`) until now; returns that now, the end
+    /// of what it judged.
+    fn read_oom_between(&mut self, from_ms: u64, ended_ms: u64) -> u64 {
         let path = directory().join(benchmark::MEMORY_FILE);
         let now = now_ms();
         let samples = samples_past(&path, now);
         if benchmark::sampled_services(&samples).is_empty() {
-            return;
+            return now;
         }
         for (start, end, when) in [
             (
@@ -1110,6 +1200,7 @@ impl Case {
                 ));
             }
         }
+        now
     }
 
     /// Reads the samples of the case's window: fails the case on any OOM
@@ -1855,7 +1946,7 @@ mod tests {
         let idle = &run["cases"][0]["idle"]["before"];
         assert_eq!(idle["idle"], false);
         assert_eq!(idle["busiest"][0]["service"], "graphql-engine");
-        assert_eq!(idle["threshold"], IDLE_CORES);
+        assert_eq!(idle["threshold"], json!(rounded(idle_threshold(4))));
         // The first wait timed out at its limit; the next one waited less.
         let after = run["cases"][0]["idle"]["after"]["waited_seconds"]
             .as_f64()
@@ -1864,7 +1955,7 @@ mod tests {
         // A quiet Hasura: the case passes.
         let (messages, _, _) = run_cases(
             &directory,
-            &samples_with_engine(0.2, &[]),
+            &samples_with_engine(0.1, &[]),
             vec![(
                 Profile::ScalingTally,
                 Box::new(the_10k_tally),
@@ -2055,20 +2146,270 @@ mod tests {
         assert_eq!(messages, [""]);
     }
 
+    /// A case whose stack is idle but for `minio`, which has no numeric CPU
+    /// sample, run in the child `test` with `STEP_E2E_REQUIRE_TOOLS=require`:
+    /// its message, and what its wait before the work names unknown.
+    fn without_a_cpu_sample_of_minio(test: &str, require: &str) -> Option<(String, Json)> {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            test,
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new(require)),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return None;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let now = now_ms() as i64;
+        let mut samples = samples_with_engine(0.1, &[]);
+        samples.push_str("#\tidle\tminio\n");
+        for second in -30..=60i64 {
+            samples.push_str(&format!("{}\tminio\tcpu\t-\n", now + second * 1000));
+        }
+        let (mut messages, run, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        Some((
+            messages.remove(0),
+            run["cases"][0]["idle"]["before"]["unknown"].clone(),
+        ))
+    }
+
+    /// Review round 7: a container with no numeric CPU sample (its cgroup
+    /// not resolved, recreated, or started after the sampler) counted as
+    /// idle. CI fails on it.
     #[test]
-    fn the_idle_bound_scales_with_a_slower_runner() {
-        assert_eq!(idle_threshold(REFERENCE_SINGLE_RATE, 16), IDLE_CORES);
-        // A faster runner keeps the bound.
-        assert_eq!(idle_threshold(20_000.0, 16), IDLE_CORES);
-        // Half as fast: twice the bound, within a quarter of 16 cores.
-        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 16) - 2.0).abs() < 1e-9);
-        // A quarter of 8 cores caps it; a quarter of 4 is under the bound itself.
-        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 3.0, 8) - 2.0).abs() < 1e-9);
-        assert_eq!(idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 4), IDLE_CORES);
-        // Never past three times, never under the reference.
-        assert!((idle_threshold(1.0, 64) - 3.0 * IDLE_CORES).abs() < 1e-9);
-        assert_eq!(idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 2), IDLE_CORES);
-        assert_eq!(idle_threshold(f64::NAN, 16), IDLE_CORES);
+    fn ci_requires_a_cpu_sample_of_every_container() {
+        let Some((message, unknown)) =
+            without_a_cpu_sample_of_minio("ci_requires_a_cpu_sample_of_every_container", "1")
+        else {
+            return;
+        };
+        assert_eq!(unknown, json!(["minio"]));
+        assert!(
+            message.contains("No CPU sample of minio said whether it was idle before"),
+            "{message}"
+        );
+    }
+
+    /// Outside CI the wait names the container and the case passes.
+    #[test]
+    fn outside_ci_a_missing_cpu_sample_is_named() {
+        let Some((message, unknown)) =
+            without_a_cpu_sample_of_minio("outside_ci_a_missing_cpu_sample_is_named", "")
+        else {
+            return;
+        };
+        assert_eq!(unknown, json!(["minio"]));
+        assert_eq!(message, "");
+    }
+
+    /// Review round 7: one timed-out wait shortened every later one, so the
+    /// cases after a busy spell failed with it. A wait that finds the stack
+    /// idle gives the next ones their full time again.
+    #[test]
+    fn a_wait_that_goes_idle_restores_the_full_wait() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "a_wait_that_goes_idle_restores_the_full_wait",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let case = || {
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally) as Box<dyn Fn(&mut Case)>,
+                steady(),
+                true,
+            )]
+        };
+        let waited = |run: &Json, which: &str| {
+            run["cases"].as_array().unwrap().last().unwrap()["idle"][which]["waited_seconds"]
+                .as_f64()
+                .unwrap()
+        };
+        // Busy: the first wait takes its full second, the next half of it.
+        let (_, run, _) = run_cases(&directory, &samples_with_engine(1.5, &[]), case());
+        assert!(waited(&run, "before") >= 0.9, "{run}");
+        assert!(waited(&run, "after") < 0.9, "{run}");
+        // Idle again: its waits end at once.
+        let (messages, _, _) = run_cases(&directory, &samples_with_engine(0.1, &[]), case());
+        assert_eq!(messages, [""]);
+        // Busy once more: the first wait has its full second again.
+        let (_, run, _) = run_cases(&directory, &samples_with_engine(1.5, &[]), case());
+        assert!(waited(&run, "before") >= 0.9, "{run}");
+    }
+
+    /// Review round 7: a sampler whose rounds were 5 s or more apart never
+    /// had two samples in the 5 s window, so its stack never read idle. The
+    /// window spans four of its rounds.
+    #[test]
+    fn a_sparse_sampler_still_says_the_stack_is_idle() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "a_sparse_sampler_still_says_the_stack_is_idle",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let now = now_ms() as i64;
+        let mut samples = String::from("#\tinterval\t5\n#\tservice\twindmill\t0\n");
+        for round in -12..=12i64 {
+            let at = now + round * 5_000;
+            let cpu = 5_000_000 + (round + 12) * 50_000;
+            samples.push_str(&format!("{at}\twindmill\t1\t0\t0\t{cpu}\n"));
+        }
+        assert_eq!(idle_window(&samples), 20_000);
+        let (messages, run, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert_eq!(messages, [""], "{run}");
+        assert_eq!(run["cases"][0]["idle"]["before"]["idle"], true);
+    }
+
+    /// Review round 7: a case judged the OOM kills up to one time and the
+    /// next case read from a later one, so a kill sampled between the two
+    /// fell in no window. The next case reads from where the last judged.
+    #[test]
+    fn the_next_case_reads_the_oom_kills_from_where_the_last_one_judged() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "the_next_case_reads_the_oom_kills_from_where_the_last_one_judged",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let benchmarks = directory.join("out").join(benchmark::DIRECTORY);
+        std::fs::create_dir_all(&benchmarks).unwrap();
+        let file = benchmarks.join(benchmark::MEMORY_FILE);
+        std::fs::write(&file, idle_samples(60, 0, 0)).unwrap();
+        let mut first = Case::empty(Profile::ScalingTally, "first");
+        let ended = now_ms();
+        let judged = first.read_oom_between(0, ended);
+        assert!(first.failures.is_empty(), "{:?}", first.failures);
+        // A kill sampled just after what the first case judged.
+        let samples = std::fs::read_to_string(&file).unwrap();
+        let at = judged + 1;
+        std::fs::write(
+            &file,
+            format!("{samples}{at}\twindmill\t943718400\t2684354560\t1\t5000000\n"),
+        )
+        .unwrap();
+        let mut next = Case::empty(Profile::ScalingTally, "next");
+        next.started_ms = judged + 2_000;
+        next.read_oom_between(judged, now_ms());
+        assert!(
+            next.failures
+                .iter()
+                .any(|failure| failure.contains("killed 1 process(es) of windmill")),
+            "{:?}",
+            next.failures
+        );
+    }
+
+    /// Review round 7: the bound was one core whatever the runner, never
+    /// scaled on four cores or fewer, and only with the one-core rate on more.
+    /// It is a share of the runner's cores, measured on CI's four-core runners.
+    #[test]
+    fn the_idle_bound_is_a_share_of_the_runners_cores() {
+        assert!((idle_threshold(4) - 4.0 * IDLE_SHARE).abs() < 1e-9);
+        assert!((idle_threshold(16) - 16.0 * IDLE_SHARE).abs() < 1e-9);
+        assert!((idle_threshold(0) - IDLE_SHARE).abs() < 1e-9);
+        // The highest idle level CI's runners showed passes, a third of the runner does not.
+        assert!(0.97 < idle_threshold(4) && idle_threshold(4) < 4.0 / 3.0);
+        assert!((idle_threshold(16) - 4.0 * idle_threshold(4)).abs() < 1e-9);
+    }
+
+    /// Review round 7: nothing bounded how far the stack's idle level moved
+    /// between a case's calibrations.
+    #[test]
+    fn an_idle_level_that_moved_between_the_calibrations_fails_the_case() {
+        let at = |cores: Option<f64>| Quiet {
+            cores,
+            idle: Some(true),
+            ..Quiet::none()
+        };
+        let bound = IDLE_CHANGE_SHARE * 4.0;
+        let moved = idle_change(&at(Some(0.0)), &at(Some(bound + 0.01)), 4).unwrap();
+        assert!(moved.contains("of the runner's 4 cores"), "{moved}");
+        assert!(idle_change(&at(Some(bound + 0.01)), &at(Some(0.0)), 4).is_some());
+        assert_eq!(
+            idle_change(&at(Some(0.1)), &at(Some(0.1 + bound * 0.9)), 4),
+            None
+        );
+        // The same change is a smaller share of a larger runner.
+        assert_eq!(
+            idle_change(&at(Some(0.0)), &at(Some(bound + 0.01)), 16),
+            None
+        );
+        // Unknown levels say nothing here (the waits fail on them).
+        assert_eq!(idle_change(&at(None), &at(Some(3.0)), 4), None);
+        // The calibration after the work waits for the level before it, plus the change
+        // allowed, never past the idle bound.
+        assert!((after_threshold(&at(Some(0.0)), 4) - bound).abs() < 1e-9);
+        assert!((after_threshold(&at(Some(0.7)), 4) - idle_threshold(4)).abs() < 1e-9);
+        assert!((after_threshold(&at(None), 4) - idle_threshold(4)).abs() < 1e-9);
+    }
+
+    /// Review round 7: on a pull request's runner a busy calibration warns
+    /// (STEP_ROBOT_BENCHMARK_BUSY=warn): the case is judged as measured and
+    /// records nothing.
+    #[test]
+    fn a_busy_stack_only_warns_where_the_workflow_says_so() {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            "a_busy_stack_only_warns_where_the_workflow_says_so",
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("")),
+                (BUSY_VARIABLE, std::ffi::OsStr::new("warn")),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let (messages, run, history) = run_cases(
+            &directory,
+            &samples_with_engine(1.5, &[]),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert_eq!(messages, [""]);
+        assert_eq!(run["cases"][0]["idle"]["before"]["idle"], false);
+        assert!(recorded_keys(&history).is_empty(), "{history}");
     }
 
     /// Review round 5: the marginal cost was silently excused when the

@@ -537,7 +537,8 @@ function benchmarksView() {
                 (Number.isFinite(idle.cores) ? " (" + number(idle.cores) + " cores" +
                     (Number.isFinite(idle.threshold) ? " of " + number(idle.threshold) : "") + ")" : "") +
                 (idle.idle === false && idle.busiest ? ": " + idle.busiest.map(busy => busy.service + " " +
-                    (Number.isFinite(busy.cores) ? number(busy.cores) : "restarted")).join(", ") : "")
+                    (Number.isFinite(busy.cores) ? number(busy.cores) : "restarted")).join(", ") : "") +
+                (idle.unknown ? "; no CPU sample of " + idle.unknown.join(", ") : "")
             const percent = value => Number.isFinite(value) ? number(value * 100) + "%" : "–"
             const calibrations = make("table", null, "grid")
             const head = make("tr")

@@ -406,7 +406,11 @@ stack_ready() {
 # by finish when the run is interrupted mid-lane, so it never outlives the run.
 watchdog=''
 stop_watchdog() {
-    if [[ -n $watchdog ]]; then kill "$watchdog" 2> /dev/null || true; fi
+    # It finishes an interrupt it started (and leaves its mark) before it stops.
+    if [[ -n $watchdog ]]; then
+        kill "$watchdog" 2> /dev/null || true
+        wait "$watchdog" 2> /dev/null || true
+    fi
     watchdog=''
 }
 robot_in() {
@@ -436,15 +440,40 @@ robot_in() {
     rm -f -- "$overran"
     if [[ -n $budget ]]; then
         (
-            trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+            # Stopped while it sleeps, it ends at once; stopped while it interrupts the lane, it
+            # finishes the interrupt and its mark first (stop_watchdog waits for it), so a lane the
+            # interrupt ended still fails.
+            stopping='' sleeper=''
+            trap 'stopping=1; [[ -z $sleeper ]] || kill "$sleeper" 2> /dev/null' TERM
             sleep "$budget" & sleeper=$!
             wait "$sleeper"
+            sleeper=''
+            [[ -z $stopping ]] || exit 0
             echo "Lane $lane used its budget of $budget seconds; stopping after the running case" >&2
             # The mark only once the interrupt landed: a lane that ended meanwhile did not overrun.
-            docker kill --signal INT "$container" > /dev/null 2>&1 || exit 0
+            # A Docker call that failed while the container still runs is tried again; one that
+            # keeps failing kills the container outright, and the lane fails.
+            interrupted=''
+            for attempt in 1 2 3; do
+                if docker kill --signal INT "$container" > /dev/null 2>&1; then
+                    interrupted=1
+                    break
+                fi
+                running=$(docker inspect --format '{{.State.Running}}' "$container" 2> /dev/null)
+                [[ $running == true ]] || exit 0
+                echo "Lane $lane: interrupting its container failed (attempt $attempt)" >&2
+                sleep 2
+            done
             : > "$overran"
+            if [[ -z $interrupted ]]; then
+                echo "Lane $lane: its container could not be interrupted; killing it" >&2
+                docker kill "$container" > /dev/null 2>&1 || true
+                exit 0
+            fi
+            [[ -z $stopping ]] || exit 0
             sleep 900 & sleeper=$!
             wait "$sleeper"
+            [[ -z $stopping ]] || exit 0
             docker kill "$container" > /dev/null 2>&1 || true
         ) &
         watchdog=$!

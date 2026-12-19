@@ -188,6 +188,23 @@ test("a shard stopped by a signal or still partial is not present", () => {
     }
 })
 
+// Review round 7: the plurality lane counted as run whole even when the watchdog stopped it, so
+// the benchmark cases it never reached read as removed.
+test("a plurality lane a signal stopped did not run the cases it never reached", () => {
+    const tests = names => names.map(name => [0, "plurality/benchmarks.robot", name, []])
+    const whole = sharded([shardRun("plurality", "plurality", "")], tests(["Load", "Tally 10k", "Tally 100k"]))
+    for (const run of [{complete: true, interrupted: true}, {complete: false}]) {
+        const stopped = sharded([shardRun("plurality", "plurality", "", undefined, run)], tests(["Load"]))
+        const diff = diffReports(whole, stopped)
+        assert.deepEqual(diff.removed, [], JSON.stringify(run))
+        assert.deepEqual(diff.notRunAfter.map(entry => entry.name), ["Tally 100k", "Tally 10k"], JSON.stringify(run))
+        assert.deepEqual(diffReports(stopped, whole).notRunBefore.map(entry => entry.name), ["Tally 100k", "Tally 10k"])
+    }
+    // A plurality run that finished ran them all: one it lacks is removed.
+    const finished = sharded([shardRun("plurality", "plurality", "")], tests(["Load"]))
+    assert.deepEqual(diffReports(whole, finished).removed.map(entry => entry.name), ["Tally 100k", "Tally 10k"])
+})
+
 test("the plan's shards of a lane are those whose lanes include it", () => {
     assert.deepEqual(plannedShards(PLAN, "stack"), ["stack-access", "stack-tally"])
     assert.deepEqual(plannedShards("both=core,stack other=core", "stack"), ["both"])
