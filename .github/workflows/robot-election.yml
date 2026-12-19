@@ -356,6 +356,10 @@ jobs:
       # A calibration that finds the stack busy fails the case where runs are recorded and
       # warns elsewhere: the idle stack's top level on these runners sits near the bound.
       STEP_ROBOT_BENCHMARK_BUSY: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'fail' || 'warn' }}
+      # The history's generation: the repository variable BENCHMARK_HISTORY_GENERATION (0
+      # unset). Raising it resets the history: the caches and reports of an older generation
+      # are never restored, and the next push records a first run.
+      BENCHMARK_GENERATION: ${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -388,33 +392,77 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-v1-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: benchmarks-v1-ovcs-
+          key: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-
 
       # A cache nobody read for seven days expires, and GitHub evicts the oldest caches past
-      # the repository's limit. Without it the history comes from the report the newest push
-      # to the base branch uploaded (its benchmarks/history.json, kept 30 days), so an evicted
-      # cache does not leave pull requests unjudged until three pushes record again. Re-running
-      # the plurality shard of that push saves it as the cache again.
-      - name: Restore the benchmarks' recorded runs from the newest push's report
+      # the repository's limit. Without it the history comes from the newest report of a run
+      # on the base branch that recorded one (a push, or a dispatch that reset the history:
+      # its report carries benchmarks/recorded.json, with the history's generation) within the
+      # 30 days reports are kept, so an evicted cache does not leave pull requests unjudged
+      # until three pushes record again, and never brings back a history a reset replaced. Re-running the plurality
+      # shard of that run saves it as the cache again. A gh call that fails is tried three
+      # times; one that keeps failing is a warning, and the run goes on without a history.
+      - name: Restore the benchmarks' recorded runs from the newest recording run's report
         if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ovcs
+          ARTIFACT: robot-election-shard-plurality
         run: |
           [[ ! -f .cache/benchmarks/history.json ]] || exit 0
-          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
-            --event push --limit 10 --json databaseId --jq '.[].databaseId') || runs=''
-          for run in $runs; do
-            report="$RUNNER_TEMP/push-report-$run"
-            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name robot-election-shard-plurality \
-                --dir "$report" > /dev/null 2>&1 && [[ -f $report/benchmarks/history.json ]]; then
-              mkdir -p .cache/benchmarks
-              cp "$report/benchmarks/history.json" .cache/benchmarks/history.json
-              echo "::notice title=Benchmarks::The benchmarks' cache was not found: the history comes from the report of push run $run."
-              exit 0
+          since=$(date -u -d '30 days ago' +%F)
+          runs=''
+          for attempt in 1 2 3; do
+            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
+                --created ">=$since" --limit 300 --json databaseId,event \
+                --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
+              break
             fi
+            runs=failed
+            sleep $((attempt * 5))
           done
+          if [[ $runs == failed ]]; then
+            echo "::warning title=Benchmarks::Listing the base branch's runs failed three times: the history could not be restored from a report."
+            exit 0
+          fi
+          while read -r run event; do
+            [[ -n $run ]] || continue
+            report="$RUNNER_TEMP/base-report-$run"
+            downloaded='' absent=''
+            for attempt in 1 2 3; do
+              if out=$(gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" 2>&1); then
+                downloaded=1
+                break
+              fi
+              # A run without the report (cancelled, or its report expired) is no failure.
+              if [[ $out == *'no valid artifacts'* || $out == *'no artifact matches'* || $out == *'expired'* ]]; then
+                absent=1
+                break
+              fi
+              sleep $((attempt * 5))
+            done
+            if [[ -z $downloaded ]]; then
+              if [[ -z $absent ]]; then
+                echo "::warning title=Benchmarks::Downloading the report of run $run failed three times: ${out//$'\n'/ }"
+              fi
+              continue
+            fi
+            [[ -f $report/benchmarks/history.json ]] || continue
+            # Only a report of this generation: its recorded.json says so. A push's report from
+            # before the mark existed counts for generation 0 (a push always recorded; a
+            # dispatch only when it reset the history, which it marks).
+            marker=$report/benchmarks/recorded.json
+            if [[ -f $marker ]]; then
+              [[ $(jq -r '.generation // "0"' "$marker") == "$BENCHMARK_GENERATION" ]] || continue
+            else
+              [[ $event == push && $BENCHMARK_GENERATION == 0 ]] || continue
+            fi
+            mkdir -p .cache/benchmarks
+            cp "$report/benchmarks/history.json" .cache/benchmarks/history.json
+            echo "::notice title=Benchmarks::The benchmarks' cache was not found: the history comes from the report of run $run ($event)."
+            exit 0
+          done <<< "$runs"
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -452,12 +500,14 @@ jobs:
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 
-      # Every push to the base branch that reached a benchmark adds its values to the
-      # recorded runs, worse ones too: a merged slowdown becomes the new baseline
-      # within three pushes instead of failing every later pull request. Values the
-      # runner's noise left unjudged, and those of a case that failed (a refused
-      # cast, an OOM kill, a missing value), are never recorded, nor a commit the
-      # history already holds (a re-run attempt).
+      # Every push to the base branch that reached a benchmark adds the values that passed
+      # to the recorded runs. A value judged slower or worse never joins them: the baseline
+      # does not move towards a regression, which fails every later push and pull request
+      # until a dispatch with reset_benchmark_history accepts it. Values the runner's noise
+      # left unjudged, those of a case that failed (a refused cast, an OOM kill, a missing
+      # value, a busy calibration), and a commit the history already holds (a re-run
+      # attempt) are never recorded. benchmarks/recorded.json marks the report of a run
+      # that recorded, for the restore from a report above.
       - name: Keep this run among the benchmarks' recorded runs
         id: benchmark-history
         if: ${{ !cancelled() && env.STEP_ROBOT_BENCHMARK_RECORD == 'true' && contains(matrix.lanes, 'plurality') }}
@@ -466,6 +516,9 @@ jobs:
           if [[ -f $history ]]; then
             mkdir -p .cache/benchmarks
             cp "$history" .cache/benchmarks/history.json
+            printf '{"recorded": true, "run": %s, "event": "%s", "generation": "%s"}\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$BENCHMARK_GENERATION" \
+              > "$STEP_E2E_OUTPUT_DIR/benchmarks/recorded.json"
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -476,7 +529,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-v1-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+          key: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -542,6 +595,16 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### Benchmarks: no summary was written" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # A pull request's busy calibrations only warn (STEP_ROBOT_BENCHMARK_BUSY=warn): the
+          # summary above lists them, and each is a warning annotation on the shard's check.
+          run="$RUNNER_TEMP/robot-upload/benchmarks/run.json"
+          if [[ -f $run ]]; then
+            jq -r '.cases[]? | .case as $case | (.warnings // [])[] | "\($case): \(.)"' "$run" |
+              while IFS= read -r warning; do
+                warning=${warning//'%'/'%25'}
+                echo "::warning title=Benchmarks (warned, not failed)::$warning"
+              done
           fi
 
       # A refused report is never uploaded; a scrubbed summary takes its place so the

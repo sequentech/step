@@ -410,9 +410,12 @@ impl Verdict {
         )
     }
 
-    /// Whether the value may join the recorded history.
+    /// Whether the value may join the recorded history: only a value that
+    /// passed. A slower or worse value never does, so the baseline never moves
+    /// towards a regression: it stays red on every later run until the history
+    /// is reset deliberately (see "Benchmarks" in the battery's run guide).
     pub fn records(self) -> bool {
-        !matches!(self, Verdict::Unjudged | Verdict::Missing)
+        !self.fails()
     }
 }
 
@@ -682,11 +685,22 @@ pub fn empty_history() -> Json {
 /// The recorded values of `key` in a history document
 /// (`{"version": 1, "entries": [{"key", "value", "calibration", "commit", "recorded_at"}]}`).
 pub fn recorded(history: &Json, key: &str) -> Vec<Recorded> {
+    recorded_where(history, key, |_| true)
+}
+
+/// The field an entry of an all-core value carries when its calibration is
+/// the all-core rate on the cores the stack left free (see
+/// `benchmark_case::free_rates`): an entry without it was calibrated beside
+/// whatever the idle stack used, and is not compared with one that was not.
+pub const STACK_CORRECTED: &str = "stack_corrected";
+
+/// [`recorded`], of the entries `keep` accepts.
+pub fn recorded_where(history: &Json, key: &str, keep: impl Fn(&Json) -> bool) -> Vec<Recorded> {
     history["entries"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| entry["key"] == key)
+        .filter(|entry| entry["key"] == key && keep(entry))
         .filter_map(|entry| {
             Some(Recorded {
                 value: entry["value"].as_f64().filter(|value| value.is_finite())?,
@@ -895,11 +909,37 @@ pub fn summary(run: &Json) -> String {
             MAX_DRIFT * 100.0
         ));
     }
+    let warned = |case: &Json| {
+        case["warnings"]
+            .as_array()
+            .is_some_and(|warnings| !warnings.is_empty())
+    };
     let busy = run["cases"].as_array().into_iter().flatten().any(|case| {
-        ["before", "first_after", "after"]
-            .iter()
-            .any(|when| case["idle"][when]["idle"] == json!(false))
+        !warned(case)
+            && ["before", "first_after", "after"]
+                .iter()
+                .any(|when| case["idle"][when]["idle"] == json!(false))
     });
+    let warnings: Vec<String> = run["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|case| {
+            let name = case["case"].as_str().unwrap_or_default().to_string();
+            case["warnings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .map(move |warning| format!("- {name}: {warning}\n"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !warnings.is_empty() {
+        text.push_str("**Warned, not failed (`STEP_ROBOT_BENCHMARK_BUSY=warn`, a pull request's run):** a calibration found the stack busy. The case was judged on its values as measured and recorded nothing; on a push the same calibration fails the case.\n\n");
+        text.push_str(&warnings.concat());
+        text.push('\n');
+    }
     if busy {
         text.push_str("**Stack not idle:** a case calibrated the runner on a stack still busy after the wait (below), which fails it: a busy stack's calibration does not measure the runner, and a stack that stays busy is a regression of its own.\n\n");
     }

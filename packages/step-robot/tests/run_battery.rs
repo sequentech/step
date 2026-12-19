@@ -106,12 +106,21 @@ elif [[ $1 == kill && $mode == overrun-flaky ]] && has --signal "$@" && [[ ! -e 
 elif [[ $1 == kill && $mode == overrun-stuck ]] && has --signal "$@"; then
     # Every interrupt fails while the container runs on.
     exit 1
+elif [[ $1 == kill && $mode == overrun-blind ]] && has --signal "$@"; then
+    # Every interrupt fails, and so does every inspect: Docker cannot say the container runs.
+    exit 1
+elif [[ $1 == inspect && $mode == overrun-blind ]]; then
+    echo "Cannot connect to the Docker daemon" >&2
+    exit 1
 elif [[ $1 == kill && $mode == overrun-* ]]; then
     printf '%s' "$*" > "$FAKE_DOCKER_ROOT/interrupted"
 elif [[ $1 == inspect && $mode == overrun-* ]]; then
     echo true
 elif [[ $1 == kill && $mode == ended ]]; then
     # The lane's container is already gone: the interrupt reaches nothing.
+    exit 1
+elif [[ $1 == inspect && $mode == ended ]]; then
+    echo "Error: No such object: ${!#}" >&2
     exit 1
 elif [[ $1 == ps || $1 == network || $1 == volume ]] && [[ $mode == collision ]]; then
     echo owned-by-another-run
@@ -1138,6 +1147,9 @@ fn a_lane_the_watchdog_interrupts_fails_even_when_its_cases_passed() {
     for (mode, killed) in [
         ("overrun-flaky", format!("kill --signal INT {container}")),
         ("overrun-stuck", format!("kill {container}")),
+        // Review round 8: an inspect that failed too ended the watchdog with no mark and no
+        // kill.
+        ("overrun-blind", format!("kill {container}")),
     ] {
         let _ = std::fs::remove_file(&interrupted);
         let result = t.run_battery(
