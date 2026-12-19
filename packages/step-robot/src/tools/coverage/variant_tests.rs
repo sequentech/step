@@ -191,7 +191,7 @@ fn repository() -> tempfile::TempDir {
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(
         &source,
-        "pub enum Order { Random, Custom, Alphabetical }\npub enum Algorithm {}\n// note and counting_algorithm are free text\n",
+        "pub enum Order { Random, Custom, Alphabetical }\npub enum Algorithm {}\npub struct Free { pub note: Option<String>, pub counting_algorithm: String }\n",
     )
     .unwrap();
     directory
@@ -279,14 +279,14 @@ fn every_enum_field_and_type_of_the_schema_is_indexed_or_recorded() {
     let source = repo.path().join("packages/sequent-core/src/types.rs");
     std::fs::write(
         &source,
-        "pub enum Order {}\npub enum Algorithm {}\n// layout is never read\nline\nline\nline\nline\nline\nline\n// receipts policy: only-here\n",
+        "pub enum Order {}\npub enum Algorithm {}\nlet layout = never_read();\nline\nline\nline\nline\nline\nline\nlet policy = only_here();\n",
     )
     .unwrap();
     let recorded = json!({"version": 1, "unindexed": [
         {"field": "event.presentation.receipts.policy", "enum": "event.presentation.receipts.policy",
-         "rationale": "Not configured by events (packages/sequent-core/src/types.rs `receipts policy: only-here`)."},
+         "rationale": "Not configured by events (packages/sequent-core/src/types.rs `let policy = only_here();`)."},
         {"field": "event.presentation.types.layout", "enum": "Order",
-         "rationale": "Never read (packages/sequent-core/src/types.rs `layout is never read`)."},
+         "rationale": "Never read (packages/sequent-core/src/types.rs `let layout = never_read();`)."},
         {"enum": "Algorithm", "rationale": "Stored elsewhere (packages/sequent-core/src/types.rs `pub enum Algorithm`)."}]});
     let checked = compare_all(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
@@ -427,6 +427,66 @@ fn a_mention_is_a_whole_word() {
         "{:?}",
         checked.problems
     );
+}
+
+/// Review round 6: a citation could quote a comment, a string, a test or the
+/// harness's own sources, which say whatever their author wrote. The quoted
+/// line must be the product's code.
+#[test]
+fn a_citation_quotes_product_code() {
+    let repo = repository();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let source = "pub enum Order {\n    Random, // alphabetical is never written\n}\nconst NOTE: &str = \"alphabetical never\";\n#[cfg(test)]\nmod tests {\n    fn alphabetical_unused() {}\n}\n";
+    let file = repo.path().join("packages/sequent-core/src/order.rs");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    let cite = |path: &str, quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer ({path} `{quote}`).")}]})
+    };
+    for (quote, why) in [
+        ("alphabetical is never written", "a comment"),
+        ("alphabetical never", "a string literal"),
+        ("fn alphabetical_unused", "#[cfg(test)] module"),
+    ] {
+        let problems = compare(
+            repo.path(),
+            &cite("packages/sequent-core/src/order.rs", quote),
+            &rows,
+        )
+        .problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{quote}: {problems:?}"
+        );
+    }
+    for (path, why) in [
+        ("packages/step-robot/src/order.rs", "own harness"),
+        ("packages/election-test-explorer/order.mjs", "own harness"),
+        ("packages/sequent-core/tests/order.rs", "a test or a story"),
+        (
+            "packages/sequent-core/src/order_tests.rs",
+            "a test or a story",
+        ),
+        (
+            "packages/admin-portal/src/Order.test.tsx",
+            "a test or a story",
+        ),
+        (
+            "packages/admin-portal/src/Order.stories.tsx",
+            "a test or a story",
+        ),
+        ("packages/admin-portal/src/gql/graphql.ts", "generated code"),
+    ] {
+        let file = repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "const alphabetical = 1;\n").unwrap();
+        let problems = compare(repo.path(), &cite(path, "const alphabetical = 1;"), &rows).problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{path}: {problems:?}"
+        );
+    }
 }
 
 /// Review round 4, 10.1 CI: the base added lines above every cited line, and
@@ -670,7 +730,7 @@ fn text_fields_map_explicitly_or_are_recorded_without_an_enum() {
 
     let map = json!({"version": 1,
         "rows": [{"row": "contest.counting_algorithm", "enum": "Algorithm", "reason": "stored as text"}],
-        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs `note and counting_algorithm`)"}]});
+        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs `pub note: Option<String>, pub counting_algorithm: String`)"}]});
     let checked = compare(repo.path(), &map, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     assert_eq!(checked.document["enums"][0]["enum"], "Algorithm");

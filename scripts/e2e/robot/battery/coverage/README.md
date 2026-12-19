@@ -42,7 +42,8 @@ The evidence and family schemas are the release ones; every new key is optional.
    unreachable), `layer`, `state` (`observed`, `read-back`, `unreachable`, `configured-only`),
    `kind` (`configurable`, `container`, `alias`, `output`, `immutable`, `derived`), `rationale`,
    repo-relative `suite` and exact `case`, and optionally `credit`, `reader_search` and `binding`.
-   An `unreachable` entry gives a `reason` and cites `file:line`;
+   An `unreachable` entry gives a `reason` and quotes the code it cites (below), as any rationale
+   that cites code must;
 3. Robot `output.xml` files, read with `robot.api.ExecutionResult`.
 
 ## Two credits
@@ -54,7 +55,7 @@ credited separately, and a storage case never counts as behaviour.
 | --- | --- |
 | Storage contract | a `read-back` case (any layer) that writes the value and reads it back; or an `observed` case with `"credit": "ignored-path"` whose rationale says what stayed the same when the setting was set |
 | Behaviour covered | an `observed` case in `portal-behaviour`, `service-behaviour`, `tally-behaviour`, `core-library` or `admin-authoring` |
-| Behaviour unsupported | an `unreachable` entry: `reason` `no-behaviour-reader` with a `file:line` rationale and a `reader_search`, or one of the release reasons (`no-release-reader`, `no-release-writer`, `not-exposed-on-service-or-portal` with `file:line`; `external-system-not-in-stack` with a `system`) |
+| Behaviour unsupported | an `unreachable` entry: `reason` `no-behaviour-reader` with a rationale quoting the code and a `reader_search`, or one of the release reasons (`no-release-reader`, `no-release-writer`, `not-exposed-on-service-or-portal` with a quoted citation; `external-system-not-in-stack` with a `system`) |
 | Refused level | an `observed` `expected-refusal` case with `"credit": "refused-level"` naming one finite level the product always refuses |
 
 A no-reader record is refused when the field index lists an OVCS runtime reader for the row. An
@@ -72,7 +73,8 @@ combination with other settings is `refusal only`.
 The field index lists levels by hand; the variant check compares them with the Rust types, so a
 variant added in Rust is noticed even when nobody edits the index.
 
-- `coverage/rust-enums/<product>.json` (`ovcs.json`, `release-10.1.json`) is the JSON Schema that
+- `coverage/rust-enums/<product>.json` (this branch's own product only: `step-robot check-harness`
+  fails on another product's file, which nothing here would read or regenerate) is the JSON Schema that
   sequent-core's `battery_enum_schema` example writes from `schemars::JsonSchema`: under `roots`,
   the presentation and status structs by the field-index scope they are stored at (for example
   `event.presentation` is `ElectionEventPresentation`); under `types`, enums whose field is stored
@@ -114,9 +116,15 @@ variant added in Rust is noticed even when nobody edits the index.
   field of a struct flattened in (at the struct's own path) and a field of an enum's struct or
   newtype variant (`field.<variant>.<inner>`, as serde's external tag lays it out; an internal
   tag is the variant's name, not a field).
-- An `enum-map.json` rationale cites source code under `packages/` (`.rs`, `.ts`, `.tsx`, `.js`,
-  `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its repository path; documentation, a
-  README or the coverage files themselves are refused, since they say whatever their author wrote.
+- An `enum-map.json` rationale, and any evidence rationale that cites code, cites source code under
+  `packages/` (`.rs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its
+  repository path; documentation, a README or the coverage files themselves are refused, since they
+  say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
+  `packages/election-test-explorer`), tests and stories (a `tests`, `test`, `__tests__`,
+  `__mocks__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`, `test_*.py`, `*_test.py`,
+  `*.test.*`, `*.spec.*`, `*.stories.*`) and generated code (a `gql` directory, `*.generated.*`).
+  The quoted line (a citation's last quote) must start in code: not in a comment, in a string
+  literal (a quote may start at a literal's opening quote) or in a Rust `#[cfg(test)]` module.
   It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
   `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. The text
@@ -232,10 +240,10 @@ outputs fails. `--require-lanes` and `--browser-set pr|all` declare the run's sc
 The report also keeps the release accounts: strongest evidence per row and level, and the
 integration account over `lane-stack` and `lane-browser` cases only. The only way out of that
 account is an `unreachable` entry with a `reason`: `no-release-reader`, `no-release-writer`,
-`not-exposed-on-service-or-portal` (with a `file:line` rationale; the names are kept from the
+`not-exposed-on-service-or-portal` (with a rationale quoting the code; the names are kept from the
 release and mean "on this branch") or `external-system-not-in-stack` (with a `system`: `telephony
-provider`, `SMS provider` or `email provider`, and a rationale in words). Each `file:line` must name a
-file of this repository, from its root or from `packages/`, and lines within it. An unreachable entry
+provider`, `SMS provider` or `email provider`, and a rationale in words). Each citation quotes the
+code as above; a `file:line` citation fails in any evidence rationale. An unreachable entry
 beside observed or read-back evidence for the same row or level is a structural problem.
 
 ## family.json
