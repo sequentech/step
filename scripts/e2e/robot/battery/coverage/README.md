@@ -122,16 +122,31 @@ variant added in Rust is noticed even when nobody edits the index.
   say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
   `packages/election-test-explorer`), tests and stories (a `tests`, `test`, `__tests__`,
   `__mocks__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`, `test_*.py`, `*_test.py`,
-  `*.test.*`, `*.spec.*`, `*.stories.*`) and generated code (a `gql` directory, `*.generated.*`).
-  The quoted line (a citation's last quote) must start in code: not in a comment, in a string
-  literal (a quote may start at a literal's opening quote) or in a Rust `#[cfg(test)]` module.
+  `*.test.*`, `*.spec.*`, `*.stories.*`, a `__stories__` directory), test and load-testing tooling
+  (`packages/test-support`, `ui-test-kit`, `ui-e2e`, `loadtesting`, `voting-load`, `workbench`),
+  the battery's own tools in a product package (`examples/battery_*`), generated code (a `gql`,
+  `generated` or `__generated__` directory, `*.generated.*`) and translation tables (a
+  `translations`, `locales` or `i18n` directory: they say what a text reads, not what the product
+  does), and so is a Rust file that only a `#[cfg(test)] mod name;` declares, itself or through a
+  parent module.
+  The quoted line (a citation's last quote) must, past its leading whitespace, start in code (not
+  in a comment, nor inside a string literal; it may start at a literal's opening quote), hold code
+  that is not only punctuation outside comments and string literals (a string's text alone, such
+  as a message or an SQL statement, is cited through the code that holds it), and lie outside a
+  Rust `#[cfg(test)]` item (a module, a function, an impl or a `mod name;`). A JavaScript `'` or
+  `"` string ends at its line's end, so an apostrophe in JSX text opens no string, and a template
+  literal's `${…}` is code.
   It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
-  `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. The text
-  must be in the file exactly once; text found more than once is narrowed by text before it,
-  `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` `` (the
-  first after the one `impl ElectionStatus {`). Text that is gone or ambiguous fails, and so does a
-  `file:line` citation.
+  `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. Text that
+  holds a backtick is quoted as Markdown does, in two backticks and a space:
+  ``` `` source={`presentation.audit_button_cfg`} `` ```. The text must be in the file exactly
+  once; text found more than once is narrowed by text before it,
+  `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` ``: the
+  narrowed text must be there exactly once within the bracket the anchor's line leaves open (the
+  `impl`'s body; a signature's or a condition's body after it), or, when the line leaves none
+  open, within the block the anchor is in (80 lines in Python or SQL). Text that is gone or
+  ambiguous fails, and so does a `file:line` citation.
 - A rationale's quoted line itself (the line of a citation's last quote, not the lines around it)
   must mention what it justifies as a whole word and with its case: the field, the enum or
   variant, as serialized or as a Rust or TypeScript identifier (`allowed-with-msg`:
