@@ -88,22 +88,29 @@ variant added in Rust is noticed even when nobody edits the index.
   `packages/` (`.rs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its
   repository path; documentation, a README or the coverage files themselves are refused, since they
   say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
-  `packages/election-test-explorer`), tests and stories (a `tests`, `test`, `__tests__`,
-  `__mocks__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`, `test_*.py`, `*_test.py`,
-  `*.test.*`, `*.spec.*`, `*.stories.*`, a `__stories__` directory), test and load-testing tooling
-  (`packages/test-support`, `ui-test-kit`, `ui-e2e`, `loadtesting`, `voting-load`, `workbench`),
-  the battery's own tools in a product package (`examples/battery_*`), generated code (a `gql`,
+  `packages/election-test-explorer`), tests, test helpers and stories (a `tests`, `test`,
+  `testing`, `test_utils`, `test-utils`, `testutils`, `fixtures`, `__fixtures__`, `__tests__`,
+  `__mocks__`, `mocks`, `__stories__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`,
+  `test_utils.rs`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*.stories.*`), examples and
+  benchmarks (an `examples` or `benches` directory, the battery's own `examples/battery_*`
+  included), test and load-testing tooling (`packages/test-support`, `ui-test-kit`, `ui-e2e`,
+  `loadtesting`, `voting-load`, `workbench`), generated code (a `gql`,
   `generated` or `__generated__` directory, `*.generated.*`) and translation tables (a
   `translations`, `locales` or `i18n` directory: they say what a text reads, not what the product
-  does), and so is a Rust file that only a `#[cfg(test)] mod name;` declares, itself or through a
-  parent module.
-  The quoted line (a citation's last quote) must, past its leading whitespace, start in code (not
-  in a comment, nor inside a string literal; it may start at a literal's opening quote), hold code
-  that is not only punctuation outside comments and string literals (a string's text alone, such
-  as a message or an SQL statement, is cited through the code that holds it), and lie outside a
-  Rust `#[cfg(test)]` item (a module, a function, an impl or a `mod name;`). A JavaScript `'` or
-  `"` string ends at its line's end, so an apostrophe in JSX text opens no string, and a template
-  literal's `${…}` is code.
+  does), and so is a Rust file that only a test-only `mod name;` declares (under `#[cfg(test)]`,
+  `#[cfg(all(test, …))]` or `#[cfg(any(test, …))]`), itself or through a parent module.
+  Every quote of a citation, a chain's anchors too, must, past its leading whitespace, start in
+  code (not in a comment, nor inside a string literal or JSX text; it may start at a literal's
+  opening quote), hold no comment at all (quote the code without its trailing comment), name
+  something but keywords outside comments and string literals (`} else {`, `return None;` or
+  `import {` is found once by chance, not because it is the code meant; a string's text alone,
+  such as a message or an SQL statement, is cited through the code that holds it), and lie
+  outside a Rust test-only item (a module, a function, an impl or a `mod name;` under a `cfg`
+  that needs or allows `test` outside a `not(…)`, or a module an inner `#![cfg(test)]` makes a
+  test's). The lexer knows each cited language's comments and literals: a JavaScript `'` or `"`
+  string ends at its line's end, a template literal's `${…}` is code, a regular expression
+  literal is a literal (a backtick in it opens no template), and JSX text is text, its tags and
+  `{…}` code (an apostrophe in it opens no string).
   It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
   `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. Text that
@@ -112,15 +119,24 @@ variant added in Rust is noticed even when nobody edits the index.
   once; text found more than once is narrowed by text before it,
   `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` ``: the
   narrowed text must be there exactly once within the bracket the anchor's line leaves open (the
-  `impl`'s body; a signature's or a condition's body after it), or, when the line leaves none
-  open, within the block the anchor is in (80 lines in Python or SQL). Text that is gone or
+  `impl`'s body; a signature's or a condition's body after it, which in JavaScript starts on the
+  closing bracket's line, since its statements need no `;`), or, when the line leaves none open,
+  within the block the anchor is in. Python's anchors are bounded by indentation (the block a
+  line ending in `:` opens, else the block the line is in), SQL's by their statement (to its
+  `;`). An anchor that opens nothing and is in no block (a top-level `use`, `import` or
+  assignment) is refused: nothing but the end of the file would bound it. Text that is gone or
   ambiguous fails, and so does a `file:line` citation.
-- A rationale's quoted line itself (the line of a citation's last quote, not the lines around it)
-  must mention what it justifies as a whole word and with its case: the field, the enum or
-  variant, as serialized or as a Rust or TypeScript identifier (`allowed-with-msg`:
-  `AllowedWithMsg`, `allowedWithMsg`, `allowed_with_msg`, `ALLOWED_WITH_MSG`);
-  `voting_status` is not mentioned by `kiosk_voting_status`, nor `alphabetical` by
-  `alphaBetical`. A citation of unrelated lines fails as a problem.
+- In `enum-map.json`, the code a rationale quotes (a citation's last quote, not the rest of its
+  line nor the lines around it) must name what it justifies as a whole word and with its case:
+  the field, the enum or variant, as serialized or as a Rust or TypeScript identifier
+  (`allowed-with-msg`: `AllowedWithMsg`, `allowedWithMsg`, `allowed_with_msg`,
+  `ALLOWED_WITH_MSG`); `voting_status` is not mentioned by `kiosk_voting_status`, nor
+  `alphabetical` by `alphaBetical`. The name counts in code only, not in a comment or a string
+  literal, but for a literal whose whole text is the serialized value and that is not a call's
+  argument: a SQL literal (`CHECK (status IN ('PAUSED'))`), a named attribute value
+  (`#[serde(rename = "PAUSED")]`, not `#[doc = …]`), a match pattern or a comparison
+  (`"PAUSED" =>`, `=== "PAUSED"`). `log("PAUSED")`, `bail!("PAUSED is never set")` and JSX text
+  name nothing. A citation of unrelated code fails as a problem.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
   lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and

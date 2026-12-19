@@ -322,12 +322,12 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
     assert!(
         far.problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical")),
+            .any(|p| p.contains("never names alphabetical")),
         "{:?}",
         far.problems
     );
     // The line itself.
-    assert!(compare(repo.path(), &cite("Alphabetical, // never"), &rows)
+    assert!(compare(repo.path(), &cite("Alphabetical,"), &rows)
         .problems
         .is_empty());
     // Review round 5: a line three lines away counted; only the quoted line
@@ -336,7 +336,7 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
     assert!(
         near.problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical")),
+            .any(|p| p.contains("never names alphabetical")),
         "{:?}",
         near.problems
     );
@@ -355,15 +355,56 @@ fn a_mention_keeps_its_case() {
             "rationale": format!("No writer (packages/sequent-core/src/long.rs `{quote}`).")}]})
     };
     for (line, mentioned) in [
-        ("    AlphaBetical, // x", false),
-        ("    alphaBetical, // x", false),
-        ("    Alphabetical, // x", true),
-        ("    ALPHABETICAL, // x", true),
+        ("    AlphaBetical,", false),
+        ("    alphaBetical,", false),
+        ("    Alphabetical,", true),
+        ("    ALPHABETICAL,", true),
         ("    \"alphabetical\" => x,", true),
     ] {
         std::fs::write(&source, format!("a\n{line}\nb\n")).unwrap();
         let problems = compare(repo.path(), &cite(line.trim()), &rows).problems;
         assert_eq!(problems.is_empty(), mentioned, "{line}: {problems:?}");
+    }
+}
+
+/// Review round 8: the mention could sit in a comment, a message or a call's
+/// string argument on the quoted line, and a chain's anchors were never
+/// checked: only its last quote was. The name must be in the quote's code,
+/// or be a literal that is the serialized value itself.
+#[test]
+fn a_mention_is_in_the_quotes_code() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer (packages/sequent-core/src/long.rs {quote}).")}]})
+    };
+    std::fs::write(
+        &source,
+        "fn f() {\n    // the order\n    log(\"alphabetical\");\n    bail!(\"alphabetical is never set\");\n    Alphabetical,\n}\n#[serde(rename = \"alphabetical\")]\nfn g() {\n    Alphabetical,\n}\n",
+    )
+    .unwrap();
+    for (quote, why) in [
+        ("`log(\"alphabetical\");`", "never names alphabetical"),
+        (
+            "`bail!(\"alphabetical is never set\");`",
+            "never names alphabetical",
+        ),
+        ("`// the order` > `Alphabetical,`", "a comment"),
+    ] {
+        let problems = compare(repo.path(), &cite(quote), &rows).problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{quote}: {problems:?}"
+        );
+    }
+    for quote in [
+        "`#[serde(rename = \"alphabetical\")]`",
+        "`fn f() {` > `Alphabetical,`",
+    ] {
+        let problems = compare(repo.path(), &cite(quote), &rows).problems;
+        assert!(problems.is_empty(), "{quote}: {problems:?}");
     }
 }
 
@@ -423,7 +464,7 @@ fn a_mention_is_a_whole_word() {
         checked
             .problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical as a whole word")),
+            .any(|p| p.contains("never names alphabetical as a whole word")),
         "{:?}",
         checked.problems
     );
@@ -502,8 +543,7 @@ fn a_citation_quotes_its_line_and_survives_edits_above_it() {
         json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
             "rationale": rationale}]})
     };
-    let quoted =
-        cite("No writer sets it (packages/sequent-core/src/long.rs `Alphabetical, // never`).");
+    let quoted = cite("No writer sets it (packages/sequent-core/src/long.rs `Alphabetical,`).");
     let body = "line\n    Alphabetical, // never written\nline\n";
     std::fs::write(&source, body).unwrap();
     assert!(compare(repo.path(), &quoted, &rows).problems.is_empty());
@@ -546,9 +586,8 @@ fn a_citation_quotes_its_line_and_survives_edits_above_it() {
         "impl Sorted {\n    Alphabetical, // never written\n}\nimpl Order {\n    Alphabetical, // never written\n}\n",
     )
     .unwrap();
-    let narrowed = cite(
-        "No writer (packages/sequent-core/src/long.rs `impl Order {` > `Alphabetical, // never`).",
-    );
+    let narrowed =
+        cite("No writer (packages/sequent-core/src/long.rs `impl Order {` > `Alphabetical,`).");
     assert!(problems(&narrowed).is_empty(), "{:?}", problems(&narrowed));
     let missing = cite("No writer (packages/sequent-core/src/long.rs `impl Order {` > `Custom`).");
     assert!(
@@ -687,14 +726,14 @@ fn a_variant_without_a_level_fails_unless_recorded_unreachable() {
 
     let recorded = json!({"version": 1, "unreachable": [
         {"enum": "Order", "variant": "alphabetical",
-         "rationale": "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."}]});
+         "rationale": "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order { Random, Custom, Alphabetical }`)."}]});
     let checked = compare(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     let variant = &checked.document["enums"][0]["variants"][2];
     assert_eq!(variant["state"], "unreachable");
     assert_eq!(
         variant["rationale"],
-        "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."
+        "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order { Random, Custom, Alphabetical }`)."
     );
 
     let uncited = json!({"version": 1, "unreachable": [
