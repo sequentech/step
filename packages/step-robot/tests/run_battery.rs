@@ -129,6 +129,12 @@ elif [[ $1 == compose ]] && has config "$@"; then
     printf '%s}}\n' "$json"
 elif [[ $1 == compose ]] && has run "$@" && has bootstrap "$@" && [[ $mode == bootstrap-failure ]]; then
     exit 9
+elif [[ $1 == compose ]] && has run "$@" && has bootstrap "$@" && [[ $mode == hasura-restart* ]]; then
+    # The bootstrap's exit 3: Hasura still rejects the tenant's tokens. Once, or every time.
+    if [[ $mode == hasura-restart-always || ! -e $FAKE_DOCKER_ROOT/bootstrapped-once ]]; then
+        : > "$FAKE_DOCKER_ROOT/bootstrapped-once"
+        exit 3
+    fi
 elif [[ $1 == compose ]] && has run "$@" && has --outputdir "$@" && [[ $mode == no-output ]]; then
     exit 0
 elif [[ $1 == compose ]] && has run "$@" && has --outputdir "$@"; then
@@ -918,6 +924,83 @@ fn a_failing_bootstrap_still_removes_the_stack() {
         ],
     );
     assert_eq!(code(&result), 9, "{}", stderr(&result));
+    assert!(t.robot_lanes().is_empty());
+    assert_eq!(t.compose("down").len(), 1);
+    t.assert_no_python();
+}
+
+/// The bootstrap's exit 3 (the tenant's keys are published but Hasura still rejects its
+/// tokens) restarts graphql-engine once and bootstraps again with the driver's step-robot; a
+/// second exit 3 fails the run before any lane, and the stack is still removed.
+#[test]
+fn a_hasura_that_rejects_tenant_tokens_is_restarted_once() {
+    let Some(t) = Battery::new() else { return };
+    let result = t.run_battery(
+        &[
+            "--lanes",
+            "stack",
+            "--paths",
+            "tally",
+            "--skip-images",
+            "--skip-build",
+        ],
+        &[
+            ("STEP_E2E_PROJECT", &t.project("battery-restart")),
+            ("FAKE_DOCKER_MODE", "hasura-restart"),
+        ],
+    );
+    assert_eq!(code(&result), 0, "{}", stderr(&result));
+    let calls = t.call_args();
+    let at = |wanted: &dyn Fn(&Vec<String>) -> bool| {
+        calls
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| call[0] == "compose" && wanted(call))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
+    let bootstraps = at(&|call| call.last().unwrap() == "bootstrap");
+    assert_eq!(bootstraps.len(), 2, "{calls:?}");
+    for index in &bootstraps {
+        assert_eq!(
+            after(&calls[*index], "--entrypoint"),
+            "/opt/step-e2e/bin/step-robot"
+        );
+    }
+    let restarts =
+        at(&|call| call.ends_with(&["restart".to_string(), "graphql-engine".to_string()]));
+    let ups =
+        at(&|call| call.iter().any(|arg| arg == "up") && call.last().unwrap() == "graphql-engine");
+    assert_eq!(restarts.len(), 1, "{calls:?}");
+    assert_eq!(ups.len(), 1, "{calls:?}");
+    assert!(bootstraps[0] < restarts[0] && restarts[0] < ups[0] && ups[0] < bootstraps[1]);
+    assert_eq!(t.robot_lanes(), ["stack"]);
+    assert!(
+        bootstraps[1]
+            < calls
+                .iter()
+                .position(|call| call.contains(&"--outputdir".to_string()))
+                .unwrap()
+    );
+    assert_eq!(t.compose("down").len(), 1);
+    t.assert_no_python();
+
+    let t = Battery::new().unwrap();
+    let result = t.run_battery(
+        &[
+            "--lanes",
+            "stack",
+            "--paths",
+            "tally",
+            "--skip-images",
+            "--skip-build",
+        ],
+        &[
+            ("STEP_E2E_PROJECT", &t.project("battery-restart-fails")),
+            ("FAKE_DOCKER_MODE", "hasura-restart-always"),
+        ],
+    );
+    assert_eq!(code(&result), 3, "{}", stderr(&result));
     assert!(t.robot_lanes().is_empty());
     assert_eq!(t.compose("down").len(), 1);
     t.assert_no_python();
