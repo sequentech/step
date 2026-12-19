@@ -6,6 +6,10 @@
 //! keyword library are Rust, and results are written as Robot's
 //! `output.xml` so existing report tools keep working.
 
+// The one exception, the inherited project lock's descriptor, allows it where it borrows it
+// (`tools::project_lock`).
+#![deny(unsafe_code)]
+
 pub mod browser;
 pub mod builtin;
 pub mod exec;

@@ -1009,6 +1009,19 @@ focus = ["python3", "-m", "unittest"]
 tests = ["scripts/e2e/test_*.py", "scripts/e2e/ui/test_*.py", "scripts/e2e/journeys/test_*.py"]
 workflows = ["backend-e2e.yml", "frontend-stack-e2e.yml"]
 
+# The run scripts' own tests: run-battery.sh, its project lock and the memory sampler, with
+# shell fakes and no Python (step-robot's integration tests).
+[[checks]]
+id = "cargo-test:run-scripts"
+units = ["scripts-e2e"]
+kind = "test"
+runner = "cargo"
+cost = "fast"
+cwd = "packages"
+command = "cargo test --locked -p step-robot --test run_battery --test project_lock --test sample_memory"
+paths = ["packages/step-robot/tests/run_battery.rs", "packages/step-robot/tests/project_lock.rs", "packages/step-robot/tests/sample_memory.rs", "packages/step-robot/tests/support/**", "packages/step-robot/src/tools/project_lock.rs"]
+workflows = ["robot-election.yml"]
+
 [[checks]]
 id = "java:keycloak-extensions"
 units = ["keycloak-extensions"]
