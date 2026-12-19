@@ -117,7 +117,15 @@ COPY ./ui-test-kit ./ui-test-kit
 COPY ./test-support ./test-support
 COPY ./keycloak-ui ./keycloak-ui
 COPY ./keycloak-extensions/sequent-theme ./keycloak-extensions/sequent-theme
-RUN yarn install --frozen-lockfile --non-interactive
+# The registry sometimes stalls on large tarballs (ESOCKETTIMEDOUT at yarn's
+# 30-second default): wait longer for each download, and try the install
+# again before failing the build. The lockfile stays frozen.
+RUN for attempt in 1 2 3; do \
+        yarn install --frozen-lockfile --non-interactive --network-timeout 300000 && exit 0; \
+        echo "yarn install failed (attempt ${attempt} of 3)" >&2; \
+        sleep $((attempt * 15)); \
+    done; \
+    exit 1
 # The themes compile ui-core sources that import sequent-core, a peer
 # dependency the portals provide. No portal is installed here.
 RUN mkdir -p node_modules/sequent-core \
