@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Pipes | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/velvet/velvet_pipes"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Pipes | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/velvet/velvet_pipes"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/velvet/velvet_pipes" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/velvet/velvet_pipes" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Pipes","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/velvet/velvet_pipes"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.d8191294.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.17f75ede.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -115,6 +115,14 @@ not kept: the retry draws those ties again, from its own fresh seed.</li>
 draws, so a second tally session of the same election draws every tie from
 its own seed.</li>
 </ul>
+<p>Windmill reads the lots of every results event of the session on each run,
+and fails the run if one is missing. Nothing deletes a single results event:
+the stored results reference it (<code>ON DELETE RESTRICT</code>), no Hasura role may
+delete it, and the only code that deletes results events is the deletion of
+the whole election event, which deletes its tally sessions with them. A
+results event of a live tally session is therefore assumed to stay; one
+removed by hand from the database fails every later run of its session
+rather than letting it draw those ties again.</p>
 <p>The record is part of the output:</p>
 <ul>
 <li class=""><code>velvet-do-tally/lot.json</code>: the seed of the run and where it came from
@@ -144,6 +152,24 @@ having none.</p>
 type <code>irv_tie_break</code> for any counting algorithm: the stored value predates
 plurality ties and stays, as the database constraint and the admin portal
 know it (the Rust variant is <code>TallySessionResolutionType::TieBreak</code>).</p>
+<p>A tie for several seats left to an external procedure has one record per
+seat, each for the candidates the earlier seats left; velvet applies a
+decision only to the same tied candidates (round none). A rerun keeps a
+pending record only for the same tie (round, sorted tied candidates and
+votes) and creates one otherwise. A record becomes <code>superseded</code>, kept for
+the audit trail but never applied nor decided again, when:</p>
+<ul>
+<li class="">the administrator changes the decision of an earlier seat or round of the
+contest: every later record of the contest, resolved or pending, is set
+aside (its <code>annotations.superseded</code> names the revised record), and the
+rerun waits for those seats again in new records, so changing the earlier
+decision back never brings a set-aside decision back without a pause; a
+submission that also decides one of those later records is refused;</li>
+<li class="">a rerun no longer meets the tie a pending record waits for (it names the
+results event in <code>annotations.superseded</code>).</li>
+</ul>
+<p>A submission without any decision is refused: it would change nothing, yet
+resume or recount the tally.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="generate_db">generate_db<a href="#generate_db" class="hash-link" aria-label="Direct link to generate_db" title="Direct link to generate_db" translate="no">​</a></h3>
 <p>Creates a SQLite database containing the tally results for efficient querying and reporting.</p>
 <p><strong>Location</strong>: <code>/packages/velvet/src/pipes/generate_db/</code></p>
