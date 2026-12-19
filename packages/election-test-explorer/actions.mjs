@@ -76,7 +76,7 @@ export async function unpack(archive, work, prefix, context = {}) {
         await unpackEvidence(member, dir, tests)
         await unpackRandomElections(dir, tests)
         // The same validation as a local run: schema 2, known fields only.
-        const {name, generator, generated, status, durationMs, errors, complete} = run
+        const {name, generator, generated, status, durationMs, errors, complete, interrupted} = run
         if (run.metadata !== undefined && (!run.metadata || typeof run.metadata !== "object" || Array.isArray(run.metadata))) {
             throw new Error("Invalid Explorer data")
         }
@@ -86,7 +86,8 @@ export async function unpack(archive, work, prefix, context = {}) {
             if (!metadata[key] && typeof value === "string" && value) metadata[key] = value
         }
         await writeFile(join(dir, complete ? "explorer.json" : "explorer.jsonl"), complete ?
-            JSON.stringify({schemaVersion: 2, name, generator, generated, metadata, status, durationMs, errors, tests}) :
+            JSON.stringify({schemaVersion: 2, name, generator, generated, metadata, status, durationMs, errors, tests,
+                ...(interrupted === true ? {interrupted} : {})}) :
             [JSON.stringify({schemaVersion: 2, kind: "run", name, generator, generated, metadata}),
                 ...tests.map(test => JSON.stringify({...test, kind: "test"}))].join("\n") + "\n")
     }

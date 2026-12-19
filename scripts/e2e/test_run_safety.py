@@ -803,6 +803,9 @@ elif args[0] == "image" and mode == "no-images":
 elif args[0] == "kill" and mode == "overrun":
     # The watchdog's SIGINT reaches the lane's runner, which stops after its running case.
     Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted").write_text(" ".join(args))
+elif args[0] == "kill" and mode == "ended":
+    # The lane's container is already gone: the interrupt reaches nothing.
+    sys.exit(1)
 elif args[0] in ("ps", "network", "volume") and mode == "collision":
     print("owned-by-another-run")
 elif args[0] == "compose" and "config" in args:
@@ -823,6 +826,10 @@ elif args[0] == "compose" and "run" in args and "--outputdir" in args and mode =
     sys.exit(0)
 elif args[0] == "compose" and "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
+    if mode == "ended":
+        # A lane that ends just after its budget: the watchdog's interrupt finds no container.
+        import time
+        time.sleep(3)
     if mode == "overrun":
         # A lane that runs until the watchdog interrupts it, then passes every case it ran.
         import time
@@ -1138,6 +1145,15 @@ class BatteryRunSafety(unittest.TestCase):
                                   STEP_E2E_LANE_SECONDS="60")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Failed", result.stderr)
+        # Review round 6: the mark was written before the interrupt, so a lane that ended as
+        # its budget ran out failed though nothing interrupted it.
+        result = self.run_battery("--lanes", "core", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT=self.project("battery-overrun"), FAKE_DOCKER_MODE="ended",
+                                  STEP_E2E_LANE_SECONDS="1")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Lane core used its budget of 1 seconds", result.stderr)
+        self.assertNotIn("ran past its budget", result.stderr)
+        self.assertEqual(list(self.root.rglob(".lane-overran-*")), [])
 
     def test_a_run_interrupted_mid_lane_leaves_no_watchdog_behind(self):
         # Review round 4: a run interrupted mid-lane left the watchdog to kill a container
@@ -1268,7 +1284,9 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_bad_options_lanes_and_paths_are_refused_before_docker(self):
-        for args in (["--lanes", "core,nightly"], ["--paths", "missing"], ["--paths", "../ballot"],
+        # Review round 6: read stopped at a newline, so "core<newline>stack" ran core alone.
+        for args in (["--lanes", "core,nightly"], ["--lanes", "core\nstack"], ["--lanes", "core, stack"],
+                     ["--lanes", "Core"], ["--paths", "missing"], ["--paths", "../ballot"],
                      ["--bogus"], ["--suite", "robot"]):  # fmt: skip
             with self.subTest(args=args):
                 self.assertEqual(self.run_battery(*args).returncode, 2)
@@ -1577,7 +1595,7 @@ class MissingTools(unittest.TestCase):
                 try:
                     case.setUp()
                 except unittest.SkipTest as skipped:
-                    self.fail(f"skipped under CI: {skipped}")
+                    self.fail(f"skipped though STEP_E2E_REQUIRE_TOOLS=1: {skipped}")
                 except case.failureException as failure:
                     self.assertIn("which STEP_E2E_REQUIRE_TOOLS=1 requires", str(failure))
                 else:

@@ -393,8 +393,8 @@ Windmill's beat reviews the boards, every 15 seconds by default on both lines
 may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
 the tolerance. The marginal cost is the difference of two such times, so it has two ticks.
 
-Report-only values are measured, shown and recorded, and fail only when the runner is too noisy to
-judge their case (below): the 99th percentile of a
+Report-only values are measured, shown and recorded (unless their calibration drifted past the
+bound, below), and never fail: the 99th percentile of a
 minute's casts, the sign-in, the import and the fill (on the uncapped services, which other work on
 a shared runner slows), the load case's storage (a few thousand ballots, whose per-ballot size the
 tables' fixed overhead moves) and the tally's time per ballot (which includes the tally's fixed
@@ -447,24 +447,54 @@ the import, the fill, casting under load) by the rate on every core the driver s
 memory are absolute and never scaled.
 
 Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates on a quiet host: before its work, and after it, each time once
-the stack has gone idle. The run script's sampler writes each sampled service's CPU time
-(`cpu.stat`'s `usage_usec`) beside its memory, and a calibration waits until those services have
-used less than 0.75 of a core together over the last 5 seconds (an idle release 10.1 stack used 0.44
-to 0.46), at most 180 seconds; past that it calibrates anyway and the case's table row says the
-stack was still busy. So a stack still busy with the case's work, or with a pull request that leaves
-it busy, never slows a calibration. Each wait is recorded in `run.json`'s `cases` and in the
-summary. A normalised value is scaled once, by the mean of its own calibration's two rates (one core
-for a one-core metric, all cores for an all-core one), and its drift is how far that rate moved
-between them. The mean is within half the drift of either rate, so the value's tolerance is widened
-by half its drift, never past the metric's largest tolerance (20% for a time, 30% for the load),
-shown as "tolerance widened by ... points for the runner's drift" in the table: at a 10% drift a
-tally may be 15% slower than its recorded runs scaled to this runner, so a 20% slower one fails.
+round. Each case measures both rates before its work and after it, each time once the whole stack
+has gone idle, and a case whose stack does not go idle fails. The run script's sampler writes the
+CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
+services beside their memory, and every other one (Hasura, the queues, the object store, the
+portals' backends...) on a CPU-only line. A calibration waits until those containers together have
+used less than the idle bound over the last 5 seconds. The bound is 0.75 of a core on the runner it
+was measured on (an idle release 10.1 stack's seven limited services used 0.44 to 0.46; that runner
+signs about 9,700 signatures per second on one core), scaled up on a slower runner by how much
+slower its one-core rate is, since the same background work takes more of a slower core: at most
+three times, at most a quarter of the runner's cores, never under 0.75 (the run's first one-core
+round, then the fastest one-core rate it measured, says how fast the runner is). A calibration
+waits at most 180 seconds; once one wait of the run has timed out, the later ones wait at most 20
+seconds, so a stack that never goes idle fails its cases without adding minutes per calibration.
+A calibration that did not find the stack idle fails its case, naming the busiest containers and
+their cores, and nothing of the case is recorded: a busy stack's calibration does not measure the
+runner, and a stack that stays busy (a pull request that leaves a task spinning) is a regression
+of its own. So does a calibration without any CPU samples when `STEP_E2E_REQUIRE_TOOLS=1`, which
+CI sets; locally it calibrates and says so. Each wait (how long, whether the stack went idle, its
+cores, the bound and, when busy, the busiest containers) is recorded in `run.json`'s `cases` and in
+the summary.
+
+The idle level after a case is not compared with the level before it: two idle calibrations of the
+same work differed by up to 0.41 of a core on the development host (0.14 before the 10,000-ballot
+case, 0.55 after it), so a bound on the rise would fail good runs, while work a case leaves
+running (a core or more) keeps the stack above the bound and fails it.
+
+A normalised value is scaled once, by the mean of its own calibration's two rates (one core for a
+one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
+them. The mean is within half the drift of either rate, so the value's tolerance is widened by half
+its drift, never past the metric's largest tolerance (20% for a time, 30% for the load), shown as
+"tolerance widened by ... points for the runner's drift" in the table. The mean can itself be off
+by up to half the drift from the speed the runner had during the work, so at the 10% bound the
+worst case lets through more than the tolerance says: a time may be 20% over its recorded runs
+scaled by a mean up to 5% too slow, about 26% slower than the runner's speed during the work
+(1.20 / 0.95), and casts per second may be 30% under a baseline scaled by a mean up to 5% too
+fast, about 33.5% lower (0.70 × 0.95). Without drift and with a steady history, a time more than
+10% slower (and more than one tick, for work Windmill's beat advances) or a load more than 15% lower
+than its recorded runs fails.
+
 Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
 fails on every run, pull request or push, with "the runner is too noisy to judge this case": its
-normalised values, report-only ones included, are `unjudged`, and nothing of the case is recorded.
-The absolute values are judged whatever the drift.
+judged normalised values are `unjudged`, and nothing of the case is recorded. Only the rates the
+case's judged values use count: a report-only value is never judged, so its calibration's drift
+fails nothing (the 100,000-ballot case's all-core values, the import and the fill, are all
+report-only) and the value is shown but not recorded. A drift of the all-core rate therefore never
+fails the 100,000-ballot case nor takes its marginal cost away. The absolute values are judged
+whatever the drift.
 
 #### Memory
 
@@ -473,10 +503,17 @@ While the plurality lane runs, the run script samples every second the working s
 (`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results directory,
 which starts with one `# service` line per service and its memory limit). The driver has no Docker access; each benchmark case reads the samples of its own window when it
 ends: every case fails on an OOM kill in its window, and the 100,000-ballot case also judges each
-service's peak. A limited service with no sample in the 100,000-ballot case's window fails it, a
-file that names no service fails every case, and so does a sampler that stopped: a last sample older
-than three of its intervals (the file's `# interval` line) before the case's end fails the case
-rather than judge a partial window.
+service's peak. A kill outside every case's window is not lost: each case also fails on the kills
+since the previous case's last calibration (or the lane's start) up to its own work, and on those
+while its stack went idle and it calibrated after its work; and the run script fails the run
+(`plurality-oom`) on any kill the samples show during the lane, the time after the last case
+included. A required service with no running container when the sampler starts is written as a
+`# unsampled` line and fails every benchmark case. A limited service with no sample in the
+100,000-ballot case's window fails it, a file that names no service fails every case, and so does a
+sampler that stopped: a last sample older than three of its rounds before the case's end fails the
+case rather than judge a partial window. A round's spacing is the file's `# interval` line, or the
+median time between the rounds the file holds when that is longer (under the `docker stats`
+fallback a round takes a second or more per container), so a slow sampler is not read as stopped.
 `memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
@@ -509,13 +546,16 @@ the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is
 path in the checkout.
 
 A case records its values in the history only when nothing failed it (a refused cast, a missing
-value, an OOM kill, a stopped sampler, a runner too noisy to judge): a case with a missing value
+value, an OOM kill, a stopped sampler, a stack that did not go idle, a runner too noisy to judge): a
+case with a missing value
 records none of its values. A value of a commit the history already holds a value of the same key
 from is not recorded again, so a re-run of a push counts its commit once. A history that is not one
 (not JSON, another `version`, an entry without a key, a value or a calibration), or a
 `STEP_ROBOT_BENCHMARK_HISTORY` that names no file, fails every case of the run, and is never judged
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
-variable unset.
+variable unset: nothing can then fail against a baseline, so the summary and the Explorer say **No
+history: nothing judged** in bold, `run.json` has `"history": false`, and in CI the shard's run step
+emits a `::warning` (a `::notice` on a dispatch that resets the history).
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
 jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-<run

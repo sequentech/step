@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What the Explorer's tests need from the host. Locally a test whose tool is missing is
-// skipped; under CI (GitHub sets CI=true) it runs and fails, since the workflow provides every
-// tool and a skip there would hide that the test never ran.
+// What the Explorer's tests need from the host. A test whose tool is missing is skipped,
+// unless STEP_E2E_REQUIRE_TOOLS=1: then it runs and fails. The robot-election workflow sets
+// it in the steps that provide every tool, where a skip would hide that the test never ran;
+// CI=true alone decides nothing (other workflows run these tests without the tools).
 
 import {strict as assert} from "node:assert"
 import {execFileSync} from "node:child_process"

@@ -165,6 +165,8 @@ function runInfo(data, complete) {
         metadata,
     }
     if (complete) {
+        // A run a signal stopped (the lane's watchdog): the cases after it never ran.
+        if (data.interrupted === true) run.interrupted = true
         run.status = status(data.status)
         run.durationMs = duration(data.durationMs)
         requireValid(data.errors === undefined || Array.isArray(data.errors))

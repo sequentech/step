@@ -267,7 +267,9 @@ fn run(cli: Cli) -> Result<u8> {
     }
     if let Some(dir) = &cli.explorer {
         let xml = output::render(&result, &errors, &generated);
-        step_robot::explorer::write_run(&xml, dir, &explorer_metadata)
+        let interrupted =
+            step_robot::exec::stop_requested().load(std::sync::atomic::Ordering::SeqCst);
+        step_robot::explorer::write_run_of(&xml, dir, &explorer_metadata, interrupted)
             .with_context(|| format!("writing the Explorer data in {}", dir.display()))?;
     }
     // Counts and the exit status are those of the result as Robot reads it back.

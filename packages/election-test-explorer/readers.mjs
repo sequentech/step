@@ -186,7 +186,7 @@ function runner(data) {
     return out
 }
 
-/** A wait for the idle stack before a calibration: `{waited_seconds, idle, cores}`. */
+/** A wait for the idle stack before a calibration: `{waited_seconds, idle, cores, threshold, busiest}`. */
 function idleWait(data, what) {
     check(isObject(data), what + " is not an object")
     const out = {waited_seconds: number(data.waited_seconds, what + " wait")}
@@ -194,6 +194,17 @@ function idleWait(data, what) {
     check(data.idle === null || data.idle === undefined || typeof data.idle === "boolean", what + " idle is not true, false or null")
     out.idle = typeof data.idle === "boolean" ? data.idle : null
     if (data.cores !== undefined && data.cores !== null) out.cores = number(data.cores, what + " cores")
+    if (data.threshold !== undefined && data.threshold !== null) out.threshold = number(data.threshold, what + " threshold")
+    // The busiest containers when the wait ended; a restarted one's cores are null.
+    if (data.busiest !== undefined && data.busiest !== null) {
+        const busiest = list(data.busiest, what + " busiest", 10).map((busy, index) => {
+            check(isObject(busy), what + " busiest " + (index + 1) + " is not an object")
+            const item = {service: label(busy.service, what + " busiest service", 200)}
+            if (busy.cores !== undefined && busy.cores !== null) item.cores = number(busy.cores, what + " busiest cores")
+            return item
+        })
+        if (busiest.length) out.busiest = busiest
+    }
     return out
 }
 
@@ -209,7 +220,7 @@ function benchmarkCase(data, index) {
     }
     const idle = data.idle ?? {}
     check(isObject(idle), what + " idle is not an object")
-    for (const key of ["before", "after"]) {
+    for (const key of ["before", "first_after", "after"]) {
         if (idle[key] !== undefined && idle[key] !== null) out[key] = idleWait(idle[key], what + " " + key)
     }
     return out
@@ -219,6 +230,8 @@ function benchmarkCase(data, index) {
 export function readBenchmarks(data) {
     check(isObject(data) && data.version === 1, "benchmarks/run.json is not version 1")
     const out = {version: 1, discarded: data.discarded === true, unjudged: data.unjudged === true}
+    // false when the run read no recorded history (an expired or evicted cache): nothing was judged.
+    if (typeof data.history === "boolean") out.history = data.history
     if (data.drift !== undefined && data.drift !== null) out.drift = number(data.drift, "the drift")
     Object.assign(out, optional("product", data.product, "the product", 40), optional("commit", data.commit, "the commit", 80),
         optional("recorded_at", data.recorded_at, "the time", 60))

@@ -164,6 +164,7 @@ jobs:
           INCLUDE: ${{ inputs.include }}
           EXCLUDE: ${{ inputs.exclude }}
           TEST: ${{ inputs.test }}
+          RESET_HISTORY: ${{ inputs.reset_benchmark_history && 'true' || 'false' }}
         run: |
           robot="$RUNNER_TEMP/step-robot/step-robot"
           chmod +x "$robot"
@@ -351,6 +352,9 @@ jobs:
       # dispatch on it that resets the history. Every run fails on a value it could not judge
       # (the runner too noisy), so a history never stops silently.
       STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
+      # The workflow provides every tool: a benchmark case whose stack has no CPU samples to say
+      # whether it went idle fails instead of calibrating anyway.
+      STEP_E2E_REQUIRE_TOOLS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -405,6 +409,11 @@ jobs:
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           if [[ -f .cache/benchmarks/history.json ]]; then
             export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
+          elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
+            echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
+          elif [[ ,$LANES, == *,plurality,* ]]; then
+            # An expired or evicted cache would otherwise judge nothing without a word.
+            echo "::warning title=Benchmarks::No history: nothing judged. No recorded runs were restored (the benchmarks' cache expired, was evicted or was never saved), so every benchmark is no-baseline."
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 

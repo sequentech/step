@@ -564,7 +564,26 @@ pub fn write_from_xml(xml: &str, dir: &Path) -> Result<()> {
 /// # Errors
 /// When the XML is not Robot output or the file cannot be written.
 pub fn write_run(xml: &str, dir: &Path, metadata: &[(String, String)]) -> Result<()> {
+    write_run_of(xml, dir, metadata, false)
+}
+
+/// [`write_run`] for a run a signal stopped (`interrupted`: a watchdog past the
+/// lane's budget, or Ctrl-C): its data says so, and the Explorer's diff never
+/// counts it as a whole shard of its lane, since the cases after the signal
+/// never ran.
+///
+/// # Errors
+/// When the XML is not Robot output or the file cannot be written.
+pub fn write_run_of(
+    xml: &str,
+    dir: &Path,
+    metadata: &[(String, String)],
+    interrupted: bool,
+) -> Result<()> {
     let mut data = from_output_xml(xml)?;
+    if interrupted {
+        data["interrupted"] = json!(true);
+    }
     if let Some(known) = data["metadata"].as_object_mut() {
         for (name, value) in metadata {
             if !known.contains_key(name) {
@@ -851,6 +870,14 @@ mod tests {
         // output.xml's own value wins; what it lacks is added.
         assert_eq!(data["metadata"]["Background seed"], "1");
         assert_eq!(data["metadata"]["Lane"], "core");
+        assert!(data.get("interrupted").is_none());
+        // Review round 6: a run a signal stopped says so, so the Explorer's diff
+        // never reads it as a whole shard.
+        write_run_of(XML, dir.path(), &metadata, true).unwrap();
+        let data: Json =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("explorer.json")).unwrap())
+                .unwrap();
+        assert_eq!(data["interrupted"], true);
     }
 
     /// Review 10.1 #6: the ID held the lane's suite name, so renaming the lane

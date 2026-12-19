@@ -52,6 +52,8 @@
 #                              only when a report holds every shard the plan gave it
 #   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
 #                              (default 1; scripts/e2e/sample-memory.sh)
+#   STEP_E2E_REQUIRE_TOOLS     1 (as CI sets): a benchmark case without CPU samples to say
+#                              whether the stack was idle fails instead of calibrating anyway
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
 #   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first (default 1)
@@ -92,7 +94,12 @@ while (($#)); do
     shift
 done
 # Each comma-separated name must be a lane as written: selected() and step-robot select match
-# names exactly, so "core, stack" would otherwise run core alone.
+# names exactly, so "core, stack" would otherwise run core alone, and read stops at a newline,
+# so "core<newline>stack" would drop stack: only lowercase names, digits, dashes and commas.
+if [[ $lanes == *[^a-z0-9,-]* ]]; then
+    echo "--lanes takes lane names separated by commas, without spaces: '$lanes'" >&2
+    exit 2
+fi
 IFS=, read -r -a lane_names <<< "$lanes"
 for lane in ${lane_names[@]+"${lane_names[@]}"}; do
     case "$lane" in
@@ -510,8 +517,9 @@ robot_in() {
             sleep "$budget" & sleeper=$!
             wait "$sleeper"
             echo "Lane $lane used its budget of $budget seconds; stopping after the running case" >&2
-            : > "$overran"
+            # The mark only once the interrupt landed: a lane that ended meanwhile did not overrun.
             $DOCKER kill --signal INT "$container" > /dev/null 2>&1 || exit 0
+            : > "$overran"
             sleep 900 & sleeper=$!
             wait "$sleeper"
             $DOCKER kill "$container" > /dev/null 2>&1 || true
@@ -534,6 +542,7 @@ robot_in() {
         --env "STEP_E2E_SHARD=${STEP_E2E_SHARD:-}" --env "STEP_E2E_PLAN=${STEP_E2E_PLAN:-}" \
         --env "STEP_E2E_COMMIT=$commit" \
         --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
+        --env "STEP_E2E_REQUIRE_TOOLS=${STEP_E2E_REQUIRE_TOOLS:-}" \
         "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
@@ -552,18 +561,25 @@ robot_in() {
 }
 # The plurality lane's benchmarks judge each service's peak memory: the host samples the
 # services' cgroups into the lane's results, where the driver reads its cases' windows
-# (scripts/e2e/sample-memory.sh).
+# (scripts/e2e/sample-memory.sh). A required service with no running container is passed
+# without one, so the sampler names it and the benchmark cases fail; every other running
+# container of the stack is sampled for its CPU, since the cases calibrate the runner only
+# once the whole stack is idle.
 memory_services=(windmill trustee1 trustee2 harvest postgres postgres-b4v6 keycloak)
 memory_sampler=''
 start_memory_sampler() {
-    local service id pairs=()
+    local service id pairs=() others=()
     for service in "${memory_services[@]}"; do
         id=$(compose ps --quiet "$service" 2> /dev/null | head -n 1)
-        if [[ -n $id ]]; then pairs+=("$service=$id"); fi
+        pairs+=("$service=$id")
     done
-    ((${#pairs[@]})) || return 0
+    while read -r service id; do
+        [[ -n $service && -n ${id:-} ]] || continue
+        [[ " ${memory_services[*]} " == *" $service "* ]] && continue
+        others+=("$service=$id")
+    done < <(compose ps --format '{{.Service}} {{.ID}}' 2> /dev/null)
     DOCKER=$DOCKER scripts/e2e/sample-memory.sh "$OUTPUT/benchmarks/memory.tsv" \
-        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" &
+        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" -- ${others[@]+"${others[@]}"} &
     memory_sampler=$!
 }
 stop_memory_sampler() {
@@ -572,6 +588,17 @@ stop_memory_sampler() {
         wait "$memory_sampler" 2> /dev/null || true
         memory_sampler=''
     fi
+}
+# Any OOM kill the sampler saw during the plurality lane fails the run, wherever it fell: the
+# benchmark cases answer for those from the lane's start to their last calibration, this for
+# those after the last case.
+memory_oom_kills() {
+    local samples="$OUTPUT/benchmarks/memory.tsv" killed
+    [[ -f $samples ]] || return 0
+    killed=$(awk -F '\t' '$1 !~ /^#/ && NF >= 5 && $3 != "cpu" && $5 + 0 > 0 { print $2 }' "$samples" | sort -u)
+    [[ -z $killed ]] && return 0
+    echo "The kernel killed processes for lack of memory during the plurality lane: ${killed//$'\n'/ }" >&2
+    return 1
 }
 report() {
     local outputs=() lane mode=--report-only ran=() set=pr
@@ -643,5 +670,8 @@ for lane in core plurality stack browser; do
     while IFS= read -r arg; do args+=("$arg"); done <<< "$(lane_args "$lane")"
     if [[ $lane == plurality ]]; then start_memory_sampler; fi
     robot_in "$lane" "${args[@]}"
-    if [[ $lane == plurality ]]; then stop_memory_sampler; fi
+    if [[ $lane == plurality ]]; then
+        stop_memory_sampler
+        memory_oom_kills || failed+=(plurality-oom)
+    fi
 done
