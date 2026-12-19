@@ -708,13 +708,12 @@ pub struct Calibrated {
 }
 
 impl Calibrated {
-    /// The stack's CPU beside this calibration, in cores: the larger of its
-    /// level when the wait ended and while the rates were measured.
+    /// The stack's CPU beside this calibration, in cores: its level while the
+    /// rates were measured, or without samples of that time its level when the
+    /// wait ended. A level still falling when the wait ended (the work after a
+    /// case winding down) would correct the rate for a load that was gone.
     pub fn stack(&self) -> Option<f64> {
-        match (self.quiet.cores, self.during) {
-            (Some(waited), Some(during)) => Some(waited.max(during)),
-            (waited, during) => waited.or(during),
-        }
+        self.during.or(self.quiet.cores)
     }
 
     /// The rates as on the cores the stack left free ([`free_rates`]).
@@ -2843,6 +2842,8 @@ mod tests {
             during,
         };
         assert_eq!(calibrated(Some(0.1), Some(1.0)).stack(), Some(1.0));
+        // A level that fell by the time the rates were measured: only what was there counts.
+        assert_eq!(calibrated(Some(2.8), Some(0.4)).stack(), Some(0.4));
         assert!((calibrated(Some(0.1), Some(1.0)).free().multi - 92_000.0).abs() < 1e-6);
         assert_eq!(calibrated(Some(0.1), None).stack(), Some(0.1));
         assert_eq!(calibrated(Some(0.1), Some(1.0)).busy_during("before"), None);
