@@ -1234,3 +1234,55 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         "{explorer_step}"
     );
 }
+
+/// The battery runs no Python: run-battery.sh holds its project lock with step-robot and has
+/// run.sh check it with the same step-robot and bootstrap the stack with the driver's; the
+/// workflow tests all of it with cargo. run.sh keeps the Python lock and bootstrap only for
+/// the journeys suite, which sets no STEP_E2E_BATTERY_STEP_ROBOT, and coverage.py only for
+/// coverage runs, which the battery refuses.
+#[test]
+fn the_battery_path_runs_no_python() {
+    let battery = read("scripts/e2e/run-battery.sh");
+    let commands = battery
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!commands.to_lowercase().contains("python"));
+    assert!(!commands.contains(".py"));
+    assert!(battery.contains(
+        "if ! \"$STEP_ROBOT\" project-lock --check \"$STEP_E2E_PROJECT\"; then\n    exec \"$STEP_ROBOT\" project-lock \"$STEP_E2E_PROJECT\" -- \"$ROOT/scripts/e2e/run-battery.sh\""
+    ));
+    assert!(battery.contains("export STEP_E2E_BATTERY_STEP_ROBOT=$STEP_ROBOT"));
+    assert!(battery.contains("STEP_E2E_COVERAGE"));
+    let run = read("scripts/e2e/run.sh");
+    let python: Vec<&str> = run
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("python3"))
+        .collect();
+    assert_eq!(
+        python,
+        [
+            "project_lock=(python3 \"$ROOT/scripts/e2e/project_lock.py\")",
+            "python3 /workspaces/step/scripts/e2e/coverage.py /coverage /opt/step-e2e/bin",
+        ]
+    );
+    for battery_branch in [
+        "if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then\n    project_lock=(\"$STEP_E2E_BATTERY_STEP_ROBOT\" project-lock)\nelse",
+        "if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then\n        compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap\n    else",
+    ] {
+        assert!(run.contains(battery_branch), "{battery_branch}");
+    }
+    let workflow = workflow();
+    assert!(!workflow.to_lowercase().contains("python"));
+    let checks = job(&workflow, "checks", "build");
+    let step = &checks[checks
+        .find("name: Check the runner's safety around its project and ownership")
+        .unwrap()..];
+    let step = &step[..step.find("\n      - ").unwrap()];
+    assert!(step.contains("STEP_E2E_REQUIRE_TOOLS: \"1\""), "{step}");
+    assert!(step.contains(
+        "run: cargo test --locked -p step-robot --test run_battery --test project_lock --test sample_memory"
+    ));
+}

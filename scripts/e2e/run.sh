@@ -20,6 +20,10 @@
 #
 # Environment:
 #   STEP_ROBOT_ELECTORATE eligible voters for the five-ballot election (default 5)
+#   STEP_E2E_BATTERY_STEP_ROBOT  set by scripts/e2e/run-battery.sh, which runs no Python: its
+#                          host step-robot holds and checks the project lock (step-robot
+#                          project-lock, the lock project_lock.py takes) and the driver's
+#                          step-robot bootstraps the stack (step-robot bootstrap)
 #   DOCKER                 docker command (default "docker", e.g. "sudo docker")
 #   STEP_E2E_PROJECT       compose project name (default unique per invocation)
 #   STEP_E2E_OUTPUT_DIR    logs/results (default .cache/backend-e2e/<project>)
@@ -140,8 +144,13 @@ PROJECT=${STEP_E2E_PROJECT:-step-e2e-$(id -u)-$$-$RANDOM}
 # The inherited descriptor also lets the UI wrapper retain this claim through
 # browser execution and cleanup. Inspection, builds and explicit --down all lock.
 export STEP_E2E_PROJECT=$PROJECT
-if ! python3 "$ROOT/scripts/e2e/project_lock.py" --check "$PROJECT"; then
-    exec python3 "$ROOT/scripts/e2e/project_lock.py" "$PROJECT" "$ROOT/scripts/e2e/run.sh" ${original_args[@]+"${original_args[@]}"}
+if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then
+    project_lock=("$STEP_E2E_BATTERY_STEP_ROBOT" project-lock)
+else
+    project_lock=(python3 "$ROOT/scripts/e2e/project_lock.py")
+fi
+if ! "${project_lock[@]}" --check "$PROJECT"; then
+    exec "${project_lock[@]}" "$PROJECT" "$ROOT/scripts/e2e/run.sh" ${original_args[@]+"${original_args[@]}"}
 fi
 OUTPUT=${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$PROJECT}
 # The UI wrapper supplies a fresh token to recognize this invocation's claim,
@@ -295,15 +304,23 @@ printf '%s\n' "$PROJECT" > "$OUTPUT/$STARTED_MARKER"
 compose up --detach --wait --wait-timeout 900 "${SERVICES[@]}"
 
 phase "Waiting for the super tenant"
+# Exit status 3: the tenant's keys are published but Hasura still rejects its tokens.
+bootstrap() {
+    if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then
+        compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap
+    else
+        compose run --rm --no-deps driver bootstrap
+    fi
+}
 set +e
-compose run --rm --no-deps driver bootstrap
+bootstrap
 bootstrapped=$?
 set -e
 if ((bootstrapped == 3)); then
     phase "Restarting Hasura to reload the JWKS"
     compose restart graphql-engine
     compose up --detach --wait --wait-timeout 300 graphql-engine
-    compose run --rm --no-deps driver bootstrap
+    bootstrap
 elif ((bootstrapped != 0)); then
     exit "$bootstrapped"
 fi

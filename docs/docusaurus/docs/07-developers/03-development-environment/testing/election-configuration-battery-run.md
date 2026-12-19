@@ -68,7 +68,15 @@ starts.
 lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
 that `scripts/e2e/run.sh --keep --bootstrap-only` starts in a Compose project of the run's own, under
 its project lock, and that `scripts/e2e/run.sh --down` removes. A run never touches a developer stack
-or another run's project.
+or another run's project. No Python runs on the way: `step-robot project-lock` holds the project
+lock (the lock `scripts/e2e/project_lock.py` takes for the Python journeys, so the two exclude each
+other), and the driver's `step-robot bootstrap` waits for the super tenant, enrols the
+administrator and registers and enrols the trustees.
+
+The runner's own tests are step-robot's Rust tests, with shell fakes for Docker:
+`cargo test -p step-robot --test run_battery --test project_lock --test sample_memory` from
+`packages` (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
+skipping them).
 
 ## First start
 

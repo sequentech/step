@@ -14,7 +14,7 @@ use super::client::{
 };
 use crate::exec::Ctx;
 use crate::libraries::fixtures::repository_root;
-use crate::libraries::process::{self, NotFinished};
+use crate::libraries::process::{self, Deadline, NotFinished};
 use crate::libraries::py;
 use crate::libraries::settings::is_falsy;
 use crate::library::Failure;
@@ -407,7 +407,7 @@ pub fn admin_token() -> Result<String, Failure> {
 ///
 /// # Errors
 /// When step-cli fails.
-pub fn configure_step_cli(ctx: &mut Ctx<'_>, cli: &StepCli) -> Result<(), Failure> {
+pub fn configure_step_cli<D: Deadline + ?Sized>(ctx: &mut D, cli: &StepCli) -> Result<(), Failure> {
     let (tenant, hasura, keycloak) = (tenant_id()?, env("HASURA_ENDPOINT")?, env("KEYCLOAK_URL")?);
     let (user, password, secret) = (
         env("ADMIN_USERNAME")?,
