@@ -556,6 +556,11 @@ function benchmarksView() {
             calibrations.append(thead, tbody)
             box.append(make("p", "Each case calibrates the runner once the stack has gone idle, before and after its work.", "doc"),
                 calibrations)
+            for (const item of benchmark.cases) {
+                for (const warning of item.warnings ?? []) {
+                    box.append(make("p", "Warned, not failed (a pull request's run; a push fails on it): " + item.case + ": " + warning, "note"))
+                }
+            }
         }
         const table = make("table", null, "grid")
         const header = make("tr")

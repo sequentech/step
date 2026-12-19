@@ -213,7 +213,7 @@ function idleWait(data, what) {
     return out
 }
 
-/** A case's calibrations: its waits for the idle stack, the drift of each rate and whether it calibrated again. */
+/** A case's calibrations: its waits for the idle stack, the drift of each rate, whether it calibrated again and what only warned. */
 function benchmarkCase(data, index) {
     const what = "case " + (index + 1)
     check(isObject(data), what + " is not an object")
@@ -227,6 +227,11 @@ function benchmarkCase(data, index) {
     check(isObject(idle), what + " idle is not an object")
     for (const key of ["before", "first_after", "after"]) {
         if (idle[key] !== undefined && idle[key] !== null) out[key] = idleWait(idle[key], what + " " + key)
+    }
+    // What only warned: the busy calibrations a pull request's run does not fail on.
+    if (data.warnings !== undefined && data.warnings !== null) {
+        const warnings = list(data.warnings, what + " warnings", 20).map(warning => label(warning, what + " warning", 2000))
+        if (warnings.length) out.warnings = warnings
     }
     return out
 }

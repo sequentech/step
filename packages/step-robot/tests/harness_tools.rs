@@ -1205,7 +1205,7 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     assert_eq!(battery.matches("benchmarks-v").count(), 3, "{battery}");
     assert_eq!(battery.matches(&version).count(), 3, "{version}");
     let keys =
-        Regex::new(r"key: benchmarks-v[0-9]+-[a-z0-9.-]+-\$\{\{ github.run_id \}\}(.*)").unwrap();
+        Regex::new(r"key: benchmarks-v[0-9]+-[a-z0-9.-]+-g\$\{\{ vars.BENCHMARK_HISTORY_GENERATION \|\| '0' \}\}-\$\{\{ github.run_id \}\}(.*)").unwrap();
     let found: Vec<String> = keys
         .captures_iter(&battery)
         .map(|found| found[1].to_string())
@@ -1215,6 +1215,15 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         assert_eq!(rest, "-${{ github.run_attempt }}");
     }
     assert!(battery.contains("STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push'"));
+    // Review round 8: the history's generation is in the restore keys too, so a reset (a
+    // raised BENCHMARK_HISTORY_GENERATION) never restores an older generation's cache.
+    assert!(battery.contains("restore-keys: benchmarks-v1-"));
+    assert!(
+        Regex::new(r"restore-keys: benchmarks-v[0-9]+-[a-z0-9.-]+-g\$\{\{ vars.BENCHMARK_HISTORY_GENERATION \|\| '0' \}\}-\n")
+            .unwrap()
+            .is_match(&battery),
+        "the restore keys ignore the generation"
+    );
     let checks = job(&workflow, "checks", "build");
     let build = checks.find("cargo build --locked -p step-robot").unwrap();
     let explorer = checks
