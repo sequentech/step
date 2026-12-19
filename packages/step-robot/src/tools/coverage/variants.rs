@@ -646,7 +646,8 @@ fn spellings(name: &str) -> Vec<String> {
 /// ([`super::cited_code::Cited::code_view`]: a string literal counts only
 /// when it is the serialized value itself, such as a serde `rename` or a SQL
 /// `CHECK`'s value, never a call's argument), as a whole word
-/// (`voting_status` is not mentioned by `kiosk_voting_status`) and with its
+/// (`voting_status` is not mentioned by `kiosk_voting_status`, nor
+/// `weighted-voting` by `not-weighted-voting`) and with its
 /// case, in one of its [`spellings`].
 fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
     let subject = ["variant", "field", "row"]
@@ -675,9 +676,9 @@ fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
         .iter()
         .map(|spelling| regex::escape(spelling))
         .collect();
-    // `_` is a word character, so `\bvoting_status\b` is not found in
-    // `kiosk_voting_status`.
-    let pattern = format!(r"\b(?:{})\b", alternatives.join("|"));
+    // A word's bytes are `\w` and `-`, so `voting_status` is not found in
+    // `kiosk_voting_status`, nor `weighted-voting` in `not-weighted-voting`.
+    let pattern = format!(r"(?:^|[^\w-])(?:{})(?:$|[^\w-])", alternatives.join("|"));
     let Ok(word) = regex::Regex::new(&pattern) else {
         return false;
     };

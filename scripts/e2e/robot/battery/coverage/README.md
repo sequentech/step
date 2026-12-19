@@ -90,38 +90,47 @@ variant added in Rust is noticed even when nobody edits the index.
   say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
   `packages/election-test-explorer`), tests, test helpers and stories (a `tests`, `test`,
   `testing`, `test_utils`, `test-utils`, `testutils`, `fixtures`, `__fixtures__`, `__tests__`,
-  `__mocks__`, `mocks`, `__stories__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`,
-  `test_utils.rs`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*.stories.*`), examples and
-  benchmarks (an `examples` or `benches` directory, the battery's own `examples/battery_*`
+  `__mocks__`, `mocks`, `__stories__`, `e2e`, `nightwatch` or `.storybook` directory,
+  `*_test.rs`, `*_tests.rs`, `tests.rs`, `test.rs`, `test_utils.rs`, `fixtures.rs`, `test_*.py`,
+  `*_test.py`, `setupTests.*`, `*.test.*`, `*.spec.*`, `*.stories.*`, `*.fixture.*`), examples and
+  benchmarks (an `examples`, `benches` or `bench` directory, the battery's own `examples/battery_*`
   included), test and load-testing tooling (`packages/test-support`, `ui-test-kit`, `ui-e2e`,
-  `loadtesting`, `voting-load`, `workbench`), generated code (a `gql`,
+  `loadtesting`, `voting-load`, `workbench`), type declarations (`*.d.ts`), generated code (a `gql`,
   `generated` or `__generated__` directory, `*.generated.*`) and translation tables (a
   `translations`, `locales` or `i18n` directory: they say what a text reads, not what the product
   does), and so is a Rust file that only a test-only `mod name;` declares (under `#[cfg(test)]`,
   `#[cfg(all(test, …))]` or `#[cfg(any(test, …))]`), itself or through a parent module.
   Every quote of a citation, a chain's anchors too, must, past its leading whitespace, start in
   code (not in a comment, nor inside a string literal or JSX text; it may start at a literal's
-  opening quote), hold no comment at all (quote the code without its trailing comment), name
-  something but keywords outside comments and string literals (`} else {`, `return None;` or
-  `import {` is found once by chance, not because it is the code meant; a string's text alone,
-  such as a message or an SQL statement, is cited through the code that holds it), and lie
-  outside a Rust test-only item (a module, a function, an impl or a `mod name;` under a `cfg`
-  that needs or allows `test` outside a `not(…)`, or a module an inner `#![cfg(test)]` makes a
-  test's). The lexer knows each cited language's comments and literals: a JavaScript `'` or `"`
-  string ends at its line's end, a template literal's `${…}` is code, a regular expression
-  literal is a literal (a backtick in it opens no template), and JSX text is text, its tags and
-  `{…}` code (an apostrophe in it opens no string).
+  opening quote), hold no comment at all (quote the code without its trailing comment; Rust's
+  `#[doc = …]` is a comment), name something but keywords and common type names (`bool`,
+  `String`, `Vec`, `Option`, `string`, `Promise`, …) outside comments and string literals
+  (`} else {`, `return None;`, `Option<String>` or `import {` is found once by chance, not because
+  it is the code meant; a string's text alone, such as a message or an SQL statement, is cited
+  through the code that holds it; a serialized value as below, such as a union type's line
+  `| "PAUSED"`, names something), and lie outside a Rust test-only item (a module, a function, an
+  impl or a `mod name;` under a `cfg` that needs or allows `test` outside a `not(…)`, a function
+  under `#[test]` or `#[tokio::test]`, or a module an inner `#![cfg(test)]` makes a test's; a
+  field, a variant or a match arm under such a `cfg` ends at its `,` or where its list closes).
+  The lexer knows each cited language's comments and literals: Rust's raw and byte strings
+  (`br#"…"#`), a JavaScript `'` or `"` string ends at its line's end, a template literal's `${…}`
+  is code, a regular expression literal is a literal (a backtick in it opens no template; a `/`
+  after `value!` or `i++` divides), and JSX text is text, its tags and `{…}` code (an apostrophe
+  in it opens no string, even in text that starts with a bracket: `<b>(it's)</b>`).
   It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
   `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. Text that
   holds a backtick is quoted as Markdown does, in two backticks and a space:
   ``` `` source={`presentation.audit_button_cfg`} `` ```. The text must be in the file exactly
-  once; text found more than once is narrowed by text before it,
+  once; text found more than once is narrowed by text before it, joined by exactly ` > ` (a
+  space, `>` and a space; any other joiner, `→` or `>` without spaces, is an error),
   `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` ``: the
   narrowed text must be there exactly once within the bracket the anchor's line leaves open (the
   `impl`'s body; a signature's or a condition's body after it, which in JavaScript starts on the
   closing bracket's line, since its statements need no `;`), or, when the line leaves none open,
-  within the block the anchor is in. Python's anchors are bounded by indentation (the block a
+  within the block the anchor is in (an anchor that starts by closing a block, `} else {`, is
+  bounded by the block it opens). An anchor in a JSX tag (`<Tab label="a">`) is bounded by the
+  element the tag opens, never its siblings. Python's anchors are bounded by indentation (the block a
   line ending in `:` opens, else the block the line is in), SQL's by their statement (to its
   `;`). An anchor that opens nothing and is in no block (a top-level `use`, `import` or
   assignment) is refused: nothing but the end of the file would bound it. Text that is gone or
@@ -131,11 +140,17 @@ variant added in Rust is noticed even when nobody edits the index.
   the field, the enum or variant, as serialized or as a Rust or TypeScript identifier
   (`allowed-with-msg`: `AllowedWithMsg`, `allowedWithMsg`, `allowed_with_msg`,
   `ALLOWED_WITH_MSG`); `voting_status` is not mentioned by `kiosk_voting_status`, nor
-  `alphabetical` by `alphaBetical`. The name counts in code only, not in a comment or a string
-  literal, but for a literal whose whole text is the serialized value and that is not a call's
-  argument: a SQL literal (`CHECK (status IN ('PAUSED'))`), a named attribute value
-  (`#[serde(rename = "PAUSED")]`, not `#[doc = …]`), a match pattern or a comparison
-  (`"PAUSED" =>`, `=== "PAUSED"`). `log("PAUSED")`, `bail!("PAUSED is never set")` and JSX text
+  `weighted-voting` by `not-weighted-voting` (a word's bytes are letters, digits, `_` and `-`),
+  nor `alphabetical` by `alphaBetical`. The name counts in code only, not in a comment or a
+  string literal, but for a literal whose whole text is one word and that is a serialized value:
+  in SQL, a value of an `IN (…)` list, after `=` or after `DEFAULT`
+  (`CHECK (status IN ('PAUSED'))`); elsewhere, the value of a serde or strum attribute named
+  `rename`, `alias`, `serialize`, `deserialize`, `to_string` or `rename_all`
+  (`#[serde(rename = "PAUSED")]`), a match pattern (`"PAUSED" =>`, `Some("PAUSED") =>`,
+  `matches!(s, "PAUSED")`, `case "PAUSED":`), an alternative (`| "PAUSED"`, a TypeScript union's
+  line) or a comparison's side (`=== "PAUSED"`, `"PAUSED" == s`). A plain assignment
+  (`let s = "PAUSED"`), a JSX prop (`label="PAUSED"`), a call's argument (`log("PAUSED")`), a
+  message (`bail!("PAUSED is never set")`, `RAISE NOTICE 'PAUSED'`), `#[doc = …]` and JSX text
   name nothing. A citation of unrelated code fails as a problem.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
