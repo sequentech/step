@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `step-robot project-lock`: holds a Compose project's claim across the run
-//! script's re-execution and every process it starts. It takes the lock OVCS's
-//! journeys launchers take with `scripts/e2e/project_lock.py`, and that
+//! script's re-execution and every process it starts. It takes the lock that
 //! `scripts/e2e/flock-claim.sh` takes with `flock(1)` where no step-robot is at
-//! hand: the same file, the same `flock`, the same inherited descriptor, so
-//! they all exclude each other.
+//! hand, as does every other launcher of the checkout that claims a project:
+//! the same file under `/tmp/step-e2e-project-locks-<uid>/`, the same `flock`,
+//! the same inherited descriptor, so they all exclude each other.
 //!
 //! - `step-robot project-lock --check NAME`: exit 0 when this process inherited
 //!   the claim of `NAME` (`STEP_E2E_PROJECT_LOCK_FD` names a descriptor of its
