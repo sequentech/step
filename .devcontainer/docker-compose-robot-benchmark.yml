@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The plurality lane's benchmarks (scripts/e2e/robot/plurality.robot).
+# Applied after docker-compose-robot.yml by scripts/e2e/run.sh whenever the
+# plurality lane runs.
+#
+# The services the tally runs on get fixed CPU and memory limits: two CPUs for
+# Windmill and one per trustee, a 4-CPU runner's (GitHub's ubuntu-24.04). They
+# are caps, so a bigger host does not make the tally faster. The
+# driver reaches the databases, because step-cli's duplicate-votes fills the
+# ballot box (sequent_backend.cast_vote) directly and the benchmarks size the
+# stores, and reads the recorded runs named by STEP_ROBOT_BENCHMARK_HISTORY (a
+# path in the checkout).
+
+services:
+  # Memory: GitHub's standard runner for a public repository (ubuntu-24.04) has
+  # 16 GB, so the limits below add up to at most 12 GiB, leaving the rest to
+  # the services without one (Hasura, the queues, the object store, the
+  # driver) and to the runner. Every service whose peak memory the benchmarks
+  # judge has a fixed limit, so the peak does not depend on the host's memory
+  # (a service without one is only reported), and each limit leaves its
+  # measured peaks well under the 80% the judgement allows
+  # (packages/step-robot/tests/harness_tools.rs checks the sum).
+  windmill:
+    # Two CPUs: with one, a long import starves the task-queue lease renewal and
+    # Windmill stops its own worker mid-task. Judged against this limit only:
+    # a peak of 1,143 MiB before it, 1,192 MiB with it.
+    cpus: 2.0
+    mem_limit: 2560m
+    environment:
+      # Windmill's database pools default to two connections per CPU it may use,
+      # too few for the import. Eight is a 4-CPU host's.
+      HASURA_DB__POOL__MAX_SIZE: "8"
+      KEYCLOAK_DB__POOL__MAX_SIZE: "8"
+
+  trustee1:
+    # Peaks of 136 to 165 MiB before these limits, 182 MiB with them.
+    cpus: 1.0
+    mem_limit: 768m
+
+  trustee2:
+    cpus: 1.0
+    mem_limit: 768m
+
+  harvest:
+    # Judged against this limit only: a peak of 132 MiB before it, 74 MiB with
+    # it.
+    mem_limit: 512m
+
+  keycloak:
+    # Judged against this limit only: the JVM's heap grows to its maximum.
+    mem_limit: 3g
+    environment:
+      # kc.sh sizes the heap at 70% of the container's memory (of the host's
+      # without a limit) unless this is set: a fixed heap keeps the JVM's
+      # footprint the same on every host, and its maximum plus the JVM's own
+      # memory under 80% of the limit. A peak of 1,413 MiB with this limit and
+      # heap (1,701 MiB in an earlier run under other limits).
+      JAVA_OPTS_KC_HEAP: -Xms512m -Xmx1536m
+
+  postgres:
+    # Judged against this limit only: its working set is mostly page cache.
+    # Peaks of 380 to 488 MiB before this limit, 519 MiB with it.
+    mem_limit: 1536m
+
+  postgres-b3:
+    # Judged against this limit only: its working set is mostly page cache.
+    # A peak of 158 MiB before this limit, 165 MiB with it.
+    mem_limit: 512m
+
+  immudb:
+    # Judged against this limit only: its working set is mostly its index and
+    # page cache. Peaks of 929 to 1,050 MiB before this limit, 741 MiB with it.
+    mem_limit: 1792m
+
+  rabbitmq:
+    # The base file's healthcheck runs rabbitmq-diagnostics twice every 5
+    # seconds, each an Erlang node of its own: 0.55 of a core on the idle stack,
+    # which the benchmarks' wait for the idle stack counts (an idle broker
+    # alone takes 0.01). The AMQP listener opens as the broker finishes
+    # starting, so a connection to it says the same for 0.005 of a core.
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/5672"]
+
+  driver:
+    environment:
+      HASURA_PG_HOST: ${HASURA_PG_HOST}
+      HASURA_PG_PORT: ${HASURA_PG_PORT}
+      HASURA_PG_USER: ${HASURA_PG_USER}
+      HASURA_PG_PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_PG_DBNAME: ${HASURA_PG_DBNAME}
+      KC_DB_URL_HOST: ${KC_DB_URL_HOST}
+      KC_DB_URL_PORT: ${KC_DB_URL_PORT}
+      KC_DB_USERNAME: ${KC_DB_USERNAME}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      KC_DB: ${KC_DB}
+      # Windmill's own database settings, which duplicate-votes reads through Windmill.
+      HASURA_DB__USER: ${HASURA_PG_USER}
+      HASURA_DB__PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_DB__HOST: ${HASURA_PG_HOST}
+      HASURA_DB__PORT: ${HASURA_PG_PORT}
+      HASURA_DB__DBNAME: ${HASURA_PG_DBNAME}
+      HASURA_DB__MANAGER__RECYCLING_METHOD: Verified
+      KEYCLOAK_DB__USER: ${KC_DB_USERNAME}
+      KEYCLOAK_DB__PASSWORD: ${KC_DB_PASSWORD}
+      KEYCLOAK_DB__HOST: ${KC_DB_URL_HOST}
+      KEYCLOAK_DB__PORT: ${KC_DB_URL_PORT}
+      KEYCLOAK_DB__DBNAME: ${KC_DB_URL_DATABASE}
+      KEYCLOAK_DB__MANAGER__RECYCLING_METHOD: Verified
+      LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
+      DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
+      DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
+      STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
+      STEP_ROBOT_BENCHMARK_BUSY: ${STEP_ROBOT_BENCHMARK_BUSY:-}
+      # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box is
+      # sequent_backend.cast_vote and the bulletin board is b3's database. The electoral log
+      # is in immudb, which has no tables to size.
+      STEP_ROBOT_BALLOT_BOX_PG_URL: postgres://${HASURA_PG_USER}:${HASURA_PG_PASSWORD}@${HASURA_PG_HOST}:${HASURA_PG_PORT}/${HASURA_PG_DBNAME}
+      STEP_ROBOT_BALLOT_BOX_TABLES: sequent_backend.cast_vote
+      STEP_ROBOT_BULLETIN_BOARD_PG_URL: postgres://${B3_PG_USER}:${B3_PG_PASSWORD}@${B3_PG_HOST}:${B3_PG_PORT}/${B3_PG_DATABASE}
+      GITHUB_SHA: ${GITHUB_SHA:-}

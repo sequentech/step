@@ -2487,12 +2487,21 @@ const frenchTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Tour {{round}}",
+                tiedAmong: "À égalité : {{candidates}}",
                 tieResolutionRequired: "Résolution de partage requise",
                 tieResolved: "Partage résolu",
+                tieSuperseded: "Décision de partage remplacée",
                 globalArea: "Global",
                 pendingResolutionsHeader: "Résolutions en attente",
                 pendingResolutionStatus: "Résolution en attente",
                 resolvedStatus: "Résolue",
+                supersededStatus: "Remplacée",
+                supersededTitle: "Décision remplacée",
+                supersededBody:
+                    "Une décision antérieure de ce scrutin a changé : cette décision entre {{candidates}} a donc été écartée. Elle est conservée pour mémoire et ne s'applique plus ; le dépouillement redemande ce siège.",
+                revisionSetsAsideTitle: "Réviser cette décision écarte les suivantes",
+                revisionSetsAsideBody:
+                    "Ce scrutin a {{count}} décision(s) ou siège(s) en attente ultérieurs qui dépendent de cette décision. La modifier les écarte tous, même si les derniers résultats n'utilisent plus cette décision, et le dépouillement redemande ces sièges.",
                 resolutionTitle: "Résolution",
                 selectContest: "Sélectionnez un élément à gauche pour voir les détails",
                 selectCandidateToAdvance: "Sélectionnez le candidat à faire avancer",

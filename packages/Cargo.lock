@@ -619,7 +619,7 @@ dependencies = [
  "attohttpc",
  "home",
  "log",
- "quick-xml",
+ "quick-xml 0.32.0",
  "rust-ini 0.21.3",
  "serde",
  "thiserror 1.0.69",
@@ -3182,13 +3182,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "crc32fast",
  "csv",
+ "flate2",
  "rand 0.9.3",
  "reqwest",
  "rocket",
+ "roxmltree 0.20.0",
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -7422,6 +7426,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8271,7 +8284,7 @@ dependencies = [
  "minidom",
  "native-tls",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.32.0",
  "serde",
  "serde_derive",
  "serde_json",
@@ -9446,6 +9459,43 @@ dependencies = [
  "url",
  "uuid",
  "windmill",
+ "zip 2.4.2",
+]
+
+[[package]]
+name = "step-robot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "csv",
+ "flate2",
+ "hex",
+ "indexmap 2.14.2",
+ "quick-xml 0.41.0",
+ "rand 0.8.6",
+ "regex",
+ "ring",
+ "roxmltree 0.20.0",
+ "rusqlite",
+ "rustix 1.1.2",
+ "rustls 0.23.35",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tar",
+ "tempfile",
+ "toml 0.8.23",
+ "tungstenite 0.21.0",
+ "ureq",
+ "url",
+ "uuid",
+ "x509-parser 0.18.1",
  "zip 2.4.2",
 ]
 
@@ -10810,11 +10860,13 @@ dependencies = [
  "num-bigint",
  "ordered-float 4.6.0",
  "rand 0.9.3",
+ "rand_chacha 0.9.0",
  "rayon",
  "rusqlite",
  "sequent-core",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "strand",
  "strum 0.27.2",
  "strum_macros 0.27.2",

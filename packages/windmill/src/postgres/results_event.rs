@@ -94,6 +94,52 @@ pub async fn update_results_event_documents(
     }
 }
 
+/// The key of a results event's annotations that holds the lots of the
+/// tally that produced it: velvet's `lot.json` (`LotSeedRecord`), whose
+/// `ties` a later run of the same tally session carries.
+pub const RESULTS_EVENT_LOT: &str = "lot";
+
+/// Records `lot`, the lots of the tally that produced `results_event_id`,
+/// in its annotations ([`RESULTS_EVENT_LOT`]), keeping the rest. Fails
+/// unless exactly that results event of the tenant and event is updated.
+#[instrument(err, skip(hasura_transaction, lot))]
+pub async fn set_results_event_lot(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+    lot: &Value,
+) -> Result<()> {
+    let tenant = parse_uuid_v4(tenant_id)
+        .map_err(|err| anyhow!("Error parsing tenant_id as UUID: {}", err))?;
+    let event = parse_uuid_v4(election_event_id)
+        .map_err(|err| anyhow!("Error parsing election_event_id as UUID: {}", err))?;
+    let results = parse_uuid_v4(results_event_id)
+        .map_err(|err| anyhow!("Error parsing results_event_id as UUID: {}", err))?;
+    let updated = hasura_transaction
+        .execute(
+            r#"
+                UPDATE sequent_backend.results_event
+                SET annotations = CASE
+                        WHEN jsonb_typeof(annotations) = 'object' THEN annotations
+                        ELSE '{}'::jsonb
+                    END
+                    || jsonb_build_object($4::text, $5::jsonb)
+                WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3
+            "#,
+            &[&tenant, &event, &results, &RESULTS_EVENT_LOT, lot],
+        )
+        .await
+        .map_err(|err| anyhow!("Error recording the results event's lots: {err}"))?;
+    if updated == 1 {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "Expected one results event {results_event_id} to update, found {updated}"
+        ))
+    }
+}
+
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_results_event_by_id(
     hasura_transaction: &Transaction<'_>,

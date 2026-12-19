@@ -1,0 +1,3181 @@
+[
+ {
+  "name": "AdminPortal",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a screenshot of the edited field named ${name} is saved",
+    "args": [],
+    "doc": "Only the changed control with its label, clear of the app bar, the account menu masked."
+   },
+   {
+    "name": "saving the election with this label should be refused for lack of permission",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the Keys tab should list the ceremony named \"${name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the admin browser keeps time in ${zone}",
+    "args": [],
+    "doc": "Pin the page's time zone so datetime fields read the same on every machine."
+   },
+   {
+    "name": "the admin browser session is closed",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator chooses \"${value}\" for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator leaves the form and opens it again",
+    "args": [],
+    "doc": "Leave for the event list, see the edited form gone, and come back through the same navigation."
+   },
+   {
+    "name": "the administrator opens the \"${title}\" section",
+    "args": [],
+    "doc": "Expand a collapsed section by its header; some sections mount their controls only while expanded (EditElectionEventDataForm.tsx:1839-1841, the Privacy section)."
+   },
+   {
+    "name": "the administrator opens the ${form:event|election|contest} data form",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator opens the area form from the event's areas",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator opens the data form of candidate ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator opens the form of area \"${name}\" from the event's areas",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator picks \"${text}\" in the autocomplete \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator picks \"${value}\" for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator picks \"${value}\" in the group labelled by \"${group}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator picks the time zone ${zone} in \"${label}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator saves the form",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets in the form",
+    "args": [
+     "**settings"
+    ],
+    "doc": "Each `source=value` in order, through the control bound to the source: a select's option, a switch turned to true or false, or a radio of the group."
+   },
+   {
+    "name": "the administrator signs in to the admin portal",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator starts an automatic key ceremony named \"${name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator turns \"${source}\" ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator writes \"${text}\" in \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the autocomplete \"${source}\" should list ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the autocomplete \"${source}\" should show \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ceremony should be available without a permission label",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the event form should omit the paper voting switch",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the fixture adds the area \"${name}\"",
+    "args": [],
+    "doc": "A second area of the imported event, with no parent and no contests."
+   },
+   {
+    "name": "the form should have \"${value}\" picked for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should have \"${value}\" picked in the group labelled by \"${group}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should show \"${value}\" for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should show the JSON ${value} for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should show the local time of ${instant} for \"${source}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should show the picture of the stored image document of ${owner}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the form should show the settings",
+    "args": [
+     "**settings"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the language \"${code}\" should be ${state} in the settings",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the sign-in code step is back to its normal mode",
+    "args": [],
+    "doc": "Put back the mode seen before the first sign-in, in case a case stopped inside one."
+   },
+   {
+    "name": "the stored ${owner} setting \"${path}\" should be the instant of ${local} in the pinned zone",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored area ${name} should be linked to the contests ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored area ${name} should have the parent ${parent}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the switch \"${source}\" should be ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant administrator chooses \"${value}\" for the setting labelled \"${label}\"",
+    "args": [],
+    "doc": "A plain MUI Select of the Languages tab, which saves on change (SettingsLanguages.tsx:72-110)."
+   },
+   {
+    "name": "the tenant administrator opens the ${tab:look and feel|integrations|languages} settings",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant administrator picks the time zone ${zone} in \"${label}\"",
+    "args": [],
+    "doc": "The Languages tab saves a picked logs time zone at once (SettingsLanguages.tsx:136-144)."
+   },
+   {
+    "name": "the tenant administrator turns the language \"${code}\" ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant setting labelled \"${label}\" should show \"${value}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant settings should offer a tab named \"${caption}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the time zone field \"${label}\" should show ${zone}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the time zone list \"${label}\" should show ${zones}",
+    "args": [],
+    "doc": "The chips of a multiple time zone picker (EventTimeZoneSettings.tsx renderValue)."
+   }
+  ]
+ },
+ {
+  "name": "BallotAudit",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${voter} encrypts a challenge ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${voter} marks the ballot as intended",
+    "args": [
+     "intention",
+     "wholly_blank=no"
+    ],
+    "doc": "Builds the selection the voting portal holds for this intention."
+   },
+   {
+    "name": "a different trustee key should not decrypt the challenge ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "Ada's same selection should encode ${verdict} with \"${setting}\" ${first} and ${second}",
+    "args": [
+     "**base"
+    ],
+    "doc": "Publishes twice, changing only `setting`, and compares the packed plaintexts."
+   },
+   {
+    "name": "the ballot should be",
+    "args": [
+     "expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the challenge ballot should be in the ${layout} layout",
+    "args": [],
+    "doc": "Layout of the encrypted file itself: one string of packed contests or a list."
+   },
+   {
+    "name": "the challenge ballot should verify with the ballot ID it was given",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the challenge ballot with its ${part} changed should not verify",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the opened ballot should read",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot style should use the ${mode} packed layout",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the town hall ballot is published under the background",
+    "args": [
+     "settings",
+     "background"
+    ],
+    "doc": "Publishes the five settings with the background, then the reference background."
+   },
+   {
+    "name": "the town hall ballot is published with",
+    "args": [
+     "**row"
+    ],
+    "doc": "Applies the five settings to the fixture rows and publishes them."
+   },
+   {
+    "name": "the town hall ballot is published with the reference background",
+    "args": [
+     "settings"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the voting screen should say",
+    "args": [
+     "expected"
+    ],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "BallotBackgrounds",
+  "scope": "SUITE",
+  "keywords": []
+ },
+ {
+  "name": "BallotBehaviour",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${name} should offer ${what} write-in field",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a council election \"${title}\" whose contest setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a council election \"${title}\" whose setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a council election \"${title}\" with its contest \"${contest_name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "casting should lead to ${expected}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every candidate is on the ${name} list",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every contest offers ${kind} option \"${name}\"",
+    "args": [],
+    "doc": "`kind` is \"an explicit invalid\" (listed at the top) or \"a write-in\"."
+   },
+   {
+    "name": "every contest setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every election setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", a second contest \"${contest_name}\" for ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the candidate ${name} setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the contest ${contest_name} setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the contest setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the election setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the fixture leaves out the contest setting \"${path}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in \"${title}\", the slate configuration is ${text}",
+    "args": [],
+    "doc": "`{Alice}` stands for the id of Alice in the election's contest."
+   },
+   {
+    "name": "Next should lead to ${expected}",
+    "args": [],
+    "doc": "`expected` quotes the OVCS dialog title; another product's own wording is compared (P8)."
+   },
+   {
+    "name": "the ballot ID shown on the review is noted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot stored for \"${title}\" should be the receipt's, cast through the ${channel} channel",
+    "args": [],
+    "doc": "One ballot stored for the election, with the receipt's ID when the stored row carries the ballot box's own ID; and its one voter counted on `channel` and on no other. OVCS keeps the channel with the accepted ballot (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148), read through BatteryElection's per-channel voter count of the election. Release 10.1 keeps it in the cast vote's annotations (windmill postgres/cast_vote.rs:138-147), which that same count reads there."
+   },
+   {
+    "name": "the candidates should have no checkboxes",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the challenged ballot should read",
+    "args": [
+     "**expected"
+    ],
+    "doc": "Compare the given parts of the decoded contest: selected, ranks, flags, errors, alerts, write_ins."
+   },
+   {
+    "name": "the event offers the kiosk channel and opens it with online voting",
+    "args": [],
+    "doc": "Enable the event's kiosk channel. Each election keeps its own channel settings."
+   },
+   {
+    "name": "the event should store exactly the ballots on the receipts",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the marked options should be ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the receipt for \"${title}\" should show a ballot ID",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the review should list the contests",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the review should list the contests, in any order",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the review should note",
+    "args": [
+     "**expected"
+    ],
+    "doc": "Exactly one note: `severity`, `message` and optionally `key` (the message key). The message quotes the OVCS text; another product's own wording is compared (P8)."
+   },
+   {
+    "name": "the review should note nothing",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the review should show the empty choice as \"${label}\"",
+    "args": [],
+    "doc": "The review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33): \"Blank ballot\" for a wholly blank ballot (Question.tsx:489-491), otherwise the default \"Blank Vote\" (Question.tsx:509-515)."
+   },
+   {
+    "name": "the shared ${name} event is prepared for \"${title}\"",
+    "args": [],
+    "doc": "Prepare the shared event once per run with the suite keyword `The <name> event`, then read it in this case as if the case had imported it. A failed preparation is remembered: every case that needs the event fails with its reason."
+   },
+   {
+    "name": "the start screen should ${verb} the decline to vote control",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ballots should be",
+    "args": [
+     "*expectations"
+    ],
+    "doc": "Each expectation reads `<election> holds <n> ballot(s)`, counted in the event's accepted ballot-box ballots, the voter's only ballots."
+   },
+   {
+    "name": "the voter casts the ballot from the review",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter challenges the ballot and it opens",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter continues past the warning",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter goes back to the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter marks ${names}",
+    "args": [],
+    "doc": "Click each option's name in turn, as a voter does; what the screen keeps is checked apart."
+   },
+   {
+    "name": "the voter opens \"${title}\" and starts voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter presses Next",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter ranks ${name} ${ordinal}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter returns to the election list",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter signs in again to confirm the cast",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter unmarks ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter writes in \"${text}\" for ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voting screen should still be open with no cast button",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the write-in should decode only with ${alphabet:base32|UTF-8}",
+    "args": [],
+    "doc": "After a verified opening and the expected name, read those numbers with the other alphabet."
+   }
+  ]
+ },
+ {
+  "name": "BallotBuilderRefusals",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "the ballot style builder should refuse it because \"${reason}\"",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "BallotLayout",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${name} should be ${state} on the voting screen",
+    "args": [],
+    "doc": "Visible: wait, up to the action timeout, for the candidate itself to become visible, since an opening list shows its panel before the candidate rows finish their transition. Hidden: read once, at a settled state, that the candidate is on the page, that its own list's toggle reads aria-expanded false, and that the candidate is not visible."
+   },
+   {
+    "name": "a second contest \"${name}\" for ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a second election \"${election}\" with a contest \"${contest}\" for ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every slate candidate list should be ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every visit should list",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "every visit should list the candidates ${names} in one order",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every visit should list, in any order",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the administrator prepares the event and opens online voting in every election",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate column count should be ${count}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate list headings should read",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the candidate list should ${verb} a checkbox of its own",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate list toggle should be ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidates should show ${shape} checkboxes",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the challenged ballot should select exactly ${selection}",
+    "args": [],
+    "doc": "`selection` reads \"Alice in Council seats, Dan in Board seats\"; every other contest empty."
+   },
+   {
+    "name": "the contest ${contest} offers an explicit invalid option \"${name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the council contest description should read \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the council contest should show no description",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election \"${title}\" should be listed as ${state} with ${buttons} vote button",
+    "args": [],
+    "doc": "Check both the status label and the vote button on this election card. OVCS reads Open, Paused, Closed or Not started (ui-essentials SelectElection.tsx:382-392); release 10.1 only Open or Closed (SelectElection.tsx:367-368)."
+   },
+   {
+    "name": "the election \"${title}\" should show the status ${state}",
+    "args": [],
+    "doc": "Open or Closed follows the channel and voting status only, not the voter's casts."
+   },
+   {
+    "name": "the election list should read",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the explicit invalid option should be listed at the ${place} of the contest",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the review should list the contests in the order the voting pages showed them",
+    "args": [],
+    "doc": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71). Release 10.1's review does not repeat the random order (P8), so only OVCS cases use this step."
+   },
+   {
+    "name": "the slate cards should be",
+    "args": [
+     "*cards"
+    ],
+    "doc": "Each card reads `<id> titled <name>`, in the order shown."
+   },
+   {
+    "name": "the start screen description should read \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the start screen should ask for the declaration before voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the start screen should let the voter start without a declaration",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the start screen title should read \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the subtype headings should read",
+    "args": [
+     "*titles"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the visits should have listed the candidates ${names} in at least ${count:\\d+} different orders",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the visits should have shown at least ${count:\\d+} different orders",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter chooses the slate \"${name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter expands the candidate lists",
+    "args": [],
+    "doc": "Press each collapsed list's toggle and wait until it reads aria-expanded true and the panel it controls (aria-controls) is visible (ui-essentials CandidatesList.tsx:196-216, :275-283). Only toggles reading false are pressed, so an open list is never collapsed."
+   },
+   {
+    "name": "the voter goes back from the first voting page",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter opens the election \"${title}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter opens the voting screen ${times:\\d+} times from the start screen",
+    "args": [],
+    "doc": "Record the list headings and candidates, then go back to the start screen and start again."
+   },
+   {
+    "name": "the voter selects ${names} on each page until the review",
+    "args": [],
+    "doc": "On each voting page mark the named candidates it offers, check that every one of them is still marked before Next, and at the review check that every name was offered."
+   },
+   {
+    "name": "the voter should be on ${place}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter signs in through the kiosk entry",
+    "args": [],
+    "doc": "The portal signs in with the `voting-portal-kiosk` client when the login address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same portal and Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30)."
+   },
+   {
+    "name": "the voter uses a phone-sized screen",
+    "args": [],
+    "doc": "390 px is below the theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px), where SlateCandidateList offers its toggle."
+   },
+   {
+    "name": "the voting page should show the contests ${titles}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voting pages should have shown ${pages}",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "BallotService",
+  "scope": "SUITE",
+  "keywords": [
+   {
+    "name": "${row} counts ${valid} valid (${eb} explicit and ${ib} implicit blank) and ${invalid} explicit invalid",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${row} counts ${valid} valid (${eb} explicit and ${ib} implicit blank), ${invalid} explicit and ${implicit} implicit invalid",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${row} gives candidate totals",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "${row} publishes the ${mode} packed layout",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${row} publishes the ballot it was configured with",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${row} records ${declined} declined and ${blank_ballots} whole blank ballots",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${row} stored a ballot from each voter who casts",
+    "args": [
+     "**actions"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "archive the event and remove the local fixture",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "one ${encryption} event holds an election for every row",
+    "args": [
+     "**rows"
+    ],
+    "doc": "`rows` maps a row name to its settings and cast plan (a dictionary)."
+   },
+   {
+    "name": "the administrator closes voting and completes one tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator imports it, completes the key ceremony and publishes every ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the fixed voters cast as each row says",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the packed encoder refused ${voter}'s votes for A and B in ${row}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "BallotStack",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "voter ${number:\\d+} declines to vote in the election",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number} submits a ballot for Alice with a legacy tracker",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "BatteryElection",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a second area offers early voting to its own voters",
+    "args": [],
+    "doc": "Keep the census in Council district. OVCS requires an eligible area for an open channel."
+   },
+   {
+    "name": "a synthetic election event with ${count:\\d+} eligible voters",
+    "args": [],
+    "doc": "Start from the release's exported event: one election, one contest, one area."
+   },
+   {
+    "name": "apply fixture settings",
+    "args": [
+     "**assignments"
+    ],
+    "doc": "Each name is `owner.path`, for example `election.num_allowed_revotes=2`."
+   },
+   {
+    "name": "archive the election event and remove the local fixture",
+    "args": [],
+    "doc": "Teardown for cases that start a key ceremony or a tally they do not wait out."
+   },
+   {
+    "name": "every stored ballot of the election should be recorded on the ${channel} channel",
+    "args": [],
+    "doc": "The voters with an accepted ballot in the election (their own ballot-box view) are exactly the voters the statistics count on `channel`, and no other channel has any."
+   },
+   {
+    "name": "importing the election event should be refused",
+    "args": [],
+    "doc": "step-cli says only that the import task failed; the task's own log holds the reason."
+   },
+   {
+    "name": "remove the local fixture and CLI session",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ${owner} setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator closes voting and completes the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator completes the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator imports the election event",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator prepares the election and opens online voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator publishes the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets early voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets online voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets online voting to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to set online voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot box of the election should hold ${count:\\d+} ballot${plural:s?}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the public ballot lookup of voter ${number:\\d+}'s Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "harvest's public \"Locate your ballot\" route, asked without credentials for the voter's last receipt's Ballot ID (release 10.1)."
+   },
+   {
+    "name": "the public ballot lookup of an unknown Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "The same route, asked for a Ballot ID no ballot has."
+   },
+   {
+    "name": "the ballot outcome should be ${outcome}",
+    "args": [],
+    "doc": "`accepted` or one of the refusals named in REFUSALS."
+   },
+   {
+    "name": "the ballot should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot should be refused with \"${code}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot voter ${number:\\d+} receives should show \"${path}\" as ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate totals should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the effective configuration is recorded in the log",
+    "args": [],
+    "doc": "Log every stored setting, including the fixture's unauthored defaults."
+   },
+   {
+    "name": "the elected candidates in order should be",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the failed import task should give the cause \"${reason}\"",
+    "args": [],
+    "doc": "The cause of a refused import's failed task: serde's or the step's own reason."
+   },
+   {
+    "name": "the fixture leaves out the ${owner} setting \"${path}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import refusal should report \"${reason}\"",
+    "args": [],
+    "doc": "The reason from step-cli's answer or the failed import task's log."
+   },
+   {
+    "name": "the published ballot style setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot style settings should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the refusal should mention \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change outcome should be ${outcome}",
+    "args": [],
+    "doc": "`accepted` or `refused`."
+   },
+   {
+    "name": "the status change should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change should be refused because \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} has no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} settings should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored early voting status of the election should be ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored online voting status of the election should be ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the trustees complete the automatic key ceremony",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "there should be ${valid:\\d+} valid ballots, ${blank:\\d+} blank ballots and ${invalid:\\d+} invalid ballots",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} casts a ballot for ${choices}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} should have ${count} stored ballot${plural:s?}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} signs in",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} tries to cast a ballot for ${choices}",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "ElectionRules",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a council contest with the candidates Alice, Bob and Carol",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "building the ballot style should be refused because ${reason}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "building the ballot style should succeed",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "candidate ${name} setting ${path} is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "checking a selection file that is not JSON should fail because ${reason}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "choosing the slate should ${outcome} a mark the voter made",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "encryption should be refused because ${reason}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot rules should ${outcome} the voter before continuing",
+    "args": [],
+    "doc": "`stop` is the Next button rule, `warn` the warning dialog rule of the voting screen."
+   },
+   {
+    "name": "the ballot should ${outcome}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style ${part} setting ${path} should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style is built",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style slate ${slate} should have ${field} ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style slates should be ${ids}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest alerts should be ${messages}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest also offers ${kind} option ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest errors should be ${messages}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest setting ${path} is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest should be left out of the encrypted ballot as acclaimed",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest should count as ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the decoded marks should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the decoded write-in on ${line} should be ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election setting ${path} is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election slates annotation is",
+    "args": [
+     "text"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the event setting ${path} is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the phone candidate lists should start ${state}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the selection should become ${candidates}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the selection should not be encodable because ${reason}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the slate configuration is",
+    "args": [
+     "text"
+    ],
+    "doc": "Write `sequent.slates`; `{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."
+   },
+   {
+    "name": "the voter casts an entirely blank ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter chooses slate ${slate} after marking ${candidates}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter declines to vote",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter gives these points",
+    "args": [
+     "**points"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the voter gives these positions",
+    "args": [
+     "**positions"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the voter marks ${candidates}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter marks only the explicit invalid option ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter ranks ${candidates}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter writes in ${text} on ${line}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the runner's result file should say it could not parse the selection file",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "ElectionStack",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "exactly one of ${names} should be elected",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no election from this case's import file should be stored",
+    "args": [],
+    "doc": "A refused import keeps nothing: no stored election has this case's external id."
+   },
+   {
+    "name": "the administrator closes voting and starts the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator completes an initialization report",
+    "args": [],
+    "doc": "An initialization report is a tally session of type INITIALIZATION_REPORT. It needs no ballot box seals (windmill services/ceremonies/tally_ceremony.rs:408), and when it covers the election's areas windmill sets the election's initialization_report_generated (services/initialization_record.rs:304-311)."
+   },
+   {
+    "name": "the administrator publishes the tally results on the results website",
+    "args": [],
+    "doc": "step-cli configure-results-website and publish-results, the ordinary path to the windmill PUBLISH_RESULTS_WEBSITE task (services/results_publication.rs:1764)."
+   },
+   {
+    "name": "the administrator schedules the election's voting start at ${local} local time without naming a zone",
+    "args": [],
+    "doc": "The election date form's action (admin-portal/src/queries/ManageElectionDates.ts) with a wall time and no zone: harvest's /manage-election-dates resolves it in the election's zone (windmill services/election_dates.rs:527-531 and resolve_schedule at :143-150, sequent-core time_zones.rs:32-47 effective_time_zone). It needs a user token, as the admin portal sends."
+   },
+   {
+    "name": "the administrator stores ${value} as the contest's ${column}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator stores a slate ${slate} with only ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to publish the ballot again",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to start the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the configured election event ${name} is imported",
+    "args": [],
+    "doc": "One import per named configuration of stack-events.json, shared by the run."
+   },
+   {
+    "name": "the configured election event ${name} is imported and published",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the configured election event ${name} is imported and tallied",
+    "args": [],
+    "doc": "One import, one cast ballot and one tally per run for a configuration marked `tally`."
+   },
+   {
+    "name": "the contest should report ${eligible:\\d+} eligible voters and ${votes:\\d+} votes",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the elected candidates should be exactly ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election reader lists ${first} and ${second}",
+    "args": [],
+    "doc": "Read both imported IDs under the real election-read role, with no admin secret."
+   },
+   {
+    "name": "the election should have a null permission label in both stores",
+    "args": [],
+    "doc": "The stack administrator cannot run a ceremony for a restricted election."
+   },
+   {
+    "name": "the election slate configuration is",
+    "args": [
+     "text"
+    ],
+    "doc": "`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."
+   },
+   {
+    "name": "the event does not seal its ballot boxes",
+    "args": [],
+    "doc": "OVCS seals the ballot boxes at close unless the event says do-not-seal (presentation.ballot_box_seal_policy). Release 10.1 has no ballot box seals, so the import file keeps no such setting."
+   },
+   {
+    "name": "the failed import task should name the step \"${step}\"",
+    "args": [],
+    "doc": "windmill logs `Error processing election event document: {error:#}` (tasks/import_election_event.rs:252-253). The step that failed follows `Error processing election event file: `. On OVCS its cause stays in the chain after it (services/import/import_election_event.rs:2994); release 10.1 wraps the step with `{err}` and drops the cause, so the line ends with the step (import_election_event.rs:2087). Both forms match."
+   },
+   {
+    "name": "the import check should refuse the slate configuration",
+    "args": [],
+    "doc": "harvest checks the bundle before the import task. OVCS answers with the shared sequent-core check's summary (election_config/problem.rs:495); release 10.1 with the slate check's own message (sequent-core slates/election.rs:44)."
+   },
+   {
+    "name": "the published ballot style should encrypt with the key of the election's keys ceremony",
+    "args": [],
+    "doc": "Publication reads the stored election's keys_ceremony_id, takes that ceremony's public key (windmill services/ballot_styles/ballot_style.rs:135-147) and the builder writes it with the ceremony id and is_demo false (sequent-core ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key. Release 10.1 publishes the same key (windmill ballot_style.rs:176-185) but its PublicKeyConfig has only public_key and is_demo (sequent-core ballot.rs:82-85), so no ceremony id is compared there."
+   },
+   {
+    "name": "the published ballot style should have no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published results should give the election no style sheet and no \"${marker}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published results should style the election with ${css}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published slate ${slate} should have ${path} ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published slate ${slate} should list exactly ${names} in the contest",
+    "args": [],
+    "doc": "Import gives every candidate a new id, so the names are resolved to the stored ones."
+   },
+   {
+    "name": "the published slate configuration should have ${field} ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the reader should see only ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the refused import should not warn \"${identifier}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the refused import should warn \"${identifier}\" at ${path}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored keys ceremony reference should be the stored annotation \"${key}\", rewritten from ${authored} as a new UUID",
+    "args": [],
+    "doc": "Import replaces every UUID in the uploaded document with a fresh v4 id, the same one wherever the old id appears (sequent-core services/replace_uuids.rs:12-44)."
+   },
+   {
+    "name": "the stored slate configuration should list slates ${ids}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored voting start of the election should be ${instant} in ${zone}",
+    "args": [],
+    "doc": "The answer's instant and the scheduled event row windmill stored for the election (services/election_dates.rs:748-818)."
+   },
+   {
+    "name": "the tally results database should carry the stored ${owner} setting \"${path}\"",
+    "args": [],
+    "doc": "The tally copies the stored row into its results database verbatim, JSON columns as text (sequent-core sqlite/election.rs:44-60, sqlite/contests.rs:25-39). A storage contract: the case shows the copy, not a decision made with the value."
+   },
+   {
+    "name": "the tally should wait for an administrator tie-break between ${names}",
+    "args": [],
+    "doc": "windmill pauses a tally whose instant-runoff tie needs an external decision (tasks/execute_tally_session.rs:1595-1604) and records a pending resolution (services/ceremonies/tally_resolution.rs:149-196)."
+   }
+  ]
+ },
+ {
+  "name": "EventBranding",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a screenshot of candidate ${name}'s title named ${shot} is saved",
+    "args": [],
+    "doc": "Only the candidate's title, clear of the page header, whose voter details are masked."
+   },
+   {
+    "name": "a screenshot of the header logo named ${shot} is saved",
+    "args": [],
+    "doc": "Only the header logo, clear of the header's voter details, which are masked."
+   },
+   {
+    "name": "the application version should be ${state:shown|hidden} by the event's styles",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the browser tab icon should be \"${address}\"",
+    "args": [],
+    "doc": "The first icon link the portal wrote for the event (pageBranding.ts pageHeadLinks)."
+   },
+   {
+    "name": "the browser tab title should be \"${title}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the header logo should be ${which:the platform logo|the blank logo}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the header logo should be the address \"${address}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the information link and picture for ${name} should be",
+    "args": [
+     "link",
+     "photo"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the language menu should list",
+    "args": [
+     "*expected"
+    ],
+    "doc": "Release 10.1's menu: the open menu's item names, in order (its items carry no lang attribute)."
+   },
+   {
+    "name": "the language menu should offer",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the letter spacing of candidate ${name} should be \"${value}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the letter spacing of candidate ${name} should not be \"${value}\"",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "EventContracts",
+  "scope": "SUITE",
+  "keywords": [
+   {
+    "name": "a failed task of the event should report \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "an election event from this case should be stored",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "an event reader should ${outcome:see|not see} the event",
+    "args": [],
+    "doc": "Read the event's row with the election-event-read role, whose select filter admits only an unlabelled event or one whose label the reader holds."
+   },
+   {
+    "name": "configured event ${name} is imported and published",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every ballot box seal of the election should be published ${how:with|without} a public record",
+    "args": [],
+    "doc": "windmill seals and publishes each box after its deadline (tasks/seal_ballot_boxes.rs); only a public record policy gives the record a public path (services/ballot_box_seal/publish.rs record_public_path)."
+   },
+   {
+    "name": "in event ${name} candidate ${candidate} should belong to contest \"${contest}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the published ballot style has no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the published ballot style setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the stored ${owner} has no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the stored ${owner} setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the stored audit event should be the event itself",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the tally results database should carry the stored ${owner} setting \"${path}\"",
+    "args": [],
+    "doc": "A storage contract: the tally copies the stored row into its results database, which post_tally uploads (windmill tasks/post_tally.rs:393-435)."
+   },
+   {
+    "name": "in event ${name} the voter sign-in realm should default to the language \"${locale}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the voter sign-in realm should force the language \"${code}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} the voter sign-in realm should not force a language",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "in event ${name} voter ${number:\\d+} asks for the cast vote log of the election",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no ballot publication should exist for the event",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no election event from this case should be stored",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "refreshing the public results index should report the website is ${status:enabled|disabled}",
+    "args": [],
+    "doc": "Ask the results publication service to rebuild the event's public index. The action takes the event id as a uuid on OVCS and as a String on release 10.1 (hasura/metadata/actions.graphql refreshResultsPublicationIndex)."
+   },
+   {
+    "name": "restore the tenant settings",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator archives the election event",
+    "args": [],
+    "doc": "The admin portal's Archive action: an update of the event row as the tenant administrator."
+   },
+   {
+    "name": "the administrator asks to ${action:open|close} online voting for the whole event",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator configures the results website as ${status}, ${access}, ${scope}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator imports the census ${how:with its SHA-256|without a SHA-256}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator imports the election event without its census",
+    "args": [],
+    "doc": "Local stand-in, until the shared BatteryElection offers it: the same step-cli import as `The administrator imports the election event`, without its census."
+   },
+   {
+    "name": "the administrator tries to configure the results website as ${status}, ${access}, ${scope}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to publish the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator without the election label should be refused a key ceremony",
+    "args": [],
+    "doc": "Ask the action for its error code. A blank ID alone could have many causes."
+   },
+   {
+    "name": "the census import should be ${state:accepted|refused}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the configuration should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the configuration should be refused because \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the current tenant settings are kept to be restored",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election should have ${count:\\d+} ballot box seals",
+    "args": [],
+    "doc": "Seals are created in the close's own transaction (windmill services/ballot_box_seal/mod.rs on_close), so a CLOSED status already shows them."
+   },
+   {
+    "name": "the event's voter realm should hold ${count:\\d+} of this case's voters",
+    "args": [],
+    "doc": "The census usernames carry the case's tag (scripts/e2e/journeys/fixtures.py write_census)."
+   },
+   {
+    "name": "the exported tenant log should show its times in \"${zone}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the failed ballot generation should report \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import task should have failed",
+    "args": [],
+    "doc": "step-cli's answer when the import task ends FAILED (step-cli commands/import_election_event.rs:63)."
+   },
+   {
+    "name": "the publication should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the publication should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the publication should fail because \"${reason}\"",
+    "args": [],
+    "doc": "The reason is in the publish answer or in a failed task of the event."
+   },
+   {
+    "name": "the published ballot style carries no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot style should carry a \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the refusal message should be exactly \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the request should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the request should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored event's permission label becomes \"${label}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored online voting status of the event should be ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored tenant ${column} setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant administrator exports the tenant log as SQL",
+    "args": [],
+    "doc": "The admin portal's tenant log export: the export_tenant_logs action (harvest routes/export_tenant_logs.rs), run by the EXPORT_TENANT_LOGS task (windmill tasks/export_audit_logs.rs), whose document step-cli downloads."
+   },
+   {
+    "name": "the tenant administrator removes the tenant ${column} setting \"${path}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tenant administrator saves the tenant ${column} setting \"${path}\" as ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} asks for the cast vote log of the election",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "PluralityElection",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a two-seat plurality-at-large election with ${size} eligible voters",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "five different voters cast these ballots",
+    "args": [
+     "*ballots"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "remove the local voter fixture and CLI session",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator closes voting and completes the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator publishes the ballot and opens online voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate totals should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the elected candidates in order should be",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "there should be ${valid} valid ballots, ${blank} blank ballots and ${invalid} invalid ballots",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "two trustees complete the automatic key ceremony",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import should keep the area, the area's contest, the titles and a revote limit of ${limit}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every receipt should name the event, hold the submitted ciphertext and carry a cast signature",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a two-seat plurality-at-large election with ${size} eligible voters in ${areas} areas",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voters of every area cast these ballots",
+    "args": [
+     "*mix"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "this case is the ${profile} benchmark",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every benchmark of this case should be within its recorded runs",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the results documents should be generated",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${voters} voters at a time cast ballots for ${seconds} seconds after a ${warmup}-second warm-up",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "PortalVoter",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a copy with an altered opening should fail verification",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a fresh browser session is opened for the voter",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a screenshot named ${name} is saved",
+    "args": [],
+    "doc": "Keep the visible page as browser/<name>.png in the Robot output, if the case passes."
+   },
+   {
+    "name": "a screenshot of the ballot ID help named ${name} is saved",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a screenshot of the open dialog named ${name} is saved",
+    "args": [],
+    "doc": "Only the dialog the cast step asserted, not the review of the ballot behind it."
+   },
+   {
+    "name": "exactly one ballot should be stored: the fresh one on the receipt",
+    "args": [],
+    "doc": "One valid ballot in the case's election. Its ID is compared with the receipt only when the row carries the ballot box's own ID (`ballot_id_source` \"box\"); a row that only repeats the receipt's ID proves nothing about it, so the case fails rather than compare it."
+   },
+   {
+    "name": "exactly one valid ballot should be stored in the election",
+    "args": [],
+    "doc": "Under signed receipts the ballot box withholds the stored ballot's ID from the reads the harness has (`ballot_id_source` \"hidden\"), so this checks the voter, the election and the status; the receipt on screen is checked by its own step, not against the box."
+   },
+   {
+    "name": "its ballot ID should be the one the review screen displayed",
+    "args": [],
+    "doc": "Without signed receipts the review shows the ballot hash, which the tool recomputes. With them it shows the ballot box's ID, which the box signed for that same hash: the download's receipt must name both the review's ID and the recomputed hash."
+   },
+   {
+    "name": "its plaintext should select only ${names}, ranked first, with no blank, invalid or declined flag",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no ballot should be stored for the voter",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no warning should appear before the review",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ${role} elements should read",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the audit button should be placed in ${place}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot should be cast without a second confirmation",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the browser session is closed",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidates should be listed as",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the challenged ballot should carry the under-vote alert: ${flagged}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest instruction should read \"${text}\"",
+    "args": [],
+    "doc": "The council contest's description on the voting screen (ui-essentials ballot/Question.tsx:410-418; release 10.1 voting-portal components/Question/Question.tsx:461), which carries the instruction for its limit (instructions.py)."
+   },
+   {
+    "name": "the contest legend should read \"${text}\"",
+    "args": [],
+    "doc": "The visually hidden legend that names the contest and its limits for assistive technology, from min_votes and max_votes (ui-essentials ballot/Question.tsx:342-355, :473-477; release 10.1 voting-portal components/Question/Question.tsx:345-358, :522-526)."
+   },
+   {
+    "name": "the dialog at cast should be ${expected}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the downloaded ballot should open correctly against the published election key",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the election card should show the planned close \"${local_time}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the event realm asks voters for a plain password",
+    "args": [],
+    "doc": "The login theme renders a plain password field unless the realm's `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal login.ftl:10). The fixture asks for a ddd-ddd PIN; the synthetic census passwords are not PINs, so browser cases author the theme's default instead."
+   },
+   {
+    "name": "the page should not show \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the page should show \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the receipt should show a ballot ID",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the receipt should show the ballot box's short ID",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the review should show only ${names}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the unmarked council ballot is captured for the Explorer",
+    "args": [],
+    "doc": "Only the tested voting screen, never the surrounding account/header UI."
+   },
+   {
+    "name": "the voter accepts the dialog",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter casts the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter challenges the ballot and downloads it",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter opens the ballot",
+    "args": [],
+    "doc": "Sign in as the case's first voter and open the voting screen; returns the page."
+   },
+   {
+    "name": "the voter opens the election's start screen",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter reads the portal in ${language}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter selects only ${names} and continues to review",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter signs in to the voting portal",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter starts again",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter starts voting",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "ReviewRules",
+  "scope": "SUITE",
+  "keywords": [
+   {
+    "name": "at Next the voting screen should show ${expected}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "publishing should be refused, naming \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "remove the private rule files",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style should carry",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the council contest is published with",
+    "args": [
+     "max_votes",
+     "unfilled",
+     "confirm",
+     "audit",
+     "order"
+    ],
+    "doc": "Author the five settings on the fixture and build the ballot style from it."
+   },
+   {
+    "name": "the council contest should be ${expected} by the under-vote check",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voter selects only ${names}",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "TallyStack",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${area} carries the area weight ${weight}",
+    "args": [],
+    "doc": "Areas-weighted voting with this area's `annotations.weight`."
+   },
+   {
+    "name": "a clerk enters the ${label} ${channel} tally sheet for ${area} counting",
+    "args": [
+     "**votes"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "a clerk previews a ${channel} paper count import for ${area} of ${ballots} ballots marking",
+    "args": [
+     "**marks"
+    ],
+    "doc": "`step-cli step tally-sheet import-preview` of a canonical CSV count; the preview is kept."
+   },
+   {
+    "name": "a clerk submits that PAPER count as a new import",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a clerk tries to enter a ${channel} tally sheet for ${area} with ${total} votes and a census of ${census}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a second area offers early voting to its own voters",
+    "args": [],
+    "doc": "Keep the census in Council district. OVCS requires an eligible area for an open channel."
+   },
+   {
+    "name": "a supervisor ${decision} the ${label} tally sheet",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a supervisor approves the imported count",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a supervisor tries to approve the ${label} tally sheet again",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a synthetic election event with ${count:\\d+} eligible voters",
+    "args": [],
+    "doc": "Start from the release's exported event: one election, one contest, one area."
+   },
+   {
+    "name": "a synthetic mayoral election counted by ${algorithm}",
+    "args": [],
+    "doc": "The shared fixture with its single area replaced by the case's areas."
+   },
+   {
+    "name": "apply fixture settings",
+    "args": [
+     "**assignments"
+    ],
+    "doc": "Each name is `owner.path`, for example `election.num_allowed_revotes=2`."
+   },
+   {
+    "name": "archive the election event and remove the local fixture",
+    "args": [],
+    "doc": "Teardown for cases that start a key ceremony or a tally they do not wait out."
+   },
+   {
+    "name": "every stored ballot of the election should be recorded on the ${channel} channel",
+    "args": [],
+    "doc": "The voters with an accepted ballot in the election (their own ballot-box view) are exactly the voters the statistics count on `channel`, and no other channel has any."
+   },
+   {
+    "name": "every trustee of the key ceremony derived the joint public key",
+    "args": [],
+    "doc": "The ceremony's trustees (trustee_ids) are the ones whose status reached KEY_GENERATED or later (packages/sequent-core/src/types/ceremonies.rs:50-62), and the ceremony holds a joint public key: OVCS records its hash (`public_key_hash`); release 10.1, whose trustees are only WAITING before KEY_GENERATED, records the key itself (`public_key`)."
+   },
+   {
+    "name": "every voter casts their preference",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "get the stored mayoral contest id",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "importing the election event should be refused",
+    "args": [],
+    "doc": "step-cli says only that the import task failed; the task's own log holds the reason."
+   },
+   {
+    "name": "no ballot style is published",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no tally sheet is stored for the event",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "North and South carry the seeded background",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "one additional voter in ${area} delegates to voter ${number} and does not vote",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "remove the local fixture and CLI session",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "step-cli should report \"${text}\" from a refusal answered in plain text",
+    "args": [],
+    "doc": "harvest answers these refusals in plain text (packages/harvest/src/routes/tally_sheets.rs:166-171, 320-337; packages/harvest/src/routes/keys_ceremony.rs:606-616). Hasura (graphql-engine v2.33.1, .devcontainer/docker-compose-base.yml:402) turns a handler answer that is not JSON into the GraphQL error \"not a valid json response from webhook\", which step-cli prints after its own failure line. A transport failure never reaches the handler and carries no such marker. The reason itself is not exposed, so each case also asserts the stored state the refusal leaves."
+   },
+   {
+    "name": "the ${owner} setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator closes voting and completes the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator closes voting and starts the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator completes the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator imports the election event",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator prepares the election and opens online voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator publishes the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets early voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets online voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator sets online voting to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator starts ${kind} key ceremony named \"${name}\" with threshold ${threshold}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator starts the tally with the configuration",
+    "args": [
+     "**configuration"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to publish the ballot",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to set online voting of the election to ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator tries to start the tally",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the approved sheet for ${area} should belong to that import",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the area ${name} setting \"${path}\" is ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the areas North and South are children of Region",
+    "args": [],
+    "doc": "Region is linked to the contest as well; the stack stores only its own result, without the roll-up."
+   },
+   {
+    "name": "the areas North and South stand side by side",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot box of the election should hold ${count:\\d+} ballot${plural:s?}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the public ballot lookup of voter ${number:\\d+}'s Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "harvest's public \"Locate your ballot\" route, asked without credentials for the voter's last receipt's Ballot ID (release 10.1)."
+   },
+   {
+    "name": "the public ballot lookup of an unknown Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "The same route, asked for a Ballot ID no ballot has."
+   },
+   {
+    "name": "the ballot outcome should be ${outcome}",
+    "args": [],
+    "doc": "`accepted` or one of the refusals named in REFUSALS."
+   },
+   {
+    "name": "the ballot should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot should be refused with \"${code}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot style published for ${area} carries no \"${path}\"",
+    "args": [],
+    "doc": "An optional style field skipped when it is None reads back absent."
+   },
+   {
+    "name": "the ballot style published for ${area} encrypts to the started key ceremony",
+    "args": [],
+    "doc": "Publication encrypts to the key of the ceremony bound to the election (packages/sequent-core/src/ballot_style.rs:155-168; packages/windmill/src/services/ ballot_styles/ballot_style.rs:135-136). The OVCS style names the ceremony; the release 10.1 PublicKeyConfig has no ceremony id, and publication copies the joint public key from the status of the election's ceremony (windmill ballot_styles/ballot_style.rs:176-185), so there the style's key must be that ceremony's key."
+   },
+   {
+    "name": "the ballot style published for ${area} has \"${path}\" ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballot styles published for ${first} and ${second} carry the same ballot box key",
+    "args": [],
+    "doc": "Each key is checked against its key id by the RFC 8410 oracle (tally_oracles.py), and both areas of the event must publish the one key of its ballot box."
+   },
+   {
+    "name": "the ballot voter ${number:\\d+} receives should show \"${path}\" as ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate totals should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the contest and its candidates carry external ids for paper count imports",
+    "args": [],
+    "doc": "The import resolves a contest and its candidates by external id (packages/windmill/src/services/tally_sheet_import/application.rs:734-830)."
+   },
+   {
+    "name": "the effective configuration is recorded in the log",
+    "args": [],
+    "doc": "Log every stored setting, including the fixture's unauthored defaults."
+   },
+   {
+    "name": "the elected candidates in order should be",
+    "args": [
+     "*expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the event has ${count} stored key ceremonies",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the failed import task should give the cause \"${reason}\"",
+    "args": [],
+    "doc": "The cause of a refused import's failed task: serde's or the step's own reason."
+   },
+   {
+    "name": "the fixture leaves out the ${owner} setting \"${path}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import preview accepts the count for ${area}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import preview refuses the count with ${code} mentioning \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the import refusal should report \"${reason}\"",
+    "args": [],
+    "doc": "The reason from step-cli's answer or the failed import task's log."
+   },
+   {
+    "name": "the key ceremony completes",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the key ceremony should be started",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the last request should be refused mentioning \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the manual key ceremony waits for the trustees' custody proofs",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot style setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the published ballot style settings should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the recorded tally configuration has",
+    "args": [
+     "**expected"
+    ],
+    "doc": "Read back the configuration snapshot stored on the tally session."
+   },
+   {
+    "name": "the refusal should mention \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the shared \"${name}\" event",
+    "args": [],
+    "doc": "Import (and, where the cases read a ballot style, publish) one event per configuration and suite run; read-only cases reuse it. Every case still runs on its own: the first to ask imports it."
+   },
+   {
+    "name": "the status change outcome should be ${outcome}",
+    "args": [],
+    "doc": "`accepted` or `refused`."
+   },
+   {
+    "name": "the status change should be accepted",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change should be refused because \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${label} tally sheet content counts",
+    "args": [
+     "**votes"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${label} tally sheet has",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} has no \"${path}\" setting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} setting \"${path}\" should be ${value}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored ${owner} settings should be",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored area ${area} has",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored area results come only from North and South",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored areas keep the seeded background",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored contest links to the areas",
+    "args": [
+     "*names"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored contest totals read ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored early voting status of the election should be ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored key ceremony has",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the stored online voting status of the election should be ${status}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored results of ${area} alone read ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored results of ${area} list no candidate totals",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored results of ${area} list no candidate totals and count ${count} valid ballots",
+    "args": [],
+    "doc": "An instant-runoff area skips its candidate results by default but still stores its own area result with the ballots it counted (packages/velvet/src/pipes/do_tally/counting_algorithm/ instant_runoff.rs:716-719; packages/windmill/src/services/ceremonies/results.rs:122-145)."
+   },
+   {
+    "name": "the stored winner is ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tally is held refusing the ballots of ${area} from ${voters} voters",
+    "args": [],
+    "doc": "Under the refuse batch anonymity policy an area whose batch holds fewer than five voters is refused before any ballot is posted (packages/windmill/src/services/ceremonies/ batch_anonymity.rs:59-62,114-140; tally_boards.rs:893-915). The error is logged on a new execution of the session (packages/windmill/src/services/ceremonies/tally_session_error.rs: 52-90) and the session is not failed, so the case waits for that log line."
+   },
+   {
+    "name": "the tally is held with a log mentioning \"${text}\"",
+    "args": [],
+    "doc": "A tally error is logged on a new execution of the session, which is not failed (packages/windmill/src/services/ceremonies/tally_session_error.rs:52-90)."
+   },
+   {
+    "name": "the tally should be refused mentioning \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the tally stores no results",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the trustees complete the automatic key ceremony",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the trustees derive the joint public key of the manual key ceremony",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voters of ${area} carry the vote weight ${weight}",
+    "args": [],
+    "doc": "Voter-weighted voting: the census gives each voter of the area this `vote-weight` (packages/windmill/src/services/import/import_users.rs:322-323); others weigh 1."
+   },
+   {
+    "name": "the voters of ${area} prefer",
+    "args": [
+     "*preferences"
+    ],
+    "doc": "One preference order per voter, written `Carol>Bob`; voters are numbered in order."
+   },
+   {
+    "name": "there should be ${valid:\\d+} valid ballots, ${blank:\\d+} blank ballots and ${invalid:\\d+} invalid ballots",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} casts a ballot for ${choices}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} should have ${count} stored ballot${plural:s?}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} signs in",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "voter ${number:\\d+} tries to cast a ballot for ${choices}",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "TelephoneVoting",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${count:\\d+} telephone voters with a date of birth and a PIN join the census",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "telephone voter ${number:\\d+} calls and chooses ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "telephone voter ${number:\\d+} calls to choose ${name} and is turned away before the ballot locator",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator closes telephone voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the administrator opens telephone voting",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the event carries the public telephone fixture's IVR configuration",
+    "args": [],
+    "doc": "The service-account user and event IVR annotations of the public telephone fixture (ivr_fixture.py), checked field for field against it before the import."
+   },
+   {
+    "name": "the event should store ${count:\\d+} ballots, each cast through the ${channel} channel",
+    "args": [],
+    "doc": "The product stores the token's channel with each accepted ballot: OVCS in the ballot box (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled by windmill insert_cast_vote.rs:1210-1222), release 10.1 in the cast vote's annotations (windmill postgres/cast_vote.rs:138-147). Read through BatteryElection's voters per channel (OVCS getElectionStats, release 10.1 the administrator's cast votes: distinct voters by the channel of their latest ballot); each telephone voter casts once here, so it counts ballots. The tally then checks each call's choice."
+   },
+   {
+    "name": "the ivr-service client should read the election event",
+    "args": [],
+    "doc": "Read the event as the IVR does before any call, so a setup fault fails here with its cause, never as a telephone refusal."
+   },
+   {
+    "name": "the operator has supplied the pinned Beyond telephone simulator",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ },
+ {
+  "name": "VelvetCount",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "${area} carries the area weight ${weight}",
+    "args": [],
+    "doc": "`area.annotations.weight`, which publication copies into the area's ballot style."
+   },
+   {
+    "name": "${area} has an approved ${channel} tally sheet counting",
+    "args": [
+     "**votes"
+    ],
+    "doc": "The approved sheet windmill hands to velvet (only approved, reviewed sheets reach the count)."
+   },
+   {
+    "name": "${area} uses the area tally operation ${operation}",
+    "args": [],
+    "doc": "`area.annotations.tally_operation`, copied into the area's ballot style."
+   },
+   {
+    "name": "a contest electing one of Alice, Bob and Carol by ${algorithm}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "no area reports a roll-up of child areas",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "remove the count's working files",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "round ${number} of the instant-runoff count eliminated ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "round ${number} of the instant-runoff count gave",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the ${channel} tally sheet breakdown of the contest is",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the areas North and South are children of Region",
+    "args": [],
+    "doc": "Region is linked to the contest too, so velvet can report its roll-up."
+   },
+   {
+    "name": "the areas North and South stand side by side",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the ballots counted for the contest are ${valid} valid out of ${total}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest has no tally sheet breakdown",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest participation by channel is",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the contest totals are",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the contest totals read ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the contest winner is ${name}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the count is refused with a message containing \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the count runs",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the instant-runoff count took ${count} rounds",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the Region roll-up lists no candidate totals",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the Region roll-up of its child areas is",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the Region roll-up of its child areas reads ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the results of ${area} alone are",
+    "args": [
+     "**expected"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the results of ${area} alone read ${text}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the results of ${area} list no candidate totals",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voters of ${area} prefer",
+    "args": [
+     "*preferences"
+    ],
+    "doc": "One preference order per voter, written `Carol>Bob`."
+   },
+   {
+    "name": "the weight velvet applied to ${area} is ${weight}",
+    "args": [],
+    "doc": "Read back: velvet records the area weight it used in the area's result."
+   }
+  ]
+ },
+ {
+  "name": "VoterOptions",
+  "scope": "TEST",
+  "keywords": [
+   {
+    "name": "a screenshot key should bring no reminder",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "a screenshot key should remind the voter \"${text}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "choosing the text size \"${label}\" should set the page text size to ${value}",
+    "args": [],
+    "doc": "The menu applies the choice to the document (ui-core accessibilitySettings.ts:131-143)."
+   },
+   {
+    "name": "leaving the window should hide the ballot: ${flag}",
+    "args": [],
+    "doc": "The window losing the focus is what the mask follows (useWindowUse.ts:56-80)."
+   },
+   {
+    "name": "printing should be blocked: ${flag}",
+    "args": [],
+    "doc": "The print block puts its notice in the page (CaptureGuard.tsx:116-128)."
+   },
+   {
+    "name": "the ballot should carry the capture watermark: ${flag}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidate descriptions should be",
+    "args": [
+     "*pairs"
+    ],
+    "doc": "`Name=text` per candidate, in screen order; an empty text means no description. The voting screen shows the English i18n description, or the plain description when there is none (sequent-core ballot_style.rs:265-290; ui-core translate.ts:9-24; ui-essentials ballot/Answer.tsx:274, Candidate.tsx:250)."
+   },
+   {
+    "name": "the candidates should be drawn as a list",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the candidates should be drawn as a paper grid numbered",
+    "args": [
+     "*cells"
+    ],
+    "doc": "`candidates_layout` paper-grid (ui-essentials ballot/paperGrid.ts:68-74, Question.tsx:394-405; PaperBallot.tsx:291-318). Cells are named as authored (\"1. Alice\"); the voter sees them in capitals, through the cell's CSS text-transform, which is checked."
+   },
+   {
+    "name": "the challenged ballot should carry ${reading}",
+    "args": [],
+    "doc": "`voter_signing_policy`: signed in the browser at encryption (useEncryptBallotForReview.ts: 41-71) or, with a credential, at review (useVoterCredential.ts:46-52)."
+   },
+   {
+    "name": "the challenged ballot's credential should come from the test issuer",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the download should hold ${reading}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the header should offer accessibility settings: ${flag}",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the paper grid heading should read \"${text}\"",
+    "args": [],
+    "doc": "The subtitle sets no text-transform of its own (PaperBallot.tsx:75-80; the uppercase at :67 is the contest title's), so the rendered text is compared as it is."
+   },
+   {
+    "name": "the paper-grid review should show only ${name}",
+    "args": [],
+    "doc": "The review draws the paper grid too and lists only the checked cells (Question.tsx:260; Answer.tsx:237-240), in the same uppercase cells."
+   },
+   {
+    "name": "the review should show ${kind} as the ballot ID",
+    "args": [],
+    "doc": "The ballot box's short ID with signed receipts, the ballot hash otherwise (ReviewScreen.tsx:851-860; ui-core services/ballotId.ts:8-36)."
+   },
+   {
+    "name": "the start screen audio instructions should read \"${text}\"",
+    "args": [],
+    "doc": "The transcript of the start screen's instructions (ui-essentials AudioInstructions.tsx:195-219); with a voice it can also be played."
+   },
+   {
+    "name": "the start screen should offer no audio instructions",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the start screen should tell the voter \"${title}\": ${flag}",
+    "args": [],
+    "doc": "`.capture-notice` with its title (CaptureProtection/CaptureNotice.tsx:15-36)."
+   },
+   {
+    "name": "the voter marks only ${name} on the paper grid and continues to review",
+    "args": [],
+    "doc": "Mark the one cell named `name` and clear the others, require exactly that mark, then Next. Fails when the cell is missing, repeated or not marked."
+   }
+  ]
+ },
+ {
+  "name": "instructions",
+  "scope": "GLOBAL",
+  "keywords": [
+   {
+    "name": "each contest's instruction follows its selection limit",
+    "args": [],
+    "doc": ""
+   }
+  ]
+ }
+]

@@ -229,7 +229,7 @@ Finally, you can start the Docker Compose stack with the Nginx reverse proxy.
       --rm --entrypoint="" -T -i configure-minio sh -c "
         mc alias set myminio http://minio:9000 minio $AWS_S3_ACCESS_SECRET > /dev/null 2>&1 && \
         cat > /tmp/certs.json && \
-        mc cp --attr Cache-Control=max-age=30 /tmp/certs.json myminio/public/certs.json && \
+        mc cp --attr Cache-Control=max-age=1 /tmp/certs.json myminio/public/certs.json && \
         echo '✓ JWKS uploaded successfully'
       "
     
@@ -244,6 +244,8 @@ Finally, you can start the Docker Compose stack with the Nginx reverse proxy.
     ```
 
     **Note:** This fetches JWT signing certificates from Keycloak that Hasura needs to verify authentication tokens. If you see errors, ensure Keycloak is fully started before running these commands.
+
+    The `AWS_S3_JWKS_CACHE_POLICY` value is the cache lifetime windmill sets on `certs.json` each time it publishes the document. It is short because Hasura (v2.33.1) re-reads the document only when this lifetime runs out, and until then voters of a newly created or imported election event are refused. Storage and network delays add to that time, so there is no guaranteed upper bound. A value you set is used as is, and a longer one lengthens that refusal period. With the default `max-age=1`, each Hasura replica makes about one small read per second. To change an existing deployment, set the value and redeploy windmill so it starts with the new value. It takes effect at the next normal publication of the document by windmill. A running Hasura keeps the lifetime it already loaded, for example 30 seconds, until its next read.
 
 Your Sequent Step environment should now be up and running! You can access the different services through their subdomains:
 
