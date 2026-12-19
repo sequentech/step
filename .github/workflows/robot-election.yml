@@ -320,6 +320,10 @@ jobs:
   battery:
     needs: [plan, build]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The benchmarks' history from the newest push's report when its cache is gone.
+      actions: read
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -354,6 +358,9 @@ jobs:
       # dispatch on it that resets the history. Every run fails on a value it could not judge
       # (the runner too noisy), so a history never stops silently.
       STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
+      # A calibration that finds the stack busy fails the case where runs are recorded and
+      # warns elsewhere: the idle stack's top level on these runners sits near the bound.
+      STEP_ROBOT_BENCHMARK_BUSY: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'fail' || 'warn' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -389,6 +396,31 @@ jobs:
           key: benchmarks-v1-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: benchmarks-v1-ovcs-
 
+      # A cache nobody read for seven days expires, and GitHub evicts the oldest caches past
+      # the repository's limit. Without it the history comes from the report the newest push
+      # to the base branch uploaded (its benchmarks/history.json, kept 30 days), so an evicted
+      # cache does not leave pull requests unjudged until three pushes record again. Re-running
+      # the plurality shard of that push saves it as the cache again.
+      - name: Restore the benchmarks' recorded runs from the newest push's report
+        if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ovcs
+        run: |
+          [[ ! -f .cache/benchmarks/history.json ]] || exit 0
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
+            --event push --limit 10 --json databaseId --jq '.[].databaseId') || runs=''
+          for run in $runs; do
+            report="$RUNNER_TEMP/push-report-$run"
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name robot-election-shard-plurality \
+                --dir "$report" > /dev/null 2>&1 && [[ -f $report/benchmarks/history.json ]]; then
+              mkdir -p .cache/benchmarks
+              cp "$report/benchmarks/history.json" .cache/benchmarks/history.json
+              echo "::notice title=Benchmarks::The benchmarks' cache was not found: the history comes from the report of push run $run."
+              exit 0
+            fi
+          done
+
       - name: Run the ${{ matrix.shard }} shard
         env:
           LANES: ${{ matrix.lanes }}
@@ -415,8 +447,13 @@ jobs:
           elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
             echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
           elif [[ ,$LANES, == *,plurality,* ]]; then
-            # An expired or evicted cache would otherwise judge nothing without a word.
-            echo "::warning title=Benchmarks::No history: nothing judged. No recorded runs were restored (the benchmarks' cache expired, was evicted or was never saved), so every benchmark is no-baseline."
+            # An expired or evicted cache would otherwise judge nothing without a word. On a
+            # pull request it is an error annotation on the shard's check (the check itself
+            # still passes: its author cannot restore the history), and the job summary says so.
+            level=warning
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then level=error; fi
+            echo "::$level title=Benchmarks::No history: nothing judged. Neither the benchmarks' cache nor a recent push's report held recorded runs, so every benchmark is no-baseline. To restore it, push to the base branch or re-run its newest push (see \"Benchmarks\" in the battery's run guide)."
+            printf '### Benchmarks: no history, nothing judged\n\nNeither the cache nor a recent push report held recorded runs.\n\n' >> "$GITHUB_STEP_SUMMARY"
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 

@@ -483,12 +483,6 @@ fn signing_rate(threads: usize) -> f64 {
     signing_rounds(threads, ROUNDS)
 }
 
-/// Ed25519 signatures per second on one core, in one round: a quick estimate
-/// of the runner's speed (the idle bound's scale) before its first calibration.
-pub fn single_core_round() -> f64 {
-    signing_rounds(1, 1)
-}
-
 /// The fastest of `rounds` rounds of `threads` threads signing.
 fn signing_rounds(threads: usize, rounds: usize) -> f64 {
     (0..rounds)
@@ -1184,6 +1178,33 @@ pub fn sample_spacing(samples_text: &str) -> f64 {
 pub struct Busy {
     pub cores: f64,
     pub services: Vec<(String, f64)>,
+    /// The services the sampler lists ([`listed_services`]) with no numeric
+    /// CPU time over the window: a cgroup it did not resolve (`-`), a
+    /// container recreated under another id, or one not running when it
+    /// started. Their CPU is unknown, so it is not in `cores`.
+    pub unknown: Vec<String>,
+}
+
+/// Every service the sampler lists when it starts: those it samples for
+/// their memory (`#\tservice`) and those it samples for their CPU alone
+/// (`#\tidle`).
+pub fn listed_services(samples: &str) -> Vec<String> {
+    let mut listed: Vec<String> = samples
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["#", "service", service, _] | ["#", "idle", service] => {
+                    Some(service.trim().to_string())
+                }
+                _ => None,
+            }
+        })
+        .filter(|service| !service.is_empty())
+        .collect();
+    listed.sort();
+    listed.dedup();
+    listed
 }
 
 /// The CPU the sampled services used between `start_ms` and `end_ms`, in
@@ -1191,8 +1212,9 @@ pub struct Busy {
 /// window over the time between them, summed over every service the sampler
 /// watches (the limited ones and every other container of the stack). Only
 /// services sampled over at least `min_span_ms` of the window count; `None`
-/// when none was. A service whose CPU time went down restarted during the
-/// window, which is not idle: its share is infinite.
+/// when none was. A listed service that was not is [`Busy::unknown`]. A
+/// service whose CPU time went down restarted during the window, which is not
+/// idle: its share is infinite.
 pub fn busy_cores(
     samples_text: &str,
     start_ms: u64,
@@ -1234,9 +1256,14 @@ pub fn busy_cores(
         return None;
     }
     services.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let unknown = listed_services(samples_text)
+        .into_iter()
+        .filter(|listed| !services.iter().any(|(service, _)| service == listed))
+        .collect();
     Some(Busy {
         cores: services.iter().map(|(_, share)| share).sum(),
         services,
+        unknown,
     })
 }
 
@@ -1854,6 +1881,12 @@ broken line
         assert_eq!(busy.services[0].0, "graphql-engine");
         assert!((busy.services[0].1 - 1.5).abs() < 1e-9);
         assert_eq!(busy.services.len(), 2, "minio said no CPU time");
+        // Review round 7: minio's unknown CPU counted as idle. It is named.
+        assert_eq!(busy.unknown, ["minio"]);
+        assert_eq!(
+            listed_services(samples),
+            ["graphql-engine", "minio", "windmill"]
+        );
         // A CPU-only line is no memory sample, and names no sampled service.
         assert_eq!(memory_peaks(samples, 0, 9000).len(), 1);
         assert_eq!(sampled_services(samples).len(), 1);

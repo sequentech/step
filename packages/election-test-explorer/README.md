@@ -193,7 +193,7 @@ it never stops the report.
 | Coverage | `coverage/row-states.json` | Every reviewed configuration row with its state, and each level with its state, credit kinds and the cases that cover it; a case opens its test |
 | Enum variants | `coverage/enum-variants.json` | Per enum and each row that maps to it, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
 | Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
-| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one; each case's waits for the idle stack before its calibrations (the stack's cores against the idle bound, and the busiest containers of a stack that did not go idle) and the drift of each rate; **No history: nothing judged** when the run read no recorded runs |
+| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one; each case's waits for the idle stack before its calibrations (the stack's cores against the idle bound, the busiest containers of a stack that did not go idle, and the containers no CPU sample said anything of) and the drift of each rate; **No history: nothing judged** when the run read no recorded runs |
 | Slowest | the lanes | Per lane, the slowest tests and story steps |
 | History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit, in two runs or two attempts of one run (flaky) |
 | On a test | `random-election/<seed>.json` | The generated election the test ran |
@@ -252,7 +252,8 @@ report is missing, the lane is only the paths its other shards list. A shard who
 part of what it was to run is not present either, and its paths say nothing: a lane still live
 (`explorer.jsonl`), or one a signal stopped (`"interrupted": true` in its `explorer.json`, which
 step-robot writes when the lane's watchdog, past its budget, or Ctrl-C stopped it), so the cases
-it never reached are not run, not removed.
+it never reached are not run, not removed. The plurality lane, which always runs whole, is no
+exception: the benchmark cases a stopped (or hard-killed) plurality run never reached are not run.
 
 ## Actual Voting Portal capture
 

@@ -42,11 +42,12 @@ function scopes(report) {
         const run = report.runs[test.run]
         const lane = run && runLane(run, test)
         if (!lane) return null
-        if (!lanes.has(lane)) lanes.set(lane, {paths: [], whole: false, allBrowser: false})
+        if (!lanes.has(lane)) lanes.set(lane, {paths: [], whole: false, allBrowser: false, finished: false})
         const scope = lanes.get(lane)
         // A run a signal stopped (the lane's watchdog) or still live ran only the cases it
         // holds: the cases it never reached were not run, not removed.
         if (partial(run)) continue
+        scope.finished = true
         const paths = run.metadata?.Paths
         if (typeof paths === "string" && paths) scope.paths.push(...paths.split(","))
         else if (run.metadata?.Lane || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) scope.whole = true
@@ -87,7 +88,10 @@ function inScope(other, report, test) {
     const scope = other.get(lane)
     if (!scope) return false
     if (lane === "browser" && !(test.tags || []).includes("pr") && !scope.allBrowser) return false
-    if (scope.whole || lane === "plurality" || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) return true
+    // The plurality lane always runs whole, unless a signal stopped it (the watchdog, then its
+    // hard kill): the cases it never reached were not run.
+    if (lane === "plurality") return scope.whole || scope.finished
+    if (scope.whole || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) return true
     const suite = test.source.slice(BATTERY.length)
     return scope.paths.some(path => path === "" || suite === path || suite.startsWith(path.replace(/\/$/, "") + "/"))
 }

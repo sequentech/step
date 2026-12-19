@@ -193,8 +193,12 @@ dry run and after the run. `--skip-images` and `--skip-build` reuse what an earl
 `STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
 it ran passed. A lane that ended on its own as the budget ran out (the interrupt found no container)
-does not fail for it. The lane's `explorer.json` then says `"interrupted": true`, so the Explorer's
-diff never reads that shard as whole.
+does not fail for it. A `docker kill` that fails while the container still runs is tried again
+three times; when every try fails, the container is killed outright and the lane fails. The lane's
+end waits for an interrupt in flight, so a lane the interrupt ended always fails, and the lane is
+killed 15 minutes after an interrupt it ignores. The lane's `explorer.json` then says
+`"interrupted": true`, so the Explorer's diff never reads that shard as whole, nor the benchmark
+cases a stopped plurality lane never reached as removed.
 
 `STEP_E2E_IMAGE_TAG` tags the two portal images: `local` by default, any name, or `tree` for the
 HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
@@ -476,31 +480,47 @@ has gone idle, and a case whose stack does not go idle fails. The run script's s
 CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
 services beside their memory, and every other one (Hasura, the queues, the object store, the
 portals' backends...) on a CPU-only line. A calibration waits until those containers together have
-used less than the idle bound over the last 5 seconds. The bound is one core on the runner it was
-measured on, which signs about 9,700 signatures per second on one core: when the calibrations of
-an OVCS and a release 10.1 plurality lane found the whole stack idle it used 0.09 to 0.91 of a
-core (Windmill's post-tally work up to 0.62 of it), so a bound of 0.75, which the seven limited
-services alone had kept under, would fail good runs, while a task a case leaves spinning takes a
-core on top of that background. On release 10.1 the benchmark overlay checks RabbitMQ's health by
-connecting to its AMQP port: the base file's `rabbitmq-diagnostics` healthcheck took 0.55 of a
-core, every 5 seconds, which would have left the bound no room. The bound is scaled up on a slower runner by how
-much slower its one-core rate is, since the same background work takes more of a slower core: at
-most three times, at most a quarter of the runner's cores, never under one core (the run's first one-core
-round, then the fastest one-core rate it measured, says how fast the runner is). A calibration
-waits at most 180 seconds; once one wait of the run has timed out, the later ones wait at most 20
-seconds, so a stack that never goes idle fails its cases without adding minutes per calibration.
-A calibration that did not find the stack idle fails its case, naming the busiest containers and
-their cores, and nothing of the case is recorded: a busy stack's calibration does not measure the
-runner, and a stack that stays busy (a pull request that leaves a task spinning) is a regression
-of its own. So does a calibration without any CPU samples when `STEP_E2E_REQUIRE_TOOLS=1`, which
-CI sets; locally it calibrates and says so. Each wait (how long, whether the stack went idle, its
-cores, the bound and, when busy, the busiest containers) is recorded in `run.json`'s `cases` and in
-the summary.
+used less than the idle bound over the last few sampler rounds: four of the sampler's intervals,
+read from the spacing of its samples, and at least 5 seconds, so a sampler slowed down by a busy
+host still says whether the stack is idle. The bound is 30% of the runner's cores (1.2 cores on
+CI's four-core runners): a load the stack keeps up through a case lowers both of its calibrations
+alike, so no drift shows it, and the share of the all-core rate it takes is its share of the
+runner's cores. It was set from CI's real runners: in the 19 calibrations of three plurality lanes
+on four-core runners (OVCS run 50506344732, release 10.1 runs 50506348854 and 50515902206, Intel
+Xeon 6975P-C and 6973P-C and AMD EPYC 9V74) the idle stack used 0.04 to 0.97 of a core, Windmill's
+post-tally work most of the top of it. On release 10.1 the benchmark overlay checks RabbitMQ's
+health by connecting to its AMQP port: the base file's `rabbitmq-diagnostics` healthcheck took 0.55
+of a core, every 5 seconds, which would have left the bound no room. A calibration waits at most
+180 seconds; once a wait of the run has timed out, the next ones wait at most 20 seconds, so a
+stack that never goes idle fails its cases without adding minutes per calibration, and a wait that
+finds the stack idle gives the later ones their full 180 seconds again. A calibration that did not
+find the stack idle fails its case, naming the busiest containers and their cores, and nothing of
+the case is recorded: a busy stack's calibration does not measure the runner, and a stack that
+stays busy (a pull request that leaves a task spinning) is a regression of its own. So does a
+calibration without any CPU samples when `STEP_E2E_REQUIRE_TOOLS=1`, which CI sets, and one where
+any listed container had no CPU sample over the window (its cgroup was not resolved, it was
+recreated, or it was not running when the sampler started): that container's CPU is unknown, so
+the stack is not known to be idle. Locally both calibrate and say so. Each wait (how long, whether
+the stack went idle, its cores, the bound, the busiest containers of a busy stack and the
+containers without a sample) is recorded in `run.json`'s `cases`, in the summary and in the
+Explorer.
 
-The idle level after a case is not compared with the level before it: the idle stack's level
-around the same case moved by up to 0.53 of a core on the development host (0.74 before an OVCS
-load case, 0.21 after it), so a bound on the rise would fail good runs, while work a case leaves
-running (a core or more) keeps the stack above the bound and fails it.
+The idle level may not move by more than 15% of the runner's cores between a case's calibrations
+(0.6 of a core on CI's runners): past it the two calibrations measured the runner beside different
+loads. In the lanes above the level after a case was up to 0.75 of a core above the level before
+it when the calibration after the work did not wait for it, and fell back to 0.1 to 0.2 of a core
+within seconds of the work's end. So the calibration after the work waits for the stack to be
+under the level before it plus that share (and under the idle bound), and a level that does not
+come back within the wait fails the case.
+
+The top of the idle level on CI's runners (0.97 of a core) sits near the bound (1.2), so CI fails
+a case on a busy calibration, or on an idle level that moved, only where the runs are recorded: on
+pushes to the base branch and on a dispatch that resets the history
+(`STEP_ROBOT_BENCHMARK_BUSY=fail`, the default). A pull request's run sets
+`STEP_ROBOT_BENCHMARK_BUSY=warn`: the busy calibration is a warning, the case is judged on its
+values as measured, and nothing is recorded, so a pull request is never failed by a runner's
+neighbour, and a history is never recorded beside a busy stack. A stack the pull request leaves
+busy still fails on the next push.
 
 A normalised value is scaled once, by the mean of its own calibration's two rates (one core for a
 one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
@@ -542,7 +562,11 @@ included. A required service with no running container when the sampler starts i
 sampler that stopped: a last sample older than three of its rounds before the case's end fails the
 case rather than judge a partial window. A round's spacing is the file's `# interval` line, or the
 median time between the rounds the file holds when that is longer (under the `docker stats`
-fallback a round takes a second or more per container), so a slow sampler is not read as stopped.
+fallback a round takes a second or more per container), so a slow sampler is not read as stopped. The
+sampler inherits the run script's project lock; it exits as soon as the run script that started it
+is gone (killed with SIGKILL, say), so an orphaned sampler never holds the lock. Each case reads
+the OOM kills from the moment the case before it judged them, so a kill between two cases is
+counted once.
 `memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
@@ -584,7 +608,9 @@ from is not recorded again, so a re-run of a push counts its commit once. A hist
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
 variable unset: nothing can then fail against a baseline, so the summary and the Explorer say **No
 history: nothing judged** in bold, `run.json` has `"history": false`, and in CI the shard's run step
-emits a `::warning` (a `::notice` on a dispatch that resets the history).
+emits a `::warning`, an `::error` annotation on a pull request's shard check (the check itself
+passes, since the pull request's author cannot restore the history) and a line in the job summary
+(a `::notice` on a dispatch that resets the history).
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
 jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-<run
@@ -604,8 +630,14 @@ gh cache list --key benchmarks-v1-<product>- --limit 100 --json id --jq '.[].id'
 A newer push never cancels the running one, which finishes and records its benchmarks; GitHub keeps
 at most one more run of the group pending, so of several quick pushes the running one and the last
 record. The job summary shows each shard's benchmark table, from the copy the secret scan passed,
-and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires; the next
-push records a new history.
+and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires, and GitHub evicts the oldest caches past the
+repository's limit. A shard that finds no cache takes the history from the report the newest push
+to the base branch uploaded (`robot-election-shard-plurality`, whose `benchmarks/history.json` is kept 30 days;
+the job needs `actions: read`) and says so in a `::notice`, so an evicted cache does not leave pull
+requests unjudged until three pushes record again. To restore the cache itself, re-run the
+plurality shard of the newest push to the base branch: it restores the history from that report
+and saves it as the cache again. Only when no push of the last 30 days left a report is there no
+history; the next push then records a first run.
 
 The census arrives with each voter's password already hashed, with one PBKDF2 round
 (`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug

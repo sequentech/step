@@ -390,3 +390,72 @@ fn docker_stats_never_gives_the_hosts_memory_as_the_limit() {
     let harvest = fixture.until(last("harvest", any), "no sample of harvest");
     assert_eq!(harvest[3], "536870912");
 }
+
+/// Review round 7: the sampler looped until killed, so when the run script died of SIGKILL
+/// it ran on as an orphan and held the project lock it inherited for ever. It exits when
+/// the process that started it is gone, and the lock is free again.
+#[test]
+fn an_orphaned_sampler_exits_and_frees_the_lock_it_inherited() {
+    if support::missing_any(TOOLS) || support::missing_any(&["flock"]) {
+        return;
+    }
+    use std::os::unix::process::CommandExt;
+    let fixture = Fixture::new();
+    fixture.container("windmill", Some(4100), 2684354560);
+    fixture.cgroup_files("windmill", 1000, 0, 0, Some(1));
+    let lock = fixture.root.join("project.lock");
+    let pid_file = fixture.root.join("sampler.pid");
+    // A run script: it holds the lock on fd 9, starts the sampler, and waits.
+    let mut run = Command::new("bash")
+        .arg("-c")
+        .arg(
+            r#"exec 9> "$1"; flock -n 9 || exit 3
+            bash "$2" "$3" 0.05 windmill=windmill & echo $! > "$4"
+            exec sleep 600"#,
+        )
+        .arg("run")
+        .arg(&lock)
+        .arg(support::root().join("scripts/e2e/sample-memory.sh"))
+        .arg(&fixture.output)
+        .arg(&pid_file)
+        .env("DOCKER", &fixture.docker)
+        .env("FAKE_STATE", &fixture.state)
+        .env("SAMPLE_MEMORY_PROC", &fixture.proc)
+        .env("SAMPLE_MEMORY_CGROUP", &fixture.cgroup)
+        .env("TMPDIR", &fixture.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("running the run script");
+    let group = Pid::from_child(&run);
+    fixture.until(last("windmill", |f| f[5] == "1"), "no sample of windmill");
+    let free = || {
+        Command::new("flock")
+            .args(["-n", lock.to_str().unwrap(), "true"])
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    assert!(!free(), "the run script and its sampler hold the lock");
+    // The run script dies of SIGKILL and never stops its sampler.
+    kill_process(group, Signal::KILL).unwrap();
+    run.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !free() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let freed = free();
+    let _ = kill_process_group(group, Signal::KILL);
+    assert!(freed, "the orphaned sampler still holds the lock");
+    let sampler: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let stat = std::fs::read_to_string(format!("/proc/{sampler}/stat")).unwrap_or_default();
+    assert!(
+        stat.is_empty() || stat.contains(") Z "),
+        "the orphaned sampler still runs: {stat}"
+    );
+}

@@ -21,8 +21,9 @@
 #   #\tunsampled\t<service>
 #   #\tidle\t<service>
 #
-# then, every INTERVAL seconds until killed, one line per memory service and one per
-# CPU-only service, all of a round with the round's time:
+# then, every INTERVAL seconds until killed or until the process that started it is gone,
+# one line per memory service and one per CPU-only service, all of a round with the
+# round's time:
 #
 #   <unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>\t<CPU us>
 #   <unix ms>\t<service>\tcpu\t<CPU us>
@@ -48,6 +49,11 @@
 # own window from OUTPUT: the run scripts write benchmarks/memory.tsv in the run's results
 # directory (STEP_E2E_OUTPUT_DIR), mounted at /out in the driver, beside run.json, not under
 # robot/plurality.
+#
+# The sampler inherits the run script's open files, its project lock among them: each
+# round it checks that the process that started it is still its parent, and exits when
+# it is not (the run script was killed with SIGKILL and never stopped it), so an orphaned
+# sampler never holds the lock.
 #
 # SAMPLE_MEMORY_PROC and SAMPLE_MEMORY_CGROUP (default /proc and /sys/fs/cgroup) are
 # for the script's tests.
@@ -95,6 +101,18 @@ stop() {
     exit 0
 }
 trap stop TERM INT
+
+# The process that started the sampler; the sampler's parent, read from the real /proc
+# (an orphan's parent is init or a subreaper).
+starter=$PPID
+parent() {
+    local stat
+    read -r stat < /proc/$$/stat || return 1
+    stat=${stat##*) }
+    # shellcheck disable=SC2086 # the fields after the name: state, then the parent's PID.
+    set -- $stat
+    printf '%s\n' "$2"
+}
 
 # The cgroup directory of service i's main process, or nothing.
 resolve() {
@@ -162,6 +180,7 @@ for i in ${services[@]+"${!services[@]}"}; do
 done
 
 while true; do
+    [[ $(parent) == "$starter" ]] || stop
     now=$(now_ms)
     for i in ${services[@]+"${!services[@]}"}; do
         if [[ ${kinds[i]} == cpu ]]; then
