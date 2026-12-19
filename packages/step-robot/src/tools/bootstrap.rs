@@ -482,34 +482,51 @@ fn enroll_mfa(keycloak: &mut Keycloak, username: &str, password: &str) -> Result
 /// bootstrap decided, and only once its password is known to be right, so that wrong
 /// credentials fail here and never switch the authenticator's test mode on.
 ///
-/// Both lines ask for the administrator's password grant through the API key client:
+/// Both lines ask for the administrator's password grant through the API key client, and
+/// retry it while Keycloak cannot be reached, as the bootstrap's other waits do:
 /// - release 10.1's bootstrap enrolled only when that grant failed with "Account is not fully
-///   set up"; a grant that succeeds needs no enrolment, and any other refusal fails;
+///   set up"; a grant that succeeds needs no enrolment;
 /// - OVCS's bootstrap enrolled unless the account has a message-otp credential, whatever the
-///   grant answers ([`enroll_mfa`] decides); a refusal for any other reason than "Account is
-///   not fully set up" (wrong credentials, a disabled account) fails before the enrolment.
-fn admin_needs_enrolment(ovcs: bool) -> Result<bool, Failure> {
-    let grant = Keycloak::password_grant(
-        &tenant_realm()?,
-        "api-key-client",
-        &env("ADMIN_USERNAME")?,
-        &env("ADMIN_PASSWORD")?,
-        Some(&env("API_KEY_CLIENT_SECRET")?),
+///   grant answers ([`enroll_mfa`] decides).
+///
+/// On both, any other refusal (wrong credentials, a disabled account, a wrong client secret,
+/// whatever its code) fails before the enrolment.
+fn admin_needs_enrolment(ovcs: bool, timeouts: &Timeouts) -> Result<bool, Failure> {
+    let (realm, username, password, secret) = (
+        tenant_realm()?,
+        env("ADMIN_USERNAME")?,
+        env("ADMIN_PASSWORD")?,
+        env("API_KEY_CLIENT_SECRET")?,
     );
-    match grant {
-        Ok(_) => Ok(ovcs),
-        Err(Ok(refused))
+    // `None` when granted, else the refusal; a transport failure is retried.
+    let refusal = wait(
+        "the administrator's password grant",
+        || match Keycloak::password_grant(
+            &realm,
+            "api-key-client",
+            &username,
+            &password,
+            Some(&secret),
+        ) {
+            Ok(_) => Ok(Some(None)),
+            Err(Ok(refused)) => Ok(Some(Some(refused))),
+            Err(Err(error)) => Err(error),
+        },
+        timeouts.keys,
+        timeouts.interval,
+    )?;
+    match refusal {
+        None => Ok(ovcs),
+        Some(refused)
             if refused.code == json!("invalid_grant")
                 && refused.description == json!("Account is not fully set up") =>
         {
             Ok(true)
         }
-        Err(Ok(refused)) if ovcs && refused.code != json!("invalid_grant") => Ok(true),
-        Err(Ok(refused)) => Err(Failure::fail(format!(
+        Some(refused) => Err(Failure::fail(format!(
             "{}; the administrator was not enrolled and the authenticator's test mode was left as it was",
             refused.message
         ))),
-        Err(Err(error)) => Err(error.into()),
     }
 }
 
@@ -788,7 +805,7 @@ pub fn bootstrap(root: &Path, timeouts: &Timeouts) -> Result<u8, Failure> {
         &env("ADMIN_USERNAME")?,
         &env("ADMIN_PASSWORD")?,
     )?;
-    let enrolled = admin_needs_enrolment(ovcs)?
+    let enrolled = admin_needs_enrolment(ovcs, timeouts)?
         && enroll_mfa(
             &mut keycloak,
             &env("ADMIN_USERNAME")?,
@@ -1105,6 +1122,73 @@ mod tests {
             "the enrolment completes the profile first: {paths:?} ({:?})",
             outcome.map_err(|failure| failure.message)
         );
+    }
+
+    /// Review round 9: on OVCS a grant refused with another code than `invalid_grant` (a wrong
+    /// client secret) enrolled the administrator anyway; it fails first, as on 10.1.
+    #[test]
+    fn a_grant_refused_for_any_other_reason_never_switches_the_test_mode_on() {
+        let output = tempfile::tempdir().unwrap();
+        if !in_stack_child(
+            "a_grant_refused_for_any_other_reason_never_switches_the_test_mode_on",
+            output.path(),
+            &[("STEP_E2E_PRODUCT", "ovcs".as_ref())],
+        ) {
+            return;
+        }
+        let (paths, outcome) = bootstrap_paths(stack_answering_the_admin_grant(
+            json!([{"type": "password"}]),
+            401,
+            json!({"error": "unauthorized_client", "error_description": "Invalid client or Invalid client credentials"}),
+        ));
+        let failure = outcome.unwrap_err();
+        assert!(
+            failure.message.contains("Invalid client")
+                && failure.message.contains("test mode was left as it was"),
+            "{}",
+            failure.message
+        );
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path == PROFILE || path.contains("/authentication/")),
+            "{paths:?}"
+        );
+    }
+
+    /// Review round 9: a Keycloak that cannot be reached is waited for, as the bootstrap's other
+    /// calls wait, not taken for a refusal at the first attempt.
+    #[test]
+    fn an_unreachable_admin_grant_is_retried_until_the_wait_times_out() {
+        let output = tempfile::tempdir().unwrap();
+        if !in_stack_child(
+            "an_unreachable_admin_grant_is_retried_until_the_wait_times_out",
+            output.path(),
+            &[],
+        ) {
+            return;
+        }
+        let http = FakeHttp::serve(stack_that_rejects_tenant_tokens(json!([])));
+        http.point_the_stack_here();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        std::env::set_var("KEYCLOAK_URL", &unreachable);
+        let timeouts = Timeouts {
+            keys: 1,
+            interval: 0.05,
+            ..quick()
+        };
+        let started = Instant::now();
+        let failure = admin_needs_enrolment(true, &timeouts).unwrap_err();
+        assert!(
+            failure.message.starts_with(
+                "TimeoutError: Timed out after 1s waiting for the administrator's password grant"
+            ),
+            "{}",
+            failure.message
+        );
+        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
     }
 
     /// Review round 8: with wrong administrator credentials, neither line switches the
