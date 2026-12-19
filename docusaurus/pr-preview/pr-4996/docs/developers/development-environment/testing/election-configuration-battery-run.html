@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.cb716120.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.52e5d8b9.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -51,7 +51,14 @@ starts.</p>
 lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
 that <code>scripts/e2e/run.sh --keep --bootstrap-only</code> starts in a Compose project of the run&#x27;s own, under
 its project lock, and that <code>scripts/e2e/run.sh --down</code> removes. A run never touches a developer stack
-or another run&#x27;s project.</p>
+or another run&#x27;s project. No Python runs on the way: <code>step-robot project-lock</code> holds the project
+lock (the lock <code>scripts/e2e/project_lock.py</code> takes for the Python journeys, so the two exclude each
+other), and the driver&#x27;s <code>step-robot bootstrap</code> waits for the super tenant, enrols the
+administrator and registers and enrols the trustees.</p>
+<p>The runner&#x27;s own tests are step-robot&#x27;s Rust tests, with shell fakes for Docker:
+<code>cargo test -p step-robot --test run_battery --test project_lock --test sample_memory</code> from
+<code>packages</code> (<code>STEP_E2E_REQUIRE_TOOLS=1</code> fails them when a host tool they need is missing instead of
+skipping them).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="first-start">First start<a href="#first-start" class="hash-link" aria-label="Direct link to First start" title="Direct link to First start" translate="no">​</a></h2>
 <ol>
 <li class="">Build step-robot and the native tools of the core lane once:
