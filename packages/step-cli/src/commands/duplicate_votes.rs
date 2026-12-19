@@ -22,6 +22,47 @@ pub struct DuplicateVotes {
 
     #[arg(long)]
     num_votes: usize,
+
+    /// Ballot to copy, instead of `duplicate_votes.row_id_to_clone` in the config.
+    #[arg(long)]
+    ballot_id: Option<String>,
+
+    /// Only voters whose username starts with this prefix.
+    #[arg(long)]
+    username_prefix: Option<String>,
+
+    /// Voters to skip, in username order, before the first one that gets a copy.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+}
+
+/// The realm's voters whose username starts with a prefix, in a fixed order.
+const VOTERS_QUERY: &str = "\
+    SELECT ue.id FROM user_entity AS ue \
+    JOIN realm AS r ON ue.realm_id = r.id \
+    WHERE r.name = $1 AND ue.username LIKE $2 \
+    ORDER BY ue.username COLLATE \"C\" LIMIT $3 OFFSET $4";
+
+/// `text` with LIKE's wildcards escaped.
+fn like_literal(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// The LIKE pattern of the voters whose username starts with `prefix`, or of every voter.
+fn voter_pattern(prefix: Option<&str>) -> String {
+    format!("{}%", like_literal(prefix.unwrap_or_default()))
+}
+
+/// The LIMIT and OFFSET of `count` voters after the first `offset`, as Postgres bigints.
+fn voter_page(count: usize, offset: usize) -> anyhow::Result<(i64, i64)> {
+    Ok((i64::try_from(count)?, i64::try_from(offset)?))
+}
+
+/// The ballot to copy: `--ballot-id`, else the configured row.
+fn source_ballot_id(ballot_id: Option<&str>, configured: String) -> String {
+    ballot_id.map_or(configured, str::to_string)
 }
 
 /// The ballot each voter casts a copy of.
@@ -41,12 +82,16 @@ impl DuplicateVotes {
         let runtime = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         match runtime.block_on(self.run_duplicate_votes(&self.working_directory, self.num_votes)) {
             Ok(_) => println!("{}", "Successfully duplicate vote".green()),
-            Err(err) => eprintln!("Error! Failed to duplicate vote: {err:?}"),
+            Err(err) => {
+                eprintln!("Error! Failed to duplicate vote: {err:?}");
+                std::process::exit(1);
+            }
         }
     }
 
-    /// Casts a copy of the configured ballot for each of the first `num_votes`
-    /// voters of the realm, through the ballot box's own rules.
+    /// Casts a copy of the configured ballot for `num_votes` voters of the
+    /// realm, in username order after `offset`, through the ballot box's own
+    /// rules.
     pub async fn run_duplicate_votes(
         &self,
         working_dir: &str,
@@ -56,7 +101,10 @@ impl DuplicateVotes {
         let realm_name = config.realm_name;
         let tenant_id = config.tenant_id;
         let election_event_id = config.election_event_id;
-        let ballot_to_clone = config.duplicate_votes.row_id_to_clone;
+        let ballot_to_clone = source_ballot_id(
+            self.ballot_id.as_deref(),
+            config.duplicate_votes.row_id_to_clone,
+        );
 
         let kc_client = get_keyckloak_pool()
             .await?
@@ -64,13 +112,10 @@ impl DuplicateVotes {
             .await
             .map_err(|e| anyhow!("Error getting hasura client: {}", e.to_string()))?;
 
-        let keycloak_query = "\
-            SELECT ue.id FROM user_entity AS ue \
-            JOIN realm AS r ON ue.realm_id = r.id \
-            WHERE r.name = $1 LIMIT $2 OFFSET 0";
-
+        let prefix = voter_pattern(self.username_prefix.as_deref());
+        let (limit, offset) = voter_page(num_votes, self.offset)?;
         let kc_rows = kc_client
-            .query(keycloak_query, &[&realm_name, &(num_votes as i64)])
+            .query(VOTERS_QUERY, &[&realm_name, &prefix, &limit, &offset])
             .await?;
         let existing_user_ids: Vec<String> = kc_rows
             .iter()
@@ -200,5 +245,43 @@ mod sealed_source_tests {
         assert!(error.contains("sealed to its election event's HSM key"));
         assert!(refuse_sealed_source("json").is_ok());
         assert!(refuse_sealed_source("").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod voter_selection_tests {
+    use super::{like_literal, source_ballot_id, voter_page, voter_pattern, VOTERS_QUERY};
+
+    #[test]
+    fn a_username_prefix_matches_only_itself() {
+        assert_eq!(like_literal("e2e-ab12-c"), "e2e-ab12-c");
+        assert_eq!(like_literal("e2e_1%"), "e2e\\_1\\%");
+        assert_eq!(like_literal("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn without_a_prefix_every_voter_matches() {
+        assert_eq!(voter_pattern(None), "%");
+        assert_eq!(voter_pattern(Some("e2e_a")), "e2e\\_a%");
+    }
+
+    #[test]
+    fn pages_that_postgres_cannot_hold_are_refused() {
+        assert_eq!(voter_page(10_000, 30).expect("fits"), (10_000, 30));
+        assert!(voter_page(usize::MAX, 0).is_err());
+        assert!(voter_page(1, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn the_ballot_argument_wins_over_the_configured_row() {
+        let configured = "configured-row".to_string();
+        assert_eq!(source_ballot_id(Some("given"), configured.clone()), "given");
+        assert_eq!(source_ballot_id(None, configured), "configured-row");
+    }
+
+    #[test]
+    fn voters_come_in_byte_order_so_offsets_select_disjoint_slices() {
+        assert!(VOTERS_QUERY.contains("ORDER BY ue.username COLLATE \"C\""));
+        assert!(VOTERS_QUERY.contains("LIMIT $3 OFFSET $4"));
     }
 }

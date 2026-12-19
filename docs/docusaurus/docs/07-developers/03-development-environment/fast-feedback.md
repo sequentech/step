@@ -296,7 +296,7 @@ window talks to it with `postMessage` (`preview/embed.ts`, protocol
 | `failed` | embed to parent | `issues`, for a malformed request, a document the portal loader rejects, or an emulator that does not start |
 
 The embed only reads messages from its parent window and replies to that window's
-origin. Its network guard admits same-origin reads and the two emulator files a `call`
+origin (to any origin when the parent's is opaque, as for a page opened from `file://`). Its network guard admits same-origin reads and the two emulator files a `call`
 names, which may live at the framing tool's origin. The demo watermark is bundled, so
 it also shows when the embed is served below another path. During development a framing tool points at the dev server
 (`http://127.0.0.1:5173/embed.html`), so portal edits reload inside it. `vite build`
@@ -309,6 +309,25 @@ portal draws a string for, which the Election Architect checks its overrides aga
 `vite.problem-list.config.ts` with React, MUI and i18next left to the host, declarations
 by `tsconfig.problem-list.json`). The Election Architect imports it to show an import's
 problems as the Admin Portal does, and gets it with the voter preview.
+`yarn --cwd packages/workbench build:explorer` writes the same `embed.html` as one
+self-contained file, `dist/explorer/embed.html` (`vite.explorer.config.ts`, packaged by
+`singleFile.ts`): one classic inline script with the styles, fonts and the sequent-core
+WebAssembly as `data:` URLs, which the network guard reads. It is the voter view of the
+Election Test Explorer's reports, which open from `file://`, where no module or other file
+can be loaded; `scripts/e2e/build-explorer-embeds.sh` builds it with the admin portal's
+embed.
+`packages/admin-portal/embed.html` (`src/embed/`) is its admin counterpart: the admin
+portal's own layout, event tree and event tabs for a test's election event, or the Tally
+tab open on a tally session's ceremony and results, from rows of the portal's tables the
+framing window sends (protocol `sequent.admin-preview`, version 1: the embed answers
+`ready`, the parent sends `{kind: "event" | "tally", data}`, the embed answers `rendered`
+or `error` with a `detail`). It has no backend: react-admin reads an in-memory data
+provider over the rows, an Apollo link answers each query from them through the portal's
+GraphQL schema, and `ResultsDataLoader` queries a SQLite results database made in the
+browser with sql.js. The viewer holds read roles only and writes are refused.
+`yarn --cwd packages/admin-portal build:embed` writes it as one file,
+`dist/embed/embed.html`; `scripts/e2e/build-explorer-embeds.sh OUTPUT_DIR` builds both
+embeds into `OUTPUT_DIR/voter/` and `OUTPUT_DIR/admin/` for the Election Test Explorer.
 The story `embedded-voter-preview--vote` shows a screen inside the chrome, the
 `embedded-voter-preview-telephone-call--*` stories a call over a stand-in emulator
 (`preview/fakeIvrEmulator.ts`), and

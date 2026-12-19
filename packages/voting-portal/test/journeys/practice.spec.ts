@@ -3,21 +3,28 @@
 
 import {test, expect, eventPath, IDS} from "./fixtures"
 
-for (const legacyName of [undefined, "Practice without legacy marker"]) {
-    for (const completedPractice of [false, true]) {
-        test(`TEST election gates the actual ballot until a practice vote exists: ${completedPractice}, legacy=${legacyName}`, async ({
-            page,
-            portal,
-        }) => {
+// OVCS links a practice election to the real one by annotation. A TEST label alone is inert.
+for (const {practiceName, legacyName, linked} of [
+    {practiceName: "TEST Practice", legacyName: undefined, linked: true},
+    {practiceName: "Practice ballot", legacyName: "Practice without legacy marker", linked: true},
+    {practiceName: "TEST Practice", legacyName: undefined, linked: false},
+]) {
+    for (const completedPractice of linked ? [false, true] : [false]) {
+        const expected = completedPractice ? "unlocks" : "blocks"
+        const story = linked
+            ? `An annotated ${practiceName} ${expected} the actual ballot ${completedPractice ? "after" : "before"} a practice vote`
+            : "A TEST label without a test_copy_of link leaves the actual ballot available"
+        test(story, async ({page, portal}) => {
             const practiceElectionId = "30000000-0000-4000-8000-000000000002"
             const practiceStyleId = "50000000-0000-4000-8000-000000000002"
             const practiceElection = {
                 ...portal.data.election,
                 id: practiceElectionId,
                 election_id: practiceElectionId,
+                annotations: linked ? {test_copy_of: IDS.election} : {},
                 presentation: {
                     ...portal.data.election.presentation,
-                    i18n: {en: {name: "TEST Practice", description: "Practice before voting"}},
+                    i18n: {en: {name: practiceName, description: "Practice before voting"}},
                 },
             }
             if (legacyName) Object.assign(practiceElection, {name: legacyName})
@@ -87,11 +94,11 @@ for (const legacyName of [undefined, "Practice without legacy marker"]) {
                 .locator("..")
                 .locator("..")
             const practice = page
-                .getByRole("heading", {name: "TEST Practice"})
+                .getByRole("heading", {name: practiceName})
                 .locator("..")
                 .locator("..")
             await expect(practice.getByRole("button", {name: /click to vote/i})).toBeEnabled()
-            if (completedPractice)
+            if (!linked || completedPractice)
                 await expect(community.getByRole("button", {name: /click to vote/i})).toBeEnabled()
             else
                 await expect(community.getByRole("button", {name: /click to vote/i})).toBeDisabled()

@@ -113,6 +113,20 @@ test("opens the requested screen and reports it to the sender's origin", async (
     })
 })
 
+test("a parent opened from file://, whose origin is opaque, gets its replies", async () => {
+    const {host, received, send} = parent()
+    render(<EmbeddedPreview host={host} />)
+    send(showMessage(), host, "null")
+
+    await screen.findByRole("link", {name: "Next"})
+    expect(received.at(-1)).toEqual(
+        expect.objectContaining({
+            message: expect.objectContaining({type: EmbedMessageType.SHOWN}),
+            origin: "*",
+        })
+    )
+})
+
 test("each request gets its own providers, so a language does not outlive it", async () => {
     // The portal keeps whether the voter chose a language in VoterPreview's state; a
     // request without a language must get the new document's default, not the last one.

@@ -10,12 +10,17 @@ import {
     ITallyTrusteeStatus,
 } from "@/types/ceremonies"
 import {
+    comesAfter,
+    contestsWithSeveralRecords,
     convertContestsArray,
     convertSequentContestToIContest,
     getTallyKeyRestoreEligibility,
+    laterRecordsOf,
+    resolutionPanelLists,
     orderItemsByIds,
     parseProcessResults,
     parseResultAnnotations,
+    tallyResolutionInputs,
 } from "./utils"
 
 jest.mock("@sequentech/ui-core", () =>
@@ -230,6 +235,121 @@ describe("tally result annotations", () => {
             ).toEqual({ties: ["alice", "bob"]})
         } finally {
             log.mockRestore()
+        }
+    })
+})
+
+describe("tallyResolutionInputs", () => {
+    // Ada, Bo and Cy tie for two seats of the mayor contest: one record per seat.
+    const records = [
+        {id: "seat-2", contest_id: "mayor"},
+        {id: "seat-1", contest_id: "mayor"},
+        {id: "council-tie", contest_id: "council"},
+        {id: "no-contest", contest_id: null},
+    ]
+
+    it("names the record of each decision, so a seat other than the latest can be revised", () => {
+        expect(tallyResolutionInputs({"seat-1": "cy", "council-tie": "di"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "cy", resolution_id: "seat-1"},
+            {contest_id: "council", selected_candidate_id: "di", resolution_id: "council-tie"},
+        ])
+    })
+
+    it("decides both seats of one contest separately", () => {
+        expect(tallyResolutionInputs({"seat-1": "cy", "seat-2": "ada"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "ada", resolution_id: "seat-2"},
+            {contest_id: "mayor", selected_candidate_id: "cy", resolution_id: "seat-1"},
+        ])
+    })
+
+    it("skips undecided records, unknown records and records without a contest", () => {
+        expect(
+            tallyResolutionInputs({"seat-2": "", "gone": "bo", "no-contest": "bo"}, records)
+        ).toEqual([])
+    })
+
+    it("finds the contests with a record per seat", () => {
+        expect(contestsWithSeveralRecords(records)).toEqual(new Set(["mayor"]))
+        expect(contestsWithSeveralRecords(records.slice(1))).toEqual(new Set())
+    })
+})
+
+describe("resolutionPanelLists", () => {
+    // Ada, Bo and Cy tied for two seats of the mayor contest. The first seat
+    // went to Ada and the second to Bo; revising the first seat for Cy set the
+    // second seat's decision aside, and the rerun waits for Ada or Bo.
+    const records = [
+        {id: "seat-1", contest_id: "mayor", status: "resolved", created_at: "2026-01-01T10:00"},
+        {id: "seat-2", contest_id: "mayor", status: "superseded", created_at: "2026-01-01T10:05"},
+        {id: "seat-2b", contest_id: "mayor", status: "pending", created_at: "2026-01-01T10:10"},
+        {id: "council", contest_id: "council", status: "resolved", created_at: "2026-01-01T09:00"},
+        {id: "old", contest_id: "council", status: "superseded", created_at: "2026-01-01T08:00"},
+    ]
+
+    it("lists a superseded decision as superseded, never as a live one", () => {
+        const lists = resolutionPanelLists(records)
+        expect(lists.pending.map((r) => r.id)).toEqual(["seat-2b"])
+        // The first seat stays revisable while the second waits.
+        expect(lists.resolved.map((r) => r.id)).toEqual(["seat-1", "council"])
+        expect(lists.superseded.map((r) => r.id)).toEqual(["seat-2", "old"])
+    })
+
+    it("lists the resolved seats again once nothing waits", () => {
+        const done = records.map((r) => (r.id === "seat-2b" ? {...r, status: "resolved"} : r))
+        const lists = resolutionPanelLists(done)
+        expect(lists.pending).toEqual([])
+        expect(lists.resolved.map((r) => r.id)).toEqual(["seat-2b", "seat-1", "council"])
+        expect(lists.superseded.map((r) => r.id)).toEqual(["seat-2", "old"])
+    })
+
+    it("lets an earlier seat be revised while a later seat waits", () => {
+        const lists = resolutionPanelLists(records)
+        const first = lists.resolved.find((r) => r.id === "seat-1")!
+        // Revising it sets the waiting seat aside; a superseded record is already aside.
+        expect(laterRecordsOf(records, first).map((r) => r.id)).toEqual(["seat-2b"])
+        expect(tallyResolutionInputs({"seat-1": "ada"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "ada", resolution_id: "seat-1"},
+        ])
+        const council = lists.resolved.find((r) => r.id === "council")!
+        expect(laterRecordsOf(records, council)).toEqual([])
+    })
+
+    it("never submits a decision on a superseded record", () => {
+        expect(tallyResolutionInputs({"seat-2": "bo", "seat-2b": "ada"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "ada", resolution_id: "seat-2b"},
+        ])
+    })
+})
+
+describe("comesAfter", () => {
+    const seat = (id: string, created_at: string, tied: string[], round?: number) => ({
+        id,
+        contest_id: "mayor",
+        status: "resolved",
+        created_at,
+        resolution_data: {round_number: round ?? null, tied_candidate_ids: tied},
+    })
+
+    it("orders by creation time first", () => {
+        const first = seat("b", "2026-01-01T10:00:00Z", ["ada", "bo"])
+        const second = seat("a", "2026-01-01T10:05:00Z", ["ada", "bo", "cy"])
+        expect(comesAfter(second, first)).toBe(true)
+        expect(comesAfter(first, second)).toBe(false)
+    })
+
+    it("orders records of the same instant, or without a time, as the count does", () => {
+        for (const at of ["2026-01-01T10:00:00Z", ""]) {
+            const first = seat("z-seat-1", at, ["ada", "bo", "cy"])
+            const second = seat("a-seat-2", at, ["bo", "cy"])
+            expect(comesAfter(second, first)).toBe(true)
+            expect(comesAfter(first, second)).toBe(false)
+            const round2 = seat("r2", at, ["ada", "bo"], 2)
+            const round3 = seat("r3", at, ["ada", "bo"], 3)
+            expect(comesAfter(round3, round2)).toBe(true)
+            expect(comesAfter(first, round3)).toBe(true)
+            // The ids break what the count leaves equal, one way only.
+            const twin = seat("y", at, ["ada", "bo", "cy"])
+            expect(comesAfter(first, twin)).not.toBe(comesAfter(twin, first))
         }
     })
 })

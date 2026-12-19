@@ -3587,13 +3587,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "crc32fast",
  "csv",
+ "flate2",
  "rand 0.9.3",
  "reqwest 0.12.24",
  "rocket",
+ "roxmltree 0.20.0",
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -10439,6 +10443,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "step-robot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "csv",
+ "flate2",
+ "hex",
+ "indexmap 2.14.2",
+ "quick-xml 0.41.0",
+ "rand 0.8.6",
+ "regex",
+ "ring",
+ "roxmltree 0.20.0",
+ "rusqlite",
+ "rustix 1.1.2",
+ "rustls 0.23.35",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tar",
+ "tempfile",
+ "toml 0.8.23",
+ "tungstenite 0.21.0",
+ "ureq",
+ "url",
+ "uuid",
+ "x509-parser 0.18.1",
+ "zip 2.4.2",
+]
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11822,11 +11863,13 @@ dependencies = [
  "num-bigint",
  "ordered-float 4.6.0",
  "rand 0.9.3",
+ "rand_chacha 0.9.0",
  "rayon",
  "rusqlite",
  "sequent-core",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "strum 0.27.2",
  "strum_macros 0.27.2",
  "tempfile",

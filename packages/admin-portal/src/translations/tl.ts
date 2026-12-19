@@ -1185,6 +1185,7 @@ const tagalogTranslation: TranslationType = {
                     "Ipinahinto ang bilangan habang hinihintay ang resolusyon",
                 TallyTieResolved: "Nalutas ang tabla",
                 TallyTieResolutionUpdated: "Na-update ang resolusyon ng tabla",
+                TallyTieResolutionsSuperseded: "Napalitan ang mga resolusyon ng tabla",
                 SendTemplate: "Naipadala ang template",
                 SendCommunications: "Naipadala ang mga mensahe",
                 KeycloakUserEvent: "Pangyayari sa user account",
@@ -4090,12 +4091,22 @@ const tagalogTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Ikot {{round}}",
+                tiedAmong: "Magkatabla: {{candidates}}",
                 tieResolutionRequired: "Kinakailangan ang resolusyon sa ugnayan",
                 tieResolved: "Naresolba ang ugnayan",
+                tieSuperseded: "Napalitan ang Pasya sa Tabla",
                 globalArea: "Lahat ng lugar",
                 pendingResolutionsHeader: "Mga nakabinbing resolusyon",
                 pendingResolutionStatus: "Nakabinbing resolusyon",
                 resolvedStatus: "Naresolba",
+                supersededStatus: "Napalitan",
+                supersededTitle: "Napalitan ang pasya",
+                supersededBody:
+                    "Nagbago ang naunang pasya sa paligsahang ito, kaya isinantabi ang pasyang ito sa pagitan ng {{candidates}}. Itinatago ito bilang tala at hindi na ipinapatupad; muling hinihingi ng bilangan ang puwestong ito.",
+                revisionSetsAsideTitle:
+                    "Ang pagbago sa desisyong ito ay nagsasantabi sa mga kasunod",
+                revisionSetsAsideBody:
+                    "May {{count}} kasunod na desisyon o naghihintay na puwesto ang contest na ito na nakadepende sa desisyong ito. Kapag binago ito, isasantabi silang lahat, kahit hindi na ginagamit ng pinakahuling resulta ang desisyong ito, at hihingin muli ng tally ang mga puwestong iyon.",
                 resolutionTitle: "Resolusyon",
                 selectContest: "Pumili ng aytem sa kaliwa upang tingnan ang mga detalye",
                 selectCandidateToAdvance: "Piliin ang kandidatong itataguyod",

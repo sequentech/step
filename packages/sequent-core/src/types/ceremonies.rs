@@ -458,6 +458,7 @@ pub enum AutomaticRecountPolicy {
     Deserialize,
     BorshSerialize,
     BorshDeserialize,
+    JsonSchema,
 )]
 pub enum TallyOperation {
     #[strum(serialize = "process-ballots-all")]
@@ -522,7 +523,14 @@ pub struct TallySessionResolutionData {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum TallySessionResolutionType {
-    IrvTieBreak,
+    /// A tie the administrator settles: a full instant-runoff tie or a tie
+    /// for the last seats of any count. Stored, and sent over GraphQL, as
+    /// `irv_tie_break`, the name it had when only instant-runoff ties
+    /// paused a tally: the database's `valid_resolution_type` constraint and
+    /// the admin portal know it by that value.
+    #[serde(rename = "irv_tie_break")]
+    #[strum(serialize = "irv_tie_break")]
+    TieBreak,
 }
 
 #[derive(
@@ -533,6 +541,11 @@ pub enum TallySessionResolutionType {
 pub enum TallySessionResolutionStatus {
     Pending,
     Resolved,
+    /// Set aside: an earlier decision of the same contest changed (an
+    /// earlier seat or round), or the tie the record waited for no longer
+    /// comes up. Kept for the audit trail, never applied nor decided again;
+    /// the tally asks for the seat or round anew.
+    Superseded,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -557,6 +570,13 @@ pub struct TallySessionResolution {
 pub struct TallyResolution {
     pub contest_id: String,
     pub selected_candidate_id: String,
+    /// The tie-break record (`tally_session_resolution.id`) the decision is
+    /// for. A tie for several seats left to an external procedure has one
+    /// record per seat, so revising any decision but the most recent one
+    /// must name its record. Without it the decision goes to the contest's
+    /// pending record, else to its most recent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_id: Option<String>,
 }
 
 #[derive(

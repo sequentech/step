@@ -1123,6 +1123,7 @@ type Mutation {
 input TallyResolutionInput {
     contest_id: uuid!
     selected_candidate_id: uuid!
+    resolution_id: uuid
 }
 
 type SubmitTallyResolutionOutput {

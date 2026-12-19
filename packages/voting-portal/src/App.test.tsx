@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {render} from "@testing-library/react"
+import {act, render} from "@testing-library/react"
 import {ThemeProvider} from "@mui/material/styles"
 import {createMemoryRouter, RouterProvider} from "react-router-dom"
 import theme from "../../ui-essentials/src/services/theme"
 import {store} from "./store/store"
+import {AuthContext} from "./providers/AuthContextProvider"
 import App from "./App"
 
 jest.mock("react-i18next", () => ({
@@ -19,7 +20,9 @@ jest.mock("@sequentech/ui-core", () => ({
 }))
 jest.mock("@sequentech/ui-essentials", () => ({
     Footer: () => null,
-    Header: () => null,
+    Header: ({languagesList}: {languagesList: string[]}) => (
+        <output aria-label="Languages">{languagesList.join(",")}</output>
+    ),
     PageBanner: ({children}: any) => <main>{children}</main>,
 }))
 jest.mock("@sequentech/ui-essentials/public/Sequent_logo.svg", () => "logo")
@@ -47,12 +50,14 @@ jest.mock("./components/BallotSelectionAdapter", () => ({
 }))
 jest.mock("./hooks/useElectionClassName", () => ({useElectionClassName: () => []}))
 jest.mock("./services/ElectionEventConfig", () => ({
-    createElectionEventConfigLoader: () => jest.fn(),
+    createElectionEventConfigLoader: () => mockLoadConfig,
 }))
 jest.mock("./store/hooks", () => ({
     useAppSelector: (selector: any) => selector(mockState),
-    useAppDispatch: () => jest.fn(),
+    useAppDispatch: () => mockDispatch,
 }))
+const mockLoadConfig = jest.fn()
+const mockDispatch = jest.fn()
 let mockState: any
 const eventCss = "color: rgb(1, 2, 3);"
 const ballotCss = "color: rgb(4, 5, 6);"
@@ -147,4 +152,48 @@ describe.each(["election-chooser", "support-materials"])("event styling on %s", 
             }
         }
     )
+})
+
+it("keeps public languages after sign-in only for the matching tenant and event", async () => {
+    // The session reset leaves an empty store. No eligible publication will fill it.
+    mockState = store.getState()
+    mockLoadConfig.mockResolvedValue({
+        tenant_id: "tenant",
+        election_event_id: "event",
+        election_event_presentation: {
+            language_conf: {enabled_language_codes: ["en", "tl"]},
+        },
+    })
+    function SignIn() {
+        const defaults = React.useContext(AuthContext)
+        const [isAuthenticated, signIn] = React.useState(false)
+        const setTenantEvent = React.useCallback(() => signIn(true), [])
+        return (
+            <AuthContext.Provider value={{...defaults, isAuthenticated, setTenantEvent}}>
+                <App />
+            </AuthContext.Provider>
+        )
+    }
+    const router = createMemoryRouter(
+        [{path: "/tenant/:tenantId/event/:eventId", element: <SignIn />}],
+        {initialEntries: ["/tenant/tenant/event/event"]}
+    )
+    const view = render(
+        <ThemeProvider theme={theme}>
+            <RouterProvider router={router} />
+        </ThemeProvider>
+    )
+    try {
+        await view.findByText("en,tl")
+        for (const path of ["/tenant/other/event/event", "/tenant/tenant/event/other"]) {
+            await act(async () => {
+                await router.navigate(path)
+            })
+            expect(view.getByLabelText("Languages")).toHaveTextContent(/^en$/)
+        }
+        expect(mockLoadConfig).toHaveBeenCalledTimes(1)
+    } finally {
+        view.unmount()
+        router.dispose()
+    }
 })
