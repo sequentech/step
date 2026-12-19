@@ -157,10 +157,6 @@ step_robot_tools() {
         bin_dir=$root/.cache/robot-election/bin/$tag
     fi
     [[ -n $bin_dir ]] && reused=$bin_dir/step-robot
-    if $down; then
-        recorded=$(recorded_step_robot \
-            "${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/$STEP_E2E_PROJECT}/.robot-step-robot")
-    fi
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
         if has_project_lock "$STEP_E2E_STEP_ROBOT"; then
             STEP_ROBOT=$STEP_E2E_STEP_ROBOT
@@ -170,6 +166,10 @@ step_robot_tools() {
             echo "STEP_E2E_STEP_ROBOT=$STEP_E2E_STEP_ROBOT does not run here or has no project-lock; rebuild it" >&2
             exit 2
         fi
+    fi
+    if [[ -z $STEP_ROBOT ]] && $down; then
+        recorded=$(recorded_step_robot \
+            "${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/$STEP_E2E_PROJECT}/.robot-step-robot")
     fi
     if [[ -z $STEP_ROBOT ]] && { ! $build || $down; }; then
         for candidate in "$recorded" "$reused"; do

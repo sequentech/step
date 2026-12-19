@@ -1222,6 +1222,50 @@ fn a_step_robot_without_project_lock_is_refused() {
     t.assert_no_python();
 }
 
+/// Review round 8: a --down given a step-robot with project-lock uses it and leaves the kept
+/// run's record alone: it neither runs nor reports it.
+#[test]
+fn down_with_a_named_step_robot_ignores_the_record() {
+    let Some(t) = Robot::new() else { return };
+    let cargo = t.failing_cargo();
+    t.keep();
+    let ran = t.root.join("planted-ran");
+    let planted = t.output().join("planted");
+    support::executable(
+        &planted,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 2\n", ran.display()),
+    );
+    std::fs::write(
+        t.output().join(".robot-step-robot"),
+        format!("{}\n", planted.display()),
+    )
+    .unwrap();
+    let fake = t.root.join("packages/target/debug/step-robot");
+    support::executable(&fake, FAKE_STEP_ROBOT);
+    let _ = std::fs::remove_file(t.root.join("step-robot.log"));
+    let result = t.run_sh(
+        &["--down"],
+        &[("STEP_E2E_STEP_ROBOT", fake.to_str().unwrap())],
+    );
+    passed(&result);
+    assert!(!ran.exists(), "the planted step-robot ran");
+    assert!(
+        !stderr(&result).contains("recorded in"),
+        "{}",
+        stderr(&result)
+    );
+    let logged = t.step_robot_logged();
+    assert!(
+        logged.contains(&format!(
+            "project-lock --check {}",
+            t.project("robot-run-test")
+        )),
+        "{logged}"
+    );
+    assert_eq!(t.downs(), 1);
+    assert!(!cargo.exists(), "--down built step-robot");
+}
+
 /// Review round 8: --down ran the path recorded in the output directory, which the driver
 /// container mounts read-write, before it even checked the project's name. Now the name is
 /// checked first, and a record is run only when it and the file it names are the user's own
