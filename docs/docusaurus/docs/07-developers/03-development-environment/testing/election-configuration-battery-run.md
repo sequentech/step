@@ -522,11 +522,16 @@ has gone idle, and a case whose stack does not go idle fails. The run script's s
 CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
 services beside their memory, and every other one (Hasura, the queues, the object store, the
 portals' backends...) on a CPU-only line. A calibration waits until those containers together have
-used less than the idle bound over the last 5 seconds. The bound is 0.75 of a core on the runner it
-was measured on (an idle release 10.1 stack's seven limited services used 0.44 to 0.46; that runner
-signs about 9,700 signatures per second on one core), scaled up on a slower runner by how much
-slower its one-core rate is, since the same background work takes more of a slower core: at most
-three times, at most a quarter of the runner's cores, never under 0.75 (the run's first one-core
+used less than the idle bound over the last 5 seconds. The bound is one core on the runner it was
+measured on, which signs about 9,700 signatures per second on one core: when the calibrations of
+an OVCS and a release 10.1 plurality lane found the whole stack idle it used 0.09 to 0.91 of a
+core (Windmill's post-tally work up to 0.62 of it), so a bound of 0.75, which the seven limited
+services alone had kept under, would fail good runs, while a task a case leaves spinning takes a
+core on top of that background. On release 10.1 the benchmark overlay checks RabbitMQ's health by
+connecting to its AMQP port: the base file's `rabbitmq-diagnostics` healthcheck took 0.55 of a
+core, every 5 seconds, which would have left the bound no room. The bound is scaled up on a slower runner by how
+much slower its one-core rate is, since the same background work takes more of a slower core: at
+most three times, at most a quarter of the runner's cores, never under one core (the run's first one-core
 round, then the fastest one-core rate it measured, says how fast the runner is). A calibration
 waits at most 180 seconds; once one wait of the run has timed out, the later ones wait at most 20
 seconds, so a stack that never goes idle fails its cases without adding minutes per calibration.
@@ -538,9 +543,9 @@ CI sets; locally it calibrates and says so. Each wait (how long, whether the sta
 cores, the bound and, when busy, the busiest containers) is recorded in `run.json`'s `cases` and in
 the summary.
 
-The idle level after a case is not compared with the level before it: two idle calibrations of the
-same work differed by up to 0.41 of a core on the development host (0.14 before the 10,000-ballot
-case, 0.55 after it), so a bound on the rise would fail good runs, while work a case leaves
+The idle level after a case is not compared with the level before it: the idle stack's level
+around the same case moved by up to 0.53 of a core on the development host (0.74 before an OVCS
+load case, 0.21 after it), so a bound on the rise would fail good runs, while work a case leaves
 running (a core or more) keeps the stack above the bound and fails it.
 
 A normalised value is scaled once, by the mean of its own calibration's two rates (one core for a
@@ -660,6 +665,25 @@ STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run.sh -
 ```
 
 #### Measured
+
+The latest run, with the rules and limits above, judged against the recorded runs of the run below
+and the ones before it, on the same 16-CPU development host while other agents' work shared it
+(debug binaries). Each wait is the whole stack's cores against the bound of one core:
+
+| Case | Wait for the idle stack, before / after | Drift, one core / all cores | Result |
+| --- | ---: | ---: | --- |
+| Load | 0 s (0.41 cores) / 41 s (0.88, Windmill and immudb 0.40 each) | – / 2.4% | passed |
+| 10,000 ballots | 0 s (0.09) / 0 s (0.66) | 1.5% / – | passed |
+| 100,000 ballots | 0 s (0.25) / 0 s (0.79, Windmill 0.61) | 3.7% / – | passed |
+
+Every judged value was within: the 10,000-ballot tally 91.5 s (allowed 96.7), the 100,000-ballot
+tally 292 s (allowed 314), the key ceremony, the mixing and decryption per ballot, the stores'
+bytes per ballot and every service's peak. Two earlier runs of these rules, with the base file's
+RabbitMQ healthcheck, show why the overlay replaces it: RabbitMQ alone then took 0.45 to 0.83 of a
+core throughout, and the idle stack measured 0.74 to 0.95. The first, with a bound of 0.75, failed
+its load case as too noisy to judge (the all-core rate moved 15.2%, twice), as it should on a
+shared host; the second failed the 100,000-ballot tally at 309 s against 308 allowed while other
+work held the host's cores. No OOM kill, and no service went unsampled.
 
 A run with the limits above and the rules before the idle check counted the whole stack, failed a
 case that did not go idle or let only judged values fail on drift (calibrations on the idle stack, half the drift,

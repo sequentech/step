@@ -74,6 +74,15 @@ services:
     # page cache. Peaks of 929 to 1,050 MiB before this limit, 741 MiB with it.
     mem_limit: 1792m
 
+  rabbitmq:
+    # The base file's healthcheck runs rabbitmq-diagnostics twice every 5
+    # seconds, each an Erlang node of its own: 0.55 of a core on the idle stack,
+    # which the benchmarks' wait for the idle stack counts (an idle broker
+    # alone takes 0.01). The AMQP listener opens as the broker finishes
+    # starting, so a connection to it says the same for 0.005 of a core.
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/5672"]
+
   driver:
     environment:
       HASURA_PG_HOST: ${HASURA_PG_HOST}

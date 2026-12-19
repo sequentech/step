@@ -52,13 +52,14 @@ const MEMORY_SAMPLE_WAIT: Duration = Duration::from_secs(10);
 const SAMPLER_LAG_INTERVALS: f64 = 3.0;
 /// The CPU the stack's containers may use together, in cores, for the stack
 /// to count as idle on the reference runner ([`REFERENCE_SINGLE_RATE`]). The
-/// stack's own background work (the databases' housekeeping, Keycloak,
-/// harvest's and the trustees' polling) took 0.44 to 0.46 cores of the seven
-/// limited services on an idle release 10.1 stack; work a case leaves behind
-/// (the post-tally task, a vacuum after 100,000 ballots) takes a core or more.
-/// A slower runner needs more of a core for the same background work, so the
-/// bound scales with the runner ([`idle_threshold`]).
-pub const IDLE_CORES: f64 = 0.75;
+/// whole stack's own background work (the databases' housekeeping, Windmill's
+/// beat, Keycloak, the trustees' polling) took 0.09 to 0.91 of a core when
+/// the calibrations of an OVCS and a release 10.1 plurality lane found it
+/// idle (Windmill's post-tally work up to 0.62 of it); a task a case leaves
+/// spinning takes a core on top of it. A slower runner needs
+/// more of a core for the same background work, so the bound scales with the
+/// runner ([`idle_threshold`]).
+pub const IDLE_CORES: f64 = 1.0;
 /// The one-core rate of the runner [`IDLE_CORES`] was measured on (a 16-CPU
 /// Intel Xeon Platinum 8581C signing 9,400 to 9,950 Ed25519 signatures per
 /// second on one core, step-robot's debug build as the battery runs it).
@@ -2057,9 +2058,10 @@ mod tests {
         // A faster runner keeps the bound.
         assert_eq!(idle_threshold(20_000.0, 16), IDLE_CORES);
         // Half as fast: twice the bound, within a quarter of 16 cores.
-        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 16) - 1.5).abs() < 1e-9);
-        // Within a quarter of 4 cores.
-        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 4) - 1.0).abs() < 1e-9);
+        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 16) - 2.0).abs() < 1e-9);
+        // A quarter of 8 cores caps it; a quarter of 4 is under the bound itself.
+        assert!((idle_threshold(REFERENCE_SINGLE_RATE / 3.0, 8) - 2.0).abs() < 1e-9);
+        assert_eq!(idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 4), IDLE_CORES);
         // Never past three times, never under the reference.
         assert!((idle_threshold(1.0, 64) - 3.0 * IDLE_CORES).abs() < 1e-9);
         assert_eq!(idle_threshold(REFERENCE_SINGLE_RATE / 2.0, 2), IDLE_CORES);
