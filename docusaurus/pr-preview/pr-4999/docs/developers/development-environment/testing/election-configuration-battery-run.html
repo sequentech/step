@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.59a70787.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.8c31bbe6.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -291,9 +291,14 @@ meet them (see &quot;Draws carried from an earlier run&quot; in the velvet pipes
 <li class="">The two-seat case runs <code>tally/random-elections/stack-external-tie-two-seats.json</code>: Board ties
 Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
 case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with
-<code>step-cli step submit-tally-resolution --resolution-id</code>, naming the first seat&#x27;s record. Only
-that record may change; the rerun waits for the seat Ada and Bo now tie for, and giving it to
-Ada elects Cy and Ada.</li>
+<code>step-cli step submit-tally-resolution --resolution-id</code>, naming the first seat&#x27;s record. The
+changed decision sets the second seat&#x27;s record aside (<code>superseded</code>, never applied) and the
+rerun waits for the seat Ada and Bo now tie for in a new record. While it waits, the case
+revises the first seat back for Ada: that waiting record is set aside too, and the rerun waits
+for the seat Bo and Cy tie for again rather than applying the set-aside decision for Bo; giving
+it to Cy elects Ada and Cy. Every stop checks the session&#x27;s records and their statuses, and
+compares the stored results with the reference count as the other cases do, with the seats
+decided so far.</li>
 </ul>
 <p>The regression elections <code>seed-527653222699-tie-by-lot.json</code> and
 <code>seed-161-pending-external-tie.json</code> hold a full tie by lot and a full tie left to an external
