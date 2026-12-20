@@ -197,10 +197,38 @@ jobs:
             --volume "$PWD/head:/step:ro" --workdir /step postgres:18 \
             scripts/postgres/hasura_test_database.sh postgres://test:test@127.0.0.1:3322/test
           docker exec "${{ job.services.postgres.id }}" createdb -U test pgmq_test
+      # Instrumented Windmill builds have lost the hosted runner mid-build
+      # ("lost communication with the server", "received a shutdown signal"),
+      # the signs of a runner out of memory. Give them swap, and the disk of
+      # SDKs no step here uses.
+      - name: Make room for the instrumented Windmill build
+        if: env.COVERAGE_PROFILE == 'windmill' || env.COVERAGE_PROFILE == 'wrap-map-err'
+        run: |
+          free -m; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Swap goes on the runner's scratch disk, never on the build's own.
+          if [ -d /mnt ] && [ "$(stat -c %d /mnt)" != "$(stat -c %d /)" ] &&
+             [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -ge 30 ]; then
+            sudo fallocate -l 16G /mnt/coverage.swap
+            sudo chmod 600 /mnt/coverage.swap
+            sudo mkswap /mnt/coverage.swap >/dev/null
+            sudo swapon /mnt/coverage.swap
+          else
+            echo "No scratch disk with 30 GB free: keeping the runner's own swap."
+          fi
+          free -m; df -h / /mnt
       - name: Compare package coverage
-        run: >-
-          python3 head/scripts/coverage/ci.py rust "$COVERAGE_PROFILE"
-          --base base --head head --output "$RUNNER_TEMP/coverage/native"
+        run: |
+          if [ "$COVERAGE_PROFILE" = windmill ] || [ "$COVERAGE_PROFILE" = wrap-map-err ]; then
+            # If the runner is lost anyway, its log shows what was left.
+            (while sleep 120; do
+              echo "resources: $(free -m | awk '/^Mem:/ {print $7}') MiB memory available," \
+                "$(free -m | awk '/^Swap:/ {print $3}') MiB swap used," \
+                "$(df -h --output=avail / | tail -1 | tr -d ' ') disk free"
+            done) &
+          fi
+          python3 head/scripts/coverage/ci.py rust "$COVERAGE_PROFILE" \
+            --base base --head head --output "$RUNNER_TEMP/coverage/native"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
