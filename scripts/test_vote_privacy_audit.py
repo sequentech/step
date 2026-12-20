@@ -53,6 +53,21 @@ class BallotArtifactAudit(unittest.TestCase):
         path = self.write("ballot-log.json", json.dumps(rows))
         self.assertEqual(audit.scan(path, self.forbidden), ["username"])
 
+    def test_country_code_inside_base64_or_binary_is_not_a_finding(self):
+        # Random signatures and record bytes hold any two letters now and then.
+        record = b"\x07\xffUS\x01" + bytes(range(200, 256))
+        body = {"signature": "q3J0/US==", "hash": "US/k2+e1", "tail": "x+US",
+                "received_entry": base64.b64encode(record).decode()}
+        self.assertEqual(audit.scan(self.write("proof.json", json.dumps(body)), self.forbidden), [])
+
+    def test_country_code_as_text_or_borsh_string_is_a_finding(self):
+        for text in ['{"country":"US"}', "country=US", "country: US\n", "US"]:
+            self.assertEqual(audit.scan(self.write("log.txt", text), self.forbidden), ["country"])
+        record = b"\x01" + len(b"US").to_bytes(4, "little") + b"US\xff\x00"
+        body = {"cast_entry": base64.b64encode(record).decode()}
+        self.assertEqual(audit.scan(self.write("proof.json", json.dumps(body)), self.forbidden),
+                         ["country"])
+
     def test_excessive_nesting_still_fails_closed(self):
         nested = "synthetic-private-voter"
         for _ in range(40):
