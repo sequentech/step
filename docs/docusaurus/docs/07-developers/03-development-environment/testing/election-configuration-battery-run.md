@@ -637,7 +637,10 @@ either side of each, so its level is what the stack used over the round itself. 
 cumulative, so across a gap in the sampler's rounds (samples more than 3 seconds apart, up to 10)
 the interpolation spreads the gap's CPU over it, each round on either side of an edge getting its
 share of the gap's time: the rounds keep a level, and a warning names the round and the gap
-(`sample_gap_ms` in `run.json`'s calibration rounds). Round 11 dropped a round with a gap at its
+(`sample_gap_ms` in `run.json`'s calibration rounds). A level spread over a gap can carry part of
+a burst that fell outside its round and overstate the cores free (by up to about 14% for a
+short burst in a gap of 7 to 10 seconds), so a case whose calibration spread a gap is judged and
+nothing of it is recorded. Round 11 dropped a round with a gap at its
 edge, and the rounds run back to back, so one gap at an inner edge dropped both rounds beside it
 and the case failed with one left (about one case in 16 with half a percent of the sampler's
 rounds slow). A service sampled near the round but not on both sides of one of its ends (a
