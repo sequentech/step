@@ -640,12 +640,16 @@ fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
 #[test]
 fn a_push_has_a_concurrency_group_no_other_run_cancels() {
     // cancel-in-progress is read from the incoming run: a dispatch on the base branch in the
-    // push's group would cancel the push and its benchmark record.
+    // push's group would cancel the push and its benchmark record. Review round 10 (4): the
+    // dispatches that record (a reset, accepted keys) ran in another group, so a push in
+    // flight saved its history over an accepting dispatch's, or the dispatch over the push's.
+    // Every recording run of the base branch shares one group and none cancels another.
     let workflow = workflow();
-    assert!(workflow.contains(
-        "group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}"
-    ));
-    assert!(workflow.contains("cancel-in-progress: ${{ github.event_name != 'push' }}"));
+    let recording = "(github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys)))";
+    assert!(workflow.contains(&format!(
+        "group: robot-election-${{{{ {recording} && 'record' || 'other' }}}}-${{{{ github.event.pull_request.number || github.ref }}}}"
+    )));
+    assert!(workflow.contains(&format!("cancel-in-progress: ${{{{ !{recording} }}}}")));
 }
 
 #[test]
@@ -1233,10 +1237,10 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         "the accepted keys reach a run other than a dispatch on the base branch"
     );
     assert_eq!(
-        battery
+        workflow
             .matches("inputs.reset_benchmark_history || inputs.accept_benchmark_keys")
             .count(),
-        2
+        4
     );
     assert!(battery.contains("accepted: $accepted}"));
     let overlay =
@@ -1245,17 +1249,28 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     assert!(overlay.contains("STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}"));
     // Review round 9 (4): a pull request without the repository's variables checks the
     // generation the newest recording run marked before judging against generation 0.
+    // Review round 10 (5): every same-repository pull request looked it up while the variable
+    // was unset, a fork's was never judged once the base had raised the generation, and a
+    // failed lookup deleted a valid history. Only a fork's or Dependabot's pull request looks;
+    // it judges against the newest recording run's own history when that marked another
+    // generation, and a failed lookup keeps the history, judging nothing.
     let check = battery
-        .find("name: Check the benchmarks' generation on a pull request without the repository's variables")
+        .find("name: Check the benchmarks' generation on a pull request from a fork or Dependabot")
         .unwrap();
     let run = battery.find("name: Run the ").unwrap();
     assert!(check < run);
     assert!(battery.contains(
-        "if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && vars.BENCHMARK_HISTORY_GENERATION == ''"
+        "if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && vars.BENCHMARK_HISTORY_GENERATION == ''"
     ));
-    assert!(battery.contains(
-        "[[ $generation == 0 ]] && exit 0\n          rm -f .cache/benchmarks/history.json"
-    ));
+    let step = &battery[check..run];
+    assert!(!step.contains("rm -f"), "{step}");
+    assert!(step.contains("cp \"$history\" .cache/benchmarks/history.json"));
+    assert!(step.contains("touch .cache/benchmarks/generation-unknown"));
+    let unknown = battery
+        .find("if [[ -f .cache/benchmarks/generation-unknown ]]; then")
+        .unwrap();
+    let judged = battery.find("elif [[ -f .cache/benchmarks/history.json ]]; then\n            export STEP_ROBOT_BENCHMARK_HISTORY").unwrap();
+    assert!(run < unknown && unknown < judged);
     let checks = job(&workflow, "checks", "build");
     let build = checks.find("cargo build --locked -p step-robot").unwrap();
     let explorer = checks

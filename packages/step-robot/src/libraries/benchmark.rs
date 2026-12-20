@@ -136,10 +136,10 @@ const ROUND_SECONDS: f64 = 1.0;
 const ROUNDS: usize = 5;
 /// How long each all-core calibration round signs for: five of the memory
 /// sampler's one-second rounds, which every core signing stretches to 1.4 s
-/// (a release 10.1 lane: 1.1 to 1.4 s apart during the calibrations), so
-/// its samples within each round span 1.5 s of it at least (see
-/// `benchmark_case::ROUND_SAMPLE_SPAN_MS`). Three-second rounds held two
-/// samples 1.3 s apart, too few to say what the stack used during them.
+/// (a release 10.1 lane: 1.1 to 1.4 s apart during the calibrations). The
+/// stack's level during a round is its CPU time interpolated at the round's
+/// ends ([`cores_between`]), whose error is up to a sampler's round of the
+/// stack's work at each end: a longer round dilutes it.
 pub const MULTI_ROUND_SECONDS: f64 = 5.0;
 /// All-core calibration rounds.
 const MULTI_ROUNDS: usize = 3;
@@ -229,14 +229,19 @@ pub enum Rule {
     /// The allowance is at least `slack` (in the metric's unit) beyond the
     /// median: the quantum of a time a periodic task advances (Windmill's beat,
     /// plus the driver's poll of the work's status). A quantum is wall time and
-    /// does not scale with the runner: for a normalised value it is added after
-    /// scaling, to the larger of the scaled median and the median as recorded,
-    /// so a run one quantum later than its recorded runs never fails on that
-    /// alone, on a faster runner too.
+    /// does not scale with the runner, so it is added after scaling. With
+    /// `wall_credit`, a normalised value's scaled median is also raised towards
+    /// the median as recorded, by at most one `slack` and at most the
+    /// tolerance's share of the scaled median: the ticks a run waits do not get
+    /// shorter on a faster runner, so a run one tick later than its recorded
+    /// runs does not fail on that alone where the runners differ by little,
+    /// and the credit never gives away more of the runners' difference than
+    /// the lesser of one more quantum and the tolerance.
     Recorded {
         tolerance: f64,
         max_tolerance: f64,
         slack: f64,
+        wall_credit: bool,
     },
     /// The memory peak of a service with a limit of `limit_mib`: more than
     /// [`MEMORY_LIMIT_SHARE`] of it fails, with or without history; with
@@ -281,18 +286,21 @@ pub const TIME_RULE: Rule = Rule::Recorded {
     tolerance: 0.10,
     max_tolerance: 0.20,
     slack: 0.0,
+    wall_credit: false,
 };
 /// Casting under load: 15%, widened to 30%.
 pub const LOAD_RULE: Rule = Rule::Recorded {
     tolerance: 0.15,
     max_tolerance: 0.30,
     slack: 0.0,
+    wall_credit: false,
 };
 /// Storage: 2%, widened to 5%.
 pub const STORAGE_RULE: Rule = Rule::Recorded {
     tolerance: 0.02,
     max_tolerance: 0.05,
     slack: 0.0,
+    wall_credit: false,
 };
 
 impl Metric {
@@ -317,8 +325,22 @@ impl Metric {
     /// A time of work in the capped services, judged by [`TIME_RULE`] with
     /// `tick` of slack: Windmill's beat advances that work once per tick, so
     /// the time moves by up to one tick with no change in the work (the caller
-    /// adds the interval it polls the work's status at).
+    /// adds the interval it polls the work's status at). The work waits for
+    /// the beat's ticks, wall time a faster runner does not shorten: the
+    /// recorded median is credited up to one tick ([`Rule::Recorded`]).
     pub fn capped_time(name: &str, unit: Unit, tick: f64) -> Self {
+        Self::ticked(name, unit, tick, true)
+    }
+
+    /// The difference of two [`Metric::capped_time`] times (the tally's
+    /// marginal cost), with `slack` for both their quanta: their ticks cancel
+    /// out in the difference, so the recorded median earns no credit and the
+    /// difference scales with the runner as the work does.
+    pub fn capped_difference(name: &str, unit: Unit, slack: f64) -> Self {
+        Self::ticked(name, unit, slack, false)
+    }
+
+    fn ticked(name: &str, unit: Unit, tick: f64, wall_credit: bool) -> Self {
         let rule = match TIME_RULE {
             Rule::Recorded {
                 tolerance,
@@ -328,6 +350,7 @@ impl Metric {
                 tolerance,
                 max_tolerance,
                 slack: tick,
+                wall_credit,
             },
             rule => rule,
         };
@@ -679,24 +702,30 @@ pub fn judge(
             tolerance,
             max_tolerance,
             slack,
+            wall_credit,
         } => {
             if scaled_values.len() < MIN_RECORDED {
                 return judged(Verdict::NoBaseline, None, None, None);
             }
             let typical = median(&mut scaled_values);
-            // A quantised time: its quantum is added after scaling, to no less than the
-            // median as recorded (a run on a faster runner does not get through the beat's
-            // ticks any sooner).
-            let quantised_from = if normalised && slack > 0.0 {
-                let mut values: Vec<f64> = recorded.iter().map(|entry| entry.value).collect();
-                typical.max(median(&mut values))
-            } else {
-                typical
-            };
             let steady = tolerance.max(spread(&scaled_values).min(max_tolerance));
             let widening = if normalised { drift / 2.0 } else { 0.0 };
             let tolerance = (steady + widening).min(max_tolerance.max(steady));
             let widened = tolerance - steady;
+            // A quantised time: its quantum is added after scaling, to the scaled median
+            // raised towards the median as recorded (a run on a faster runner does not get
+            // through the beat's ticks any sooner, but its work is faster: the whole
+            // difference of the runners would let a slower work through). The credit is at
+            // most one quantum and at most the tolerance's share of the scaled median, so the
+            // allowance is never above both the tolerance plus a quantum and the scaled
+            // median plus two quanta.
+            let quantised_from = if normalised && wall_credit && slack > 0.0 {
+                let mut values: Vec<f64> = recorded.iter().map(|entry| entry.value).collect();
+                let credit = (median(&mut values) - typical).max(0.0);
+                typical + credit.min(slack).min(typical * tolerance)
+            } else {
+                typical
+            };
             let allowed = match metric.direction {
                 Direction::Lower => (typical * (1.0 + tolerance)).max(quantised_from + slack),
                 Direction::Higher => (typical * (1.0 - tolerance)).min(typical - slack),
@@ -1340,6 +1369,66 @@ pub fn listed_services(samples: &str) -> Vec<String> {
     listed
 }
 
+/// The CPU the sampled services used between `start_ms` and `end_ms`
+/// exactly, in cores: each service's CPU time at either end interpolated
+/// between its samples on either side of it, which must be at most
+/// `max_gap_ms` apart. Only services sampled so at both ends count; `None`
+/// when none was. A service whose CPU time went down between the samples
+/// restarted, which is not idle: its share is infinite. [`busy_cores`]
+/// instead divides the CPU time between the first and last sample within the
+/// span by the time between them, which reads a burst between two samples a
+/// second apart in a five-second round at up to twice its share of the round.
+pub fn cores_between(
+    samples_text: &str,
+    start_ms: u64,
+    end_ms: u64,
+    max_gap_ms: u64,
+) -> Option<f64> {
+    if end_ms <= start_ms {
+        return None;
+    }
+    let mut by_service: BTreeMap<&str, Vec<(u64, u64)>> = BTreeMap::new();
+    for (at, service, cpu) in cpu_samples(samples_text) {
+        by_service.entry(service).or_default().push((at, cpu));
+    }
+    // A service's CPU time at `at`, from its samples on either side of it.
+    let at_time = |samples: &[(u64, u64)], at: u64| -> Option<(usize, f64)> {
+        let after = samples.partition_point(|sample| sample.0 < at);
+        let later = samples.get(after)?;
+        if later.0 == at {
+            return Some((after, later.1 as f64));
+        }
+        let earlier = samples.get(after.checked_sub(1)?)?;
+        if later.0 - earlier.0 > max_gap_ms {
+            return None;
+        }
+        let share = (at - earlier.0) as f64 / (later.0 - earlier.0) as f64;
+        Some((
+            after,
+            earlier.1 as f64 + (later.1 as f64 - earlier.1 as f64) * share,
+        ))
+    };
+    let mut cores = None;
+    for samples in by_service.values_mut() {
+        samples.sort_unstable();
+        let (Some((first, from)), Some((last, to))) =
+            (at_time(samples, start_ms), at_time(samples, end_ms))
+        else {
+            continue;
+        };
+        let restarted = samples[first.saturating_sub(1)..=last.min(samples.len() - 1)]
+            .windows(2)
+            .any(|pair| pair[1].1 < pair[0].1);
+        let share = if restarted {
+            f64::INFINITY
+        } else {
+            (to - from) / 1000.0 / (end_ms - start_ms) as f64
+        };
+        *cores.get_or_insert(0.0) += share;
+    }
+    cores
+}
+
 /// The CPU the sampled services used between `start_ms` and `end_ms`, in
 /// cores: each service's CPU time between its first and last sample of the
 /// window over the time between them, summed over every service the sampler
@@ -1530,18 +1619,50 @@ mod tests {
             verdict(&tally, scaled * 1.3, 10_000.0, &recorded),
             Verdict::Slower
         );
-        // And the other way round: the beat's ticks are no shorter on a faster runner.
+        // And the other way round: the beat's ticks are no shorter on a faster runner, up to
+        // one tick's worth of the runners' difference and the tolerance (here 5%).
         let recorded = runs(91.5, 10_000.0, 3);
-        assert_eq!(verdict(&tally, 106.5, 12_700.0, &recorded), Verdict::Within);
+        assert_eq!(verdict(&tally, 106.5, 10_500.0, &recorded), Verdict::Within);
         assert_eq!(
-            verdict(&tally, 91.5 * 1.3, 12_700.0, &recorded),
+            verdict(&tally, 91.5 * 1.3, 11_500.0, &recorded),
             Verdict::Slower
         );
+        // Review round 10: 30 s recorded at 9,000 judged at 9,500 (28.4 s scaled): 45 s, one
+        // tick late, passes against 28.4 + 1.6 + 16 = 46 s.
+        let thirty = runs(30.0, 9_000.0, 3);
+        let judged = judge(&tally, 45.0, Some(9_500.0), &thirty, 0.0);
+        assert_eq!(judged.verdict, Verdict::Within);
+        assert!((judged.allowed.unwrap() - 46.0).abs() < 1e-9, "{judged:?}");
+        // The credit is at most one quantum and the tolerance's share: 27% faster, 91.5 s
+        // recorded is 72 s scaled, credited 7.2 s, and 106.5 s is more than 72 + 7.2 + 16.
+        let judged = judge(&tally, 106.5, Some(12_700.0), &recorded, 0.0);
+        assert_eq!(judged.verdict, Verdict::Slower);
+        assert!((judged.allowed.unwrap() - (91.5 * 10.0 / 12.7 * 1.1 + 16.0)).abs() < 1e-9);
         // A value without a quantum is scaled as before.
         let spread = Metric::spread_time("ballot_box_fill_seconds", Unit::Seconds);
         assert_eq!(
             verdict(&spread, 91.5 * 1.15, 12_700.0, &recorded),
             Verdict::Slower
+        );
+    }
+
+    /// Review round 10 (3): the CPU time at a span's ends is interpolated between the
+    /// samples on either side; too far apart, or on one side only, they say nothing, and a
+    /// counter that went down is a restart.
+    #[test]
+    fn cpu_time_is_interpolated_at_the_ends_of_a_span() {
+        let text = "1000\tworker\tcpu\t0\n2000\tworker\tcpu\t2000000\n\
+                    3000\tworker\tcpu\t2000000\n4000\tworker\tcpu\t2500000\n";
+        // 1,500 to 3,500: 1 s of the first second's 2 cores and 0.25 s of the last's 0.5.
+        let cores = cores_between(text, 1_500, 3_500, 1_000).unwrap();
+        assert!((cores - 1.25 / 2.0).abs() < 1e-9, "{cores}");
+        assert_eq!(cores_between(text, 1_500, 3_500, 999), None);
+        assert_eq!(cores_between(text, 500, 3_500, 1_000), None);
+        assert_eq!(cores_between(text, 1_500, 4_500, 1_000), None);
+        let restarted = text.replace("3000\tworker\tcpu\t2000000", "3000\tworker\tcpu\t10");
+        assert_eq!(
+            cores_between(&restarted, 1_500, 3_500, 1_000),
+            Some(f64::INFINITY)
         );
     }
 
