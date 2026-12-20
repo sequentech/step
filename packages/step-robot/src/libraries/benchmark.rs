@@ -134,10 +134,13 @@ pub const MEMORY_FILE: &str = "memory.tsv";
 const ROUND_SECONDS: f64 = 1.0;
 /// Calibration rounds; the fastest counts, since other work on the host only slows a round.
 const ROUNDS: usize = 5;
-/// How long each all-core calibration round signs for: three of the memory
-/// sampler's one-second rounds, so its samples within each round (two at
-/// least, two seconds apart or more) say what the stack used during it.
-pub const MULTI_ROUND_SECONDS: f64 = 3.0;
+/// How long each all-core calibration round signs for: five of the memory
+/// sampler's one-second rounds, which every core signing stretches to 1.4 s
+/// (a release 10.1 lane: 1.1 to 1.4 s apart during the calibrations), so
+/// its samples within each round span 1.5 s of it at least (see
+/// `benchmark_case::ROUND_SAMPLE_SPAN_MS`). Three-second rounds held two
+/// samples 1.3 s apart, too few to say what the stack used during them.
+pub const MULTI_ROUND_SECONDS: f64 = 5.0;
 /// All-core calibration rounds.
 const MULTI_ROUNDS: usize = 3;
 
@@ -2232,7 +2235,7 @@ broken line
         assert_eq!(rounds.len(), MULTI_ROUNDS);
         for round in &rounds {
             let took = round.end_ms - round.start_ms;
-            assert!((2_900..6_000).contains(&took), "{round:?}");
+            assert!((4_900..9_000).contains(&took), "{round:?}");
             assert!(round.rate <= rates.multi);
         }
     }

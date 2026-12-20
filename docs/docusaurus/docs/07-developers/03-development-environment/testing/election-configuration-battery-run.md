@@ -502,7 +502,7 @@ the import, the fill, casting under load) by the rate on every core the driver s
 memory are absolute and never scaled.
 
 The one-core rate is the fastest of five one-second rounds, since other work on the runner only
-slows a round; the all-core rate is the best of three three-second rounds, each corrected for the
+slows a round; the all-core rate is the best of three five-second rounds, each corrected for the
 stack's level during it (below). Each case measures both rates before its work and after it, each time once the whole stack
 has gone idle, and a case whose stack does not go idle fails. The run script's sampler writes the
 CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
@@ -585,9 +585,11 @@ than its recorded runs fails.
 
 The all-core rate is taken on the cores the stack left free: each all-core round's rate is
 multiplied by `cores / (cores − stack)`, the stack's cores being its level during that round, never
-more than the idle bound, and the best corrected round counts. A round lasts three seconds, three of
-the sampler's one-second rounds, so its samples within each round (two at least, two seconds apart
-or more) say what the stack used during it. Round 8 corrected the fastest round by the stack's level
+more than the idle bound, and the best corrected round counts. A round lasts five seconds: every
+core signing stretches the sampler's one-second rounds to 1.1 to 1.4 seconds (a release 10.1 lane),
+so a round's own samples span at least 2.2 seconds of it and say what the stack used during it (a
+round whose samples span less than 1.5 seconds has no level). Three-second rounds held two samples
+1.3 seconds apart, too few: most rounds of that lane had no level. Round 8 corrected the fastest round by the stack's level
 over the whole calibration, which over-corrected: a bursty idle stack's fastest round is the one it
 paused in. Levels of 0.97, 0.04 and 0.5 of a core over three rounds over-corrected by 13%, and a
 review's simulation of 0.1 of a core with bursts of 1.5 cores for 3 seconds every 15 gave 23% of
