@@ -42,6 +42,7 @@ use electoral_log::messages::newtypes::{
 };
 use electoral_log::messages::statement::{Statement, StatementBody, StatementHead};
 use electoral_log::ports::ElectoralLogStore;
+use electoral_log::proofs::{leaf_hash, LogIdentity};
 use electoral_log::LogEntry;
 use sha2::{Digest, Sha512};
 use std::future::Future;
@@ -52,6 +53,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
+use voting_crypto::signing::VerificationKey;
+use voting_crypto::RecordDeserialize;
 
 /// Different contents each client cycles through.
 const CONTENTS_PER_CLIENT: usize = 16;
@@ -98,6 +101,35 @@ enum Command {
     /// Prototype: accept votes by appending each one's signed record, with the
     /// ballot as its artifact, to the event's Trellis board, and nowhere else.
     TrellisAccept(TrellisArgs),
+    /// Time the tally's read of an event's ballots: from its ballot table, or with
+    /// `--trellis` from the boards `trellis-accept` filled.
+    TallyReads(TallyArgs),
+}
+
+#[derive(Args)]
+struct TallyArgs {
+    #[arg(long)]
+    event: String,
+    /// Read the cast-vote records of the event's Trellis boards instead of its
+    /// ballot table.
+    #[arg(long)]
+    trellis: bool,
+    /// The system key `trellis-accept` printed: check both signatures of each record
+    /// read. Unchecked when absent.
+    #[arg(long)]
+    system_pk: Option<String>,
+    /// Check each record read against its Trellis leaf.
+    #[arg(long)]
+    check_leaves: bool,
+    /// Index the records by election, area and voter before reading.
+    #[arg(long)]
+    area_index: bool,
+    /// Areas read at once.
+    #[arg(long, default_value_t = 4)]
+    parallel: usize,
+    /// Elections tallied, each with all its areas; 0 means all.
+    #[arg(long, default_value_t = 1)]
+    elections: usize,
 }
 
 #[derive(Args)]
@@ -826,6 +858,7 @@ async fn main() -> Result<()> {
     let pool = match &cli.command {
         Command::Accept(args) => args.clients + 4,
         Command::TrellisAccept(args) => args.appenders * args.boards.max(1) + 4,
+        Command::TallyReads(args) => args.parallel + 4,
         _ => 8,
     };
     let store = connection.store_of(&database, pool)?;
@@ -833,6 +866,7 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Accept(args) => accept(store, args).await,
         Command::TrellisAccept(args) => trellis_accept(store, args).await,
+        Command::TallyReads(args) => tally_reads(store, args).await,
         Command::Sequence {
             event,
             board,
@@ -1183,6 +1217,10 @@ async fn trellis_accept(store: PostgresStore, args: TrellisArgs) -> Result<()> {
     });
     let counters = Arc::new(Counters::default());
     let keys = Arc::new((SigningKey::generate()?, SigningKey::generate()?));
+    println!(
+        "system key {}",
+        VerificationKey::from_sk(&keys.1)?.to_b64_string()?
+    );
     let mut senders = Vec::new();
     let mut appenders = JoinSet::new();
     for name in &boards {
@@ -1285,6 +1323,257 @@ async fn trellis_accept(store: PostgresStore, args: TrellisArgs) -> Result<()> {
         100.0 * times.commit.as_secs_f64() / busy,
         board_size,
         (size_after - size_before) as f64 / (times.votes.max(1)) as f64,
+    );
+    Ok(())
+}
+
+/// The latest cast-vote record of each voter of an election's area, over the given
+/// boards, with what its leaf hash needs and the leaf's stored hash.
+const TRELLIS_TALLY: &str =
+    "SELECT DISTINCT ON (m.user_id) m.board_name, m.delivery_id, m.created, \
+        m.sender_pk, m.statement_timestamp, m.statement_kind, m.message, m.version, m.user_id, \
+        m.username, m.election_id, m.area_id, m.ballot_id, l.hash \
+     FROM electoral_log_messages m \
+     JOIN trellis_logs t ON t.name = m.board_name \
+     JOIN trellis_leaves l ON l.log_id = t.id AND l.source_id = m.id \
+     WHERE m.board_name = ANY($1) AND m.statement_kind = 'CastVote' \
+       AND m.election_id = $2 AND m.area_id = $3 \
+     ORDER BY m.user_id, m.id DESC";
+
+/// The same without the leaves, when they are not checked.
+const TRELLIS_TALLY_NO_LEAVES: &str =
+    "SELECT DISTINCT ON (m.user_id) m.board_name, m.delivery_id, \
+        m.created, m.sender_pk, m.statement_timestamp, m.statement_kind, m.message, m.version, \
+        m.user_id, m.username, m.election_id, m.area_id, m.ballot_id, NULL::bytea \
+     FROM electoral_log_messages m \
+     WHERE m.board_name = ANY($1) AND m.statement_kind = 'CastVote' \
+       AND m.election_id = $2 AND m.area_id = $3 \
+     ORDER BY m.user_id, m.id DESC";
+
+/// What one area's read gave and cost.
+#[derive(Default)]
+struct AreaRead {
+    ballots: u64,
+    bytes: u64,
+    query: Duration,
+    check: Duration,
+}
+
+/// Decode a record read for the tally and check it: its ballot matches the hash
+/// its statement signs, its signatures when a system key is given, and its leaf
+/// when one is.
+fn check_record(
+    row: &tokio_postgres::Row,
+    logs: &std::collections::HashMap<String, Uuid>,
+    system_pk: Option<&VerificationKey>,
+) -> Result<usize> {
+    let record = electoral_log::domain::ElectoralLogMessage {
+        id: 0,
+        created: row.try_get(2)?,
+        sender_pk: row.try_get(3)?,
+        statement_timestamp: row.try_get(4)?,
+        statement_kind: row.try_get(5)?,
+        message: row.try_get(6)?,
+        version: row.try_get(7)?,
+        user_id: row.try_get(8)?,
+        username: row.try_get(9)?,
+        election_id: row.try_get(10)?,
+        area_id: row.try_get(11)?,
+        ballot_id: row.try_get(12)?,
+    };
+    let message = Message::record_deserialize(&record.message)?;
+    let ballot = message
+        .artifact
+        .as_deref()
+        .context("a cast vote without its ballot")?;
+    let StatementBody::CastVoteWithChannel(_, _, hash, ..) = &message.statement.body else {
+        anyhow::bail!("not a cast vote");
+    };
+    let digest: [u8; 64] = Sha512::digest(ballot).into();
+    anyhow::ensure!(
+        digest == hash.0.to_inner(),
+        "a ballot that is not the one signed"
+    );
+    anyhow::ensure!(
+        message.user_id == record.user_id && message.area_id == record.area_id,
+        "a record filed under another voter or area"
+    );
+    if let Some(system_pk) = system_pk {
+        message.verify(system_pk)?;
+    }
+    if let Some(stored) = row.try_get::<_, Option<Vec<u8>>>(13)? {
+        let board: String = row.try_get(0)?;
+        let log = LogIdentity {
+            name: board.clone(),
+            uid: *logs.get(&board).context("an unknown board")?,
+        };
+        let entry = LogEntry {
+            delivery_id: row.try_get(1)?,
+            message: record,
+        };
+        anyhow::ensure!(
+            leaf_hash(&log, &entry)? == stored,
+            "a record unlike its leaf"
+        );
+    }
+    Ok(ballot.len())
+}
+
+async fn tally_reads(store: PostgresStore, args: TallyArgs) -> Result<()> {
+    let event = args.event.as_str();
+    let client = store.client().await?;
+    let rows = client
+        .query(
+            "SELECT DISTINCT election_id::text, area_id::text FROM ballot_box_voter \
+             WHERE election_event_id = $1::text::uuid ORDER BY 1, 2",
+            &[&event],
+        )
+        .await?;
+    let mut elections: Vec<String> = rows.iter().map(|row| row.get::<_, String>(0)).collect();
+    elections.dedup();
+    if args.elections > 0 {
+        elections.truncate(args.elections);
+    }
+    let jobs: Vec<(String, String)> = rows
+        .iter()
+        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+        .filter(|(election, _)| elections.contains(election))
+        .collect();
+    let pattern = format!("loadtest{}b%", event.replace('-', ""));
+    let logs: std::collections::HashMap<String, Uuid> = client
+        .query(
+            "SELECT name, uid FROM trellis_logs WHERE name LIKE $1",
+            &[&pattern],
+        )
+        .await?
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    let boards: Vec<String> = logs.keys().cloned().collect();
+    if args.trellis {
+        anyhow::ensure!(!boards.is_empty(), "the event has no Trellis boards");
+        if args.area_index {
+            let started = Instant::now();
+            client
+                .execute(
+                    "CREATE INDEX IF NOT EXISTS electoral_log_tally ON electoral_log_messages \
+                     (board_name, statement_kind, election_id, area_id, user_id, id)",
+                    &[],
+                )
+                .await?;
+            client
+                .execute("ANALYZE electoral_log_messages", &[])
+                .await?;
+            println!(
+                "tally index built in {:.1} s",
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    let system_pk = args
+        .system_pk
+        .as_deref()
+        .map(VerificationKey::from_b64_string)
+        .transpose()?;
+    drop(client);
+    println!(
+        "tally of {} elections, {} areas, from {}, {} at once{}{}",
+        elections.len(),
+        jobs.len(),
+        if args.trellis {
+            format!("{} Trellis boards", boards.len())
+        } else {
+            "the ballot table".to_string()
+        },
+        args.parallel,
+        if system_pk.is_some() {
+            ", signatures checked"
+        } else {
+            ""
+        },
+        if args.check_leaves {
+            ", leaves checked"
+        } else {
+            ""
+        },
+    );
+
+    let jobs = Arc::new(jobs);
+    let next = Arc::new(AtomicU64::new(0));
+    let shared = Arc::new((boards, logs, system_pk));
+    let started = Instant::now();
+    let mut readers = JoinSet::new();
+    for _ in 0..args.parallel.max(1) {
+        let (store, jobs, next, shared) =
+            (store.clone(), jobs.clone(), next.clone(), shared.clone());
+        let (trellis, check_leaves) = (args.trellis, args.check_leaves);
+        let event = event.to_string();
+        readers.spawn(async move {
+            let client = store.client().await?;
+            let statement = if check_leaves {
+                TRELLIS_TALLY
+            } else {
+                TRELLIS_TALLY_NO_LEAVES
+            };
+            let statement = client.prepare(statement).await?;
+            let mut reads = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed) as usize;
+                let Some((election, area)) = jobs.get(index) else {
+                    break;
+                };
+                let mut read = AreaRead::default();
+                let phase = Instant::now();
+                if trellis {
+                    let rows = client
+                        .query(&statement, &[&shared.0, election, area])
+                        .await?;
+                    read.query = phase.elapsed();
+                    let phase = Instant::now();
+                    for row in &rows {
+                        read.bytes += check_record(row, &shared.1, shared.2.as_ref())? as u64;
+                        read.ballots += 1;
+                    }
+                    read.check = phase.elapsed();
+                } else {
+                    let query = tally_ballots_query(&event, election, area)?;
+                    let rows = client.query(query.as_str(), &[]).await?;
+                    for row in &rows {
+                        read.bytes += row.try_get::<_, &str>(1)?.len() as u64;
+                        read.ballots += 1;
+                    }
+                    read.query = phase.elapsed();
+                }
+                reads.push(read);
+            }
+            anyhow::Ok(reads)
+        });
+    }
+    let mut reads = Vec::new();
+    while let Some(part) = readers.join_next().await {
+        reads.extend(part??);
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let ballots: u64 = reads.iter().map(|read| read.ballots).sum();
+    let bytes: u64 = reads.iter().map(|read| read.bytes).sum();
+    let query: f64 = reads.iter().map(|read| read.query.as_secs_f64()).sum();
+    let check: f64 = reads.iter().map(|read| read.check.as_secs_f64()).sum();
+    let mut per_area: Vec<u32> = reads
+        .iter()
+        .map(|read| (read.query + read.check).as_micros().min(u32::MAX as u128) as u32)
+        .collect();
+    per_area.sort_unstable();
+    println!(
+        "summary: {ballots} ballots ({:.0} MB) of {} areas in {elapsed:.2} s = {:.0} ballots/s; \
+         per area ms p50 {:.2} p95 {:.2} max {:.2}; reader time: query {:.0} %, decode and check {:.0} %",
+        bytes as f64 / 1e6,
+        reads.len(),
+        ballots as f64 / elapsed,
+        percentile(&per_area, 0.50),
+        percentile(&per_area, 0.95),
+        percentile(&per_area, 1.0),
+        100.0 * query / (query + check).max(1e-9),
+        100.0 * check / (query + check).max(1e-9),
     );
     Ok(())
 }
