@@ -4857,7 +4857,7 @@
     "layer": "import-persistence-publication-contract",
     "state": "unreachable",
     "kind": "configurable",
-    "rationale": "packages/ui-essentials/src/ballot/presentation.ts `answer.presentation?.urls?.find((url) => urlTitle === url.title)?.url` uses the URL title and the image flag to select a link or portrait. Changing the kind string neither selects a link nor makes it an image.",
+    "rationale": "Declared at packages/ui-core/src/types/CandidatePresentation.ts `kind?: string`, never read: packages/ui-essentials/src/ballot/presentation.ts `answer.presentation?.urls?.find((url) => urlTitle === url.title)?.url` uses the URL title and the image flag to select a link or portrait. Changing the kind string neither selects a link nor makes it an image.",
     "reason": "no-behaviour-reader",
     "reader_search": "url.kind, url?.kind and candidate URL rendering in ui-essentials, both portals, sequent-core and windmill",
     "product": "ovcs"

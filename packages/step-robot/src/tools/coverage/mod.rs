@@ -792,6 +792,7 @@ impl Gate {
                     &place,
                     rationale,
                     entry.text("value"),
+                    Some(entry.text("field")),
                     &self.root,
                 ));
             }
@@ -802,6 +803,7 @@ impl Gate {
                 &place,
                 rationale,
                 entry.text("value"),
+                None,
                 &self.root,
             ));
         }
@@ -815,15 +817,36 @@ impl Gate {
 }
 
 /// The problems of an evidence rationale's citations ([`quoted_citations`]),
-/// and a quote that names the entry's `value` only outside its code: in a
-/// comment, a message or a call's argument (`log("PAUSED")`), which says
-/// nothing of what the product does with the value. A quote that does not
-/// name the value at all is not one: evidence cites the code that handles
-/// the field, which need not spell each value.
-fn evidence_citations(place: &str, rationale: &str, value: &str, root: &Path) -> Vec<String> {
+/// and two more:
+///
+/// - a quote that names the entry's `value` only outside the code that
+///   handles it: in a comment, a message or a call's argument
+///   (`log("PAUSED")`), which says nothing of what the product does with
+///   the value. A property's value (`{id: "x"}`) and a JSX `value` prop
+///   count as handling it ([`cited_code::Cited::handling_view`]). A quote
+///   that does not name the value at all is not one: evidence cites the code
+///   that handles the field, which need not spell each value;
+/// - for an unreachable entry (`field`), citations none of whose last quotes
+///   names the entry's field, in any of its spellings: they cite another
+///   field's code.
+fn evidence_citations(
+    place: &str,
+    rationale: &str,
+    value: &str,
+    field: Option<&str>,
+    root: &Path,
+) -> Vec<String> {
     let quoted = quoted_citations(place, rationale, root);
     if !quoted.errors.is_empty() {
         return quoted.errors;
+    }
+    let mut errors = Vec::new();
+    if let Some(field) = field.filter(|field| !field.is_empty() && !quoted.quotes.is_empty()) {
+        if !variants::mentions(field, quoted.quotes.iter().map(String::as_str)) {
+            errors.push(format!(
+                "{place}: none of its citations quotes code that names {field}; cite the code that declares, reads or writes it"
+            ));
+        }
     }
     let token = value
         .chars()
@@ -833,21 +856,24 @@ fn evidence_citations(place: &str, rationale: &str, value: &str, root: &Path) ->
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
     if !token {
-        return Vec::new();
+        return errors;
     }
-    quoted
-        .cited
-        .iter()
-        .zip(&quoted.quotes)
-        .filter(|((_, code), quote)| {
-            variants::mentions(value, [quote.as_str()]) && !variants::mentions(value, [code.as_str()])
-        })
-        .map(|((citation, _), _)| {
-            format!(
-                "{place}: {citation} names {value} only outside its code (in a comment, a message or a call's argument); quote the code that handles it"
-            )
-        })
-        .collect()
+    errors.extend(
+        quoted
+            .cited
+            .iter()
+            .zip(quoted.quotes.iter().zip(&quoted.handled))
+            .filter(|(_, (quote, handled))| {
+                variants::mentions(value, [quote.as_str()])
+                    && !variants::mentions(value, [handled.as_str()])
+            })
+            .map(|((citation, _), _)| {
+                format!(
+                    "{place}: {citation} names {value} only outside its code (in a comment, a message or a call's argument); quote the code that handles it"
+                )
+            }),
+    );
+    errors
 }
 
 /// The extensions of the source files a quoted citation may cite: code, not
@@ -878,6 +904,9 @@ pub struct Quoted {
     pub cited: Vec<(String, String)>,
     /// The last quote of each citation in [`Self::cited`], as written.
     pub quotes: Vec<String>,
+    /// The last quote of each citation in [`Self::cited`] as the code that
+    /// handles a value ([`cited_code::Cited::handling_view`]).
+    pub handled: Vec<String>,
     /// One line for each citation that names no file or text found there.
     pub errors: Vec<String>,
 }
@@ -938,20 +967,32 @@ fn locate(
 
 /// What follows a citation when it goes on as a chain the citation syntax does
 /// not read (`` `a` >`b` ``, `` `a` → `b` ``, `` `a` -> `b` ``, `` `a` => `b` ``,
-/// `` `a` >> `b` ``, `` `a`  >  `b` ``): the joiner, or `None`. A chain that
-/// stopped there would cite its anchor alone.
+/// `` `a` >> `b` ``, `` `a` › `b` ``, `` `a` » `b` ``, `` `a` &gt; `b` ``,
+/// `` `a`  >  `b` ``, or a `>` that ends its line): the joiner, or `None`. A
+/// chain that stopped there would cite its anchor alone.
 fn malformed_chain(after: &str) -> Option<&str> {
-    let trimmed = after.trim_start_matches([' ', '\t']);
-    let joiner_end = trimmed
-        .find(|c: char| !matches!(c, '>' | '-' | '=' | '→'))
-        .unwrap_or(trimmed.len());
-    let joiner = &trimmed[..joiner_end];
-    if !joiner.contains(['>', '→']) {
+    let mut rest = after.trim_start_matches([' ', '\t']);
+    let mut arrow = false;
+    loop {
+        if let Some(next) = rest.strip_prefix("&gt;") {
+            (rest, arrow) = (next, true);
+            continue;
+        }
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
+        if !matches!(first, '>' | '-' | '=' | '→' | '›' | '»') {
+            break;
+        }
+        arrow |= first != '-' && first != '=';
+        rest = &rest[first.len_utf8()..];
+    }
+    if !arrow {
         return None;
     }
-    let rest = trimmed[joiner_end..].trim_start_matches([' ', '\t']);
+    let rest = rest.trim_start_matches([' ', '\t', '\r', '\n']);
     rest.starts_with('`')
-        .then(|| &after[..after.len() - rest.len()])
+        .then(|| after[..after.len() - rest.len()].trim_end())
 }
 
 /// A source file followed by a colon and a quote (`` a.rs: `text` ``): read as
@@ -1080,6 +1121,7 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
             .cited
             .push((captures[0].to_string(), source.code_view(at, quote.len())));
         quoted.quotes.push(quote.to_string());
+        quoted.handled.push(source.handling_view(at, quote.len()));
     }
     if !any {
         quoted.errors.push(format!(

@@ -28,7 +28,7 @@
 //! a plain assignment, a JSX prop, a call's argument, `#[doc = "…"]` or a
 //! message (`RAISE NOTICE 'PAUSED'`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The packages a citation never cites: the harness itself.
 const HARNESS_PACKAGES: [&str; 2] = ["packages/step-robot/", "packages/election-test-explorer/"];
@@ -148,8 +148,9 @@ pub enum Module {
     /// …))]`, …) declares, itself or through a parent module: a test's code.
     TestOnly,
     /// A file its parent module (`mod.rs`, `lib.rs`, `main.rs` or `name.rs`
-    /// beside its directory) does not declare with `mod name;`: no build
-    /// compiles it.
+    /// beside its directory) does not declare with `mod name;` (or
+    /// `mod r#name;`), no `#[path = "…"]` or `include!("…")` names and no
+    /// Cargo `[lib]` or `[[bin]]` target is: no build compiles it.
     Undeclared,
 }
 
@@ -167,7 +168,11 @@ fn rust_module_at(root: &Path, path: &str, depth: usize) -> Result<Module, Strin
         return Ok(Module::Product);
     };
     let stem = file.trim_end_matches(".rs");
-    if ["lib", "main", "build"].contains(&stem) || directory.ends_with("/src/bin") {
+    let declared = declared_elsewhere(root);
+    if ["lib", "main", "build"].contains(&stem)
+        || directory.ends_with("/src/bin")
+        || declared.roots.contains(path)
+    {
         return Ok(Module::Product);
     }
     // The module's name and the directory its declaring file owns.
@@ -184,10 +189,18 @@ fn rust_module_at(root: &Path, path: &str, depth: usize) -> Result<Module, Strin
         format!("{owner}/lib.rs"),
         format!("{owner}/main.rs"),
     ];
+    // A crate root a Cargo manifest names (`[lib] path = "src/core.rs"`).
+    candidates.extend(
+        declared
+            .roots
+            .iter()
+            .filter(|root_path| root_path.rsplit_once('/').map(|(folder, _)| folder) == Some(owner))
+            .cloned(),
+    );
     if let Some((above, last)) = owner.rsplit_once('/') {
         candidates.push(format!("{above}/{last}.rs"));
     }
-    let declaration = regex::Regex::new(&format!(r"\bmod\s+{}\s*;", regex::escape(name)))
+    let declaration = regex::Regex::new(&format!(r"\bmod\s+(?:r#)?{}\s*;", regex::escape(name)))
         .map_err(|error| format!("cannot look for the declaration of module {name}: {error}"))?;
     let mut parents = 0;
     for candidate in candidates {
@@ -210,12 +223,147 @@ fn rust_module_at(root: &Path, path: &str, depth: usize) -> Result<Module, Strin
             return rust_module_at(root, &candidate, depth + 1);
         }
     }
+    // A `#[path = "…"] mod name;` or an `include!("…")` elsewhere.
+    if let Some((from, test_only)) = declared.modules.get(path) {
+        return if *test_only {
+            Ok(Module::TestOnly)
+        } else {
+            rust_module_at(root, from, depth + 1)
+        };
+    }
     // With no parent module at all there is nothing to tell it by.
     Ok(if parents == 0 {
         Module::Product
     } else {
         Module::Undeclared
     })
+}
+
+/// The Rust files declared otherwise than by a `mod name;` beside them,
+/// under `root`'s `packages/`.
+#[derive(Default)]
+struct Declared {
+    /// The crate roots a Cargo manifest's `[lib]` or `[[bin]]` `path` names.
+    roots: std::collections::HashSet<String>,
+    /// The modules a `#[path = "…"] mod name;` or an `include!("…")` names:
+    /// the file that declares each, and whether it does under a test-only
+    /// `cfg`.
+    modules: std::collections::HashMap<String, (String, bool)>,
+}
+
+/// [`Declared`] for `root`, read once per root.
+fn declared_elsewhere(root: &Path) -> std::sync::Arc<Declared> {
+    static FOUND: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Declared>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut found = FOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    found
+        .entry(root.to_path_buf())
+        .or_insert_with(|| std::sync::Arc::new(read_declared(root)))
+        .clone()
+}
+
+fn read_declared(root: &Path) -> Declared {
+    let mut declared = Declared::default();
+    let (Ok(path_attribute), Ok(include)) = (
+        regex::Regex::new(r#"#\[\s*path\s*=\s*"([^"]+)"\s*\]"#),
+        regex::Regex::new(r#"\binclude!\s*\(\s*"([^"]+)"\s*\)"#),
+    ) else {
+        return declared;
+    };
+    let mut directories = vec![root.join("packages")];
+    while let Some(directory) = directories.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if !(name.starts_with('.') || name == "target" || name == "node_modules") {
+                    directories.push(path);
+                }
+                continue;
+            }
+            let Some(relative) = path
+                .strip_prefix(root)
+                .ok()
+                .and_then(|relative| relative.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let folder = relative.rsplit_once('/').map_or("", |(folder, _)| folder);
+            if name == "Cargo.toml" {
+                let Some(manifest) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.parse::<toml::Table>().ok())
+                else {
+                    continue;
+                };
+                let library = manifest.get("lib").into_iter();
+                let binaries = manifest
+                    .get("bin")
+                    .and_then(toml::Value::as_array)
+                    .into_iter()
+                    .flatten();
+                for target in library.chain(binaries) {
+                    if let Some(target_path) = target.get("path").and_then(toml::Value::as_str) {
+                        declared.roots.insert(joined(folder, target_path));
+                    }
+                }
+            } else if name.ends_with(".rs") {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if !text.contains("#[path") && !text.contains("include!") {
+                    continue;
+                }
+                let kinds = classify(&text, "rs");
+                let tested = test_items(&text, &kinds);
+                for found in path_attribute
+                    .captures_iter(&text)
+                    .chain(include.captures_iter(&text))
+                {
+                    let (Some(whole), Some(target)) = (found.get(0), found.get(1)) else {
+                        continue;
+                    };
+                    if kinds[whole.start()] != Lexeme::Code {
+                        continue;
+                    }
+                    let test_only = tested
+                        .iter()
+                        .any(|(start, end)| (*start..*end).contains(&whole.start()));
+                    declared
+                        .modules
+                        .entry(joined(folder, target.as_str()))
+                        .or_insert((relative.clone(), test_only));
+                }
+            }
+        }
+    }
+    declared
+}
+
+/// `path` relative to the repository directory `folder`, without `.` and
+/// `..` steps.
+fn joined(folder: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
 }
 
 /// What a byte of a source file is part of.
@@ -317,9 +465,35 @@ fn lex(text: &str, extension: &str) -> (Vec<Lexeme>, Vec<(usize, usize, usize)>)
         return (kinds, elements);
     }
     let starts = |at: usize, what: &[u8]| bytes[at..].starts_with(what);
+    // The tag of the SQL function or `DO` body being lexed (`AS $$`): code.
+    let mut body: Option<&[u8]> = None;
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
+        if let Some(tag_end) = (syntax == Syntax::Sql && byte == b'$')
+            .then(|| dollar_tag(bytes, at))
+            .flatten()
+        {
+            let tag = &bytes[at..tag_end];
+            if body == Some(tag) {
+                body = None;
+                at = tag_end;
+                continue;
+            }
+            let opener = word_ending(bytes, &kinds, at).to_ascii_lowercase();
+            if body.is_none() && (opener == "as" || opener == "do") {
+                body = Some(tag);
+                at = tag_end;
+                continue;
+            }
+            // A dollar-quoted string (`$$it's$$`, `$x$…$x$`).
+            let end = (tag_end..bytes.len())
+                .find(|end| bytes[*end..].starts_with(tag))
+                .map_or(bytes.len(), |end| end + tag.len());
+            kinds[at..end].fill(Lexeme::Text);
+            at = end;
+            continue;
+        }
         // JavaScript has its own lexer ([`Script`]): Rust is the rest.
         let line_comment = match syntax {
             Syntax::Python | Syntax::GraphQl => byte == b'#',
@@ -791,7 +965,9 @@ fn quoted_line(bytes: &[u8], at: usize, quote: u8) -> usize {
     let mut end = at + 1;
     while end < bytes.len() {
         match bytes[end] {
-            // A backslash escapes the next character, a newline too (a continued line).
+            // A backslash escapes the next character, a line's end too (a
+            // continued line), `\r\n` as well as `\n`.
+            b'\\' if bytes[end + 1..].starts_with(b"\r\n") => end += 3,
             b'\\' => end += 2,
             b'\n' => return end,
             byte if byte == quote => return end + 1,
@@ -799,6 +975,41 @@ fn quoted_line(bytes: &[u8], at: usize, quote: u8) -> usize {
         }
     }
     bytes.len()
+}
+
+/// The end (after it) of the SQL dollar quote's tag at `at` (`$$`,
+/// `$body$`), or `None` when the `$` opens none (`$1`).
+fn dollar_tag(bytes: &[u8], at: usize) -> Option<usize> {
+    if at > 0 && identifier_byte(bytes[at - 1]) {
+        return None;
+    }
+    let mut end = at + 1;
+    if bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    while bytes
+        .get(end)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        end += 1;
+    }
+    (bytes.get(end) == Some(&b'$')).then_some(end + 1)
+}
+
+/// The code word that ends before `at`, past whitespace and comments.
+fn word_ending<'a>(bytes: &'a [u8], kinds: &[Lexeme], at: usize) -> &'a str {
+    let Some(end) = (0..at)
+        .rev()
+        .find(|p| kinds[*p] == Lexeme::Code && !bytes[*p].is_ascii_whitespace())
+        .map(|p| p + 1)
+    else {
+        return "";
+    };
+    let start = (0..end)
+        .rev()
+        .find(|p| !identifier_byte(bytes[*p]))
+        .map_or(0, |p| p + 1);
+    std::str::from_utf8(&bytes[start..end]).unwrap_or_default()
 }
 
 /// The end of the literal opened by `quote` at `at`: after its closing quote,
@@ -1026,7 +1237,7 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
             .unwrap_or(bytes.len());
         std::str::from_utf8(&bytes[start..end]).unwrap_or_default()
     });
-    if STATEMENT_WORDS.contains(&word) && !ITEM_WORDS.contains(&second) {
+    if STATEMENT_WORDS.contains(&word) && !ITEM_WORDS.contains(&second) && second != ":" {
         let mut nesting = 0usize;
         for position in at..bytes.len() {
             if kinds[position] != Lexeme::Code {
@@ -1041,9 +1252,13 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
         }
         return bytes.len();
     }
-    if ITEM_WORDS.contains(&word)
-        || STATEMENT_WORDS.contains(&word)
-        || at < bytes.len() && bytes[at] == b'{'
+    // A field whose name is an item word (`default: bool,`) is a field.
+    let field =
+        after_word.is_some_and(|colon| bytes[colon] == b':' && bytes.get(colon + 1) != Some(&b':'));
+    if !field
+        && (ITEM_WORDS.contains(&word)
+            || STATEMENT_WORDS.contains(&word)
+            || at < bytes.len() && bytes[at] == b'{')
     {
         // To its first `;` or its first `{`'s matching `}`, outside
         // parentheses and brackets.
@@ -1062,9 +1277,46 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
         }
         return bytes.len();
     }
-    // A field, a variant, a match arm: to its `,` or `;`, or the bracket that
-    // closes its list. A type's `<…>` holds commas too: a `<` written against
-    // a name (`HashMap<A, B>`), not a comparison's (`a < b`).
+    // A match arm: its body starts after its pattern's `=>` (a pattern holds
+    // braces too: `Self::E { x } =>`).
+    match arm_arrow(bytes, kinds, at) {
+        Some(arrow) => listed_end(bytes, kinds, arrow + 2, true),
+        None => listed_end(bytes, kinds, at, false),
+    }
+}
+
+/// The `=>` that ends the match arm's pattern starting at `at`, or `None`
+/// when a `,`, a `;` or the end of the list comes first: not an arm.
+fn arm_arrow(bytes: &[u8], kinds: &[Lexeme], at: usize) -> Option<usize> {
+    let mut nesting = 0usize;
+    for position in at..bytes.len() {
+        if kinds[position] != Lexeme::Code {
+            continue;
+        }
+        match bytes[position] {
+            b'(' | b'[' | b'{' => nesting += 1,
+            b')' | b']' | b'}' if nesting == 0 => return None,
+            b')' | b']' | b'}' => nesting -= 1,
+            b',' | b';' if nesting == 0 => return None,
+            b'=' if nesting == 0 && bytes.get(position + 1) == Some(&b'>') => {
+                return Some(position)
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The end of a field, a variant or an argument from `at`, or of a match
+/// arm's body (`body`): its `,` or `;`, the bracket that closes its list, or
+/// a block that closes with no `,` after it (`X => { … }` then the next arm),
+/// unless a method call, a `?` or an `else` goes on with it.
+///
+/// A type's `<…>` holds commas too: a `<` written against a name
+/// (`HashMap<A, B>`) and not followed by a space, an `=` or a `<`, outside
+/// any bracket. An arm's body is an expression, whose `<` is a comparison
+/// (`a<b`) unless it follows `::` (`collect::<Vec<A, B>>()`).
+fn listed_end(bytes: &[u8], kinds: &[Lexeme], at: usize, body: bool) -> usize {
     let mut nesting = 0usize;
     let mut angles = 0usize;
     for position in at..bytes.len() {
@@ -1075,24 +1327,30 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
         let next = bytes.get(position + 1).copied().unwrap_or(b' ');
         match bytes[position] {
             b'(' | b'[' | b'{' => nesting += 1,
-            b'<' if (identifier_byte(before) || before == b':')
-                && !(next.is_ascii_whitespace() || matches!(next, b'=' | b'<')) =>
+            b'<' if nesting == 0
+                && if body {
+                    before == b':'
+                } else {
+                    (identifier_byte(before) || before == b':')
+                        && !(next.is_ascii_whitespace() || matches!(next, b'=' | b'<'))
+                } =>
             {
                 angles += 1;
             }
-            b'>' if angles > 0 && !matches!(before, b'-' | b'=') => angles -= 1,
+            b'>' if nesting == 0 && angles > 0 && !matches!(before, b'-' | b'=') => angles -= 1,
             b')' | b']' | b'}' if nesting == 0 => return position,
             b'}' if nesting == 1 && angles == 0 => {
                 nesting = 0;
-                // A block arm or a struct variant: its `,` if one follows, else
-                // its end (`X => { … }` then the next arm), unless a method
-                // call or a `?` goes on with it.
-                match next_code(bytes, kinds, position + 1).map(|next| bytes[next]) {
-                    Some(b',') => {
-                        return next_code(bytes, kinds, position + 1)
-                            .map_or(position + 1, |c| c + 1)
-                    }
-                    Some(b'.' | b'?') => {}
+                let Some(next) = next_code(bytes, kinds, position + 1) else {
+                    return position + 1;
+                };
+                match bytes[next] {
+                    b',' => return next + 1,
+                    b'.' | b'?' => {}
+                    _ if bytes[next..].starts_with(b"else")
+                        && !bytes
+                            .get(next + 4)
+                            .is_some_and(|byte| identifier_byte(*byte)) => {}
                     _ => return position + 1,
                 }
             }
@@ -1487,6 +1745,92 @@ impl<'a> Cited<'a> {
         String::from_utf8_lossy(&view).into_owned()
     }
 
+    /// [`Self::code_view`], with the words of the one-word literals that give
+    /// a property its value (`{id: "x"}`, `{ PAUSED: "paused" } as const`,
+    /// `Status { kind: "x" }`) or a JSX element its `value` prop (`value="x"`)
+    /// kept too: code that handles the value, for an evidence citation.
+    pub fn handling_view(&self, at: usize, length: usize) -> String {
+        let bytes = self.text.as_bytes();
+        let end = (at + length).min(bytes.len());
+        let mut view = self.code_view(at, length).into_bytes();
+        let mut position = at;
+        while position < end {
+            if self.kinds[position] != Lexeme::Text
+                || (position > 0 && self.kinds[position - 1] == Lexeme::Text)
+            {
+                position += 1;
+                continue;
+            }
+            let literal = position;
+            let literal_end = (position..bytes.len())
+                .find(|next| self.kinds[*next] != Lexeme::Text)
+                .unwrap_or(bytes.len());
+            position = literal_end;
+            if literal_end > end || literal_end < literal + 2 {
+                continue;
+            }
+            let (from, to) = (literal + 1, literal_end - 1);
+            let one_word = matches!(bytes[literal], b'"' | b'\'')
+                && bytes[to] == bytes[literal]
+                && from < to
+                && bytes[from..to]
+                    .iter()
+                    .all(|byte| identifier_byte(*byte) || matches!(byte, b'-' | b'.'));
+            if one_word && (self.property_value(literal) || self.value_prop(literal)) {
+                view[from - at..to - at].copy_from_slice(&bytes[from..to]);
+            }
+        }
+        String::from_utf8_lossy(&view).into_owned()
+    }
+
+    /// Whether the literal at `start` is a property's value: after `key:`
+    /// (a name or a string) that follows `{` or `,`.
+    fn property_value(&self, start: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        if self.syntax == Some(Syntax::Sql) {
+            return false;
+        }
+        let Some(colon) = self.code_before(start).next() else {
+            return false;
+        };
+        if bytes[colon] != b':' || bytes[colon.saturating_sub(1)] == b':' {
+            return false;
+        }
+        let Some(key_end) = (0..colon)
+            .rev()
+            .find(|p| !bytes[*p].is_ascii_whitespace() && self.kinds[*p] != Lexeme::Comment)
+        else {
+            return false;
+        };
+        let key_start = if self.kinds[key_end] == Lexeme::Text {
+            (0..=key_end)
+                .rev()
+                .find(|p| self.kinds[*p] != Lexeme::Text)
+                .map_or(0, |p| p + 1)
+        } else if identifier_byte(bytes[key_end]) {
+            key_end + 1 - self.word_before(key_end + 1).len()
+        } else {
+            return false;
+        };
+        self.code_before(key_start)
+            .next()
+            .is_some_and(|before| matches!(bytes[before], b'{' | b','))
+    }
+
+    /// Whether the literal at `start` is a JSX element's `value` prop.
+    fn value_prop(&self, start: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        let Some(equals) = self.code_before(start).next() else {
+            return false;
+        };
+        bytes[equals] == b'='
+            && self.word_before(equals) == "value"
+            && self
+                .elements
+                .iter()
+                .any(|(element, tag_end, _)| *element < start && start < *tag_end)
+    }
+
     /// The words of the string literals wholly between `start` and `end` that
     /// are serialized values ([`Self::value_literal`]).
     fn value_literals(
@@ -1590,7 +1934,7 @@ impl<'a> Cited<'a> {
                 b'=' if matches!(byte_before(previous), b'=' | b'!') => return value,
                 b'=' if self.attribute_value(start, previous)
                     || self.enum_member(previous)
-                    || self.str_constant(previous) =>
+                    || self.str_constant(previous, &self.text[from..to]) =>
                 {
                     return value
                 }
@@ -1724,23 +2068,44 @@ impl<'a> Cited<'a> {
         false
     }
 
-    /// Whether the `=` at `equals` gives a Rust `&str` constant or static its
-    /// value (`pub const OPEN: &str = "open";`).
-    fn str_constant(&self, equals: usize) -> bool {
+    /// Whether the `=` at `equals` gives a Rust `&str` constant or static
+    /// named for it the `value` (`pub const OPEN: &str = "open";`, also under
+    /// doc comments and attributes).
+    fn str_constant(&self, equals: usize, value: &str) -> bool {
         if self.syntax != Some(Syntax::Rust) {
             return false;
         }
         let bytes = self.text.as_bytes();
-        let statement = self
+        let mut statement = self
             .code_before(equals)
             .find(|position| matches!(bytes[*position], b';' | b'{' | b'}'))
             .map_or(0, |position| position + 1);
+        // Past its doc comments and attributes.
+        while let Some(start) = next_code(bytes, &self.kinds, statement).filter(|s| *s < equals) {
+            if !bytes[start..].starts_with(b"#[") {
+                statement = start;
+                break;
+            }
+            statement = matching(bytes, &self.kinds, start + 1);
+        }
+        let code: String = (statement..equals)
+            .map(|position| match self.kinds[position] {
+                Lexeme::Code => char::from(bytes[position]),
+                _ => ' ',
+            })
+            .collect();
         let Ok(constant) = regex::Regex::new(
-            r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+\w+\s*:\s*&\s*(?:'static\s+)?str$",
+            r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(\w+)\s*:\s*&\s*(?:'static\s+)?str$",
         ) else {
             return false;
         };
-        constant.is_match(self.text.get(statement..equals).unwrap_or_default().trim())
+        // A constant named for its value (`OPEN: &str = "open"`,
+        // `STATUS_OPEN`), not a message's (`MESSAGE: &str = "Open"`).
+        constant.captures(code.trim()).is_some_and(|captures| {
+            let name = captures[1].to_ascii_uppercase();
+            let spelled = value.to_ascii_uppercase().replace(['-', '.'], "_");
+            name == spelled || name.ends_with(&format!("_{spelled}"))
+        })
     }
 
     /// Whether the SQL literal at `start`, after the code byte `previous`, is
@@ -1784,23 +2149,58 @@ impl<'a> Cited<'a> {
             return true;
         }
         // A list's value: back past its other values (string literals, not
-        // code), their casts (`::text`) and commas, to `IN (`, `ENUM (` or
-        // `ARRAY[`.
+        // code), their casts (`::text`, `::character varying`, a cast value in
+        // parentheses: `('A'::character varying)::text`), commas and comments,
+        // to `IN (`, `ENUM (` or `ARRAY[`.
         let mut position = start;
-        while position > 0 {
+        let mut parentheses = 0usize;
+        'walk: while position > 0 {
             position -= 1;
             let byte = bytes[position];
-            if byte.is_ascii_whitespace() || self.kinds[position] == Lexeme::Text || byte == b',' {
+            if byte.is_ascii_whitespace() || self.kinds[position] != Lexeme::Code || byte == b',' {
                 continue;
             }
             if identifier_byte(byte) {
-                let word = self.word_before(position + 1);
-                let word_start = position + 1 - word.len();
-                if word_start >= 2 && bytes[word_start - 2..word_start] == *b"::" {
-                    position = word_start - 2;
-                    continue;
+                // A cast's type, of one or more words (`character varying`).
+                let mut word_start = position + 1 - self.word_before(position + 1).len();
+                for _ in 0..4 {
+                    if word_start >= 2 && bytes[word_start - 2..word_start] == *b"::" {
+                        position = word_start - 2;
+                        continue 'walk;
+                    }
+                    let Some(before) = (0..word_start)
+                        .rev()
+                        .find(|p| !bytes[*p].is_ascii_whitespace())
+                    else {
+                        return false;
+                    };
+                    if !identifier_byte(bytes[before]) {
+                        break;
+                    }
+                    word_start = before + 1 - self.word_before(before + 1).len();
                 }
                 return false;
+            }
+            if byte == b')' {
+                parentheses += 1;
+                continue;
+            }
+            if byte == b'(' && parentheses > 0 {
+                parentheses -= 1;
+                continue;
+            }
+            // A value in parentheses opens on its own: `[('A'::x)::text`.
+            if byte == b'('
+                && self
+                    .code_before(position)
+                    .next()
+                    .is_some_and(|before| matches!(bytes[before], b',' | b'(' | b'['))
+                && !self.code_before(position).next().is_some_and(|before| {
+                    let word = self.word_before(before + 1).to_ascii_lowercase();
+                    word == "in" || word == "enum"
+                })
+            {
+                continue;
             }
             let opener = match byte {
                 b'(' => ["in", "enum"].as_slice(),
@@ -2534,6 +2934,151 @@ mod tests {
         assert_eq!(module("packages/core/src/declared.rs"), Module::Product);
         assert_eq!(module("packages/core/src/bin/tool.rs"), Module::Product);
         assert_eq!(module("packages/core/src/lib.rs"), Module::Product);
+    }
+
+    /// Review round 9d: a test-only arm whose pattern holds braces ended at
+    /// the pattern, one whose body is `if … { } else { }` at its first `}`,
+    /// one whose body compares unspaced (`a<b`) ran on past its comma, and a
+    /// test-only field named `default` ran on to the next `;`.
+    #[test]
+    fn test_only_arms_end_after_their_body_and_fields_named_like_items_are_fields() {
+        let rust = "fn f(x: E) -> u8 {\n    match x {\n        #[cfg(test)]\n        Self::E { x } => test_only_e(),\n        Self::F => product_f(),\n        #[cfg(test)]\n        Self::G => if a { b() } else { test_only_else() },\n        Self::H => product_h(),\n        #[cfg(test)]\n        Self::I => a<b,\n        Self::J => product_j(),\n    }\n}\nstruct S {\n    #[cfg(test)]\n    default: bool,\n    product_field: u8,\n}\nfn after() { product_after(); }\n";
+        for quote in ["test_only_e()", "test_only_else()", "Self::I => a<b"] {
+            assert!(
+                place(rust, "rs", quote).is_some_and(|why| why.contains("cfg(test)")),
+                "{quote}: {:?}",
+                place(rust, "rs", quote)
+            );
+        }
+        for quote in [
+            "Self::F => product_f(),",
+            "Self::H => product_h(),",
+            "Self::J => product_j(),",
+            "product_field: u8,",
+            "product_after();",
+        ] {
+            assert_eq!(place(rust, "rs", quote), None, "{quote}");
+        }
+    }
+
+    /// Review round 9d: a `&str` constant under a doc comment or an attribute
+    /// was not read as one; and a message constant (`MESSAGE: &str = "Open"`)
+    /// is no serialized value: a constant counts when named for its value.
+    #[test]
+    fn str_constants_under_docs_count_when_named_for_their_value() {
+        let rust = "/// The open status.\n#[allow(dead_code)]\npub const OPEN: &str = \"open\";\n/// Closed.\npub(crate) const STATUS_CLOSED: &'static str = \"closed\";\nconst MESSAGE: &str = \"Open\";\n";
+        assert!(view(rust, "rs", "pub const OPEN: &str = \"open\";").contains("open"));
+        assert!(view(rust, "rs", "STATUS_CLOSED: &'static str = \"closed\";").contains("closed"));
+        assert!(!view(rust, "rs", "const MESSAGE: &str = \"Open\";").contains("Open"));
+    }
+
+    /// Review round 9d: a module named by `mod r#name;`, `#[path = "…"]` or
+    /// `include!("…")`, and a crate root a Cargo `[lib]` or `[[bin]]` path
+    /// names, were refused as undeclared.
+    #[test]
+    fn modules_declared_by_path_include_raw_names_or_cargo_are_declared() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("packages/core");
+        std::fs::create_dir_all(package.join("src/other")).unwrap();
+        std::fs::write(
+            package.join("Cargo.toml"),
+            "[package]\nname = \"core\"\n\n[lib]\npath = \"src/core.rs\"\n\n[[bin]]\nname = \"run\"\npath = \"src/run.rs\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("src/core.rs"),
+            "mod r#type;\n#[path = \"other/moved.rs\"]\nmod moved;\ninclude!(\"generated.rs\");\n#[cfg(test)]\n#[path = \"other/fixture.rs\"]\nmod fixture;\n",
+        )
+        .unwrap();
+        for file in [
+            "run.rs",
+            "type.rs",
+            "other/moved.rs",
+            "generated.rs",
+            "other/fixture.rs",
+            "orphan.rs",
+        ] {
+            std::fs::write(package.join("src").join(file), "pub fn f() {}\n").unwrap();
+        }
+        // The crate root is `core.rs`: the parent of `src/` files is it, not
+        // a `lib.rs`; `orphan.rs` is declared by neither.
+        std::fs::write(package.join("src/lib.rs"), "pub mod unrelated;\n").unwrap();
+        let module = |path: &str| rust_module(root.path(), path).unwrap();
+        for product in [
+            "core.rs",
+            "run.rs",
+            "type.rs",
+            "other/moved.rs",
+            "generated.rs",
+        ] {
+            assert_eq!(
+                module(&format!("packages/core/src/{product}")),
+                Module::Product,
+                "{product}"
+            );
+        }
+        assert_eq!(
+            module("packages/core/src/other/fixture.rs"),
+            Module::TestOnly
+        );
+        assert_eq!(module("packages/core/src/orphan.rs"), Module::Undeclared);
+    }
+
+    /// Review round 9d: a JavaScript string continued by a backslash before a
+    /// `\r\n` ended there, SQL's dollar quotes were not strings, and an SQL
+    /// list's values cast to `character varying`, cast in parentheses or
+    /// split by a comment were not read as its values.
+    #[test]
+    fn crlf_continuations_dollar_quotes_and_cast_list_values() {
+        let ts = "const s = \"a\\\r\nb'\"; const after = pick(x)\r\n";
+        assert_eq!(place(ts, "ts", "const after = pick(x)"), None);
+        let sql = "COMMENT ON TABLE t IS $$it's$$; SELECT after_column FROM t;\nCREATE FUNCTION f() RETURNS int AS $body$\nBEGIN\n  RETURN body_code();\nEND;\n$body$ LANGUAGE plpgsql;\nSELECT x FROM t WHERE s IN ('a1'::character varying, 'b1'::character varying);\nCHECK (s = ANY (ARRAY[('c1'::character varying)::text, ('d1'::character varying)::text]));\nSELECT y FROM t WHERE s IN ('e1', /* the second */ 'f1');\n";
+        assert_eq!(place(sql, "sql", "SELECT after_column FROM t;"), None);
+        assert_eq!(
+            place(sql, "sql", "RETURN body_code();"),
+            None,
+            "a function body is code"
+        );
+        assert!(
+            place(sql, "sql", "it's").is_some(),
+            "a dollar-quoted string is text"
+        );
+        let varying = view(
+            sql,
+            "sql",
+            "('a1'::character varying, 'b1'::character varying)",
+        );
+        assert!(
+            varying.contains("a1") && varying.contains("b1"),
+            "{varying}"
+        );
+        let nested = view(
+            sql,
+            "sql",
+            "ARRAY[('c1'::character varying)::text, ('d1'::character varying)::text]",
+        );
+        assert!(nested.contains("c1") && nested.contains("d1"), "{nested}");
+        let commented = view(sql, "sql", "IN ('e1', /* the second */ 'f1')");
+        assert!(
+            commented.contains("e1") && commented.contains("f1"),
+            "{commented}"
+        );
+    }
+
+    /// Review round 9d: a property's value and a JSX `value` prop handle the
+    /// value they hold, for an evidence citation; a message does not.
+    #[test]
+    fn property_values_and_value_props_handle_their_value() {
+        let tsx = "const options = [{id: \"paused\"}, { PAUSED: \"open\" } as const]\nconst a = <option value=\"closed\">x</option>\nconst b = cond ? x : \"ended\"\nlog(\"stopped\")\n";
+        let handled = |quote: &str| {
+            let at = tsx.find(quote).unwrap();
+            Cited::new(tsx, "tsx").handling_view(at, quote.len())
+        };
+        assert!(handled("{id: \"paused\"}").contains("paused"));
+        assert!(handled("{ PAUSED: \"open\" }").contains("open"));
+        assert!(handled("<option value=\"closed\">").contains("closed"));
+        assert!(!handled("cond ? x : \"ended\"").contains("ended"));
+        assert!(!handled("log(\"stopped\")").contains("stopped"));
     }
 
     #[test]
