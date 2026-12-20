@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.11a67da3.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.8d39d007.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -337,11 +337,14 @@ seconds for the tally, or its share per ballot) even when that is more than the 
 quantum is wall time, which a faster runner does not shorten, so it is added after the recorded
 values are scaled to this runner. The ticks a run waits do not get shorter on a faster runner
 either, so a time of its own (not the marginal cost) is also credited towards its median as
-recorded, by at most one quantum and at most the tolerance&#x27;s share of the scaled median: the
-allowance is the larger of the scaled median plus the tolerance and the scaled median plus
-<code>min(max(recorded median − scaled median, 0), quantum, scaled median × tolerance)</code> plus the
-quantum. It is never above the lower of the scaled median plus the tolerance plus one quantum and
-the scaled median plus two quanta. In a release 10.1 lane a 10,000-ballot tally of 106.5 s, one tick
+recorded, by at most one quantum: the allowance is the larger of the scaled median plus the
+tolerance and the scaled median plus <code>min(max(recorded median − scaled median, 0), quantum)</code> plus
+the quantum, never above the larger of the scaled median plus the tolerance and the scaled median
+plus two quanta. Round 10 also capped the credit at the tolerance&#x27;s share of the scaled median,
+which bound only times under quantum / tolerance (about 160 s), the tick-bound ones, and failed
+them one tick late on a runner about 18% faster: 30 s recorded on a runner 20% slower is 25 s
+scaled, was allowed 25 + 2.5 + 16 = 43.5 s and failed a run of 45 s; it is allowed 25 + 5 + 16 =
+46 s. The 100,000-ballot tally and the marginal cost were not changed by that cap. In a release 10.1 lane a 10,000-ballot tally of 106.5 s, one tick
 after its recorded runs&#x27; 91.5 s, failed against 104.2 s allowed: the tick was added to the
 recorded runs scaled down to 87.3 s for a runner 4% faster; it is now allowed 87.3 + 4.2 + 16 =
 107.5 s. A 45 s tally against 30 s recorded at 9,000 signatures per second, judged at 9,500
@@ -353,7 +356,7 @@ plurality lanes measured one-core rates of 7,964 to 12,800 signatures per second
 varied by up to 7%), and crediting the whole difference let a slower work through. With a steady
 history (10%) the largest slowdown over the recorded runs scaled to this runner that passes is
 (in brackets, with the whole difference credited, as before; OVCS sizes: 46.4 s, 230.4 s, 2.03 ms):</p>
-<table><thead><tr><th>Value</th><th>Same runner</th><th>Runner 10% faster</th><th>Runner 15% faster</th><th>Runner 20% faster</th></tr></thead><tbody><tr><td><code>tally_seconds</code>, 100,000 ballots (230 s)</td><td>10%</td><td>15.3% (17.6%)</td><td>16.0% (23.0%)</td><td>16.7% (28.3%)</td></tr><tr><td><code>tally_marginal_ms_per_ballot</code> (2.03 ms)</td><td>17.5%</td><td>19.3% (29.3%)</td><td>20.1% (35.1%)</td><td>21.0% (41.0%)</td></tr><tr><td><code>tally_seconds</code>, 10,000 ballots (46 s)</td><td>34.5%</td><td>47.9%</td><td>49.7% (54.7%)</td><td>51.4% (61.4%)</td></tr></tbody></table>
+<table><thead><tr><th>Value</th><th>Same runner</th><th>Runner 10% faster</th><th>Runner 15% faster</th><th>Runner 20% faster</th></tr></thead><tbody><tr><td><code>tally_seconds</code>, 100,000 ballots (230 s)</td><td>10%</td><td>15.3% (17.6%)</td><td>16.0% (23.0%)</td><td>16.7% (28.3%)</td></tr><tr><td><code>tally_marginal_ms_per_ballot</code> (2.03 ms)</td><td>17.5%</td><td>19.3% (29.3%)</td><td>20.1% (35.1%)</td><td>21.0% (41.0%)</td></tr><tr><td><code>tally_seconds</code>, 10,000 ballots (46 s)</td><td>34.5%</td><td>47.9%</td><td>54.7%</td><td>61.4%</td></tr></tbody></table>
 <p>A recorded history&#x27;s spread widens each by up to 10 points. The 10,000-ballot tally is mostly
 ticks, so a tick is a large share of it on any runner: it is no guard of the work&#x27;s speed, which
 the 100,000-ballot tally and the marginal cost judge. The marginal cost is the difference of two
@@ -462,14 +465,14 @@ without the CPU samples to say whether the stack was idle.</li>
 it records nothing, and the warning is in the step&#x27;s log, the job summary, a <code>::warning</code>
 annotation on the shard&#x27;s check, <code>run.json</code>&#x27;s case <code>warnings</code> and the Explorer. A 10,000-ballot
 case that only warned is still the reference of the 100,000-ballot case&#x27;s marginal cost, which is
-judged, and that case records nothing either. A drift past 10% of the all-core rate when only the
-calibration before the work was busy only warns too (the stack&#x27;s level, which the work then
-ended, not the runner, moved it): the case&#x27;s normalised values are <code>unjudged</code>, and a
+judged, and that case records nothing either. A drift past 10% (of either rate) when only the
+calibration before the work was busy only warns too: that calibration is the one the stack
+disturbed, and the work then ended its level. The case&#x27;s normalised values are <code>unjudged</code>, and a
 10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot case&#x27;s marginal
-cost, with a warning, instead of failing it. A drift of the one-core rate, and any drift when the
-stack was still busy after the work (or its idle level rose to it), fail as too noisy on a pull
-request too: round 9 excused any drift beside any busy calibration, so a pull request that left
-1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
+cost, with a warning, instead of failing it. Any drift when the stack was still busy after the
+work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy on a
+pull request too: round 9 excused any drift beside any busy calibration, so a pull request that
+left 1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
 calibrations a case is judged with give busy reasons or must have CPU samples: a first
 calibration after the work that was taken again for its drift is neither.</li>
 <li class="">A push fails on all of these, busy calibrations included. A regression a pull request&#x27;s own busy
@@ -495,7 +498,11 @@ more than the idle bound, and the best corrected round counts. A round lasts fiv
 core signing stretches the sampler&#x27;s one-second rounds to 1.1 to 1.4 seconds (a release 10.1 lane),
 and the stack&#x27;s CPU time is interpolated at the round&#x27;s start and at its end between the samples on
 either side of each (at most 3 seconds apart; a round without them has no level), so its level is
-what the stack used over the round itself. Round 9 divided the CPU time between the first and last
+what the stack used over the round itself. A service sampled near the round but not on both sides
+of one of its ends leaves the round without a level, rather than a level that leaves it out. A
+round without a level (a gap of more than 3 seconds in the sampler&#x27;s rounds at its edge) is
+dropped while two others have one; only with fewer left is the calibration without a correction
+round by round, which <code>STEP_E2E_REQUIRE_TOOLS=1</code> fails. Round 9 divided the CPU time between the first and last
 samples within the round by the time between them, which read a one-second burst between samples
 2.2 seconds apart at twice its share of the round, and the best of the three rounds then took the
 inflated round: a stack bursting two cores for one second in every five failed about one case in
@@ -629,14 +636,20 @@ is judged as usual. The run records like a push, in the current generation, and 
 <code>benchmarks/recorded.json</code> names the keys it accepted, so neither the cache (it saves the newest)
 nor the restore from a report (the newest recording run&#x27;s) brings the dropped runs back. A pull
 request cannot: the input exists only on a manual run, and the workflow passes it only on the base
-branch. An accepted key is <code>no-baseline</code> until three recording runs hold its new level: until then
-any value of it passes, a regression included, so accept only the keys the change moved and read
-their next values. A key the history holds no recorded run of (a mistyped one) fails every case of
-the dispatch, which then records nothing. The recording runs of the base branch (its pushes and the
+branch. Before any shard runs, the plan job checks the keys against those the plurality lane can
+record (<code>step-robot benchmark-keys</code>, from the benchmark cases of <code>plurality.robot</code> and the services
+the benchmark overlay limits): a mistyped key fails the dispatch there, and a key whose case never
+recorded a run is still accepted. A dispatch that also resets the history ignores the keys (the
+reset drops every key). An accepted key is <code>no-baseline</code> until three recording runs hold its new
+level: until then any value of it passes, a regression included, so accept only the keys the
+change moved and read their next values. A dispatch runs the shards its inputs select: without
+<code>lanes</code> that is the whole battery, so give <code>-f lanes=plurality</code> (as below) to run the benchmarks
+alone. The recording runs of the base branch (its pushes and the
 dispatches that reset the history or accept keys) share one concurrency group and run one at a time,
 so a push in flight never saves its history over the dispatch&#x27;s record, nor the dispatch over the
-push&#x27;s; GitHub keeps one run of the group pending, and a newer one cancels the pending one, so a
-dispatch cancelled while it waited must be dispatched again.</p>
+push&#x27;s; GitHub keeps one run of the group pending, and a newer one cancels the pending one, so of
+several queued pushes only the last records, and a dispatch cancelled while it waited must be
+dispatched again.</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gh workflow run robot-election.yml </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--ref</span><span class="token plain"> ovcs </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-f</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">lanes</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">plurality </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-f</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">accept_benchmark_keys</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">ovcs/10000x10/tally_seconds,ovcs/100000x10/tally_seconds</span><br></span></code></pre></div></div>
 <p>GitHub documents repository variables for neither a pull request from a fork nor one Dependabot
 opens, and a variable a run is not given reads as empty, like an unset one. So a pull request
@@ -644,9 +657,12 @@ from a fork, or one Dependabot opens, that sees no <code>BENCHMARK_HISTORY_GENER
 generation the newest recording run on the base branch marked (<code>benchmarks/recorded.json</code>, or a
 push from before the marker: generation 0): when it is 0 it judges against generation 0&#x27;s restored
 history, and otherwise against that run&#x27;s own history (its report&#x27;s <code>benchmarks/history.json</code>), so
-a fork&#x27;s pull request is judged after a reset too. When no recording run&#x27;s report can be read it
-keeps the restored history but judges nothing, with a <code>::warning</code> and a line in the job summary,
-rather than judge against a history a reset may have replaced. A pull request from the repository
+a fork&#x27;s pull request is judged after a reset too. A run whose report is absent (cancelled, or
+expired) is passed over; a download is tried three times, and one that still fails ends the
+lookup rather than fall back to an older run&#x27;s report, of an older generation maybe. When the
+lookup fails (no run listed, a download that failed, or a malformed <code>recorded.json</code>) it keeps the
+restored history but judges nothing, with a <code>::warning</code> and a line in the job summary, rather
+than judge against a history a reset may have replaced. A pull request from the repository
 itself reads the variable and never looks it up.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
 newest recording run&#x27;s report (below).</p>
@@ -722,7 +738,7 @@ and the 10,000-ballot case were discarded: the runner&#x27;s rates moved by 24% 
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="harness-tools">Harness tools<a href="#harness-tools" class="hash-link" aria-label="Direct link to Harness tools" title="Direct link to Harness tools" translate="no">​</a></h3>
 <p>The runner, the workflow and the checks call the harness tools as step-robot subcommands
 (<code>packages/step-robot/src/tools/</code>); <code>step-robot TOOL --help</code> lists a tool&#x27;s options.</p>
-<table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting</td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>tree-tag</code></td><td>The portal image tag of <code>STEP_E2E_IMAGE_TAG=tree</code></td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr><tr><td><code>credential-issuer</code></td><td>The stack&#x27;s test voter credential issuer (a Compose service)</td></tr></tbody></table>
+<table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting</td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>benchmark-keys</code></td><td>The benchmark keys the plurality lane can record; with <code>--check</code>, fails on any other (a dispatch&#x27;s <code>accept_benchmark_keys</code>)</td></tr><tr><td><code>tree-tag</code></td><td>The portal image tag of <code>STEP_E2E_IMAGE_TAG=tree</code></td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr><tr><td><code>credential-issuer</code></td><td>The stack&#x27;s test voter credential issuer (a Compose service)</td></tr></tbody></table>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="continuous-integration">Continuous integration<a href="#continuous-integration" class="hash-link" aria-label="Direct link to Continuous integration" title="Direct link to Continuous integration" translate="no">​</a></h2>
 <p><code>.github/workflows/robot-election.yml</code> runs on pull requests that touch the stack, the packages or
 the harness. Its nightly schedule (02:17 UTC, with the run id as the background seed and the random
