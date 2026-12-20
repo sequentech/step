@@ -1268,6 +1268,39 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     let mistyped = checked(&format!("{tally},{}/10000x10/tally_secs", product.trim()));
     assert_eq!(mistyped.status.code(), Some(1), "{mistyped:?}");
     assert!(String::from_utf8_lossy(&mistyped.stderr).contains("10000x10/tally_secs."));
+    // Review round 12 (nit): a list naming no key passed the check and accepted nothing; a
+    // dispatch off the base branch ignored its keys without a word.
+    for blank in [" ", ","] {
+        let none = checked(blank);
+        assert_eq!(none.status.code(), Some(1), "{none:?}");
+        assert!(String::from_utf8_lossy(&none.stderr).starts_with("no keys: "));
+    }
+    let ignored = plan
+        .find("name: Say that a dispatch off the base branch accepts and resets nothing")
+        .unwrap();
+    assert!(ignored < plan.find("name: Select the shards from the plan").unwrap());
+    assert!(Regex::new(r"if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/[a-z0-9./-]+' && \(inputs.accept_benchmark_keys != '' \|\| inputs.reset_benchmark_history\)\n")
+        .unwrap()
+        .is_match(&plan));
+    // Review round 12 (4): a re-run of an accepting dispatch dropped the keys' values again,
+    // those recorded at the new level since too. The run's creation, the same for every
+    // attempt, bounds what is dropped; the driver's container is given it.
+    let created = battery
+        .find("name: Say when the run accepting benchmark keys was created")
+        .unwrap();
+    assert!(created < battery.find("name: Run the ").unwrap());
+    let created_step = &battery[created..battery.find("name: Run the ").unwrap()];
+    assert!(created_step.contains(
+        "if: contains(matrix.lanes, 'plurality') && env.STEP_ROBOT_BENCHMARK_ACCEPT != ''"
+    ));
+    assert!(created_step.contains(
+        "created=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\" --jq .created_at)"
+    ));
+    assert!(created_step.contains(&format!(
+        "echo \"{}=$created\" >> \"$GITHUB_ENV\"",
+        step_robot::libraries::benchmark_case::ACCEPT_BEFORE_VARIABLE
+    )));
+    assert!(created_step.contains("exit 1"), "{created_step}");
     assert!(
         Regex::new(r"STEP_ROBOT_BENCHMARK_ACCEPT: \$\{\{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/[a-z0-9./-]+' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys \|\| '' \}\}\n")
             .unwrap()
@@ -1285,6 +1318,8 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         std::fs::read_to_string(root().join(".devcontainer/docker-compose-robot-benchmark.yml"))
             .unwrap();
     assert!(overlay.contains("STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}"));
+    assert!(overlay
+        .contains("STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE: ${STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE:-}"));
     // Review round 9 (4): a pull request without the repository's variables checks the
     // generation the newest recording run marked before judging against generation 0.
     // Review round 10 (5): every same-repository pull request looked it up while the variable
@@ -1308,13 +1343,31 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     // is passed over, and either failure keeps the history and judges nothing.
     assert!(!step.contains(">/dev/null 2>&1 || continue"), "{step}");
     assert!(step.contains("[[ -n $absent ]] && continue"), "{step}");
-    assert!(step.contains("failed=\"downloading the report of run $run failed three times"));
+    // Review round 12 (nit): the summary said no run said the generation when a download
+    // had failed, and the lookups slept after their last attempt.
+    assert!(step.contains("failed=\"the download of run $run's report failed three times"));
+    assert!(step.contains("|| failed=\"listing the runs on $BASE failed three times\""));
+    assert!(step
+        .contains("the generation of the history is unknown (%s).\\n\\n' \"$failed\" >> \"$GITHUB_STEP_SUMMARY\""));
+    assert!(step.contains("the history's generation is unknown ($failed): nothing is judged"));
+    assert_eq!(
+        workflow.matches("sleep $((attempt * 5))").count(),
+        workflow
+            .matches("if (( attempt < 3 )); then sleep $((attempt * 5)); fi")
+            .count()
+    );
     assert!(step.contains(
         "if ! generation=$(jq -er '.generation // \"0\" | tostring' \"$marker\" 2>/dev/null); then"
     ));
     assert!(step.contains("if [[ -n $found && $generation == 0"));
     assert!(step.contains("cp \"$history\" .cache/benchmarks/history.json"));
     assert!(step.contains("touch .cache/benchmarks/generation-unknown"));
+    // Review round 12 (3): a case a busy calibration left nothing to judge fails, and its
+    // error is an annotation as the warnings are.
+    assert!(battery.contains(
+        "jq -r '.cases[]? | .case as $case | (.errors // [])[] | \"\\($case): \\(.)\"' \"$run\" |"
+    ));
+    assert!(battery.contains("echo \"::error title=Benchmarks (nothing judged)::$error\""));
     let unknown = battery
         .find("if [[ -f .cache/benchmarks/generation-unknown ]]; then")
         .unwrap();

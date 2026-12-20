@@ -175,6 +175,26 @@ pub fn unknown(keys: &str, known: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Why the comma-separated `keys` a dispatch accepts cannot be accepted, or
+/// `None`: a list naming no key (blank, or commas alone) accepts nothing,
+/// and a key not `known` is mistyped.
+pub fn check(keys: &str, known: &BTreeSet<String>, product: &str) -> Option<String> {
+    if keys.split(',').all(|key| key.trim().is_empty()) {
+        return Some(format!(
+            "no keys: {keys:?} names no benchmark key of {product} to accept (a comma-separated \
+             list of product/shape/metric keys; step-robot benchmark-keys lists them)."
+        ));
+    }
+    let unknown = unknown(keys, known);
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "Not a benchmark key of {product}: {}. The keys are (step-robot benchmark-keys):\n{}",
+            unknown.join(", "),
+            known.iter().cloned().collect::<Vec<_>>().join("\n")
+        )
+    })
+}
+
 /// The tool's entry point.
 ///
 /// # Errors
@@ -205,16 +225,13 @@ pub fn run(args: &[String]) -> Result<u8> {
         }
         return Ok(0);
     };
-    let unknown = unknown(&keys, &known);
-    if unknown.is_empty() {
-        return Ok(0);
+    match check(&keys, &known, &product) {
+        None => Ok(0),
+        Some(why) => {
+            eprintln!("{why}");
+            Ok(1)
+        }
     }
-    eprintln!(
-        "Not a benchmark key of {product}: {}. The keys are (step-robot benchmark-keys):\n{}",
-        unknown.join(", "),
-        known.iter().cloned().collect::<Vec<_>>().join("\n")
-    );
-    Ok(1)
 }
 
 #[cfg(test)]
@@ -259,6 +276,19 @@ mod tests {
             key("10000x10", "tally_secs")
         );
         assert_eq!(unknown(&keys, &known), [key("10000x10", "tally_secs")]);
+        assert!(check(&keys, &known, "ovcs")
+            .is_some_and(|why| why.starts_with("Not a benchmark key of ovcs: ")));
+        assert_eq!(
+            check(&key("10000x10", metrics::TALLY), &known, "ovcs"),
+            None
+        );
+        // Review round 12 (nit): a list naming no key passed the check and accepted nothing.
+        for blank in ["", " ", ",", " , ,"] {
+            assert!(
+                check(blank, &known, "ovcs").is_some_and(|why| why.starts_with("no keys: ")),
+                "{blank:?}"
+            );
+        }
     }
 
     #[test]
