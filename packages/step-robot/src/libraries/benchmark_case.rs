@@ -765,13 +765,19 @@ pub struct RoundLevel {
     pub stack: Option<f64>,
 }
 
+/// How much of an all-core round the sampler's samples within it must span
+/// to say what the stack used during it, in ms: with every core signing the
+/// sampler's rounds are up to 1.4 s apart, so a five-second round
+/// ([`benchmark::MULTI_ROUND_SECONDS`]) holds samples at least 2.2 s apart.
+pub const ROUND_SAMPLE_SPAN_MS: u64 = 1_500;
+
 /// Each of `rounds` with the stack's CPU during it, from `samples`.
 pub fn round_levels(samples: &str, rounds: &[benchmark::Round]) -> Vec<RoundLevel> {
     rounds
         .iter()
         .map(|round| RoundLevel {
             rate: round.rate,
-            stack: stack_over(samples, round.start_ms, round.end_ms),
+            stack: stack_over(samples, round.start_ms, round.end_ms, ROUND_SAMPLE_SPAN_MS),
         })
         .collect()
 }
@@ -929,20 +935,20 @@ impl Calibrated {
         Self {
             quiet,
             rates,
-            during: stack_over(&samples, started, ended),
+            during: stack_over(&samples, started, ended, ended.saturating_sub(started) / 2),
             rounds: round_levels(&samples, &rounds),
         }
     }
 }
 
 /// The stack's CPU between `start_ms` and `end_ms` in `samples`, in cores;
-/// `None` for a span under a second or without samples over half of it.
-fn stack_over(samples: &str, start_ms: u64, end_ms: u64) -> Option<f64> {
-    let span = end_ms.saturating_sub(start_ms);
-    if span < 1000 {
+/// `None` for a span under a second or without samples over `min_span_ms`
+/// of it.
+fn stack_over(samples: &str, start_ms: u64, end_ms: u64, min_span_ms: u64) -> Option<f64> {
+    if end_ms.saturating_sub(start_ms) < 1000 {
         return None;
     }
-    benchmark::busy_cores(samples, start_ms, end_ms, span / 2).map(|busy| busy.cores)
+    benchmark::busy_cores(samples, start_ms, end_ms, min_span_ms).map(|busy| busy.cores)
 }
 
 /// Rates the tests give instead of measuring, in order.
@@ -3001,20 +3007,31 @@ mod tests {
     fn the_all_core_rate_is_corrected_round_by_round() {
         let start = 1_000_000_u64;
         let levels = [0.97, 0.04, 0.5];
+        let round_ms = (benchmark::MULTI_ROUND_SECONDS * 1000.0) as u64;
+        // The stack's CPU time (µs) by `at`: each round's level over the part of it before.
+        let used = |at: u64| -> f64 {
+            levels
+                .iter()
+                .enumerate()
+                .map(|(index, level)| {
+                    let from = start + index as u64 * round_ms;
+                    let to = (from + round_ms).min(at);
+                    level * to.saturating_sub(from) as f64 * 1000.0
+                })
+                .sum()
+        };
+        // The sampler's rounds 1.4 s apart, as every core signing stretches them.
         let mut samples = String::from("#\tinterval\t1\n#\tidle\tgraphql-engine\n");
-        let mut used = 0.0;
-        for second in 0..=9_u64 {
-            let at = start + second * 1000;
-            samples.push_str(&format!("{at}\tgraphql-engine\tcpu\t{}\n", used as u64));
-            if second < 9 {
-                used += levels[(second / 3) as usize] * 1.0e6;
-            }
+        let mut at = start;
+        while at <= start + 3 * round_ms {
+            samples.push_str(&format!("{at}\tgraphql-engine\tcpu\t{}\n", used(at) as u64));
+            at += 1_400;
         }
         // 23,000 signatures per second on each core the stack left free.
         let rounds: Vec<benchmark::Round> = (0..3_u64)
             .map(|index| benchmark::Round {
-                start_ms: start + index * 3000,
-                end_ms: start + (index + 1) * 3000,
+                start_ms: start + index * round_ms,
+                end_ms: start + (index + 1) * round_ms,
                 rate: 23_000.0 * (4.0 - levels[index as usize]),
             })
             .collect();
@@ -3022,7 +3039,7 @@ mod tests {
         for (round, level) in levelled.iter().zip(levels) {
             assert!((round.stack.unwrap() - level).abs() < 1e-6, "{levelled:?}");
         }
-        let during = stack_over(&samples, start, start + 9000).unwrap();
+        let during = stack_over(&samples, start, start + 3 * round_ms, round_ms).unwrap();
         let calibrated = Calibrated {
             quiet: Quiet::none(),
             rates: rates(9_500.0, 23_000.0 * 3.96),
