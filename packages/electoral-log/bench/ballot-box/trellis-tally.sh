@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-trellis> <accept seconds> : fill a fresh database, then time tally reads.|trellis> <accept seconds> : fill a fresh database, then time tally reads.
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# trellis-tally.sh <out dir> <table|trellis|trellis2> <accept seconds>: fill a fresh database
+# with votes, then time the tally reads of its ballot table or of its Trellis boards
+# (meta#15967). Run from the repository root with SCHEMA=packages/electoral-log/schema.sql
+# and TOOL set to the built ballot_box_load example.
 set -euo pipefail
 OUT="$1"; MODE="$2"; SECS="$3"; mkdir -p "$OUT"
 IMAGE="${IMAGE:-postgres:18}"; PG_CPUS="${PG_CPUS:-8-11}"; TOOL_CPUS="${TOOL_CPUS:-12-15}"; PORT="${PORT:-55442}"
