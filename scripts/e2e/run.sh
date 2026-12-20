@@ -309,7 +309,42 @@ if $coverage; then
 fi
 phase "Starting project $PROJECT; logs in $OUTPUT"
 printf '%s\n' "$PROJECT" > "$OUTPUT/$STARTED_MARKER"
-compose up --detach --wait --wait-timeout 900 "${SERVICES[@]}"
+# Hasura's start, without its raw log: for each of its warning and error lines, and each
+# migrations step it reports, only the level, the log type, the kind and the error code and
+# message, cut to 160 characters and counted when repeated.
+hasura_startup() {
+    local id
+    id=$(compose ps --all --quiet graphql-engine 2>/dev/null | head -n 1) || id=''
+    [[ $id =~ ^[[:xdigit:]]{12,64}$ ]] || { echo 'hasura-startup unavailable'; return 0; }
+    command -v jq > /dev/null || { echo 'hasura-startup unavailable (no jq)'; return 0; }
+    $DOCKER logs "$id" 2>&1 | jq -Rr '
+        fromjson? | select(type == "object")
+        | select(.level == "warn" or .level == "error"
+            or ((.detail.kind? // "") | tostring | startswith("migrations")))
+        | [ (.level // "-"), (.type // "-"), ((.detail.kind? // "-") | tostring),
+            ((.detail.info.code? // .code? // "-") | tostring),
+            ((.detail.info.error? // .error? // (.detail.info? | strings)
+                // (.detail.message? | objects | .message?)
+                // (.detail.message? | strings | fromjson? | .message?) // "-") | tostring) ]
+        | map(gsub("[^A-Za-z0-9 ._:/()=,-]"; " ") | .[0:160]) | join(" ")' \
+        | uniq -c | tail -n 40 | sed 's/^ */hasura-startup /'
+}
+# Hasura restarts on its own (restart: always), and a start that kept restarting it while the
+# rest of the stack came up healthy made compose give up on it: when it is the only service not
+# ready, it is waited for once more, and its start is said, before the run fails.
+unready_services() {
+    compose ps --all --format '{{.Service}}\t{{.State}}\t{{.Health}}\t{{.ExitCode}}' 2>/dev/null |
+        awk -F '\t' '!(($2 == "running" && ($3 == "" || $3 == "healthy")) || ($2 == "exited" && $4 == 0)) { print $1 }'
+}
+if ! compose up --detach --wait --wait-timeout 900 "${SERVICES[@]}"; then
+    [[ $(unready_services) == graphql-engine ]] || exit 1
+    echo 'Hasura alone was not ready when the stack started; waiting for it once more.' >&2
+    hasura_startup >&2 || true
+    if ! compose up --detach --wait --wait-timeout 300 graphql-engine; then
+        hasura_startup >&2 || true
+        exit 1
+    fi
+fi
 
 phase "Waiting for the super tenant"
 # Exit status 3: the tenant's keys are published but Hasura still rejects its tokens.
