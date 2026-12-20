@@ -8,9 +8,10 @@ rejects tenant tokens (scripts/e2e/run.sh then restarts graphql-engine once).
 """
 
 import json
+import time
+
 import os
 import subprocess
-import time
 from pathlib import Path
 
 from .client import (
@@ -22,7 +23,6 @@ from .client import (
     TENANT_REALM,
     Hasura,
     Keycloak,
-    PasswordGrantError,
     StepCli,
     http_get,
     wait_until,
@@ -34,24 +34,21 @@ HASURA_RESTART_NEEDED = 3
 
 def realm_signing_kids():
     """Key IDs Keycloak signs the tenant realm's tokens with."""
-    response = http_get(
+    certs = http_get(
         f"{ENV['KEYCLOAK_URL']}/realms/{TENANT_REALM}/protocol/openid-connect/certs"
-    )
-    if response.status != 200:
-        return set()
-    return {key["kid"] for key in response.json()["keys"] if key.get("use") == "sig"}
+    ).json()
+    return {key["kid"] for key in certs["keys"] if key.get("use") == "sig"}
 
 
 def published_kids():
     response = http_get(
         f"{S3_URL}/{ENV['AWS_S3_PUBLIC_BUCKET']}/{ENV['AWS_S3_JWKS_CERTS_PATH']}"
     )
-    if response.status != 200:
-        return set()
-    try:
-        return {key["kid"] for key in response.json()["keys"]}
-    except json.JSONDecodeError:
-        return set()
+    return (
+        {key["kid"] for key in response.json()["keys"]}
+        if response.status == 200
+        else set()
+    )
 
 
 def tenant_row():
@@ -191,17 +188,7 @@ def enroll_mfa(keycloak, username, password):
 
 
 def enroll_admin_mfa(keycloak):
-    """Enroll the administrator only when Keycloak says the account is not set up yet."""
-    try:
-        admin_token(keycloak)
-    except PasswordGrantError as error:
-        if (error.code, error.description) != (
-            "invalid_grant",
-            "Account is not fully set up",
-        ):
-            raise
-        return enroll_mfa(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
-    return False
+    return enroll_mfa(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
 
 
 def enroll_trustees(keycloak):
@@ -290,21 +277,18 @@ def trustee_public_key(name):
 
 def seed_trustees(cli):
     """Register the compose trustees by the signing keys their services use."""
-    keys = {name: trustee_public_keys(name) for name in TRUSTEES}
-    matches = cli.trustee_matches({name: key["signing_public_key"] for name, key in keys.items()})
+    listed = cli.step("list-trustees")
     for name in TRUSTEES:
-        if name not in matches:
+        if f"name={name} " not in listed:
             cli.step(
                 "create-trustee",
                 "--name",
                 name,
                 "--public-key",
-                keys[name]["signing_public_key"],
+                trustee_public_key(name),
                 "--share-encryption-public-key",
-                keys[name]["share_encryption_public_key"],
+                trustee_public_keys(name)["share_encryption_public_key"],
             )
-        elif not matches[name]:
-            raise RuntimeError("A registered trustee has a different signing key")
 
 
 def main():
@@ -330,11 +314,7 @@ def main():
     configure_runner_clients(keycloak)
     set_admin_password(keycloak)
     enrolled = enroll_admin_mfa(keycloak)
-    mark(
-        "administrator enrolled"
-        if enrolled
-        else "administrator already able to sign in"
-    )
+    mark("administrator enrolled" if enrolled else "administrator already enrolled")
     try:
         wait_until(
             "Hasura to accept an administrator token",
@@ -346,18 +326,11 @@ def main():
         return HASURA_RESTART_NEEDED
     mark("Hasura accepts administrator tokens")
     cli = StepCli()
-    try:
-        configure_step_cli(cli)
-        seed_trustees(cli)
-    finally:
-        cli.close()
+    configure_step_cli(cli)
+    seed_trustees(cli)
     enroll_trustees(keycloak)
     mark("trustees registered and enrolled")
     (OUTPUT / "bootstrap.json").write_text(
         json.dumps({"seconds": timings, "admin_enrolled": enrolled}, indent=2)
     )
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

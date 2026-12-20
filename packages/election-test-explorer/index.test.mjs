@@ -147,6 +147,10 @@ test("a running lane shows its finished tests and ignores a half-written line", 
     // A finished lane's explorer.json wins over a stale live file.
     await writeFile(join(dir, "core", "explorer.json"), JSON.stringify(lane))
     assert.equal((await snapshot(dir)).runs[0].status, "passed")
+    assert.equal((await snapshot(dir)).runs[0].interrupted, undefined)
+    // Review round 6: a lane a signal stopped (its watchdog) is marked, for the diff.
+    await writeFile(join(dir, "core", "explorer.json"), JSON.stringify({...lane, interrupted: true}))
+    assert.equal((await snapshot(dir)).runs[0].interrupted, true)
 })
 
 test("local server only serves the viewer and current snapshot, with no write API", async t => {

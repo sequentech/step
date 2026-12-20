@@ -50,17 +50,84 @@ const MEMORY_SAMPLE_WAIT: Duration = Duration::from_secs(10);
 /// How many of the sampler's intervals its last sample may lag the case's
 /// end before the sampler counts as stopped.
 const SAMPLER_LAG_INTERVALS: f64 = 3.0;
-/// The CPU the sampled services may use together, in cores, for the stack to
-/// count as idle. Their own background work (the databases' housekeeping,
-/// Keycloak, harvest's and the trustees' polling) took 0.44 to 0.46 cores
-/// together on an idle release 10.1 stack; work a case leaves behind (the
-/// post-tally task, a vacuum after 100,000 ballots) takes a core or more.
-pub const IDLE_CORES: f64 = 0.75;
-/// The window the services' CPU is measured over.
+/// The CPU the stack's containers may use together, as a share of the
+/// runner's cores, for the stack to count as idle ([`idle_threshold`]). A load
+/// the stack keeps up through a case lowers both of its calibrations alike, so
+/// no drift shows it, and the all-core rate it lowers is a share of the
+/// runner's cores: the bound is that share. On CI's four-core runners the
+/// idle stack took 0.04 to 0.97 of a core (1% to 24% of the runner) in the
+/// 25 calibrations of four plurality lanes (OVCS runs 50506344732 and
+/// 50520899163, release 10.1 runs 50506348854 and 50515902206), Windmill's
+/// post-tally work most of the top of it: the bound is 1.2 cores there. The top of the idle level sits
+/// near it, so CI fails a busy calibration only on the pushes that record
+/// runs and warns on pull requests ([`BUSY_VARIABLE`]).
+pub const IDLE_SHARE: f64 = 0.30;
+/// The most the stack's idle CPU may change between a case's calibrations,
+/// as a share of the runner's cores: past it the calibrations measured two
+/// different loads beside the runner, not one runner. In the same lanes the
+/// level moved by 0 to 0.75 of a core (up to 19% of the runner) when the
+/// calibration after the work did not wait for it, and the stack fell back to
+/// 0.1 to 0.2 of a core within seconds of the work's end: the calibration after
+/// the work waits for the level before it plus this share ([`after_threshold`]),
+/// 0.6 of a core there, and a level that never comes back fails the case.
+pub const IDLE_CHANGE_SHARE: f64 = 0.15;
+/// How far the stack's level may still be falling for the calibration before
+/// a case's work to count it settled, as a share of the runner's cores: the
+/// level over the last window at most this much under the level over the
+/// window before it ([`settled`]). Half of [`IDLE_CHANGE_SHARE`], 0.3 of a
+/// core on CI's runners: the previous case's leftover work has finished.
+pub const IDLE_SETTLE_SHARE: f64 = IDLE_CHANGE_SHARE / 2.0;
+/// The variable that says what a busy calibration does to its case
+/// ([`BusyPolicy`]): `fail` (the default, and on CI's pushes, which record
+/// runs) or `warn` (CI's pull requests).
+pub const BUSY_VARIABLE: &str = "STEP_ROBOT_BENCHMARK_BUSY";
+
+/// What a calibration that found the stack busy (not idle, or busier after
+/// the case's work than before it) does to its case. Only that: a missing CPU
+/// sample, a slower value, a noisy runner or a missing value fail a case under
+/// either policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BusyPolicy {
+    /// The case fails and records nothing.
+    Fail,
+    /// The case is judged on its values as measured, and fails only on them;
+    /// the busy calibration is a warning (in the log, `run.json`'s case
+    /// `warnings` and the summary), and nothing of the case is recorded.
+    Warn,
+}
+
+impl BusyPolicy {
+    /// The policy [`BUSY_VARIABLE`] names: `warn`, or [`BusyPolicy::Fail`]
+    /// for anything else (unset included), the stricter one.
+    pub fn from_env() -> Self {
+        match std::env::var(BUSY_VARIABLE).as_deref() {
+            Ok("warn") => BusyPolicy::Warn,
+            _ => BusyPolicy::Fail,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BusyPolicy::Fail => "fail",
+            BusyPolicy::Warn => "warn",
+        }
+    }
+}
+/// The window the services' CPU is measured over, at least: [`idle_window`].
 const IDLE_WINDOW: Duration = Duration::from_secs(5);
-/// How long a calibration waits for the stack to go idle before it measures
-/// anyway (and says so).
+/// How many of the sampler's rounds the window spans at least.
+const IDLE_WINDOW_ROUNDS: f64 = 4.0;
+/// How long a calibration waits for the stack to go idle. A stack that is not
+/// idle by then fails the case.
 pub const IDLE_WAIT: Duration = Duration::from_secs(180);
+/// How long a calibration waits once one of the run has waited [`IDLE_WAIT`]
+/// in vain: that stack does not go idle, its cases fail anyway, and three
+/// calibrations a case of three minutes each would add up to half an hour to a
+/// lane.
+pub const IDLE_WAIT_AFTER_BUSY: Duration = Duration::from_secs(20);
+/// The variable that makes a missing tool a failure (set by CI): here, CPU
+/// samples that cannot say whether the stack was idle.
+pub const REQUIRE_TOOLS_VARIABLE: &str = "STEP_E2E_REQUIRE_TOOLS";
 /// Windmill's beat reviews the boards every 15 seconds by default on both
 /// lines (`review_boards_interval`): that tick advances the key ceremony and
 /// the tally and starts the post-tally task, so their times move by up to one
@@ -290,101 +357,427 @@ pub fn marginal(smaller: &Tallied, larger: &Tallied) -> Option<(f64, f64)> {
 }
 
 /// How a calibration waited for the stack to go idle.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Quiet {
     /// How long it waited.
     pub waited: Duration,
     /// Whether the stack was idle when it stopped waiting; `None` when no CPU
     /// samples said (no sampler, or one without cgroup CPU files).
     pub idle: Option<bool>,
-    /// The sampled services' CPU when it stopped waiting, in cores.
+    /// The stack's CPU when it stopped waiting, in cores.
     pub cores: Option<f64>,
+    /// The bound it waited for, in cores ([`idle_threshold`]).
+    pub threshold: f64,
+    /// The busiest containers when it stopped waiting, busiest first, in cores.
+    pub busiest: Vec<(String, f64)>,
+    /// The listed containers with no numeric CPU sample over its window
+    /// ([`benchmark::Busy::unknown`]): their CPU is not in `cores`.
+    pub unknown: Vec<String>,
+}
+
+/// How many of the busiest containers a wait names.
+const BUSIEST_NAMED: usize = 3;
+
+/// `cores` rounded for the files.
+fn rounded(cores: f64) -> Option<f64> {
+    cores.is_finite().then(|| (cores * 1000.0).round() / 1000.0)
 }
 
 impl Quiet {
-    fn to_json(self) -> Json {
+    /// A wait that did not happen, for tests and empty cases.
+    fn none() -> Self {
+        Self {
+            waited: Duration::ZERO,
+            idle: None,
+            cores: None,
+            threshold: idle_threshold(runner_cores()),
+            busiest: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn to_json(&self) -> Json {
         json!({
             "waited_seconds": (self.waited.as_secs_f64() * 10.0).round() / 10.0,
             "idle": self.idle,
-            "cores": self.cores.filter(|cores| cores.is_finite()).map(|cores| (cores * 1000.0).round() / 1000.0),
+            "cores": self.cores.and_then(rounded),
+            "threshold": rounded(self.threshold),
+            "busiest": self.busiest.iter()
+                .map(|(service, cores)| json!({"service": service, "cores": rounded(*cores)}))
+                .collect::<Vec<_>>(),
+            "unknown": self.unknown,
         })
     }
 
-    pub fn describe(self) -> String {
+    /// The busiest containers, as `windmill 1.20, postgres 0.31`.
+    fn busiest_text(&self) -> String {
+        self.busiest
+            .iter()
+            .map(|(service, cores)| {
+                if cores.is_finite() {
+                    format!("{service} {cores:.2}")
+                } else {
+                    format!("{service} restarted")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub fn describe(&self) -> String {
+        let unknown = if self.unknown.is_empty() {
+            String::new()
+        } else {
+            format!("; no CPU sample of {}", self.unknown.join(", "))
+        };
+        format!("{}{unknown}", self.describe_cores())
+    }
+
+    fn describe_cores(&self) -> String {
         let waited = self.waited.as_secs_f64();
+        let bound = self.threshold;
         match (self.idle, self.cores) {
             (None, _) => "no CPU samples said whether the stack was idle".to_string(),
-            (Some(true), Some(cores)) => {
-                format!("the stack was idle after {waited:.0} s ({cores:.2} cores)")
-            }
+            (Some(true), Some(cores)) => format!(
+                "the stack was idle after {waited:.0} s ({cores:.2} cores, under {bound:.2})"
+            ),
             (Some(false), cores) => format!(
-                "the stack was still busy after {waited:.0} s ({}), and the runner was \
-                 calibrated anyway",
+                "the stack was still busy after {waited:.0} s ({} against {bound:.2} allowed; \
+                 busiest: {})",
                 cores.map_or("CPU unknown".to_string(), |cores| format!(
                     "{cores:.2} cores"
-                ))
+                )),
+                self.busiest_text()
             ),
             (Some(true), None) => format!("the stack was idle after {waited:.0} s"),
         }
     }
+
+    /// Why this wait found the stack busy, or `None`: a stack that never went
+    /// idle. Only this (and a level that rose, [`idle_change`]) the
+    /// [`BusyPolicy`] may turn into a warning.
+    pub fn busy(&self, when: &str) -> Option<String> {
+        (self.idle == Some(false)).then(|| {
+            format!(
+                "The stack did not go idle {when}: {}. A calibration of a busy stack does not \
+                 measure the runner, and a stack that stays busy (a task left spinning) is a \
+                 regression of its own.",
+                self.describe()
+            )
+        })
+    }
+
+    /// Why this wait cannot say whether the stack was idle, failing its case
+    /// under any [`BusyPolicy`], or `None`: with `require_samples` (as CI
+    /// sets), no CPU samples, or none of a listed container.
+    pub fn unsampled(&self, when: &str, require_samples: bool) -> Option<String> {
+        match self.idle {
+            None if require_samples => Some(format!(
+                "No CPU samples said whether the stack was idle {when} ({REQUIRE_TOOLS_VARIABLE}=1 \
+                 requires them: the run script samples every container's cgroup CPU time)."
+            )),
+            Some(true) if require_samples && !self.unknown.is_empty() => Some(format!(
+                "No CPU sample of {} said whether it was idle {when}: its cgroup was not \
+                 resolved, its container was recreated, or it was not running when the sampler \
+                 started ({REQUIRE_TOOLS_VARIABLE}=1 requires a sample of every container).",
+                self.unknown.join(", ")
+            )),
+            _ => None,
+        }
+    }
+
+    /// Every reason this wait fails its case under [`BusyPolicy::Fail`].
+    #[cfg(test)]
+    pub fn failure(&self, when: &str, require_samples: bool) -> Option<String> {
+        self.busy(when)
+            .or_else(|| self.unsampled(when, require_samples))
+    }
 }
 
-/// Waits until the services the run script samples have used less than
-/// [`IDLE_CORES`] together over the last [`IDLE_WINDOW`], at most
-/// [`IDLE_WAIT`]; at once when the samples hold no CPU time or the sampler
-/// stopped.
+/// The CPU the stack may use, in cores, to count as idle on a runner of
+/// `cores` cores: [`IDLE_SHARE`] of them.
+pub fn idle_threshold(cores: usize) -> f64 {
+    IDLE_SHARE * cores.max(1) as f64
+}
+
+/// The runner's cores, as the driver sees them (four in the tests, as CI's runner).
+fn runner_cores() -> usize {
+    if cfg!(test) {
+        return 4;
+    }
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+}
+
+/// The rates a calibration on a stack using `stack` cores of a runner of
+/// `cores` cores measured, as on the cores the stack left free: the all-core
+/// rate times `cores / (cores - stack)`, the stack's share no more than the
+/// idle bound ([`idle_threshold`]). The one-core rate is the runner's own: a
+/// stack within the bound leaves the one signing thread a core of its own.
+///
+/// Without it a steady load the stack keeps up at both calibrations lowers
+/// the all-core rate the history's values are scaled to, and lets a slower
+/// value through: at 1.2 of four cores the casts per second could drop by
+/// 1 - 0.7 x 0.85 = 40% within a 15% tolerance.
+pub fn free_rates(rates: &Rates, stack: Option<f64>, cores: usize) -> Rates {
+    let cores = cores.max(1) as f64;
+    let stack = stack
+        .filter(|stack| stack.is_finite())
+        .unwrap_or(0.0)
+        .clamp(0.0, IDLE_SHARE * cores);
+    Rates {
+        single: rates.single,
+        multi: rates.multi * cores / (cores - stack),
+    }
+}
+
+/// What the run's waits for the idle stack know so far.
+#[derive(Default)]
+struct IdleState {
+    /// Whether the run's last wait timed out: the next ones wait less.
+    timed_out: bool,
+}
+
+static IDLE_STATE: Mutex<IdleState> = Mutex::new(IdleState { timed_out: false });
+
+/// Whether CI requires every tool (`STEP_E2E_REQUIRE_TOOLS=1`).
+fn require_tools() -> bool {
+    std::env::var(REQUIRE_TOOLS_VARIABLE).is_ok_and(|value| value == "1")
+}
+
+/// Waits until the stack's containers (every container the run script
+/// samples) have used less than [`idle_threshold`] together over the last
+/// [`idle_window`], at most [`IDLE_WAIT`] ([`IDLE_WAIT_AFTER_BUSY`] while
+/// the run's last wait timed out); at once when the samples hold no CPU time
+/// or the sampler stopped. With `require_samples` it also waits for a sample
+/// of every listed container.
 pub fn wait_until_idle() -> Quiet {
+    wait_until_idle_under(idle_threshold(runner_cores()), None)
+}
+
+/// [`wait_until_idle`] for the stack to use less than `threshold` cores, and
+/// with `settle` its level to have stopped falling by more than that many
+/// cores ([`settled`]).
+fn wait_until_idle_under(threshold: f64, settle: Option<f64>) -> Quiet {
+    let timed_out = IDLE_STATE.lock().is_ok_and(|state| state.timed_out);
+    let limit = idle_limit(timed_out);
+    let quiet = wait_for(threshold, limit, require_tools(), settle);
+    // A wait that timed out shortens the next ones; one that found the stack
+    // idle again gives them back their full wait.
+    if let (Some(idle), Ok(mut state)) = (quiet.idle, IDLE_STATE.lock()) {
+        state.timed_out = !idle;
+    }
+    quiet
+}
+
+/// How long a wait may take: [`IDLE_WAIT`], or [`IDLE_WAIT_AFTER_BUSY`] once
+/// a wait of the run timed out (a second and half a second in the tests).
+fn idle_limit(timed_out: bool) -> Duration {
+    if cfg!(test) {
+        return Duration::from_millis(if timed_out { 500 } else { 1000 });
+    }
+    if timed_out {
+        IDLE_WAIT_AFTER_BUSY
+    } else {
+        IDLE_WAIT
+    }
+}
+
+fn wait_for(threshold: f64, limit: Duration, require_samples: bool, settle: Option<f64>) -> Quiet {
     let path = directory().join(benchmark::MEMORY_FILE);
     let started = Instant::now();
-    let window = u64::try_from(IDLE_WINDOW.as_millis()).unwrap_or(u64::MAX);
+    let quiet = |idle: Option<bool>, busy: Option<benchmark::Busy>| Quiet {
+        waited: started.elapsed(),
+        idle,
+        cores: busy.as_ref().map(|busy| busy.cores),
+        threshold,
+        unknown: busy
+            .as_ref()
+            .map(|busy| busy.unknown.clone())
+            .unwrap_or_default(),
+        busiest: busy
+            .map(|busy| busy.services.into_iter().take(BUSIEST_NAMED).collect())
+            .unwrap_or_default(),
+    };
     loop {
         let samples = std::fs::read_to_string(&path).unwrap_or_default();
         let now = now_ms();
-        let lag = (benchmark::sample_interval(&samples) * SAMPLER_LAG_INTERVALS * 1000.0) as u64;
+        let lag = sampler_lag_ms(&samples);
+        let window = idle_window(&samples);
         let stopped = benchmark::last_sample_ms(&samples)
             .is_none_or(|last| last.saturating_add(lag + window) < now);
         // No CPU samples, or a sampler that stopped (the case fails on it): no wait.
         if !benchmark::has_cpu_samples(&samples) || stopped {
-            return Quiet {
-                waited: started.elapsed(),
-                idle: None,
-                cores: None,
-            };
+            return quiet(None, None);
         }
-        let cores = benchmark::busy_cores(&samples, now.saturating_sub(window), now, window / 2);
-        if cores.is_some_and(|cores| cores < IDLE_CORES) {
-            return Quiet {
-                waited: started.elapsed(),
-                idle: Some(true),
-                cores,
-            };
+        let busy = benchmark::busy_cores(&samples, now.saturating_sub(window), now, window / 2);
+        let known = |busy: &benchmark::Busy| !require_samples || busy.unknown.is_empty();
+        let steady = settle.is_none_or(|settle| settled(&samples, now, window, settle));
+        if steady
+            && busy
+                .as_ref()
+                .is_some_and(|busy| busy.cores < threshold && known(busy))
+        {
+            return quiet(Some(true), busy);
         }
-        if started.elapsed() >= IDLE_WAIT {
-            return Quiet {
-                waited: started.elapsed(),
-                idle: Some(false),
-                cores,
-            };
+        // Time is up: idle by the containers it knows, which fails on the
+        // others (Quiet::unsampled), or busy; a level still falling is idle.
+        if started.elapsed() >= limit {
+            let idle = busy.as_ref().is_some_and(|busy| busy.cores < threshold);
+            return quiet(Some(idle), busy);
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
+/// The bound a calibration after a case's work waits for on a runner of
+/// `cores` cores: the idle bound, and no more than [`IDLE_CHANGE_SHARE`] of the
+/// cores above the level the calibration before it found (`before`).
+fn after_threshold(before: &Quiet, cores: usize) -> f64 {
+    let bound = idle_threshold(cores);
+    match before.cores {
+        Some(level) if level.is_finite() => {
+            bound.min(level + IDLE_CHANGE_SHARE * cores.max(1) as f64)
+        }
+        _ => bound,
+    }
+}
+
+/// Whether the stack's level has stopped falling at `now`: its CPU over the
+/// last `window` ms is at most `settle` cores under its CPU over the window
+/// before it (or there is no window before it to compare with), so the work
+/// of a previous case no longer winds down under a calibration.
+pub fn settled(samples: &str, now: u64, window: u64, settle: f64) -> bool {
+    let level = |end: u64| {
+        benchmark::busy_cores(samples, end.saturating_sub(window), end, window / 2)
+            .map(|busy| busy.cores)
+    };
+    match (level(now.saturating_sub(window)), level(now)) {
+        (Some(before), Some(now)) => before - now <= settle,
+        _ => true,
+    }
+}
+
+/// Why the stack was busier after a case's work than before it on a runner
+/// of `cores` cores, or `None`: its idle level rose by more than
+/// [`IDLE_CHANGE_SHARE`] of the cores. A level that fell is no reason: the
+/// work the case left is gone, and the calibration after it saw more of the
+/// runner, not less.
+fn idle_change(before: &Quiet, after: &Quiet, cores: usize) -> Option<String> {
+    let (Some(from), Some(to)) = (before.cores, after.cores) else {
+        return None;
+    };
+    let bound = IDLE_CHANGE_SHARE * cores.max(1) as f64;
+    let rise = to - from;
+    (rise > bound || rise.is_nan()).then(|| {
+        format!(
+            "The idle stack's CPU rose from {from:.2} to {to:.2} cores between the case's \
+             calibrations, more than {bound:.2} ({:.0}% of the runner's {cores} cores): the \
+             case left work running beside its calibration after it.",
+            IDLE_CHANGE_SHARE * 100.0
+        )
+    })
+}
+
+/// The window the stack's CPU is measured over, in ms: [`IDLE_WINDOW`], or
+/// four of the sampler's rounds when they are further apart
+/// ([`benchmark::sample_spacing`]), so that it always holds samples at least
+/// half of it apart.
+fn idle_window(samples: &str) -> u64 {
+    let rounds = (benchmark::sample_spacing(samples) * IDLE_WINDOW_ROUNDS * 1000.0) as u64;
+    u64::try_from(IDLE_WINDOW.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(rounds)
+}
+
+/// How far the sampler's last sample may lag before it counts as stopped, in
+/// ms: [`SAMPLER_LAG_INTERVALS`] of the spacing its rounds show
+/// ([`benchmark::sample_spacing`]).
+fn sampler_lag_ms(samples: &str) -> u64 {
+    (benchmark::sample_spacing(samples) * SAMPLER_LAG_INTERVALS * 1000.0) as u64
+}
+
 /// A calibration on a quiet host: the wait for the idle stack, then both rates.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Calibrated {
     pub quiet: Quiet,
     pub rates: Rates,
+    /// The stack's CPU while the rates were measured, in cores (the driver,
+    /// which signs, is not one of the containers the sampler watches); `None`
+    /// without samples of that time.
+    pub during: Option<f64>,
 }
 
 impl Calibrated {
+    /// The stack's CPU beside this calibration, in cores: its level while the
+    /// rates were measured, or without samples of that time its level when the
+    /// wait ended. A level still falling when the wait ended (the work after a
+    /// case winding down) would correct the rate for a load that was gone.
+    pub fn stack(&self) -> Option<f64> {
+        self.during.or(self.quiet.cores)
+    }
+
+    /// The rates as on the cores the stack left free ([`free_rates`]).
+    pub fn free(&self) -> Rates {
+        free_rates(&self.rates, self.stack(), runner_cores())
+    }
+
+    /// Why the stack was busy while the rates were measured, or `None`: it
+    /// used more than the idle bound then, though it was idle before.
+    pub fn busy_during(&self, when: &str) -> Option<String> {
+        let bound = idle_threshold(runner_cores());
+        let during = self
+            .during
+            .filter(|during| *during >= bound || during.is_nan())?;
+        Some(format!(
+            "The stack used {during:.2} cores while the runner was calibrated {when}, more than \
+             the {bound:.2} it may use idle: the calibration measured the runner beside a busy \
+             stack."
+        ))
+    }
+
+    /// A calibration before a case's work: it waits for the stack to be idle
+    /// and its level settled ([`settled`]), so leftover work of the previous
+    /// case does not raise the level the calibration after the work is held to.
     fn measure() -> Self {
-        let quiet = wait_until_idle();
+        let cores = runner_cores();
+        Self::measure_under(
+            idle_threshold(cores),
+            Some(IDLE_SETTLE_SHARE * cores as f64),
+        )
+    }
+
+    /// A calibration after a case's work, whose calibration before it found
+    /// the stack at `before`: it waits for the stack to be idle and within
+    /// [`IDLE_CHANGE_SHARE`] of the runner's cores of that level
+    /// ([`after_threshold`]), so the work a case leaves behind is waited out
+    /// rather than calibrated beside.
+    fn measure_after(before: &Quiet) -> Self {
+        Self::measure_under(after_threshold(before, runner_cores()), None)
+    }
+
+    fn measure_under(threshold: f64, settle: Option<f64>) -> Self {
+        let quiet = wait_until_idle_under(threshold, settle);
+        let started = now_ms();
+        let rates = measure_rates();
+        let during = stack_during(started, now_ms());
         Self {
             quiet,
-            rates: measure_rates(),
+            rates,
+            during,
         }
     }
+}
+
+/// The stack's CPU between `start_ms` and `end_ms`, in cores, once the
+/// sampler passed the end; `None` for a span under a second (the tests'
+/// rates take none) or without samples of it.
+fn stack_during(start_ms: u64, end_ms: u64) -> Option<f64> {
+    let span = end_ms.saturating_sub(start_ms);
+    if span < 1000 {
+        return None;
+    }
+    let samples = samples_past(&directory().join(benchmark::MEMORY_FILE), end_ms);
+    benchmark::busy_cores(&samples, start_ms, end_ms, span / 2).map(|busy| busy.cores)
 }
 
 /// Rates the tests give instead of measuring, in order.
@@ -420,6 +813,12 @@ pub struct Case {
     /// with any measured something other than what it meant to: its values
     /// are judged and shown, and never recorded.
     failures: Vec<String>,
+    /// Whether a calibration of a busy stack only warned ([`BusyPolicy::Warn`])
+    /// or the case's marginal cost was measured from such a case: it is judged
+    /// on its values, which are not recorded.
+    unrecorded: bool,
+    /// What only warned: each busy calibration under [`BusyPolicy::Warn`].
+    warnings: Vec<String>,
 }
 
 /// The 10,000-ballot tally of the run, which the 100,000-ballot one's
@@ -433,8 +832,10 @@ enum Scaling {
     Started,
     /// It finished without a tally that can be a reference, and why.
     Unusable(String),
-    /// Its judged tally.
-    Done(Tallied),
+    /// Its judged tally, and whether the case recorded its values (a busy
+    /// calibration under [`BusyPolicy::Warn`] did not: neither does the
+    /// marginal cost measured from it).
+    Done(Tallied, bool),
 }
 
 /// The run's benchmark state, shared by its cases.
@@ -451,6 +852,11 @@ struct Session {
     /// Each case's calibrations.
     cases: Vec<Json>,
     scaling: Scaling,
+    /// Whether the run read a recorded history: without one nothing is judged.
+    history_read: bool,
+    /// Until when (Unix ms) the cases so far read the OOM kills: the next case
+    /// answers for those after it, between the cases included.
+    oom_read_until: u64,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -463,10 +869,14 @@ fn directory() -> PathBuf {
     client::output_dir().join(benchmark::DIRECTORY)
 }
 
-/// The calibrations a case's normalised values use.
+/// The calibrations a case's judged normalised values use: a report-only
+/// value is never judged, so its calibration's drift fails nothing.
 fn calibrations(values: &[(Metric, f64)]) -> Vec<Calibration> {
     let mut used = Vec::new();
     for (metric, _) in values {
+        if metric.rule == Rule::ReportOnly {
+            continue;
+        }
         if let Kind::Normalised(which) = metric.kind {
             if !used.contains(&which) {
                 used.push(which);
@@ -514,15 +924,12 @@ impl Case {
             name: name.to_string(),
             started_ms: 0,
             before: Calibrated {
-                quiet: Quiet {
-                    waited: Duration::ZERO,
-                    idle: None,
-                    cores: None,
-                },
+                quiet: Quiet::none(),
                 rates: Rates {
                     single: 1.0,
                     multi: 1.0,
                 },
+                during: None,
             },
             values: Vec::new(),
             tallied: None,
@@ -530,6 +937,8 @@ impl Case {
             unmeasured: Vec::new(),
             required_memory: Vec::new(),
             failures: Vec::new(),
+            unrecorded: false,
+            warnings: Vec::new(),
         }
     }
 
@@ -540,8 +949,8 @@ impl Case {
     }
 
     /// The runner's calibration before the case's work.
-    pub fn before(&self) -> Calibrated {
-        self.before
+    pub fn before(&self) -> &Calibrated {
+        &self.before
     }
 
     /// Records `value` of `metric` when the case's profile measures it, as a
@@ -592,7 +1001,7 @@ impl Case {
             self.before.rates.single,
             self.before.rates.multi
         ));
-        let mut after = Calibrated::measure();
+        let mut after = Calibrated::measure_after(&self.before.quiet);
         ctx.info(format!(
             "After the case {}; the runner signed {:.0} and {:.0}.",
             after.quiet.describe(),
@@ -608,6 +1017,14 @@ impl Case {
                 .ok()
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from);
+            session.history_read = path.is_some();
+            if path.is_none() {
+                ctx.warn(format!(
+                    "No history: nothing judged. {HISTORY_VARIABLE} names no recorded runs (on CI the \
+                     benchmarks' cache expired or was evicted, or no push recorded one yet), so \
+                     every value is no-baseline."
+                ));
+            }
             session.history = Some(benchmark::read_history(path.as_deref()).map_err(|error| {
                 Failure::fail(format!(
                     "{error:#}. Nothing is judged against it; replace it deliberately (see \
@@ -619,7 +1036,9 @@ impl Case {
             .history
             .clone()
             .unwrap_or_else(benchmark::empty_history);
-        let before = self.before.rates;
+        // The rates on the cores the stack left free: a load the stack keeps up through
+        // the case lowers neither the history's scale nor the case's drift.
+        let before = self.before.free();
         // The marginal cost is a one-core time: it joins the values first.
         let mut used = calibrations(&self.values);
         if self.profile == Profile::FullTally && !used.contains(&Calibration::SingleCore) {
@@ -627,15 +1046,15 @@ impl Case {
         }
         let mut remeasured = false;
         let mut first_after = None;
-        if largest_drift(&before, &after.rates, &used) > benchmark::MAX_DRIFT {
+        if largest_drift(&before, &after.free(), &used) > benchmark::MAX_DRIFT {
             ctx.warn(format!(
                 "The runner's calibration moved by {:.1}% during the case, more than the {:.0}% \
                  a normalised value can be judged with: calibrating once more.",
-                largest_drift(&before, &after.rates, &used) * 100.0,
+                largest_drift(&before, &after.free(), &used) * 100.0,
                 benchmark::MAX_DRIFT * 100.0
             ));
             first_after = Some(after);
-            after = Calibrated::measure();
+            after = Calibrated::measure_after(&self.before.quiet);
             remeasured = true;
             ctx.info(format!(
                 "Calibrated again: {}; the runner signed {:.0} and {:.0}.",
@@ -644,8 +1063,54 @@ impl Case {
                 after.rates.multi
             ));
         }
-        let drift_of = |which: Calibration| before.drift(&after.rates, which);
-        let mean_of = |which: Calibration| (before.of(which) + after.rates.of(which)) / 2.0;
+        // Every calibration must have found the stack idle.
+        let require_samples = require_tools();
+        let mut waits = vec![(&self.before, "before the case's work")];
+        if let Some(first) = &first_after {
+            waits.push((first, "after the case's work"));
+            waits.push((&after, "when calibrated again after the case's work"));
+        } else {
+            waits.push((&after, "after the case's work"));
+        }
+        // A calibration that cannot say whether the stack was idle fails under any policy.
+        for (calibrated, when) in &waits {
+            self.failures
+                .extend(calibrated.quiet.unsampled(when, require_samples));
+        }
+        let mut busy: Vec<String> = waits
+            .iter()
+            .filter_map(|(calibrated, when)| {
+                calibrated
+                    .quiet
+                    .busy(when)
+                    .or_else(|| calibrated.busy_during(when))
+            })
+            .collect();
+        busy.extend(idle_change(
+            &self.before.quiet,
+            &after.quiet,
+            runner_cores(),
+        ));
+        match BusyPolicy::from_env() {
+            BusyPolicy::Warn if !busy.is_empty() => {
+                // A pull request's runner: the busy calibration is said, the case is judged
+                // on its values as measured, and nothing of it is recorded.
+                for reason in &busy {
+                    ctx.warn(format!(
+                        "{reason} ({BUSY_VARIABLE}={}: a warning here, a failure on a push.)",
+                        BusyPolicy::Warn.as_str()
+                    ));
+                }
+                self.warnings.extend(busy);
+                self.unrecorded = true;
+            }
+            _ => self.failures.extend(busy),
+        }
+        // The next case answers for the kills after what this one judged.
+        session.oom_read_until = self.read_oom_between(session.oom_read_until, ended_ms);
+        let after_free = after.free();
+        let drift_of = |which: Calibration| before.drift(&after_free, which);
+        let mean_of = |which: Calibration| (before.of(which) + after_free.of(which)) / 2.0;
         let noisy: Vec<String> = used
             .iter()
             .filter(|which| {
@@ -657,7 +1122,7 @@ impl Case {
                     "{} from {:.0} to {:.0} signatures per second ({:.1}%)",
                     calibration_name(*which),
                     before.of(*which),
-                    after.rates.of(*which),
+                    after_free.of(*which),
                     drift_of(*which) * 100.0
                 )
             })
@@ -672,7 +1137,7 @@ impl Case {
                 noisy.join("; ")
             ));
         }
-        let drift = largest_drift(&before, &after.rates, &used);
+        let drift = largest_drift(&before, &after_free, &used);
         let product = product();
         let commit = std::env::var("GITHUB_SHA").unwrap_or_default();
         let recorded_at = chrono::Utc::now().to_rfc3339();
@@ -686,7 +1151,16 @@ impl Case {
                 Kind::Normalised(which) => (Some(mean_of(which)), drift_of(which)),
                 Kind::Absolute => (None, 0.0),
             };
-            let recorded: Vec<Recorded> = benchmark::recorded(&history, &key);
+            // An all-core value is compared only with values calibrated on the cores the
+            // stack left free, as its own is.
+            let recorded: Vec<Recorded> = if metric.kind == Kind::Normalised(Calibration::MultiCore)
+            {
+                benchmark::recorded_where(&history, &key, |entry| {
+                    entry[benchmark::STACK_CORRECTED] == true
+                })
+            } else {
+                benchmark::recorded(&history, &key)
+            };
             let judgement = benchmark::judge(metric, *value, calibration, &recorded, drift);
             let entry = benchmark::metric_entry(&key, &self.name, metric, *value, &judgement);
             let line = describe(&entry);
@@ -703,6 +1177,7 @@ impl Case {
                 calibration,
                 drift,
                 judgement.verdict,
+                metric.kind == Kind::Normalised(Calibration::MultiCore),
             ));
         }
         for (name, reason) in &missing {
@@ -714,35 +1189,57 @@ impl Case {
         for (name, reason) in &self.excused {
             ctx.info(format!("{name} is not measured in this run: {reason}."));
         }
-        // A case records its values only when nothing failed it: no failure
-        // besides its metrics (the runner's noise included) and no missing value.
-        let valid = self.failures.is_empty() && missing.is_empty();
+        // A case judged whole: no failure besides its metrics (the runner's noise
+        // included) and no missing value. It records its values unless a busy calibration
+        // only warned; and of those only the ones that passed: a slower or worse value never
+        // joins the history, so the baseline never moves towards a regression.
+        let whole = self.failures.is_empty() && missing.is_empty();
+        let valid = whole && !self.unrecorded;
         if valid {
-            for (key, _, value, calibration, drift, verdict) in &judged {
-                if verdict.records() {
-                    session.entries.push(json!({
+            for (key, _, value, calibration, drift, verdict, all_cores) in &judged {
+                // A report-only value of a calibration that drifted past the
+                // bound is shown, not recorded: its calibration is not the runner's.
+                if verdict.records() && *drift <= benchmark::MAX_DRIFT {
+                    let mut entry = json!({
                         "key": key,
                         "value": value,
                         "calibration": calibration,
                         "drift": benchmark::round_drift(*drift),
                         "commit": commit,
                         "recorded_at": recorded_at,
-                    }));
+                    });
+                    if *all_cores {
+                        entry[benchmark::STACK_CORRECTED] = json!(true);
+                    }
+                    session.entries.push(entry);
+                } else if verdict.fails() && *verdict != Verdict::Unjudged {
+                    ctx.warn(format!(
+                        "{key} is not recorded: it was judged {}, and only a value that \
+                         passed joins the history.",
+                        verdict.as_str()
+                    ));
                 }
             }
         } else {
-            ctx.warn("The case failed: none of its values are recorded.");
+            ctx.warn(if self.failures.is_empty() && missing.is_empty() {
+                "A calibration found the stack busy: none of the case's values are recorded."
+            } else {
+                "The case failed: none of its values are recorded."
+            });
         }
         if self.profile == Profile::ScalingTally {
-            let tally_judged = judged.iter().any(|(_, name, _, _, _, verdict)| {
+            let tally_judged = judged.iter().any(|(_, name, _, _, _, verdict, _)| {
                 name == metrics::TALLY && *verdict != Verdict::Unjudged
             });
             session.scaling = match self.tallied {
-                Some((seconds, ballots)) if valid && tally_judged => Scaling::Done(Tallied {
-                    seconds,
-                    ballots,
-                    calibration: mean_of(Calibration::SingleCore),
-                }),
+                Some((seconds, ballots)) if whole && tally_judged => Scaling::Done(
+                    Tallied {
+                        seconds,
+                        ballots,
+                        calibration: mean_of(Calibration::SingleCore),
+                    },
+                    valid,
+                ),
                 Some(_) if !tally_judged => {
                     Scaling::Unusable("its tally was not judged (the runner was too noisy)".into())
                 }
@@ -752,14 +1249,24 @@ impl Case {
         }
         let unjudged = judged
             .iter()
-            .any(|(_, _, _, _, _, verdict)| *verdict == Verdict::Unjudged);
+            .any(|(_, _, _, _, _, verdict, _)| *verdict == Verdict::Unjudged);
         session.drift = session
             .drift
             .max(if drift.is_finite() { drift } else { 0.0 });
         session.unjudged |= unjudged;
         session.first_before.get_or_insert(before);
-        session.last_after = Some(after.rates);
-        let rates = |rates: &Rates| json!({"single": rates.single, "multi": rates.multi});
+        session.last_after = Some(after_free);
+        // The rates judged with (the all-core one on the cores the stack left free), the
+        // all-core rate measured and the stack's cores beside it.
+        let rates = |calibrated: &Calibrated| {
+            let free = calibrated.free();
+            json!({
+                "single": free.single,
+                "multi": free.multi,
+                "multi_measured": calibrated.rates.multi,
+                "stack_cores": calibrated.stack().and_then(rounded),
+            })
+        };
         let drift_entry = |which: Calibration| {
             used.contains(&which)
                 .then(|| benchmark::round_drift(drift_of(which)))
@@ -767,17 +1274,18 @@ impl Case {
         };
         session.cases.push(json!({
             "case": self.name,
-            "calibration": {"before": rates(&before), "after": rates(&after.rates)},
+            "calibration": {"before": rates(&self.before), "after": rates(&after)},
             "drift": {
                 "single": drift_entry(Calibration::SingleCore),
                 "multi": drift_entry(Calibration::MultiCore),
             },
             "remeasured": remeasured,
             "idle": {"before": self.before.quiet.to_json(), "after": after.quiet.to_json()},
+            "warnings": self.warnings,
         }));
         // A case calibrated again keeps its first calibration after the work too.
         if let (Some(first), Some(case)) = (first_after, session.cases.last_mut()) {
-            case["calibration"]["first_after"] = rates(&first.rates);
+            case["calibration"]["first_after"] = rates(&first);
             case["idle"]["first_after"] = first.quiet.to_json();
         }
         let run = run_document(session, &product, &commit, &recorded_at);
@@ -838,11 +1346,20 @@ impl Case {
         };
         let unusable = |reason: String| (metrics::TALLY_MARGINAL.to_string(), reason);
         match &session.scaling {
-            Scaling::Done(smaller) => match marginal(smaller, &tallied) {
-                Some((value, slack)) => self.record(
-                    Metric::capped_time(metrics::TALLY_MARGINAL, Unit::Milliseconds, slack),
-                    value,
-                ),
+            Scaling::Done(smaller, recorded) => match marginal(smaller, &tallied) {
+                Some((value, slack)) => {
+                    if !recorded {
+                        ctx.warn(
+                            "The 10,000-ballot case calibrated beside a busy stack: the marginal \
+                             cost measured from it is judged, and nothing of this case is recorded.",
+                        );
+                        self.unrecorded = true;
+                    }
+                    self.record(
+                        Metric::capped_time(metrics::TALLY_MARGINAL, Unit::Milliseconds, slack),
+                        value,
+                    );
+                }
                 None => self.unmeasured.push(unusable(
                     "the 10,000-ballot case did not tally fewer ballots than this one".into(),
                 )),
@@ -864,6 +1381,46 @@ impl Case {
         }
     }
 
+    /// Fails the case on OOM kills outside its window that no case read: from
+    /// `from_ms` (the end of the previous case's calibrations, or the lane's
+    /// start) to the case's start, which covers the wait between the cases and
+    /// this case's calibration before its work, and from `ended_ms` (the end
+    /// of its work) to now, after its own calibrations.
+    /// Fails the case on the OOM kills between `from_ms` and its work, and
+    /// after its work (from `ended_ms`) until now; returns that now, the end
+    /// of what it judged.
+    fn read_oom_between(&mut self, from_ms: u64, ended_ms: u64) -> u64 {
+        let path = directory().join(benchmark::MEMORY_FILE);
+        let now = now_ms();
+        let samples = samples_past(&path, now);
+        if benchmark::sampled_services(&samples).is_empty() {
+            return now;
+        }
+        for (start, end, when) in [
+            (
+                from_ms,
+                self.started_ms,
+                "before the case's work (since the previous case's calibrations, or the lane's \
+                 start, through this case's calibration)",
+            ),
+            (
+                ended_ms.saturating_add(1),
+                now,
+                "after the case's work, while its stack went idle and it calibrated",
+            ),
+        ] {
+            if start >= end {
+                continue;
+            }
+            for (service, kills) in benchmark::oom_kills(&samples, start, end) {
+                self.failures.push(format!(
+                    "The kernel killed {kills} process(es) of {service} for lack of memory {when}"
+                ));
+            }
+        }
+        now
+    }
+
     /// Reads the samples of the case's window: fails the case on any OOM
     /// kill, when nothing was sampled, or when the sampler stopped before the
     /// case's end (a partial window is not judged). The full tally also adds
@@ -871,16 +1428,16 @@ impl Case {
     /// service the sampler watches.
     fn read_memory(&mut self, ctx: &mut Ctx<'_>, ended_ms: u64) {
         let path = directory().join(benchmark::MEMORY_FILE);
-        let waited = Instant::now();
-        let samples = loop {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let last = benchmark::last_sample_ms(&text).unwrap_or(0);
-            if last >= ended_ms || waited.elapsed() >= MEMORY_SAMPLE_WAIT {
-                break text;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        };
+        let samples = samples_past(&path, ended_ms);
         let services = benchmark::sampled_services(&samples);
+        let unsampled = benchmark::unsampled_services(&samples);
+        if !unsampled.is_empty() {
+            self.failures.push(format!(
+                "The run script found no running container of {} when the memory sampler \
+                 started: its memory and OOM kills are unknown, so the case cannot be judged.",
+                unsampled.join(", ")
+            ));
+        }
         if services.is_empty() {
             self.failures.push(format!(
                 "No memory sampler watched this case ({} names no service): its OOM kills (and \
@@ -890,14 +1447,14 @@ impl Case {
             ));
             return;
         }
-        let interval = benchmark::sample_interval(&samples);
-        let lag = (interval * SAMPLER_LAG_INTERVALS * 1000.0) as u64;
+        let spacing = benchmark::sample_spacing(&samples);
+        let lag = sampler_lag_ms(&samples);
         let last = benchmark::last_sample_ms(&samples).unwrap_or(0);
         if last.saturating_add(lag) < ended_ms {
             self.failures.push(format!(
                 "The memory sampler stopped {:.1} s before the case ended (its last sample is \
-                 older than {SAMPLER_LAG_INTERVALS} of its {interval} s intervals): the case's \
-                 memory and OOM kills after it are unknown, so its window is not judged.",
+                 older than {SAMPLER_LAG_INTERVALS} of its rounds, {spacing:.1} s apart): the \
+                 case's memory and OOM kills after it are unknown, so its window is not judged.",
                 ended_ms.saturating_sub(last) as f64 / 1000.0
             ));
             return;
@@ -937,6 +1494,25 @@ impl Case {
     }
 }
 
+/// The samples at `path` once the sampler wrote one at or after `until_ms`,
+/// or once it had the time to ([`MEMORY_SAMPLE_WAIT`], or longer when its
+/// rounds are further apart).
+fn samples_past(path: &Path, until_ms: u64) -> String {
+    let waited = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let last = benchmark::last_sample_ms(&text).unwrap_or(0);
+        let lag = sampler_lag_ms(&text);
+        let wait = MEMORY_SAMPLE_WAIT.max(Duration::from_millis(lag));
+        // A sampler already further behind than its rounds allow stopped.
+        let stopped = last.saturating_add(lag) < until_ms.min(now_ms());
+        if last >= until_ms || stopped || waited.elapsed() >= wait {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// One line of a judged metric.
 fn describe(entry: &Json) -> String {
     let unit = entry["unit"].as_str().unwrap_or_default();
@@ -971,6 +1547,7 @@ fn run_document(session: &Session, product: &str, commit: &str, recorded_at: &st
         },
         "drift": benchmark::round_drift(session.drift),
         "unjudged": session.unjudged,
+        "history": session.history_read,
         "cases": session.cases,
         "metrics": session.metrics,
     })
@@ -1301,6 +1878,24 @@ mod tests {
         text
     }
 
+    /// [`idle_samples`] with a second container, `graphql-engine`, sampled
+    /// for its CPU alone and using `cores` all along, and `unsampled` services
+    /// the run script found no container of.
+    fn samples_with_engine(cores: f64, unsampled: &[&str]) -> String {
+        let now = now_ms() as i64;
+        let mut text = idle_samples(60, 0, 0);
+        text.push_str("#\tidle\tgraphql-engine\n");
+        for service in unsampled {
+            text.push_str(&format!("#\tunsampled\t{service}\n"));
+        }
+        for second in -30..=60i64 {
+            let at = now + second * 1000;
+            let used = ((second + 30) as f64 * cores * 1e6) as u64;
+            text.push_str(&format!("{at}\tgraphql-engine\tcpu\t{used}\n"));
+        }
+        text
+    }
+
     fn the_10k_tally(case: &mut Case) {
         case.record(
             Metric::capped_time(metrics::TALLY, Unit::Seconds, 15.0),
@@ -1383,6 +1978,10 @@ mod tests {
                 ("STEP_ROBOT_BENCHMARK_HISTORY", history.as_os_str()),
                 ("GITHUB_SHA", std::ffi::OsStr::new("abc123")),
                 ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+                // Unset whatever the suite runs under (CI sets it): a test that needs it
+                // says so (ci_requires_the_cpu_samples).
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("")),
+                (BUSY_VARIABLE, std::ffi::OsStr::new("")),
             ],
         )
     }
@@ -1473,11 +2072,28 @@ mod tests {
             .filter(|metric| metric["case"] == "CastLoad")
             .take(5)
             .collect();
-        for metric in &first[..4] {
-            assert_eq!(metric["verdict"], "unjudged", "{metric}");
-        }
-        // The storage is absolute, report-only for the load: never unjudged.
-        assert_eq!(first[4]["verdict"], "report-only");
+        // The judged casts per second and median latency are unjudged; the
+        // report-only 99th percentile and sign-in stay report-only (review
+        // round 6: never unjudged), and so does the absolute storage.
+        let verdicts_of: Vec<(&str, &str)> = first
+            .iter()
+            .map(|metric| {
+                (
+                    metric["metric"].as_str().unwrap(),
+                    metric["verdict"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            verdicts_of,
+            [
+                (metrics::CASTS_PER_SECOND, "unjudged"),
+                (metrics::CAST_P50, "unjudged"),
+                (metrics::CAST_P99, "report-only"),
+                (metrics::LOGIN_P50, "report-only"),
+                ("ballot_box_bytes_per_ballot", "report-only"),
+            ]
+        );
         assert!(!noisy.is_empty());
         assert_eq!(run["unjudged"], true);
         let cases = run["cases"].as_array().unwrap();
@@ -1505,6 +2121,843 @@ mod tests {
             "{keys:?}"
         );
         assert_eq!(keys.len(), 2 + 6, "{keys:?}");
+    }
+
+    /// Review round 6: a stack that never went idle was calibrated anyway and
+    /// passed, and the idle check read only the seven limited services, so a
+    /// busy Hasura read idle. Every container counts; a calibration of a busy
+    /// stack fails the case and names the busiest; later waits are short.
+    #[test]
+    fn a_stack_that_never_goes_idle_fails_the_case() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "a_stack_that_never_goes_idle_fails_the_case",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        // Hasura spins a core and a half; the limited services are idle.
+        let (messages, run, history) = run_cases(
+            &directory,
+            &samples_with_engine(1.5, &[]),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert!(
+            messages[0].contains("The stack did not go idle before the case's work"),
+            "{messages:?}"
+        );
+        assert!(
+            messages[0].contains("The stack did not go idle after the case's work"),
+            "{messages:?}"
+        );
+        assert!(
+            messages[0].contains("busiest: graphql-engine 1.50"),
+            "{messages:?}"
+        );
+        assert!(recorded_keys(&history).is_empty(), "{history}");
+        let idle = &run["cases"][0]["idle"]["before"];
+        assert_eq!(idle["idle"], false);
+        assert_eq!(idle["busiest"][0]["service"], "graphql-engine");
+        assert_eq!(idle["threshold"], json!(rounded(idle_threshold(4))));
+        // The first wait timed out at its limit; the next one waited less.
+        let after = run["cases"][0]["idle"]["after"]["waited_seconds"]
+            .as_f64()
+            .unwrap();
+        assert!(after < 1.0, "{after}");
+        // A quiet Hasura: the case passes.
+        let (messages, _, _) = run_cases(
+            &directory,
+            &samples_with_engine(0.1, &[]),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert_eq!(messages, [""]);
+    }
+
+    /// Review round 6: without CPU samples the stack's idleness was unknown
+    /// and nothing failed; CI requires them.
+    #[test]
+    fn ci_requires_the_cpu_samples() {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            "ci_requires_the_cpu_samples",
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("1")),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        // Memory samples without a CPU column.
+        let now = now_ms();
+        let mut samples = String::from("#\tinterval\t1\n#\tservice\twindmill\t0\n");
+        for second in 0..=90u64 {
+            let at = now - 30_000 + second * 1000;
+            samples.push_str(&format!("{at}\twindmill\t1\t0\t0\t-\n"));
+        }
+        let (messages, _, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert!(
+            messages[0].contains("No CPU samples said whether the stack was idle before"),
+            "{messages:?}"
+        );
+    }
+
+    /// Review round 6: only the rates of judged values may fail a case on
+    /// their drift. The 100,000-ballot case's all-core values are report-only,
+    /// so an all-core drift fails nothing and does not take the marginal cost
+    /// away; the drifting report-only values are not recorded.
+    #[test]
+    fn a_report_only_values_drift_fails_nothing() {
+        let (_keep, directory) = test_directory();
+        if !child("a_report_only_values_drift_fails_nothing", &directory, None) {
+            return;
+        }
+        // All cores 31% faster after the case; one core steady: no second
+        // calibration, since no judged value uses all cores.
+        let multi_noisy = || vec![rates(9_500.0, 70_000.0), rates(9_480.0, 92_000.0)];
+        let (messages, run, history) = run_cases(
+            &directory,
+            &idle_samples(120, 0, 0),
+            vec![
+                (
+                    Profile::ScalingTally,
+                    Box::new(the_10k_tally),
+                    vec![rates(9_500.0, 70_000.0), rates(9_480.0, 92_000.0)],
+                    true,
+                ),
+                (
+                    Profile::FullTally,
+                    Box::new(the_100k_tally),
+                    multi_noisy(),
+                    true,
+                ),
+            ],
+        );
+        assert_eq!(messages, ["", ""], "{messages:?}");
+        let full = verdicts(&run, "FullTally");
+        assert_eq!(full[metrics::VOTER_IMPORT], "report-only");
+        assert_eq!(full[metrics::BALLOT_BOX_FILL], "report-only");
+        assert_eq!(full[metrics::TALLY_MARGINAL], "no-baseline");
+        assert_eq!(run["unjudged"], false);
+        let keys = recorded_keys(&history);
+        assert!(
+            keys.contains(&"ovcs/shape/tally_seconds".to_string()),
+            "{keys:?}"
+        );
+        assert!(
+            !keys.iter().any(|key| key.ends_with(metrics::VOTER_IMPORT)),
+            "{keys:?}"
+        );
+        assert!(
+            !keys
+                .iter()
+                .any(|key| key.ends_with(metrics::BALLOT_BOX_FILL)),
+            "{keys:?}"
+        );
+    }
+
+    /// Review round 6: OOM kills between the cases (while the stack went idle,
+    /// or in the next case's calibration) fell in no case's window; a service
+    /// down when the sampler started was neither sampled nor required; an
+    /// absent history judged nothing without a word.
+    #[test]
+    fn oom_kills_between_cases_and_unsampled_services_fail_and_no_history_is_said() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "oom_kills_between_cases_and_unsampled_services_fail_and_no_history_is_said",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        // Killed 25 s before now: before the case's window (its last 20 s).
+        let (messages, run, _) = run_cases(
+            &directory,
+            &idle_samples(60, 1, -25),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert!(
+            messages[0].contains("The kernel killed 1 process(es) of windmill for lack of memory before the case's work"),
+            "{messages:?}"
+        );
+        assert_eq!(run["history"], false);
+        let summary = std::fs::read_to_string(
+            directory
+                .join("out")
+                .join(benchmark::DIRECTORY)
+                .join(benchmark::SUMMARY_FILE),
+        )
+        .unwrap();
+        assert!(
+            summary.contains("**No history: nothing judged.**"),
+            "{summary}"
+        );
+        // Keycloak was down when the sampler started.
+        let (messages, _, _) = run_cases(
+            &directory,
+            &samples_with_engine(0.0, &["keycloak"]),
+            vec![(Profile::CastLoad, Box::new(the_load), steady(), true)],
+        );
+        assert!(
+            messages[0].contains("found no running container of keycloak"),
+            "{messages:?}"
+        );
+    }
+
+    /// Review round 6: under docker stats the sampler's rounds are seconds
+    /// apart, and a working sampler read as stopped.
+    #[test]
+    fn a_slow_sampler_is_not_a_stopped_one() {
+        let (_keep, directory) = test_directory();
+        if !child("a_slow_sampler_is_not_a_stopped_one", &directory, None) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let now = now_ms();
+        let mut samples = String::from("#\tinterval\t1\n#\tservice\twindmill\t0\n");
+        // Rounds 9 s apart, the last 8 s ago.
+        for round in 0..8u64 {
+            let at = now - 8_000 - (7 - round) * 9_000;
+            samples.push_str(&format!("{at}\twindmill\t1\t0\t0\n"));
+        }
+        let (messages, _, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert!(!messages[0].contains("sampler stopped"), "{messages:?}");
+        assert_eq!(messages, [""]);
+    }
+
+    /// A case whose stack is idle but for `minio`, which has no numeric CPU
+    /// sample, run in the child `test` with `STEP_E2E_REQUIRE_TOOLS=require`:
+    /// its message, and what its wait before the work names unknown.
+    fn without_a_cpu_sample_of_minio(
+        test: &str,
+        require: &str,
+        policy: &str,
+    ) -> Option<(String, Json)> {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            test,
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new(require)),
+                (BUSY_VARIABLE, std::ffi::OsStr::new(policy)),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return None;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let now = now_ms() as i64;
+        let mut samples = samples_with_engine(0.1, &[]);
+        samples.push_str("#\tidle\tminio\n");
+        for second in -30..=60i64 {
+            samples.push_str(&format!("{}\tminio\tcpu\t-\n", now + second * 1000));
+        }
+        let (mut messages, run, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        Some((
+            messages.remove(0),
+            run["cases"][0]["idle"]["before"]["unknown"].clone(),
+        ))
+    }
+
+    /// Review round 7: a container with no numeric CPU sample (its cgroup
+    /// not resolved, recreated, or started after the sampler) counted as
+    /// idle. CI fails on it.
+    #[test]
+    fn ci_requires_a_cpu_sample_of_every_container() {
+        let Some((message, unknown)) =
+            without_a_cpu_sample_of_minio("ci_requires_a_cpu_sample_of_every_container", "1", "")
+        else {
+            return;
+        };
+        assert_eq!(unknown, json!(["minio"]));
+        assert!(
+            message.contains("No CPU sample of minio said whether it was idle before"),
+            "{message}"
+        );
+    }
+
+    /// Outside CI the wait names the container and the case passes.
+    #[test]
+    fn outside_ci_a_missing_cpu_sample_is_named() {
+        let Some((message, unknown)) =
+            without_a_cpu_sample_of_minio("outside_ci_a_missing_cpu_sample_is_named", "", "")
+        else {
+            return;
+        };
+        assert_eq!(unknown, json!(["minio"]));
+        assert_eq!(message, "");
+    }
+
+    /// Review round 7: one timed-out wait shortened every later one, so the
+    /// cases after a busy spell failed with it. A wait that finds the stack
+    /// idle gives the next ones their full time again.
+    #[test]
+    fn a_wait_that_goes_idle_restores_the_full_wait() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "a_wait_that_goes_idle_restores_the_full_wait",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let case = || {
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally) as Box<dyn Fn(&mut Case)>,
+                steady(),
+                true,
+            )]
+        };
+        let waited = |run: &Json, which: &str| {
+            run["cases"].as_array().unwrap().last().unwrap()["idle"][which]["waited_seconds"]
+                .as_f64()
+                .unwrap()
+        };
+        // Busy: the first wait takes its full second, the next half of it.
+        let (_, run, _) = run_cases(&directory, &samples_with_engine(1.5, &[]), case());
+        assert!(waited(&run, "before") >= 0.9, "{run}");
+        assert!(waited(&run, "after") < 0.9, "{run}");
+        // Idle again: its waits end at once.
+        let (messages, _, _) = run_cases(&directory, &samples_with_engine(0.1, &[]), case());
+        assert_eq!(messages, [""]);
+        // Busy once more: the first wait has its full second again.
+        let (_, run, _) = run_cases(&directory, &samples_with_engine(1.5, &[]), case());
+        assert!(waited(&run, "before") >= 0.9, "{run}");
+    }
+
+    /// Review round 7: a sampler whose rounds were 5 s or more apart never
+    /// had two samples in the 5 s window, so its stack never read idle. The
+    /// window spans four of its rounds.
+    #[test]
+    fn a_sparse_sampler_still_says_the_stack_is_idle() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "a_sparse_sampler_still_says_the_stack_is_idle",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let now = now_ms() as i64;
+        let mut samples = String::from("#\tinterval\t5\n#\tservice\twindmill\t0\n");
+        for round in -12..=12i64 {
+            let at = now + round * 5_000;
+            let cpu = 5_000_000 + (round + 12) * 50_000;
+            samples.push_str(&format!("{at}\twindmill\t1\t0\t0\t{cpu}\n"));
+        }
+        assert_eq!(idle_window(&samples), 20_000);
+        let (messages, run, _) = run_cases(
+            &directory,
+            &samples,
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert_eq!(messages, [""], "{run}");
+        assert_eq!(run["cases"][0]["idle"]["before"]["idle"], true);
+    }
+
+    /// Review round 7: a case judged the OOM kills up to one time and the
+    /// next case read from a later one, so a kill sampled between the two
+    /// fell in no window. The next case reads from where the last judged.
+    #[test]
+    fn the_next_case_reads_the_oom_kills_from_where_the_last_one_judged() {
+        let (_keep, directory) = test_directory();
+        if !child(
+            "the_next_case_reads_the_oom_kills_from_where_the_last_one_judged",
+            &directory,
+            None,
+        ) {
+            return;
+        }
+        let benchmarks = directory.join("out").join(benchmark::DIRECTORY);
+        std::fs::create_dir_all(&benchmarks).unwrap();
+        let file = benchmarks.join(benchmark::MEMORY_FILE);
+        std::fs::write(&file, idle_samples(60, 0, 0)).unwrap();
+        let mut first = Case::empty(Profile::ScalingTally, "first");
+        let ended = now_ms();
+        let judged = first.read_oom_between(0, ended);
+        assert!(first.failures.is_empty(), "{:?}", first.failures);
+        // A kill sampled just after what the first case judged.
+        let samples = std::fs::read_to_string(&file).unwrap();
+        let at = judged + 1;
+        std::fs::write(
+            &file,
+            format!("{samples}{at}\twindmill\t943718400\t2684354560\t1\t5000000\n"),
+        )
+        .unwrap();
+        let mut next = Case::empty(Profile::ScalingTally, "next");
+        next.started_ms = judged + 2_000;
+        next.read_oom_between(judged, now_ms());
+        assert!(
+            next.failures
+                .iter()
+                .any(|failure| failure.contains("killed 1 process(es) of windmill")),
+            "{:?}",
+            next.failures
+        );
+    }
+
+    /// Review round 8: under STEP_ROBOT_BENCHMARK_BUSY=warn a busy 10,000-ballot case gave
+    /// no reference tally, so the 100,000-ballot case failed on its missing marginal cost: a
+    /// pull request failed on its runner's neighbour after all. The marginal cost is
+    /// measured and judged, and nothing of either case is recorded.
+    #[test]
+    fn warn_mode_judges_the_marginal_cost_from_a_busy_scaling_tally() {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            "warn_mode_judges_the_marginal_cost_from_a_busy_scaling_tally",
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("")),
+                (BUSY_VARIABLE, std::ffi::OsStr::new("warn")),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let (messages, run, history) = run_cases(
+            &directory,
+            &samples_with_engine(1.5, &[]),
+            vec![
+                (
+                    Profile::ScalingTally,
+                    Box::new(the_10k_tally),
+                    steady(),
+                    true,
+                ),
+                (Profile::FullTally, Box::new(the_100k_tally), steady(), true),
+            ],
+        );
+        assert_eq!(messages, ["", ""], "{messages:?}");
+        let full = verdicts(&run, "FullTally");
+        assert_eq!(
+            full.get(metrics::TALLY_MARGINAL).map(String::as_str),
+            Some("no-baseline"),
+            "{full:?}"
+        );
+        assert!(recorded_keys(&history).is_empty(), "{history}");
+        let warnings = run["cases"][0]["warnings"].as_array().unwrap();
+        assert!(
+            warnings[0]
+                .as_str()
+                .unwrap()
+                .contains("The stack did not go idle before the case's work"),
+            "{warnings:?}"
+        );
+        let summary = benchmark::summary(&run);
+        assert!(summary.contains("**Warned, not failed"), "{summary}");
+    }
+
+    /// Review round 8: warn mode downgraded every reason a calibration gave, so a missing
+    /// CPU sample passed a pull request under STEP_E2E_REQUIRE_TOOLS=1. Only the busy
+    /// verdict and the rise in the idle level warn.
+    #[test]
+    fn warn_mode_still_fails_on_a_missing_cpu_sample() {
+        let Some((message, _)) = without_a_cpu_sample_of_minio(
+            "warn_mode_still_fails_on_a_missing_cpu_sample",
+            "1",
+            "warn",
+        ) else {
+            return;
+        };
+        assert!(
+            message.contains("No CPU sample of minio said whether it was idle before"),
+            "{message}"
+        );
+    }
+
+    /// One push of [`a_slower_value_stays_red_on_every_push_until_the_history_is_reset`]:
+    /// a 10,000-ballot tally of `seconds` at `commit`, judged against the history at
+    /// `history` (which the push's recorded history then replaces, as CI's cache does).
+    fn push(directory: &Path, history: &Path, commit: &str, seconds: f64) -> (String, Json) {
+        std::env::set_var("GITHUB_SHA", commit);
+        *SESSION.lock().unwrap() = None;
+        let (mut messages, run, recorded) = run_cases(
+            directory,
+            &idle_samples(60, 0, 0),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(move |case: &mut Case| {
+                    case.record(
+                        Metric::capped_time(metrics::TALLY, Unit::Seconds, 15.0),
+                        seconds,
+                    );
+                    case.record(
+                        Metric::capped_time(metrics::TALLY_PER_BALLOT, Unit::Milliseconds, 1.5),
+                        seconds / 10.0,
+                    );
+                    case.tallied(seconds, 10_000);
+                }),
+                vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)],
+                true,
+            )],
+        );
+        std::fs::write(history, recorded.to_string()).unwrap();
+        (messages.remove(0), run)
+    }
+
+    /// Review round 8: a push whose tally was judged slower still recorded it, so a few
+    /// pushes later the slow tally was the baseline and the regression was green. Only a
+    /// value that passed joins the history: a 40% slower tally fails on every later push
+    /// until the history is reset deliberately.
+    #[test]
+    fn a_slower_value_stays_red_on_every_push_until_the_history_is_reset() {
+        let (_keep, directory) = test_directory();
+        let history = directory.join("history.json");
+        if !child(
+            "a_slower_value_stays_red_on_every_push_until_the_history_is_reset",
+            &directory,
+            Some(&history),
+        ) {
+            return;
+        }
+        let tally = |run: &Json| verdicts(run, "ScalingTally")[metrics::TALLY].clone();
+        std::fs::write(&history, benchmark::empty_history().to_string()).unwrap();
+        for push_number in 1..=3 {
+            let (message, run) = push(&directory, &history, &format!("good{push_number}"), 60.0);
+            assert_eq!(message, "", "{message}");
+            assert_eq!(tally(&run), "no-baseline");
+        }
+        // The regression lands, and nothing that comes after it fixes it.
+        for push_number in 4..=10 {
+            let (message, run) = push(&directory, &history, &format!("slow{push_number}"), 84.0);
+            assert_eq!(tally(&run), "slower", "push {push_number}");
+            assert!(
+                message.contains("tally_seconds"),
+                "push {push_number}: {message}"
+            );
+        }
+        let written: Json =
+            serde_json::from_str(&std::fs::read_to_string(&history).unwrap()).unwrap();
+        let tallies: Vec<f64> =
+            benchmark::recorded(&written, &benchmark::key("ovcs", "shape", metrics::TALLY))
+                .iter()
+                .map(|recorded| recorded.value)
+                .collect();
+        assert_eq!(tallies, [60.0, 60.0, 60.0]);
+        // A deliberate reset (the workflow's dispatch) accepts the slower tally.
+        std::fs::write(&history, benchmark::empty_history().to_string()).unwrap();
+        let (message, run) = push(&directory, &history, "reset", 84.0);
+        assert_eq!(message, "", "{message}");
+        assert_eq!(tally(&run), "no-baseline");
+    }
+
+    /// A history of casts per second recorded on an idle stack at 92,000 all-core signatures
+    /// per second, three times, with `corrected` saying whether its calibrations were on the
+    /// cores the stack left free.
+    fn cast_history(corrected: bool) -> Json {
+        let entries: Vec<Json> = (0..3)
+            .flat_map(|index| {
+                [(metrics::CASTS_PER_SECOND, 39.5), (metrics::CAST_P50, 75.0)].map(
+                    |(name, value)| {
+                        let mut entry = json!({
+                            "key": benchmark::key("ovcs", "shape", name),
+                            "value": value,
+                            "calibration": 92_000.0,
+                            "commit": format!("c{index}"),
+                            "recorded_at": "2026-12-19T00:00:00Z",
+                        });
+                        if corrected {
+                            entry[benchmark::STACK_CORRECTED] = json!(true);
+                        }
+                        entry
+                    },
+                )
+            })
+            .collect();
+        json!({"version": benchmark::VERSION, "entries": entries})
+    }
+
+    /// Review round 8: a load the stack kept up under the idle bound at both calibrations
+    /// lowered the all-core rate the history was scaled to: on four cores, 1.1 cores of it
+    /// let the casts per second drop by 35% unseen. The all-core rate is taken on the cores
+    /// the stack left free.
+    #[test]
+    fn a_steady_load_under_the_bound_does_not_hide_a_slower_load_case() {
+        let (_keep, directory) = test_directory();
+        let history = directory.join("history.json");
+        if !child(
+            "a_steady_load_under_the_bound_does_not_hide_a_slower_load_case",
+            &directory,
+            Some(&history),
+        ) {
+            return;
+        }
+        std::fs::write(&history, cast_history(true).to_string()).unwrap();
+        // The stack keeps 1.1 of the four cores busy: the signers have 2.9 of them.
+        let loaded = 92_000.0 * 2.9 / 4.0;
+        let slower = |case: &mut Case| {
+            the_load(case);
+            for (metric, value) in &mut case.values {
+                if metric.name == metrics::CASTS_PER_SECOND {
+                    *value = 39.5 * 0.65;
+                }
+            }
+        };
+        let (messages, run, _) = run_cases(
+            &directory,
+            &samples_with_engine(1.1, &[]),
+            vec![(
+                Profile::CastLoad,
+                Box::new(slower),
+                vec![rates(9_500.0, loaded), rates(9_500.0, loaded)],
+                true,
+            )],
+        );
+        assert!(
+            messages[0].contains("casts_per_second") && messages[0].contains("worse"),
+            "{messages:?}"
+        );
+        let calibration = &run["cases"][0]["calibration"]["before"];
+        assert!(
+            (calibration["multi"].as_f64().unwrap() - 92_000.0).abs() < 1.0,
+            "{calibration}"
+        );
+        assert_eq!(calibration["multi_measured"], json!(loaded));
+        assert_eq!(calibration["stack_cores"], json!(1.1));
+        // The same case at its recorded speed passes.
+        *SESSION.lock().unwrap() = None;
+        let (messages, _, recorded) = run_cases(
+            &directory,
+            &samples_with_engine(1.1, &[]),
+            vec![(
+                Profile::CastLoad,
+                Box::new(the_load),
+                vec![rates(9_500.0, loaded), rates(9_500.0, loaded)],
+                true,
+            )],
+        );
+        assert_eq!(messages, [""]);
+        let corrected = recorded["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                entry["key"] == benchmark::key("ovcs", "shape", metrics::CASTS_PER_SECOND)
+            })
+            .all(|entry| entry[benchmark::STACK_CORRECTED] == true);
+        assert!(corrected, "{recorded}");
+        // All-core values recorded before the correction are not compared with it.
+        *SESSION.lock().unwrap() = None;
+        std::fs::write(&history, cast_history(false).to_string()).unwrap();
+        let (messages, run, _) = run_cases(
+            &directory,
+            &samples_with_engine(1.1, &[]),
+            vec![(
+                Profile::CastLoad,
+                Box::new(slower),
+                vec![rates(9_500.0, loaded), rates(9_500.0, loaded)],
+                true,
+            )],
+        );
+        assert_eq!(messages, [""]);
+        assert_eq!(
+            verdicts(&run, "CastLoad")[metrics::CASTS_PER_SECOND],
+            "no-baseline"
+        );
+    }
+
+    #[test]
+    fn the_all_core_rate_is_taken_on_the_cores_the_stack_left_free() {
+        let measured = rates(9_500.0, 69_000.0);
+        let free = free_rates(&measured, Some(1.0), 4);
+        assert!((free.multi - 92_000.0).abs() < 1e-6);
+        assert_eq!(free.single, 9_500.0);
+        // No more than the idle bound counts: a busy stack's calibration is no measure.
+        let capped = free_rates(&measured, Some(3.5), 4);
+        assert!((capped.multi - 69_000.0 * 4.0 / (4.0 - 1.2)).abs() < 1e-6);
+        assert_eq!(free_rates(&measured, None, 4), measured);
+        // A load the stack took up only while the rates were measured is corrected too, and
+        // past the idle bound it is a busy calibration.
+        let calibrated = |waited: Option<f64>, during: Option<f64>| Calibrated {
+            quiet: Quiet {
+                cores: waited,
+                idle: Some(true),
+                ..Quiet::none()
+            },
+            rates: measured,
+            during,
+        };
+        assert_eq!(calibrated(Some(0.1), Some(1.0)).stack(), Some(1.0));
+        // A level that fell by the time the rates were measured: only what was there counts.
+        assert_eq!(calibrated(Some(2.8), Some(0.4)).stack(), Some(0.4));
+        assert!((calibrated(Some(0.1), Some(1.0)).free().multi - 92_000.0).abs() < 1e-6);
+        assert_eq!(calibrated(Some(0.1), None).stack(), Some(0.1));
+        assert_eq!(calibrated(Some(0.1), Some(1.0)).busy_during("before"), None);
+        let busy = calibrated(Some(0.1), Some(1.3))
+            .busy_during("before")
+            .unwrap();
+        assert!(
+            busy.contains("1.30 cores while the runner was calibrated before"),
+            "{busy}"
+        );
+    }
+
+    /// Review round 8: the calibration before a case's work took a level the previous
+    /// case's work was still winding down from. It waits until the level stops falling.
+    #[test]
+    fn the_calibration_before_the_work_waits_for_a_settled_level() {
+        let now = 1_000_000_u64;
+        // Hasura at 1.0 core until 5 s ago, then at 0.1.
+        let samples = |falling: bool| {
+            let mut text = String::from("#\tinterval\t1\n#\tidle\tgraphql-engine\n");
+            let mut used = 0.0;
+            for second in -30..=0_i64 {
+                let at = (now as i64 + second * 1000) as u64;
+                text.push_str(&format!("{at}\tgraphql-engine\tcpu\t{}\n", used as u64));
+                used += if falling && second < -5 { 1.0e6 } else { 0.1e6 };
+            }
+            text
+        };
+        assert!(!settled(&samples(true), now, 5_000, 0.3));
+        assert!(settled(&samples(false), now, 5_000, 0.3));
+        // A steady level is settled however high: the idle bound judges it.
+        assert!(settled(&samples(true), now - 8_000, 5_000, 0.3));
+    }
+
+    /// Review round 7: the bound was one core whatever the runner, never
+    /// scaled on four cores or fewer, and only with the one-core rate on more.
+    /// It is a share of the runner's cores, measured on CI's four-core runners.
+    #[test]
+    fn the_idle_bound_is_a_share_of_the_runners_cores() {
+        assert!((idle_threshold(4) - 4.0 * IDLE_SHARE).abs() < 1e-9);
+        assert!((idle_threshold(16) - 16.0 * IDLE_SHARE).abs() < 1e-9);
+        assert!((idle_threshold(0) - IDLE_SHARE).abs() < 1e-9);
+        // The highest idle level CI's runners showed passes, a third of the runner does not.
+        assert!(0.97 < idle_threshold(4) && idle_threshold(4) < 4.0 / 3.0);
+        assert!((idle_threshold(16) - 4.0 * idle_threshold(4)).abs() < 1e-9);
+    }
+
+    /// Review round 7: nothing bounded how far the stack's idle level moved
+    /// between a case's calibrations.
+    #[test]
+    fn an_idle_level_that_moved_between_the_calibrations_fails_the_case() {
+        let at = |cores: Option<f64>| Quiet {
+            cores,
+            idle: Some(true),
+            ..Quiet::none()
+        };
+        let bound = IDLE_CHANGE_SHARE * 4.0;
+        let moved = idle_change(&at(Some(0.0)), &at(Some(bound + 0.01)), 4).unwrap();
+        assert!(moved.contains("of the runner's 4 cores"), "{moved}");
+        // Review round 8: a level that fell (the work of the case before had not finished
+        // when it calibrated before its own) failed the case too. Only a rise does.
+        assert_eq!(idle_change(&at(Some(0.9)), &at(Some(0.15)), 4), None);
+        assert_eq!(
+            idle_change(&at(Some(0.1)), &at(Some(0.1 + bound * 0.9)), 4),
+            None
+        );
+        // The same change is a smaller share of a larger runner.
+        assert_eq!(
+            idle_change(&at(Some(0.0)), &at(Some(bound + 0.01)), 16),
+            None
+        );
+        // Unknown levels say nothing here (the waits fail on them).
+        assert_eq!(idle_change(&at(None), &at(Some(3.0)), 4), None);
+        // The calibration after the work waits for the level before it, plus the change
+        // allowed, never past the idle bound.
+        assert!((after_threshold(&at(Some(0.0)), 4) - bound).abs() < 1e-9);
+        assert!((after_threshold(&at(Some(0.7)), 4) - idle_threshold(4)).abs() < 1e-9);
+        assert!((after_threshold(&at(None), 4) - idle_threshold(4)).abs() < 1e-9);
+    }
+
+    /// Review round 7: on a pull request's runner a busy calibration warns
+    /// (STEP_ROBOT_BENCHMARK_BUSY=warn): the case is judged as measured and
+    /// records nothing.
+    #[test]
+    fn a_busy_stack_only_warns_where_the_workflow_says_so() {
+        let (_keep, directory) = test_directory();
+        if !crate::test_support::in_child(
+            module_path!(),
+            "a_busy_stack_only_warns_where_the_workflow_says_so",
+            &[
+                ("STEP_E2E_OUTPUT_DIR", directory.join("out").as_os_str()),
+                ("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs")),
+                ("STEP_ROBOT_BENCHMARK_HISTORY", std::ffi::OsStr::new("")),
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("")),
+                (BUSY_VARIABLE, std::ffi::OsStr::new("warn")),
+                ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+            ],
+        ) {
+            return;
+        }
+        let steady = || vec![rates(9_500.0, 92_000.0), rates(9_450.0, 91_000.0)];
+        let (messages, run, history) = run_cases(
+            &directory,
+            &samples_with_engine(1.5, &[]),
+            vec![(
+                Profile::ScalingTally,
+                Box::new(the_10k_tally),
+                steady(),
+                true,
+            )],
+        );
+        assert_eq!(messages, [""]);
+        assert_eq!(run["cases"][0]["idle"]["before"]["idle"], false);
+        assert!(recorded_keys(&history).is_empty(), "{history}");
     }
 
     /// Review round 5: the marginal cost was silently excused when the

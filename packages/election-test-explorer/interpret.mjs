@@ -118,8 +118,8 @@ export const CATALOG = [
         id: "keyword-arguments",
         title: "A keyword was called with the wrong arguments or does not exist",
         pattern: /expected (?:\d+(?: to \d+)?|at least \d+) arguments?, got \d+|No keyword with name|Unknown (?:outcome|setting owner)/i,
-        meaning: "The .robot story and the keyword library disagree: a renamed keyword, a changed signature, or a Rust port that differs from the Python library.",
-        next: "Compare the keyword's signature in scripts/e2e/robot/battery (Python) and packages/step-robot/src/libraries (Rust) with the call in the story.",
+        meaning: "The .robot story and the keyword library disagree: a renamed keyword or a changed signature.",
+        next: "Compare the keyword's signature in packages/step-robot/src/libraries with the call in the story.",
     },
     {
         id: "variable-missing",

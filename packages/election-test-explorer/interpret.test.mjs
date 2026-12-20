@@ -80,6 +80,8 @@ test("a ballot refusal names what its harvest code means", () => {
 test("setup and teardown wrappers add context; unknown messages are not guessed", () => {
     const found = interpret("Setup failed:\nNo keyword with name 'Open The Event' found.")
     assert.equal(found.id, "keyword-arguments")
+    // The keyword libraries are step-robot's Rust: no hint sends the reader to Python.
+    assert.doesNotMatch(`${found.meaning} ${found.next}`, /Python/)
     assert.match(found.context[0], /setup failed/)
     assert.equal(interpret("Parent suite setup failed:\nsomething odd").id, "context")
     assert.equal(interpret("The moon is made of cheese"), null)

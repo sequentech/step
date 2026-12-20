@@ -24,8 +24,10 @@
 //! [`MAX_DRIFT`] the runner's speed changed too much to judge by it: the case
 //! calibrates once more, and when the drift is still beyond the bound the
 //! value is `unjudged`, which fails its case on every run ("the runner is too
-//! noisy to judge"), report-only values included, and nothing of the case is
-//! recorded. Absolute values are judged whatever the drift.
+//! noisy to judge"), and nothing of the case is recorded. Only the
+//! calibrations of the values the case judges count: a report-only value is
+//! never unjudged, and its calibration's drift fails nothing (the value is
+//! then not recorded). Absolute values are judged whatever the drift.
 //!
 //! [`judge`] compares a value with the median of the recorded values of its
 //! key (the last [`KEPT_RUNS`]), after scaling them to this runner, by the
@@ -408,9 +410,12 @@ impl Verdict {
         )
     }
 
-    /// Whether the value may join the recorded history.
+    /// Whether the value may join the recorded history: only a value that
+    /// passed. A slower or worse value never does, so the baseline never moves
+    /// towards a regression: it stays red on every later run until the history
+    /// is reset deliberately (see "Benchmarks" in the battery's run guide).
     pub fn records(self) -> bool {
-        !matches!(self, Verdict::Unjudged | Verdict::Missing)
+        !self.fails()
     }
 }
 
@@ -478,7 +483,12 @@ pub fn drift(before: f64, after: f64) -> f64 {
 
 /// Signatures per second while `threads` threads sign: the fastest of [`ROUNDS`] rounds.
 fn signing_rate(threads: usize) -> f64 {
-    (0..ROUNDS)
+    signing_rounds(threads, ROUNDS)
+}
+
+/// The fastest of `rounds` rounds of `threads` threads signing.
+fn signing_rounds(threads: usize, rounds: usize) -> f64 {
+    (0..rounds)
         .map(|_| {
             let start = Instant::now();
             let signed: u64 = std::thread::scope(|scope| {
@@ -565,8 +575,8 @@ pub fn scaled(metric: &Metric, recorded: &Recorded, calibration: Option<f64>) ->
 ///
 /// A normalised value is scaled once, by `calibration`, and its tolerance
 /// widened by half the drift (the mean is that close to either rate), the
-/// total no more than the rule's `max_tolerance`. Beyond [`MAX_DRIFT`] it is
-/// `unjudged`, report-only values included.
+/// total no more than the rule's `max_tolerance`. Beyond [`MAX_DRIFT`] a
+/// judged value is `unjudged`; a report-only value stays `report-only`.
 pub fn judge(
     metric: &Metric,
     value: f64,
@@ -595,6 +605,11 @@ pub fn judge(
         Direction::Higher if value < allowed => Verdict::Worse,
         _ => Verdict::Within,
     };
+    // A report-only value is never judged, so its calibration's drift
+    // cannot leave it unjudged (nor fail its case).
+    if metric.rule == Rule::ReportOnly {
+        return judged(Verdict::ReportOnly, None, None, None);
+    }
     if normalised && drift > MAX_DRIFT {
         return judged(Verdict::Unjudged, None, None, None);
     }
@@ -670,11 +685,22 @@ pub fn empty_history() -> Json {
 /// The recorded values of `key` in a history document
 /// (`{"version": 1, "entries": [{"key", "value", "calibration", "commit", "recorded_at"}]}`).
 pub fn recorded(history: &Json, key: &str) -> Vec<Recorded> {
+    recorded_where(history, key, |_| true)
+}
+
+/// The field an entry of an all-core value carries when its calibration is
+/// the all-core rate on the cores the stack left free (see
+/// `benchmark_case::free_rates`): an entry without it was calibrated beside
+/// whatever the idle stack used, and is not compared with one that was not.
+pub const STACK_CORRECTED: &str = "stack_corrected";
+
+/// [`recorded`], of the entries `keep` accepts.
+pub fn recorded_where(history: &Json, key: &str, keep: impl Fn(&Json) -> bool) -> Vec<Recorded> {
     history["entries"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| entry["key"] == key)
+        .filter(|entry| entry["key"] == key && keep(entry))
         .filter_map(|entry| {
             Some(Recorded {
                 value: entry["value"].as_f64().filter(|value| value.is_finite())?,
@@ -872,11 +898,50 @@ pub fn summary(run: &Json) -> String {
             .any(|metric| metric["verdict"] == verdict.as_str())
     };
     let mut text = String::new();
+    if run["history"] == json!(false) {
+        text.push_str(
+            "**No history: nothing judged.** No recorded runs were read (`STEP_ROBOT_BENCHMARK_HISTORY` named none: on CI the benchmarks' cache expired or was evicted, or no push recorded one yet), so every value is `no-baseline` and none can fail against a baseline; only the memory limits, missing values, OOM kills and the checks of the runner and the stack judge this run.\n\n",
+        );
+    }
     if run["unjudged"] == json!(true) || has(Verdict::Unjudged) {
         text.push_str(&format!(
             "**Runner too noisy to judge:** a case's calibration moved by more than {:.0}% between its calibrations on the idle stack, and again when measured once more, so its normalised values were neither judged nor recorded (`unjudged` below) and the case failed. Run it again on a quieter runner.\n\n",
             MAX_DRIFT * 100.0
         ));
+    }
+    let warned = |case: &Json| {
+        case["warnings"]
+            .as_array()
+            .is_some_and(|warnings| !warnings.is_empty())
+    };
+    let busy = run["cases"].as_array().into_iter().flatten().any(|case| {
+        !warned(case)
+            && ["before", "first_after", "after"]
+                .iter()
+                .any(|when| case["idle"][when]["idle"] == json!(false))
+    });
+    let warnings: Vec<String> = run["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|case| {
+            let name = case["case"].as_str().unwrap_or_default().to_string();
+            case["warnings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .map(move |warning| format!("- {name}: {warning}\n"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !warnings.is_empty() {
+        text.push_str("**Warned, not failed (`STEP_ROBOT_BENCHMARK_BUSY=warn`, a pull request's run):** a calibration found the stack busy. The case was judged on its values as measured and recorded nothing; on a push the same calibration fails the case.\n\n");
+        text.push_str(&warnings.concat());
+        text.push('\n');
+    }
+    if busy {
+        text.push_str("**Stack not idle:** a case calibrated the runner on a stack still busy after the wait (below), which fails it: a busy stack's calibration does not measure the runner, and a stack that stays busy is a regression of its own.\n\n");
     }
     if has(Verdict::Missing) {
         text.push_str(
@@ -933,10 +998,35 @@ pub fn summary(run: &Json) -> String {
         };
         let wait = |idle: &Json| {
             let seconds = idle["waited_seconds"].as_f64().unwrap_or_default();
+            let cores = idle["cores"]
+                .as_f64()
+                .map_or(String::new(), |cores| format!(", {cores:.2} cores"));
+            let bound = idle["threshold"]
+                .as_f64()
+                .map_or(String::new(), |bound| format!(" of {bound:.2}"));
             match idle["idle"].as_bool() {
-                Some(true) => format!("{seconds:.0} s"),
-                Some(false) => format!("**{seconds:.0} s, still busy**"),
-                None => "not sampled".to_string(),
+                Some(true) => format!("{seconds:.0} s{cores}{bound}"),
+                Some(false) => {
+                    let busiest: Vec<String> = idle["busiest"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|busy| {
+                            format!(
+                                "{} {}",
+                                busy["service"].as_str().unwrap_or_default(),
+                                busy["cores"]
+                                    .as_f64()
+                                    .map_or("restarted".to_string(), |cores| format!("{cores:.2}"))
+                            )
+                        })
+                        .collect();
+                    format!(
+                        "**{seconds:.0} s, still busy{cores}{bound}: {}**",
+                        busiest.join(", ")
+                    )
+                }
+                None => "**not sampled**".to_string(),
             }
         };
         text.push_str(
@@ -1077,50 +1167,167 @@ pub fn sample_interval(samples_text: &str) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// Whether any sample says how much CPU its service used.
-pub fn has_cpu_samples(samples_text: &str) -> bool {
-    samples(samples_text).any(|sample| sample.cpu_us.is_some())
+/// Every sample of a service's CPU time: `(unix ms, service, CPU microseconds so far)`.
+/// A memory line carries it in its sixth column; a service the sampler
+/// watches for its CPU alone (every other container of the stack) writes
+/// `<unix ms>\t<service>\tcpu\t<CPU microseconds so far, - when unknown>`.
+fn cpu_samples(text: &str) -> impl Iterator<Item = (u64, &str, u64)> {
+    text.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let (at, service, cpu) = match fields[..] {
+            [at, service, "cpu", cpu] => (at, service, cpu),
+            [at, service, bytes, _, _, cpu] if bytes.parse::<u64>().is_ok() => (at, service, cpu),
+            _ => return None,
+        };
+        Some((at.parse().ok()?, service, cpu.parse().ok()?))
+    })
 }
 
-/// The CPU the sampled services used together between `start_ms` and
-/// `end_ms`, in cores: each service's CPU time between its first and last
-/// sample of the window over the time between them. Only services sampled
-/// over at least `min_span_ms` of the window count; `None` when none was. A
+/// Whether any sample says how much CPU its service used.
+pub fn has_cpu_samples(samples_text: &str) -> bool {
+    cpu_samples(samples_text).next().is_some()
+}
+
+/// The sampler's spacing between rounds, in seconds: its declared interval
+/// ([`sample_interval`]), or the median time between its rounds when that is
+/// longer. A round of `docker stats` (the fallback without cgroup files)
+/// takes a second or more per container, so the declared interval alone
+/// would read a working sampler as stopped.
+pub fn sample_spacing(samples_text: &str) -> f64 {
+    let mut rounds: Vec<u64> = samples(samples_text)
+        .map(|sample| sample.at)
+        .chain(cpu_samples(samples_text).map(|(at, _, _)| at))
+        .collect();
+    rounds.sort_unstable();
+    rounds.dedup();
+    let mut gaps: Vec<f64> = rounds
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]) as f64 / 1000.0)
+        .collect();
+    let observed = if gaps.is_empty() {
+        0.0
+    } else {
+        median(&mut gaps)
+    };
+    sample_interval(samples_text).max(observed)
+}
+
+/// How busy the stack's services were over a window: in cores, together and
+/// each, busiest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Busy {
+    pub cores: f64,
+    pub services: Vec<(String, f64)>,
+    /// The services the sampler lists ([`listed_services`]) with no numeric
+    /// CPU time over the window: a cgroup it did not resolve (`-`), a
+    /// container recreated under another id, or one not running when it
+    /// started. Their CPU is unknown, so it is not in `cores`.
+    pub unknown: Vec<String>,
+}
+
+/// Every service the sampler lists when it starts: those it samples for
+/// their memory (`#\tservice`) and those it samples for their CPU alone
+/// (`#\tidle`).
+pub fn listed_services(samples: &str) -> Vec<String> {
+    let mut listed: Vec<String> = samples
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["#", "service", service, _] | ["#", "idle", service] => {
+                    Some(service.trim().to_string())
+                }
+                _ => None,
+            }
+        })
+        .filter(|service| !service.is_empty())
+        .collect();
+    listed.sort();
+    listed.dedup();
+    listed
+}
+
+/// The CPU the sampled services used between `start_ms` and `end_ms`, in
+/// cores: each service's CPU time between its first and last sample of the
+/// window over the time between them, summed over every service the sampler
+/// watches (the limited ones and every other container of the stack). Only
+/// services sampled over at least `min_span_ms` of the window count; `None`
+/// when none was. A listed service that was not is [`Busy::unknown`]. A
 /// service whose CPU time went down restarted during the window, which is not
 /// idle: its share is infinite.
-pub fn busy_cores(samples_text: &str, start_ms: u64, end_ms: u64, min_span_ms: u64) -> Option<f64> {
+pub fn busy_cores(
+    samples_text: &str,
+    start_ms: u64,
+    end_ms: u64,
+    min_span_ms: u64,
+) -> Option<Busy> {
     // Each service's first and last (time, CPU time) of the window.
     type Span = ((u64, u64), (u64, u64));
     let mut spans: BTreeMap<&str, Span> = BTreeMap::new();
-    for sample in samples(samples_text) {
-        let Some(cpu) = sample.cpu_us else { continue };
-        if sample.at < start_ms || sample.at > end_ms {
+    for (at, service, cpu) in cpu_samples(samples_text) {
+        if at < start_ms || at > end_ms {
             continue;
         }
         spans
-            .entry(sample.service)
+            .entry(service)
             .and_modify(|(first, last)| {
-                if sample.at < first.0 {
-                    *first = (sample.at, cpu);
+                if at < first.0 {
+                    *first = (at, cpu);
                 }
-                if sample.at >= last.0 {
-                    *last = (sample.at, cpu);
+                if at >= last.0 {
+                    *last = (at, cpu);
                 }
             })
-            .or_insert(((sample.at, cpu), (sample.at, cpu)));
+            .or_insert(((at, cpu), (at, cpu)));
     }
-    let shares: Vec<f64> = spans
-        .values()
-        .filter(|(first, last)| last.0.saturating_sub(first.0) >= min_span_ms.max(1))
-        .map(|(first, last)| {
-            if last.1 < first.1 {
+    let mut services: Vec<(String, f64)> = spans
+        .iter()
+        .filter(|(_, (first, last))| last.0.saturating_sub(first.0) >= min_span_ms.max(1))
+        .map(|(service, (first, last))| {
+            let share = if last.1 < first.1 {
                 f64::INFINITY
             } else {
                 (last.1 - first.1) as f64 / 1000.0 / (last.0 - first.0) as f64
-            }
+            };
+            (service.to_string(), share)
         })
         .collect();
-    (!shares.is_empty()).then(|| shares.iter().sum())
+    if services.is_empty() {
+        return None;
+    }
+    services.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let unknown = listed_services(samples_text)
+        .into_iter()
+        .filter(|listed| !services.iter().any(|(service, _)| service == listed))
+        .collect();
+    Some(Busy {
+        cores: services.iter().map(|(_, share)| share).sum(),
+        services,
+        unknown,
+    })
+}
+
+/// The processes the kernel killed for memory between `start_ms` and
+/// `end_ms`, by service: each service's largest count of the window less its
+/// last count before it (see [`memory_peaks`]).
+pub fn oom_kills(samples_text: &str, start_ms: u64, end_ms: u64) -> BTreeMap<String, u64> {
+    memory_peaks(samples_text, start_ms, end_ms)
+        .into_iter()
+        .filter(|(_, peak)| peak.oom_kills > 0)
+        .map(|(service, peak)| (service, peak.oom_kills))
+        .collect()
+}
+
+/// The services the run script requires and found no running container of
+/// when the sampler started (`#\tunsampled\t<service>`): nothing says their
+/// memory or OOM kills.
+pub fn unsampled_services(samples: &str) -> Vec<String> {
+    samples
+        .lines()
+        .filter_map(|line| line.strip_prefix("#\tunsampled\t"))
+        .map(|service| service.trim().to_string())
+        .filter(|service| !service.is_empty())
+        .collect()
 }
 
 /// The services the sampler watches and each one's memory limit in bytes (0
@@ -1347,20 +1554,23 @@ mod tests {
     }
 
     /// Review round 5: past the bound a value is unjudged, which fails its
-    /// case on every run and is never recorded; report-only values too.
+    /// case on every run and is never recorded. Review round 6: a report-only
+    /// value is never judged, so its drift leaves it report-only and fails
+    /// nothing (the case does not record it).
     #[test]
-    fn past_the_drift_bound_every_normalised_value_is_unjudged_and_fails() {
+    fn past_the_drift_bound_every_judged_normalised_value_is_unjudged_and_fails() {
         let recorded = measured_tallies();
         let judged = judge(&time(), 245.0, Some(9_500.0), &recorded, MAX_DRIFT);
         assert_eq!(judged.verdict, Verdict::Within);
         assert!((judged.drift.unwrap() - MAX_DRIFT / 2.0).abs() < 1e-9);
-        for metric in [time(), time().report_only()] {
-            let judged = judge(&metric, 245.0, Some(9_500.0), &recorded, 0.101);
-            assert_eq!(judged.verdict, Verdict::Unjudged, "{metric:?}");
-            assert!(judged.verdict.fails());
-            assert!(!judged.verdict.records());
-            assert_eq!(judged.allowed, None);
-        }
+        let judged = judge(&time(), 245.0, Some(9_500.0), &recorded, 0.101);
+        assert_eq!(judged.verdict, Verdict::Unjudged);
+        assert!(judged.verdict.fails());
+        assert!(!judged.verdict.records());
+        assert_eq!(judged.allowed, None);
+        let reported = judge(&time().report_only(), 245.0, Some(9_500.0), &recorded, 0.5);
+        assert_eq!(reported.verdict, Verdict::ReportOnly);
+        assert!(!reported.verdict.fails());
         assert_eq!(
             judge(&time(), 245.0, Some(9_500.0), &recorded, f64::NAN).verdict,
             Verdict::Unjudged
@@ -1674,16 +1884,90 @@ broken line
         assert_eq!(last_sample_ms(""), None);
         assert!(has_cpu_samples(samples));
         assert!(!has_cpu_samples("1000\tw\t1\t0\t0\n1000\tw\t1\t0\t0\t-"));
+        let cores = |from, to| busy_cores(samples, from, to, 1000).unwrap().cores;
         // Windmill used 1 s of CPU in the 2 s to 3,000 ms: half a core.
-        assert!((busy_cores(samples, 0, 3000, 1000).unwrap() - 0.5).abs() < 1e-9);
+        assert!((cores(0, 3000) - 0.5).abs() < 1e-9);
         // From 3,000 to 5,000 ms: 0.05 cores of Windmill and 0.05 of PostgreSQL.
-        assert!((busy_cores(samples, 3000, 5000, 1000).unwrap() - 0.1).abs() < 1e-9);
+        assert!((cores(3000, 5000) - 0.1).abs() < 1e-9);
         // Windmill's CPU time went down: it restarted, which is not idle.
-        assert!(busy_cores(samples, 5000, 7000, 1000).unwrap().is_infinite());
+        assert!(cores(5000, 7000).is_infinite());
         // A window no service was sampled over long enough says nothing.
         assert_eq!(busy_cores(samples, 3000, 3500, 1000), None);
         // The CPU column does not change the memory read.
         assert_eq!(memory_peaks(samples, 0, 9000)["windmill"].peak, 500);
+    }
+
+    /// Review round 6: the idle check summed only the seven services whose
+    /// memory is sampled, so a busy Hasura, queue or object store read idle.
+    /// Every container of the stack is sampled for its CPU, and the busiest
+    /// are named.
+    #[test]
+    fn every_container_of_the_stack_counts_towards_how_busy_it_is() {
+        let samples = "\
+#\tinterval\t1
+#\tservice\twindmill\t6000
+#\tidle\tgraphql-engine
+#\tidle\tminio
+#\tunsampled\tkeycloak
+1000\twindmill\t500\t6000\t0\t1000000
+1000\tgraphql-engine\tcpu\t0
+1000\tminio\tcpu\t-
+3000\twindmill\t500\t6000\t0\t1100000
+3000\tgraphql-engine\tcpu\t3000000
+3000\tminio\tcpu\t-
+";
+        let busy = busy_cores(samples, 0, 3000, 1000).unwrap();
+        assert!((busy.cores - 1.55).abs() < 1e-9, "{busy:?}");
+        assert_eq!(busy.services[0].0, "graphql-engine");
+        assert!((busy.services[0].1 - 1.5).abs() < 1e-9);
+        assert_eq!(busy.services.len(), 2, "minio said no CPU time");
+        // Review round 7: minio's unknown CPU counted as idle. It is named.
+        assert_eq!(busy.unknown, ["minio"]);
+        assert_eq!(
+            listed_services(samples),
+            ["graphql-engine", "minio", "windmill"]
+        );
+        // A CPU-only line is no memory sample, and names no sampled service.
+        assert_eq!(memory_peaks(samples, 0, 9000).len(), 1);
+        assert_eq!(sampled_services(samples).len(), 1);
+        assert_eq!(unsampled_services(samples), ["keycloak"]);
+        assert!(has_cpu_samples("1000\tminio\tcpu\t5"));
+    }
+
+    /// Review round 6: under docker stats a round takes seconds, more than
+    /// three declared intervals, and a working sampler read as stopped. The
+    /// spacing comes from the rounds themselves.
+    #[test]
+    fn the_samplers_spacing_is_what_its_rounds_show() {
+        let mut samples = String::from("#\tinterval\t1\n");
+        for round in 0..6u64 {
+            let at = 1000 + round * 9000;
+            samples.push_str(&format!(
+                "{at}\twindmill\t1\t0\t0\n{at}\tpostgres\t1\t0\t0\n"
+            ));
+        }
+        assert_eq!(sample_interval(&samples), 1.0);
+        assert!((sample_spacing(&samples) - 9.0).abs() < 1e-9);
+        // A sampler as fast as it says keeps its interval.
+        assert_eq!(
+            sample_spacing("#\tinterval\t2\n1000\tw\t1\t0\t0\n2000\tw\t1\t0\t0\n"),
+            2.0
+        );
+        assert_eq!(sample_spacing(""), 1.0);
+    }
+
+    #[test]
+    fn oom_kills_count_from_the_last_sample_before_the_window() {
+        let samples = "1000\tw\t1\t0\t1\n2000\tw\t1\t0\t1\n3000\tw\t1\t0\t3\n3000\tp\t1\t0\t0\n";
+        assert_eq!(
+            oom_kills(samples, 0, 1500),
+            BTreeMap::from([("w".to_string(), 1)])
+        );
+        assert!(oom_kills(samples, 1500, 2500).is_empty());
+        assert_eq!(
+            oom_kills(samples, 2500, 4000),
+            BTreeMap::from([("w".to_string(), 2)])
+        );
     }
 
     #[test]
@@ -1738,14 +2022,18 @@ broken line
         ];
         let cases = json!([
             {"case": "A", "remeasured": true, "drift": {"single": 0.3, "multi": 0.02},
-             "idle": {"before": {"waited_seconds": 3.0, "idle": true},
-                      "after": {"waited_seconds": 180.0, "idle": false}}},
+             "idle": {"before": {"waited_seconds": 3.0, "idle": true, "cores": 0.41, "threshold": 0.75},
+                      "after": {"waited_seconds": 180.0, "idle": false, "cores": 1.62, "threshold": 0.75,
+                                "busiest": [{"service": "graphql-engine", "cores": 1.2},
+                                            {"service": "windmill", "cores": null}]}}},
             {"case": "B", "remeasured": false, "drift": {"single": 0.08, "multi": null},
              "idle": {"before": {"waited_seconds": 0.0, "idle": null},
                       "after": {"waited_seconds": 12.4, "idle": true}}},
         ]);
         let text = summary(&json!({"metrics": entries, "unjudged": true, "cases": cases}));
         assert!(text.starts_with("**Runner too noisy to judge:**"), "{text}");
+        assert!(text.contains("**Stack not idle:**"), "{text}");
+        assert!(!text.contains("No history"), "{text}");
         assert!(text.contains("**Missing:**"), "{text}");
         assert!(text.contains("| 120 s | – | **unjudged** |"), "{text}");
         assert!(
@@ -1755,16 +2043,22 @@ broken line
             "{text}"
         );
         assert!(
-            text.contains("| A (calibrated again) | 3 s | **180 s, still busy** | 30.0% | 2.0% |"),
+            text.contains("| A (calibrated again) | 3 s, 0.41 cores of 0.75 | **180 s, still busy, 1.62 cores of 0.75: graphql-engine 1.20, windmill restarted** | 30.0% | 2.0% |"),
             "{text}"
         );
         assert!(
-            text.contains("| B | not sampled | 12 s | 8.0% | – |"),
+            text.contains("| B | **not sampled** | 12 s | 8.0% | – |"),
             "{text}"
         );
         assert!(
             text.contains("| – | – | **missing**: STEP_ROBOT_BALLOT_BOX_PG_URL is not set |"),
             "{text}"
+        );
+        // Review round 6: an evicted history judged nothing without a word.
+        let bare = summary(&json!({"metrics": [], "history": false}));
+        assert!(
+            bare.starts_with("**No history: nothing judged.**"),
+            "{bare}"
         );
     }
 

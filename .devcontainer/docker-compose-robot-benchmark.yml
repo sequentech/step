@@ -24,8 +24,8 @@ services:
   # (packages/step-robot/tests/harness_tools.rs checks the sum).
   windmill:
     # Two CPUs: with one, a long import starves the task-queue lease renewal and
-    # Windmill stops its own worker mid-task. Peaks of 807 to 998 MiB, judged
-    # against this limit only.
+    # Windmill stops its own worker mid-task. Judged against this limit only:
+    # peaks of 807 to 998 MiB before it, 1,054 MiB with it.
     cpus: 2.0
     mem_limit: 2560m
     environment:
@@ -35,7 +35,7 @@ services:
       KEYCLOAK_DB__POOL__MAX_SIZE: "8"
 
   trustee1:
-    # Peaks of 233 to 264 MiB.
+    # Peaks of 233 to 264 MiB before these limits, 214 MiB with them.
     cpus: 1.0
     mem_limit: 768m
 
@@ -44,7 +44,8 @@ services:
     mem_limit: 768m
 
   harvest:
-    # Peaks of 115 to 156 MiB.
+    # Judged against this limit only: peaks of 115 to 156 MiB before it, 201
+    # MiB with it.
     mem_limit: 512m
 
   keycloak:
@@ -54,17 +55,18 @@ services:
       # kc.sh sizes the heap at 70% of the container's memory (of the host's
       # without a limit) unless this is set: a fixed heap keeps the JVM's
       # footprint the same on every host, and its maximum plus the JVM's own
-      # memory under 80% of the limit. Peaks of 1,468 to 1,504 MiB with 2 GiB.
+      # memory under 80% of the limit. A peak of 1,416 MiB with this limit and
+      # heap (1,468 to 1,504 MiB under an earlier 2 GiB limit).
       JAVA_OPTS_KC_HEAP: -Xms512m -Xmx1536m
 
   postgres:
     # Judged against this limit only: its working set is mostly page cache.
-    # Peaks of 922 to 1,637 MiB.
+    # Peaks of 922 to 1,637 MiB before this limit, 932 MiB with it.
     mem_limit: 3g
 
   postgres-b4v6:
     # Judged against this limit only: its working set is mostly page cache.
-    # Peaks of 51 to 54 MiB.
+    # Peaks of 49 to 54 MiB.
     mem_limit: 512m
 
   driver:
@@ -102,6 +104,7 @@ services:
       ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
       STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
+      STEP_ROBOT_BENCHMARK_BUSY: ${STEP_ROBOT_BENCHMARK_BUSY:-}
       # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box and
       # the electoral log share each event's electoral-log database, which the base
       # database's electoral_log_events names; the bulletin board keeps its

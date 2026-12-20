@@ -115,8 +115,8 @@ test("a test outside the lanes, paths or browser set the other run ran is not ru
 // every shard its plan gave it.
 const PLAN = "core=core plurality=plurality stack-access=stack stack-tally=stack " +
     "browser-portal-layout=browser browser-portal-voter=browser"
-const shardRun = (Shard, Lane, Paths, metadata = {Scope: "full", Plan: PLAN}) =>
-    ({name: Lane[0].toUpperCase() + Lane.slice(1) + " lane", metadata: {Lane, Paths, Shard, ...metadata}})
+const shardRun = (Shard, Lane, Paths, metadata = {Scope: "full", Plan: PLAN}, run = {complete: true}) =>
+    ({name: Lane[0].toUpperCase() + Lane.slice(1) + " lane", ...run, metadata: {Lane, Paths, Shard, ...metadata}})
 const sharded = (runs, tests) => ({runs, tests: tests.map(([run, source, name, tags = ["pr"]]) =>
     ({...item("scripts/e2e/robot/battery/" + source + "::" + name, "passed", 10), name, run, tags,
         source: "scripts/e2e/robot/battery/" + source}))})
@@ -164,6 +164,45 @@ test("a lane whose planned shard has no report is only the paths its other shard
     const admin = sharded([shardRun("browser-admin", "browser", "admin", {Scope: "full", Plan: "browser-admin=browser browser-event=browser"})],
         [[0, "admin/a.robot", "Admin"]])
     assert.deepEqual(diffReports(admin, both).notRunBefore.map(entry => entry.name), ["L", "Voter"])
+})
+
+// Review round 6: a shard the lane's watchdog stopped, or one whose data is still the live
+// file, counted as present, so the cases it never reached read as removed.
+test("a shard stopped by a signal or still partial is not present", () => {
+    const both = sharded([shardRun("browser-portal-layout", "browser", "portal/ballot-layout.robot"),
+        shardRun("browser-portal-voter", "browser", "portal/cast-dialogs.robot")],
+    [[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "Voter"], [1, "portal/cast-dialogs.robot", "Later"]])
+    for (const run of [{complete: true, interrupted: true}, {complete: false}]) {
+        const stopped = sharded([shardRun("browser-portal-layout", "browser", "portal/ballot-layout.robot"),
+            shardRun("browser-portal-voter", "browser", "portal/cast-dialogs.robot", undefined, run)],
+        [[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "Voter"], [1, "portal/new.robot", "New"]])
+        const diff = diffReports(both, stopped)
+        assert.deepEqual(diff.removed, [], JSON.stringify(run))
+        assert.deepEqual(diff.notRunAfter.map(entry => entry.name), ["Later"], JSON.stringify(run))
+        // The whole run before it held every shard: a suite only the stopped run has is new.
+        assert.deepEqual(diff.added.map(entry => entry.name), ["New"], JSON.stringify(run))
+        // The other way, the stopped run is no whole lane: what it lacks was not run before.
+        const back = diffReports(stopped, both)
+        assert.deepEqual(back.added, [], JSON.stringify(run))
+        assert.deepEqual(back.notRunBefore.map(entry => entry.name), ["Later"], JSON.stringify(run))
+    }
+})
+
+// Review round 7: the plurality lane counted as run whole even when the watchdog stopped it, so
+// the benchmark cases it never reached read as removed.
+test("a plurality lane a signal stopped did not run the cases it never reached", () => {
+    const tests = names => names.map(name => [0, "plurality/benchmarks.robot", name, []])
+    const whole = sharded([shardRun("plurality", "plurality", "")], tests(["Load", "Tally 10k", "Tally 100k"]))
+    for (const run of [{complete: true, interrupted: true}, {complete: false}]) {
+        const stopped = sharded([shardRun("plurality", "plurality", "", undefined, run)], tests(["Load"]))
+        const diff = diffReports(whole, stopped)
+        assert.deepEqual(diff.removed, [], JSON.stringify(run))
+        assert.deepEqual(diff.notRunAfter.map(entry => entry.name), ["Tally 100k", "Tally 10k"], JSON.stringify(run))
+        assert.deepEqual(diffReports(stopped, whole).notRunBefore.map(entry => entry.name), ["Tally 100k", "Tally 10k"])
+    }
+    // A plurality run that finished ran them all: one it lacks is removed.
+    const finished = sharded([shardRun("plurality", "plurality", "")], tests(["Load"]))
+    assert.deepEqual(diffReports(whole, finished).removed.map(entry => entry.name), ["Tally 100k", "Tally 10k"])
 })
 
 test("the plan's shards of a lane are those whose lanes include it", () => {

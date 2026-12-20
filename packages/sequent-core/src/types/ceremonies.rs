@@ -541,6 +541,11 @@ pub enum TallySessionResolutionType {
 pub enum TallySessionResolutionStatus {
     Pending,
     Resolved,
+    /// Set aside: an earlier decision of the same contest changed (an
+    /// earlier seat or round), or the tie the record waited for no longer
+    /// comes up. Kept for the audit trail, never applied nor decided again;
+    /// the tally asks for the seat or round anew.
+    Superseded,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

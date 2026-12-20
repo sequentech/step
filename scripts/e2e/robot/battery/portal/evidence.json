@@ -925,7 +925,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P16b Shuffled lists keep their set but not their order across visits",
-  "rationale": "On 8 visits to the OVCS voting screen the three lists are headed with the same set every time and in at least 2 different orders. The shuffle is unseeded (ui-core categoryService.ts:70, lodash shuffle), so no single order is asserted; with three lists, 8 identical orders would have probability 6^-7."
+  "rationale": "On 8 visits to the OVCS voting screen the three lists are headed with the same set every time and in at least 2 different orders. The shuffle is unseeded (packages/ui-core/src/services/categoryService.ts `? shuffle(Object.keys(categories))`, lodash shuffle), so no single order is asserted; with three lists, 8 identical orders would have probability 6^-7."
  },
  {
   "scope": "contest.presentation",
@@ -936,7 +936,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P21a A list named for shuffling shows its candidates in changing orders",
-  "rationale": "With a custom candidate order and no candidate positions, 8 visits to the OVCS voting screen list Alice, Bob and Carol of the north list in at least 2 different orders (unseeded shuffle at ui-core categoryService.ts:80-81, kept by the stable custom sort at sequent-core wasm.rs:521)."
+  "rationale": "With a custom candidate order and no candidate positions, 8 visits to the OVCS voting screen list Alice, Bob and Carol of the north list in at least 2 different orders (unseeded shuffle at packages/ui-core/src/services/categoryService.ts `if (shuffleAllOptions || shuffleCategoryList.includes(categoryKey)) {`, kept by the stable custom sort at packages/sequent-core/src/wasm/wasm.rs `CandidatesOrder::Custom => {`)."
  },
  {
   "scope": "contest.presentation",
@@ -1013,7 +1013,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P19b Cumulative selection: marking Bob after Alice keeps both",
-  "rationale": "The same clicks leave Alice and Bob both marked; after unmarking Alice the challenged ballot selects Bob. cumulative is the OVCS default (sequent-core ballot.rs:946); P19a with radio is the contrasting value."
+  "rationale": "The same clicks leave Alice and Bob both marked; after unmarking Alice the challenged ballot selects Bob. cumulative is the OVCS default (packages/sequent-core/src/ballot.rs `pub enum CandidatesSelectionPolicy {` > `CUMULATIVE,`); P19a with radio is the contrasting value."
  },
  {
   "scope": "election.presentation",
@@ -1076,7 +1076,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20c A random contest order reviews both contests in the order the voter was shown them",
-  "rationale": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71): the review lists both contests in the order the voting pages showed them. No fixed order is asserted, since the draw is unseeded.",
+  "rationale": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (packages/voting-portal/src/services/ContestsOrder.ts): the review lists both contests in the order the voting pages showed them. No fixed order is asserted, since the draw is unseeded.",
   "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
  },
  {
@@ -1154,7 +1154,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB2c Warned invalid vote: the explicit invalid mark alone reaches the review, as under allowed",
-  "rationale": "The explicit invalid mark alone reaches the review with no dialog, as under allowed (sequent-core util/voting_screen.rs:233-244: an explicit mark raises the dialog only under warn-invalid-implicit-and-explicit); the challenged ballot is explicitly invalid with no errors or alerts."
+  "rationale": "The explicit invalid mark alone reaches the review with no dialog, as under allowed (packages/sequent-core/src/util/voting_screen.rs `let explicit_invalid = decoded_contest.is_explicit_invalid;` > `(!invalid_errors.is_empty()`: an explicit mark raises the dialog only under warn-invalid-implicit-and-explicit); the challenged ballot is explicitly invalid with no errors or alerts."
  },
  {
   "scope": "contest.presentation",
@@ -1275,7 +1275,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB5a Duplicated ranks allowed with a warning: Alice and Bob both first are warned about and kept",
-  "rationale": "Ranking Alice and Bob both first gets the warning \"Invalid or blank vote\" that the voter may continue past; the challenged ballot ranks Alice 1, Bob 1 with errors.implicit.duplicatedPosition. Invalid, blank and over-vote policies are set to values that do not block (voting_screen.rs:96-131), so only the rank policy decides the dialog."
+  "rationale": "Ranking Alice and Bob both first gets the warning \"Invalid or blank vote\" that the voter may continue past; the challenged ballot ranks Alice 1, Bob 1 with errors.implicit.duplicatedPosition. Invalid, blank and over-vote policies are set to values that do not block (packages/sequent-core/src/util/voting_screen.rs `| InvalidPlaintextErrorType::EncodingError`), so only the rank policy decides the dialog."
  },
  {
   "scope": "contest.presentation",
@@ -1418,7 +1418,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P22a The ballot heads a candidate list and a subtype with their keys, not their configured names",
-  "rationale": "With names configured and no name_i18n, the OVCS voting screen heads the lists north and south: AnswersList.tsx:166-176 sets the list's name to its key before translate() (ui-core translate.ts:14-23) falls back to name."
+  "rationale": "With names configured and no name_i18n, the OVCS voting screen heads the lists north and south: packages/voting-portal/src/components/AnswersList/AnswersList.tsx sets the list's name to its key before translate() (packages/ui-core/src/services/translate.ts) falls back to name."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -1440,7 +1440,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P22a The ballot heads a candidate list and a subtype with their keys, not their configured names",
-  "rationale": "With a subtype name configured and no name_i18n, the subtype heading is its key incumbent (AnswersList.tsx:166-176)."
+  "rationale": "With a subtype name configured and no name_i18n, the subtype heading is its key incumbent (packages/voting-portal/src/components/AnswersList/AnswersList.tsx)."
  },
  {
   "scope": "contest.presentation.types_presentation.subtypes_presentation",
@@ -1462,7 +1462,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "S1a On a phone, slate candidate lists start collapsed when the election asks for it",
-  "rationale": "At 390 px wide (below the theme's sm breakpoint, 750 px) every slate card's candidate list toggle reads aria-expanded false and the list is hidden (SlateCandidateList.tsx:72-96, default from SlateSelectionChooser.tsx:200-202); choosing Blue team and continuing, the challenged ballot selects Alice."
+  "rationale": "At 390 px wide (below the theme's sm breakpoint, 750 px) every slate card's candidate list toggle reads aria-expanded false and the list is hidden (packages/voting-portal/src/components/SlateChooser/SlateCandidateList.tsx `const expanded = !isPhone || (stored ?? defaultExpanded)`, default from packages/voting-portal/src/components/SlateChooser/SlateSelectionChooser.tsx `slates.mobileCandidateLists === EMobileCandidateLists.EXPANDED`); choosing Blue team and continuing, the challenged ballot selects Alice."
  },
  {
   "scope": "election.annotations.sequent.slates",
@@ -1484,7 +1484,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one",
-  "rationale": "The OVCS slate cards carry data-slate-id blue then green, in configured order (SlateChooser.tsx:350-352); choosing the green card's slate, the challenged ballot selects Bob, its member."
+  "rationale": "The OVCS slate cards carry data-slate-id blue then green, in configured order (packages/voting-portal/src/components/SlateChooser/SlateChooser.tsx `key={slate.id}`); choosing the green card's slate, the challenged ballot selects Bob, its member."
  },
  {
   "scope": "slate",
@@ -1495,7 +1495,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one",
-  "rationale": "In an election whose default language is fr (every slate must be named in it, sequent-core slates/election.rs:85-112), an English reader sees Blue team, and Équipe verte for the slate with no English name: getSlateName tries the reader's language, then the election's default (ui-core services/slates.ts:13-31; default from VotingScreen.tsx:463-465)."
+  "rationale": "In an election whose default language is fr (every slate must be named in it, packages/sequent-core/src/slates/election.rs), an English reader sees Blue team, and Équipe verte for the slate with no English name: getSlateName tries the reader's language, then the election's default (packages/ui-core/src/services/slates.ts `export const getSlateName = (`; default from packages/voting-portal/src/routes/VotingScreen.tsx `const defaultLanguageCode =`)."
  },
  {
   "scope": "contest.presentation",
@@ -1517,7 +1517,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB2g Warned invalid vote: the same second mark is warned about at Next",
-  "rationale": "The same second mark is warned about at Next (\"Invalid or blank vote\", continuable) under the warn invalid policy (voting_screen.rs:233-244); the challenged ballot selects Alice and Bob with errors.implicit.selectedMax."
+  "rationale": "The same second mark is warned about at Next (\"Invalid or blank vote\", continuable) under the warn invalid policy (packages/sequent-core/src/util/voting_screen.rs `let explicit_invalid = decoded_contest.is_explicit_invalid;` > `(!invalid_errors.is_empty()`); the challenged ballot selects Alice and Bob with errors.implicit.selectedMax."
  },
  {
   "scope": "voting_channels",
@@ -1528,7 +1528,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts and the ballot is stored as kiosk",
-  "rationale": "With the event and the election offering kiosk voting and the KIOSK channel opened, a voter signing in at the portal's kiosk entry (login?kiosk, client voting-portal-kiosk, voting-portal AuthContextProvider.tsx:173-215) finds the election Open, casts, and the stored cast vote is the receipt's ballot with annotations.voting_channel KIOSK (windmill postgres/cast_vote.rs:138-147, insert_cast_vote.rs:1297-1302)."
+  "rationale": "With the event and the election offering kiosk voting and the KIOSK channel opened, a voter signing in at the portal's kiosk entry (login?kiosk, client voting-portal-kiosk, packages/voting-portal/src/providers/AuthContextProvider.tsx `const isKiosk = new URLSearchParams(window.location.search).has(\"kiosk\")`) finds the election Open, casts, and the stored cast vote is the receipt's ballot with annotations.voting_channel KIOSK (packages/windmill/src/postgres/cast_vote.rs, packages/windmill/src/services/insert_cast_vote.rs `if voting_channel.channel_from(&election_voting_channels) != Some(true) {`)."
  },
  {
   "scope": "voting_channels",
@@ -1539,7 +1539,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "K1b A kiosk voter sees Not started and no vote button for the election that withholds kiosk voting",
-  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Not started with no vote button (voting-portal routes/ElectionSelectionScreen.tsx:197-199, ui-essentials SelectElection.tsx:383-395), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Not started with no vote button (packages/voting-portal/src/routes/ElectionSelectionScreen.tsx `if (isKiosk) {`, packages/ui-essentials/src/components/SelectElection/SelectElection.tsx), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (packages/windmill/src/services/insert_cast_vote.rs `if voting_channel.channel_from(&election_voting_channels) != Some(true) {`) is not exercised."
  },
  {
   "scope": "contest",
@@ -1550,7 +1550,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (ui-essentials ballot/Question.tsx:342-355, :473-477), and Alice alone reaches the review with no warning.",
+  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (packages/ui-essentials/src/ballot/Question.tsx `const min = question.min_votes`, packages/ui-essentials/src/ballot/Question.tsx `<VisuallyHidden className=\"candidates-legend\" component=\"legend\">`), and Alice alone reaches the review with no warning.",
   "binding": "packages/ui-essentials/src/ballot/Question.tsx",
   "product": "ovcs"
  },
@@ -1563,7 +1563,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (voting-portal components/Question/Question.tsx:345-358, :522-526), and Alice alone reaches the review with no warning.",
+  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (packages/voting-portal/src/components/Question/Question.tsx `const min = question.min_votes`, packages/voting-portal/src/components/Question/Question.tsx `<VisuallyHidden className=\"candidates-legend\" component=\"legend\">`), and Alice alone reaches the review with no warning.",
   "binding": "packages/voting-portal/src/components/Question/Question.tsx",
   "product": "release-10.1"
  },
@@ -1576,7 +1576,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
-  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (Question.tsx:342-355).",
+  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (packages/ui-essentials/src/ballot/Question.tsx `const selectionInstruction = useMemo(() => {`).",
   "binding": "packages/ui-essentials/src/ballot/Question.tsx",
   "product": "ovcs"
  },
@@ -1589,7 +1589,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
-  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (voting-portal components/Question/Question.tsx:345-358).",
+  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (packages/voting-portal/src/components/Question/Question.tsx `const selectionInstruction = useMemo(() => {`).",
   "binding": "packages/voting-portal/src/components/Question/Question.tsx",
   "product": "release-10.1"
  },
@@ -1602,7 +1602,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "The challenged ballot downloaded from the audit screen carries no voter signing key or signature (useEncryptBallotForReview.ts:41-71 signs only under with-signature or signed receipts), opens against the published key, and a fresh ballot casts."
+  "rationale": "The challenged ballot downloaded from the audit screen carries no voter signing key or signature (packages/voting-portal/src/hooks/useEncryptBallotForReview.ts `const doSignBallot =` signs only under with-signature or signed receipts), opens against the published key, and a fresh ballot casts."
  },
  {
   "scope": "event.presentation",
@@ -1613,7 +1613,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The challenged ballot carries the browser's voter signing key and ballot signature and no credential (useEncryptBallotForReview.ts:41-71). The native audit tool keeps these fields but does not verify the signature or the credential; only their presence in the downloaded ballot is observed."
+  "rationale": "The challenged ballot carries the browser's voter signing key and ballot signature and no credential (packages/voting-portal/src/hooks/useEncryptBallotForReview.ts `const doSignBallot =`). The native audit tool keeps these fields but does not verify the signature or the credential; only their presence in the downloaded ballot is observed."
  },
  {
   "scope": "event.presentation",
@@ -1624,7 +1624,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-4 Credential-signed ballots from the test issuer",
-  "rationale": "The review signs the ballot with the key the browser keeps and adds the platform's credential (useVoterCredential.ts:46-52); cast is enabled only once the portal has checked it (ReviewScreen.tsx:839-841). The challenged ballot carries the signing key, the signature and the credential; the published issuer key equals the stack's test issuer key and the credential names that key's id and version and the ballot's signing key. The native audit tool keeps these fields but does not verify the signature or the credential.",
+  "rationale": "The review signs the ballot with the key the browser keeps and adds the platform's credential (packages/voting-portal/src/hooks/useVoterCredential.ts); cast is enabled only once the portal has checked it (packages/voting-portal/src/routes/ReviewScreen.tsx). The challenged ballot carries the signing key, the signature and the credential; the published issuer key equals the stack's test issuer key and the credential names that key's id and version and the ballot's signing key. The native audit tool keeps these fields but does not verify the signature or the credential.",
   "binding": "packages/voting-portal/src/hooks/useVoterCredential.ts"
  },
  {
@@ -1648,7 +1648,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The ballot reaches the ballot box at review (useReceiveBallot.ts:54-90): the review shows the ballot box's short ID (XXXX-XXXX), the download holds the box's receipt naming that ID and the recomputed ballot hash, and the receipt after cast shows a short ID. The box withholds stored IDs from the reads the harness has, so the stored ballot is checked by voter, election and status.",
+  "rationale": "The ballot reaches the ballot box at review (packages/voting-portal/src/hooks/useReceiveBallot.ts): the review shows the ballot box's short ID (XXXX-XXXX), the download holds the box's receipt naming that ID and the recomputed ballot hash, and the receipt after cast shows a short ID. The box withholds stored IDs from the reads the harness has, so the stored ballot is checked by voter, election and status.",
   "binding": "packages/voting-portal/src/hooks/useReceiveBallot.ts"
  },
  {
@@ -1672,7 +1672,7 @@
   "kind": "output",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The portal shows the ballot box's ID only after checking the received ballot's signature with the published ballot box key (useReceiveBallot.ts:147); the review showing a short ID and enabling cast observes it. The check is the portal's; the native audit tool does not repeat it."
+  "rationale": "The portal shows the ballot box's ID only after checking the received ballot's signature with the published ballot box key (packages/voting-portal/src/hooks/useReceiveBallot.ts); the review showing a short ID and enabling cast observes it. The check is the portal's; the native audit tool does not repeat it."
  },
  {
   "scope": "published_style",
@@ -1683,7 +1683,7 @@
   "kind": "output",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-4 Credential-signed ballots from the test issuer",
-  "rationale": "The review verifies the issued credential against the published issuer before the ballot can be cast (useVoterCredential.ts:147); cast enabled and the credential in the challenged ballot observe it. The check is the portal's; the native audit tool does not repeat it. VO-4 also compares the published issuer key with the stack's test issuer key."
+  "rationale": "The review verifies the issued credential against the published issuer before the ballot can be cast (packages/voting-portal/src/hooks/useVoterCredential.ts); cast enabled and the credential in the challenged ballot observe it. The check is the portal's; the native audit tool does not repeat it. VO-4 also compares the published issuer key with the stack's test issuer key."
  },
  {
   "scope": "event.presentation",
@@ -1694,7 +1694,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "No secrecy notice on the start screen, no watermark or print block on the ballot, no cover when the window loses focus and no reminder on the PrintScreen key (CaptureGuard.tsx:257-260).",
+  "rationale": "No secrecy notice on the start screen, no watermark or print block on the ballot, no cover when the window loses focus and no reminder on the PrintScreen key (packages/voting-portal/src/components/CaptureProtection/CaptureGuard.tsx).",
   "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
  },
  {
@@ -1706,7 +1706,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The start screen tells the voter \"Your ballot is secret\", the ballot carries the watermark and PrintScreen brings the screenshot reminder; leaving the window does not cover the ballot and printing is not blocked (useScreenCapturePolicy.ts:24-30).",
+  "rationale": "The start screen tells the voter \"Your ballot is secret\", the ballot carries the watermark and PrintScreen brings the screenshot reminder; leaving the window does not cover the ballot and printing is not blocked (packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts).",
   "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
  },
  {
@@ -1718,7 +1718,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
-  "rationale": "As warn, and the ballot is covered while the window is not in focus and printing is blocked (CaptureGuard.tsx:175-251).",
+  "rationale": "As warn, and the ballot is covered while the window is not in focus and printing is blocked (packages/voting-portal/src/components/CaptureProtection/CaptureGuard.tsx).",
   "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
  },
  {
@@ -1730,7 +1730,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "The start screen offers no audio instructions (ScreenAudioInstructions.tsx:120-122), where recorded-or-synthesized (VO-3, same event shape, no recording) offers them.",
+  "rationale": "The start screen offers no audio instructions (packages/voting-portal/src/components/ScreenAudioInstructions/ScreenAudioInstructions.tsx), where recorded-or-synthesized (VO-3, same event shape, no recording) offers them.",
   "binding": "packages/voting-portal/src/components/ScreenAudioInstructions/ScreenAudioInstructions.tsx"
  },
  {
@@ -1742,7 +1742,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
-  "rationale": "With no recording the start screen offers its instructions from the portal's own text, readable as a transcript (ui-essentials AudioInstructions.tsx:152-219); the transcript equals the English start-screen text.",
+  "rationale": "With no recording the start screen offers its instructions from the portal's own text, readable as a transcript (packages/ui-essentials/src/components/AudioInstructions/AudioInstructions.tsx); the transcript equals the English start-screen text.",
   "binding": "packages/voting-portal/src/components/ScreenAudioInstructions/ScreenAudioInstructions.tsx"
  },
  {
@@ -1754,7 +1754,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "The header offers no accessibility settings (ui-essentials Header.tsx:215-218)."
+  "rationale": "The header offers no accessibility settings (packages/ui-essentials/src/components/Header/Header.tsx)."
  },
  {
   "scope": "event.presentation",
@@ -1765,7 +1765,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The header offers accessibility settings; choosing text size Large sets the page's data-a11y-text-size to large (ui-core accessibilitySettings.ts:131-143)."
+  "rationale": "The header offers accessibility settings; choosing text size Large sets the page's data-a11y-text-size to large (packages/ui-core/src/services/accessibilitySettings.ts)."
  },
  {
   "scope": "event.presentation",
@@ -1787,7 +1787,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "The council contest is drawn as a list of candidate rows, with no paper grid (paperGrid.ts:68-74).",
+  "rationale": "The council contest is drawn as a list of candidate rows, with no paper grid (packages/ui-essentials/src/ballot/paperGrid.ts).",
   "binding": "packages/ui-essentials/src/ballot/paperGrid.ts"
  },
  {
@@ -1799,7 +1799,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
-  "rationale": "The council contest is drawn as a numbered paper grid, 1. Alice, 2. Bob, 3. Carol, headed \"Vote for no more than 1\" (Question.tsx:394-405, :545-560); marking Alice there decodes as Alice in the challenged ballot.",
+  "rationale": "The council contest is drawn as a numbered paper grid, 1. Alice, 2. Bob, 3. Carol, headed \"Vote for no more than 1\" (packages/ui-essentials/src/ballot/Question.tsx); marking Alice there decodes as Alice in the challenged ballot.",
   "binding": "packages/ui-essentials/src/ballot/paperGrid.ts"
  },
  {
@@ -1811,7 +1811,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (ui-core translate.ts:23-24 falls back to the plain description; Candidate.tsx:250). Carol, with none, shows no description."
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (packages/ui-core/src/services/translate.ts falls back to the plain description; packages/ui-essentials/src/components/Candidate/Candidate.tsx `className=\"candidate-description\"`). Carol, with none, shows no description."
  },
  {
   "scope": "candidate.presentation",
@@ -1822,7 +1822,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
-  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:265-290 publishes description_i18n; ui-core translate.ts:9-22 prefers it)."
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (packages/sequent-core/src/ballot_style.rs `let candidate_presentation = candidate` > `let name_i18n =` publishes description_i18n; packages/ui-core/src/services/translate.ts `export const translate = <T, K extends keyof T>(` prefers it)."
  },
  {
   "scope": "candidate",
@@ -1833,7 +1833,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
-  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (ui-core translate.ts:23-24 falls back to the plain description; Candidate.tsx:250). Carol, with none, shows no description."
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (packages/ui-core/src/services/translate.ts falls back to the plain description; packages/ui-essentials/src/components/Candidate/Candidate.tsx `className=\"candidate-description\"`). Carol, with none, shows no description."
  },
  {
   "scope": "candidate.presentation",
@@ -1844,7 +1844,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
-  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:265-290 publishes description_i18n; ui-core translate.ts:9-22 prefers it)."
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (packages/sequent-core/src/ballot_style.rs `let candidate_presentation = candidate` > `let name_i18n =` publishes description_i18n; packages/ui-core/src/services/translate.ts `export const translate = <T, K extends keyof T>(` prefers it)."
  },
  {
   "scope": "contest.presentation",
@@ -1877,7 +1877,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle",
-  "rationale": "Configured only: the release review lists both contests but sorts without applying random (voting-portal ReviewScreen.tsx:932-933, sequent-core wasm.rs:604-609), so no voter-visible effect of random is asserted; the case checks the set of contests."
+  "rationale": "Configured only: the release review lists both contests but sorts without applying random (packages/voting-portal/src/routes/ReviewScreen.tsx, packages/sequent-core/src/wasm/wasm.rs `ContestsOrder::Random => {`), so no voter-visible effect of random is asserted; the case checks the set of contests."
  },
  {
   "scope": "voting_channels",
@@ -1888,7 +1888,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored",
-  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (voting-portal services/VotingAvailability.ts:27-32, ui-essentials SelectElection.tsx:367-417), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (packages/voting-portal/src/services/VotingAvailability.ts `if (isKiosk) {`, packages/ui-essentials/src/components/SelectElection/SelectElection.tsx `<StatusBanner className=\"election-open-status\" isopen={String(!!isOpen)}>`), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (packages/windmill/src/services/insert_cast_vote.rs `if voting_channel.channel_from(&election_voting_channels) != Some(true) {`) is not exercised."
  },
  {
   "scope": "event.presentation",
@@ -1899,7 +1899,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R1 Release 10.1 unsigned ballots carry no voter signature, and the candidates show their descriptions",
-  "rationale": "The challenged ballot downloaded from the audit screen (voting-portal routes/AuditScreen.tsx:153-160 downloads the stored auditable ballot as JSON) carries no voter signing key or signature: release 10.1 signs only under with-signature (useEncryptBallotForReview.ts:39-65). It opens against the published key, and a fresh ballot casts.",
+  "rationale": "The challenged ballot downloaded from the audit screen (packages/voting-portal/src/routes/AuditScreen.tsx `const downloadAuditableBallot = () => {` downloads the stored auditable ballot as JSON) carries no voter signing key or signature: release 10.1 signs only under with-signature (packages/voting-portal/src/hooks/useEncryptBallotForReview.ts `const doSignBallot =`). It opens against the published key, and a fresh ballot casts.",
   "binding": "packages/voting-portal/src/hooks/useEncryptBallotForReview.ts",
   "product": "release-10.1"
  },
@@ -1912,7 +1912,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R1 Release 10.1 unsigned ballots carry no voter signature, and the candidates show their descriptions",
-  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (voting-portal components/Answer/Answer.tsx:108 translates the description, falling back to the plain one, ui-core services/translate.ts:9-24; ui-essentials components/Candidate/Candidate.tsx:254-264 draws it). Carol, with none, shows no description.",
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (packages/voting-portal/src/components/Answer/Answer.tsx `const description = translate(answer, \"description\", i18n.language)` translates the description, falling back to the plain one, packages/ui-core/src/services/translate.ts `export const translate = <T, K extends keyof T>(`; packages/ui-essentials/src/components/Candidate/Candidate.tsx `{description ? (` draws it). Carol, with none, shows no description.",
   "product": "release-10.1"
  },
  {
@@ -1924,7 +1924,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R1 Release 10.1 unsigned ballots carry no voter signature, and the candidates show their descriptions",
-  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:237-260 publishes description_i18n from the candidate's presentation.i18n; ui-core services/translate.ts:14-21 prefers it for the reader's language).",
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (packages/sequent-core/src/ballot_style.rs `let candidate_presentation = candidate` > `let description_i18n =` publishes description_i18n from the candidate's presentation.i18n; packages/ui-core/src/services/translate.ts `const i18n_key =` prefers it for the reader's language).",
   "product": "release-10.1"
  },
  {
@@ -1936,7 +1936,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R2 Release 10.1 browser-signed ballots carry a voter signature and no credential, and the candidates show their descriptions",
-  "rationale": "The challenged ballot carries the browser's ephemeral voter signing key and ballot signature and no credential (useEncryptBallotForReview.ts:39-65; sequent-core ballot.rs:323-336). The fresh ballot is accepted at cast, where windmill checks the signature (services/insert_cast_vote.rs:668-678).",
+  "rationale": "The challenged ballot carries the browser's ephemeral voter signing key and ballot signature and no credential (packages/voting-portal/src/hooks/useEncryptBallotForReview.ts `const doSignBallot =`; packages/sequent-core/src/ballot.rs `pub fn sign_hashable_ballot_with_ephemeral_voter_signing_key(`). The fresh ballot is accepted at cast, where windmill checks the signature (packages/windmill/src/services/insert_cast_vote.rs `let mut ciphertext_fingerprints = hashable_ballot_contests` > `let election_id = input.election_id.to_string();`).",
   "binding": "packages/voting-portal/src/hooks/useEncryptBallotForReview.ts",
   "product": "release-10.1"
  },
@@ -1949,7 +1949,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R2 Release 10.1 browser-signed ballots carry a voter signature and no credential, and the candidates show their descriptions",
-  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (voting-portal components/Answer/Answer.tsx:108 translates the description, falling back to the plain one, ui-core services/translate.ts:9-24; ui-essentials components/Candidate/Candidate.tsx:254-264 draws it). Carol, with none, shows no description.",
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (packages/voting-portal/src/components/Answer/Answer.tsx `const description = translate(answer, \"description\", i18n.language)` translates the description, falling back to the plain one, packages/ui-core/src/services/translate.ts `export const translate = <T, K extends keyof T>(`; packages/ui-essentials/src/components/Candidate/Candidate.tsx `{description ? (` draws it). Carol, with none, shows no description.",
   "product": "release-10.1"
  },
  {
@@ -1961,7 +1961,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
   "case": "VO-R2 Release 10.1 browser-signed ballots carry a voter signature and no credential, and the candidates show their descriptions",
-  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:237-260 publishes description_i18n from the candidate's presentation.i18n; ui-core services/translate.ts:14-21 prefers it for the reader's language).",
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (packages/sequent-core/src/ballot_style.rs `let candidate_presentation = candidate` > `let description_i18n =` publishes description_i18n from the candidate's presentation.i18n; packages/ui-core/src/services/translate.ts `const i18n_key =` prefers it for the reader's language).",
   "product": "release-10.1"
  }
 ]

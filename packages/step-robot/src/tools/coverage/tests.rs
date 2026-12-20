@@ -93,6 +93,9 @@ struct Fixture {
     cases: RefCell<Vec<(String, String, bool)>>,
 }
 
+/// The fixture's source files, which the evidence's rationales quote.
+const TYPES: &str = "pub struct Fam {\n    pub label: Option<String>,\n    pub order: Option<String>,\n    // pub policy: Option<String>,\n}\n";
+
 impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
@@ -110,7 +113,7 @@ impl Fixture {
             "packages/voting-portal/src/Old.tsx",
             "packages/ui-essentials/src/New.tsx",
         ] {
-            write(&root.join(path), &"line\n".repeat(5));
+            write(&root.join(path), TYPES);
         }
         let battery = root.join("scripts/e2e/robot/battery");
         write(
@@ -659,7 +662,7 @@ fn an_unsupported_row_needs_a_reason_and_a_source_line() {
     let fx = Fixture::new();
     passing_suite(&fx, &[], &["Label"]);
     let unsupported = json!({"state": "unreachable", "reason": "no-release-reader", "suite": "", "case": "",
-                             "rationale": "Only declared: packages/core/types.rs:2"});
+                             "rationale": "Only declared: packages/core/types.rs `pub label: Option<String>,`"});
     fx.evidence(&full_evidence(vec![
         (("label", "*"), Some(unsupported.clone())),
         (("label", ""), None),
@@ -671,7 +674,7 @@ fn an_unsupported_row_needs_a_reason_and_a_source_line() {
     assert_eq!(label["storage"], "open");
     assert_eq!(
         label["reason"],
-        "no-release-reader: Only declared: packages/core/types.rs:2"
+        "no-release-reader: Only declared: packages/core/types.rs `pub label: Option<String>,`"
     );
     assert_eq!(report["problems"], json!([]));
     assert!(any(&report["failures"], |f| f
@@ -683,7 +686,8 @@ fn an_unsupported_row_needs_a_reason_and_a_source_line() {
         (("label", ""), None),
     ]));
     let report = browser_report(&fx);
-    assert!(any(&report["problems"], |p| p.contains("file:line rationale")));
+    assert!(any(&report["problems"], |p| p
+        .contains("needs a citation that quotes a line")));
 }
 
 #[test]
@@ -709,7 +713,7 @@ fn a_core_pass_alone_is_not_integration_coverage() {
 
 fn inert() -> Json {
     json!({"state": "unreachable", "reason": "no-behaviour-reader", "suite": "", "case": "",
-           "rationale": "Declared at packages/core/types.rs:2 and read nowhere else",
+           "rationale": "Declared at packages/core/types.rs `pub label: Option<String>,` and read nowhere else",
            "reader_search": "label in packages/*/src"})
 }
 
@@ -806,7 +810,7 @@ fn a_row_with_an_indexed_reader_cannot_be_declared_inert() {
         Some(with(
             inert(),
             "rationale",
-            json!("See packages/core/types.rs:1"),
+            json!("See packages/core/types.rs `pub order: Option<String>,`"),
         )),
     )]));
     let report = browser_report(&fx);
@@ -818,10 +822,15 @@ fn a_row_with_an_indexed_reader_cannot_be_declared_inert() {
 fn each_finite_level_needs_its_own_storage_case() {
     let fx = Fixture::new();
     passing_suite(&fx, &[], &[]);
+    // An unreachable entry's citation names its field.
+    write(
+        &fx.root.join("packages/core/policy.rs"),
+        "pub fn policy() {}\n",
+    );
     let declared = with(
         inert(),
         "rationale",
-        json!("Declared at packages/core/types.rs:2"),
+        json!("Declared at packages/core/policy.rs `pub fn policy() {}`"),
     );
     fx.evidence(&full_evidence(vec![
         (("policy", "on"), Some(with(stored(), "case", json!("On")))),
@@ -1320,7 +1329,7 @@ impl Strictness {
             entry("show-in-help", "Audit button in help"),
             {"scope": "election", "field": "eml", "value": "*", "layer": "service-behaviour",
              "state": "unreachable", "kind": "output", "reason": "no-release-reader",
-             "rationale": "packages/sequent-core/src/ballot.rs:1"},
+             "rationale": "packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`"},
         ]);
         write(&battery.join("probe/evidence.json"), &py::dumps(&evidence));
         let root = crate::tools::root();
@@ -1626,7 +1635,7 @@ fn an_unreachable_entry_needs_a_known_reason_and_a_citation() {
     let gate = st.gate();
     let entry = json!({"scope": "election", "field": "eml", "value": "*", "layer": "service-behaviour",
                        "state": "unreachable", "kind": "output", "reason": "no-release-reader",
-                       "rationale": "packages/sequent-core/src/ballot.rs:1", "origin": "probe"});
+                       "rationale": "packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`", "origin": "probe"});
     let known = BTreeSet::from([(Some("election".to_string()), "eml".to_string())]);
     let errors = |changes: Json| {
         let mut data = entry.clone();
@@ -1642,7 +1651,10 @@ fn an_unreachable_entry_needs_a_known_reason_and_a_citation() {
         errors(json!({"reason": "an output"})),
         "needs a reason"
     ));
-    assert!(has(errors(json!({"rationale": "no reader"})), "file:line"));
+    assert!(has(
+        errors(json!({"rationale": "no reader"})),
+        "needs a citation that quotes a line"
+    ));
     let external =
         json!({"reason": "external-system-not-in-stack", "rationale": "the provider sends it"});
     let external_with = |changes: Json| {
@@ -1668,15 +1680,36 @@ fn an_unreachable_entry_needs_a_known_reason_and_a_citation() {
         ));
     }
     assert!(has(
-        errors(json!({"rationale": "No reader (made/up/file.rs:1)."})),
-        "made/up/file.rs, which is not a file"
+        errors(json!({"rationale": "No reader (made/up/file.rs `x`)."})),
+        "made/up/file.rs, which is not a source file under packages/"
+    ));
+    // Review round 6: a rationale cited by line number, which moves with
+    // every edit above it; it quotes the line instead.
+    assert!(has(
+        errors(json!({"rationale": "No reader (packages/sequent-core/src/ballot.rs:2960-2965)."})),
+        "by line number"
     ));
     assert!(has(
-        errors(json!({"rationale": "No reader (sequent-core/src/ballot.rs:3300-999999)."})),
-        "beyond its"
+        errors(
+            json!({"state": "observed", "suite": "s.robot", "case": "c", "reason": null,
+                      "rationale": "Read back from the published style (sequent-core ballot.rs:3508)."})
+        ),
+        "by line number"
+    ));
+    assert!(has(
+        errors(
+            json!({"rationale": "No reader (packages/sequent-core/src/ballot.rs `no such line here`)."})
+        ),
+        "no longer holds the quoted text"
+    ));
+    assert!(has(
+        errors(json!({"rationale": "No reader (packages/step-robot/src/lib.rs `pub mod exec;`)."})),
+        "the battery's own harness"
     ));
     assert_eq!(
-        errors(json!({"rationale": "No reader (sequent-core/src/ballot.rs:2960-2965)."})),
+        errors(
+            json!({"rationale": "No reader (packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`)."})
+        ),
         Vec::<String>::new()
     );
     let mut unknown = entry.clone();
@@ -1704,7 +1737,7 @@ fn an_unreachable_entry_beside_evidence_for_the_same_row_or_value_is_structural(
     let stale = |value: &str| {
         json!({"scope": "election.presentation", "field": "audit_button_cfg", "layer": "portal-behaviour",
                "state": "unreachable", "kind": "configurable", "reason": "not-exposed-on-service-or-portal",
-               "rationale": "packages/sequent-core/src/ballot.rs:1", "value": value})
+               "rationale": "packages/sequent-core/src/ballot.rs `pub audit_button_cfg: Option<AuditButtonCfg>,`", "value": value})
     };
     assert_eq!(problems(vec![]), Vec::<String>::new());
     let value = problems(vec![stale("show")]);

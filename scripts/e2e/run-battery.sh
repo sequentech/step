@@ -25,10 +25,12 @@
 #   --load-images   load archives written by --save-images; implies --skip-images
 #   --dry-run-only  Robot dry run, harness check and coverage report; no Docker
 #
-# The stack is OVCS's own: scripts/e2e/run.sh --keep --bootstrap-only starts and
-# bootstraps it under this run's project lock and ownership token, and
-# scripts/e2e/run.sh --down removes it. The browser lane adds
-# .devcontainer/docker-compose-robot-portal.yml.
+# The stack is OVCS's own: scripts/e2e/run.sh --keep --bootstrap-only starts it (its
+# services, native trustees and B4) under this run's project lock and ownership token, and
+# scripts/e2e/run.sh --down removes it. No Python runs: step-robot project-lock holds the
+# lock (run.sh checks it with the same step-robot, STEP_E2E_BATTERY_STEP_ROBOT) and the
+# driver's step-robot bootstrap prepares the tenant, the administrator and the trustees.
+# The browser lane adds .devcontainer/docker-compose-robot-portal.yml.
 #
 # Signing-key freshness: the published keys' Cache-Control is AWS_S3_JWKS_CACHE_POLICY
 # (.devcontainer/.env.development, max-age=1); an operator's exported value wins.
@@ -37,9 +39,16 @@
 #   STEP_E2E_PRODUCT           ovcs or release-10.1 (default: scripts/e2e/product); every lane
 #                              excludes the cases tagged product:<the other product>
 #   STEP_E2E_STEP_ROBOT        the host's step-robot, which runs the harness tools (selection,
-#                              dry runs, checks, image plans, reports). Default: with --skip-build,
-#                              STEP_E2E_BIN_DIR/step-robot if it runs on this host; else this
-#                              checkout's, built with cargo
+#                              dry runs, checks, image plans, reports) and holds the project
+#                              lock; it must have project-lock. Default: for --down, the one
+#                              the kept run recorded, if it is the user's own and in this
+#                              checkout's bin or cargo target directory; with --skip-build or
+#                              --down, STEP_E2E_BIN_DIR/step-robot if it runs on this host and
+#                              has project-lock; else this checkout's, built with cargo. --down
+#                              builds nothing: with none of them it claims the project with
+#                              flock(1) instead (scripts/e2e/flock-claim.sh) and removes the
+#                              stack all the same, or, without flock(1), says how to remove
+#                              it by hand
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
@@ -52,6 +61,8 @@
 #                              only when a report holds every shard the plan gave it
 #   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
 #                              (default 1; scripts/e2e/sample-memory.sh)
+#   STEP_E2E_REQUIRE_TOOLS     1 (as CI sets): a benchmark case without CPU samples to say
+#                              whether the stack was idle fails instead of calibrating anyway
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
 #   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first (default 1)
@@ -92,7 +103,12 @@ while (($#)); do
     shift
 done
 # Each comma-separated name must be a lane as written: selected() and step-robot select match
-# names exactly, so "core, stack" would otherwise run core alone.
+# names exactly, so "core, stack" would otherwise run core alone, and read stops at a newline,
+# so "core<newline>stack" would drop stack: only lowercase names, digits, dashes and commas.
+if [[ $lanes == *[^a-z0-9,-]* ]]; then
+    echo "--lanes takes lane names separated by commas, without spaces: '$lanes'" >&2
+    exit 2
+fi
 IFS=, read -r -a lane_names <<< "$lanes"
 for lane in ${lane_names[@]+"${lane_names[@]}"}; do
     case "$lane" in
@@ -127,25 +143,105 @@ case "$credential_issuer" in
     test) filters+=(--exclude needs-no-credential-issuer) ;;
     *) echo 'STEP_E2E_CREDENTIAL_ISSUER must be none or test' >&2; exit 2 ;;
 esac
-# The host's step-robot runs the harness tools: STEP_E2E_STEP_ROBOT; with --skip-build, the one
-# in STEP_E2E_BIN_DIR when it runs on this host; else this checkout's, built here with cargo.
+# --down removes the project it is named, and nothing runs before that name is checked: not
+# even the step-robot the kept run recorded.
+if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
+    echo '--down requires an explicit STEP_E2E_PROJECT; no stack was removed' >&2
+    exit 2
+fi
+if $down && ! [[ $STEP_E2E_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    echo "Invalid Compose project: $STEP_E2E_PROJECT" >&2
+    exit 2
+fi
+# Whether $1 runs on this host and has project-lock: without arguments it prints its usage and
+# exits 2; a step-robot built before it took the word for a suite path (exit 252).
+has_project_lock() {
+    local status=0
+    [[ -n $1 && -x $1 ]] || return 1
+    "$1" project-lock < /dev/null > /dev/null 2>&1 || status=$?
+    ((status == 2))
+}
+# The step-robot the kept run recorded in the file $1, printed if --down may run it. The record
+# lies in the run's output directory, which another process (a container's) may write, so the
+# path it names is run only when the record and that file are the user's own and not links,
+# and the file lies in one of this checkout's step-robot directories: STEP_E2E_BIN_DIR, the
+# default bin directory or the cargo target's debug directory.
+recorded_step_robot() {
+    local record=$1 path directory output allowed target=${CARGO_TARGET_DIR:-target}
+    [[ -f $record ]] || return 0
+    [[ $target == /* ]] || target=$ROOT/packages/$target
+    path=$(< "$record")
+    if [[ -L $record || ! -O $record || $path != /* || ! -f $path || -L $path || ! -O $path ]]; then
+        echo "Not using the step-robot recorded in $record: the record and the file it names must be the user's own, absolute and not links" >&2
+        return 0
+    fi
+    directory=$(cd -P -- "$(dirname -- "$path")" 2> /dev/null && pwd -P) || return 0
+    # The output directory holds the record and is the driver's to write: nothing in it is
+    # run, whatever it is named (a project called bin has the bin directory as its output).
+    output=$(cd -P -- "$(dirname -- "$record")" 2> /dev/null && pwd -P) || return 0
+    if [[ $directory == "$output" || $directory == "$output"/* ]]; then
+        echo "Not using the step-robot recorded in $record: $path is in the run's output directory" >&2
+        return 0
+    fi
+    for allowed in "${STEP_E2E_BIN_DIR:-}" "$ROOT/.cache/backend-e2e/bin" "$target/debug" "$ROOT/packages/target/debug"; do
+        [[ -n $allowed && -d $allowed ]] || continue
+        if [[ $directory == "$(cd -P -- "$allowed" && pwd -P)" ]]; then
+            printf '%s\n' "$directory/$(basename -- "$path")"
+            return 0
+        fi
+    done
+    echo "Not using the step-robot recorded in $record: $path is not in this checkout's bin or cargo target directory" >&2
+}
+# The host's step-robot runs the harness tools and holds the project lock: STEP_E2E_STEP_ROBOT;
+# for --down, the one the kept run recorded (recorded_step_robot); with --skip-build or --down,
+# the one in STEP_E2E_BIN_DIR; else this checkout's, built here with cargo. Each must run here and
+# have project-lock. --down builds nothing: with none of them it leaves STEP_ROBOT empty when
+# flock(1) is at hand, to claim the project with flock(1) instead, as removing the stack needs
+# only Docker, and otherwise says what is missing and how to remove the stack by hand.
 step_robot_tools() {
-    local reused=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}/step-robot target
+    local recorded='' candidate target bin=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}
+    STEP_ROBOT=''
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
-        STEP_ROBOT=$STEP_E2E_STEP_ROBOT
-    elif ! $build && [[ -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
-        STEP_ROBOT=$reused
-    else
+        if has_project_lock "$STEP_E2E_STEP_ROBOT"; then
+            STEP_ROBOT=$STEP_E2E_STEP_ROBOT
+        elif $down; then
+            echo "Not using $STEP_E2E_STEP_ROBOT: it does not run here or has no project-lock" >&2
+        else
+            echo "STEP_E2E_STEP_ROBOT=$STEP_E2E_STEP_ROBOT does not run here or has no project-lock; rebuild it" >&2
+            exit 2
+        fi
+    fi
+    if [[ -z $STEP_ROBOT ]] && $down; then
+        recorded=$(recorded_step_robot \
+            "${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$STEP_E2E_PROJECT}/.battery-step-robot")
+    fi
+    if [[ -z $STEP_ROBOT ]] && { ! $build || $down; }; then
+        for candidate in "$recorded" "$bin/step-robot"; do
+            if has_project_lock "$candidate"; then STEP_ROBOT=$candidate; break; fi
+        done
+    fi
+    if [[ -z $STEP_ROBOT ]] && $down; then
+        command -v flock > /dev/null 2>&1 && return 0
+        printf '%s\n' "--down builds nothing, and found no step-robot with project-lock (STEP_E2E_STEP_ROBOT, the kept run's record, $bin/step-robot) and no flock(1) to claim $STEP_E2E_PROJECT with." \
+            'Set STEP_E2E_STEP_ROBOT to a built step-robot or install flock(1) (util-linux), or, once no run uses the project, remove its stack by hand:' \
+            "  docker compose --project-name $STEP_E2E_PROJECT down --volumes --remove-orphans" \
+            "  rm -f ${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$STEP_E2E_PROJECT}/.battery-run" >&2
+        exit 2
+    fi
+    if [[ -z $STEP_ROBOT ]]; then
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
         (cd packages && cargo build --locked --quiet -p step-robot) ||
             { echo 'Could not build step-robot; set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
         target=${CARGO_TARGET_DIR:-target}
         [[ $target == /* ]] || target=$ROOT/packages/$target
         STEP_ROBOT=$target/debug/step-robot
+        has_project_lock "$STEP_ROBOT" || { echo "No step-robot with project-lock at $STEP_ROBOT" >&2; exit 2; }
     fi
-    [[ -x $STEP_ROBOT ]] || { echo "No step-robot at $STEP_ROBOT" >&2; exit 2; }
+    # Absolute, for the kept run's record.
+    STEP_ROBOT=$(cd -- "$(dirname -- "$STEP_ROBOT")" && pwd)/$(basename -- "$STEP_ROBOT")
 }
-if ! $down; then step_robot_tools; fi
+# --down needs it too: it holds the project lock.
+step_robot_tools
 # The product line this branch tests: scripts/e2e/product (ovcs or release-10.1), unless
 # STEP_E2E_PRODUCT names it. Every lane leaves out the cases only the other product supports
 # (tag product:<other>), and the driver's libraries read the same value.
@@ -224,16 +320,26 @@ if $dry_only; then
     exit "$status"
 fi
 
-if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
-    echo '--down requires an explicit STEP_E2E_PROJECT; no stack was removed' >&2
-    exit 2
-fi
 export STEP_E2E_PROJECT=${STEP_E2E_PROJECT:-step-e2e-battery-$(id -u)-$$-$RANDOM}
 [[ $STEP_E2E_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "Invalid Compose project: $STEP_E2E_PROJECT" >&2; exit 2; }
-# Hold the claim through the stack start, every lane and the cleanup; run.sh inherits it.
-if ! python3 scripts/e2e/project_lock.py --check "$STEP_E2E_PROJECT"; then
-    exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$ROOT/scripts/e2e/run-battery.sh" \
-        ${original[@]+"${original[@]}"}
+# Hold the claim through the stack start, every lane and the cleanup; run.sh inherits it and
+# checks it with the same step-robot. Every process the run starts inherits the descriptor, the
+# memory sampler and the lane watchdog included: while one of them outlives a killed run it may
+# still act on the project, so the project stays claimed until it ends.
+if [[ -n $STEP_ROBOT ]]; then
+    if ! "$STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT"; then
+        exec "$STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" -- "$ROOT/scripts/e2e/run-battery.sh" \
+            ${original[@]+"${original[@]}"}
+    fi
+    export STEP_E2E_BATTERY_STEP_ROBOT=$STEP_ROBOT
+    unset STEP_E2E_BATTERY_LOCK
+else
+    # --down without a step-robot that has project-lock: the same claim, with flock(1).
+    echo "No step-robot with project-lock here: claiming $STEP_E2E_PROJECT with flock(1)" >&2
+    . "$ROOT/scripts/e2e/flock-claim.sh"
+    flock_claim "$STEP_E2E_PROJECT" || exit 1
+    export STEP_E2E_BATTERY_LOCK=flock
+    unset STEP_E2E_BATTERY_STEP_ROBOT
 fi
 PROJECT=$STEP_E2E_PROJECT
 # The base Compose file reads .devcontainer/.env; never replace a developer's own.
@@ -242,8 +348,9 @@ OUTPUT=${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$PROJECT}
 mkdir -p "$OUTPUT"
 OUTPUT=$(cd -- "$OUTPUT" && pwd)
 export STEP_E2E_OUTPUT_DIR=$OUTPUT
-# A kept run records its project and ownership token here for --down.
+# A kept run records its project and ownership token here for --down, and its step-robot beside.
 retained="$OUTPUT/.battery-run"
+retained_step_robot="$OUTPUT/.battery-step-robot"
 
 if $down; then
     [[ -f $retained ]] || { echo "No retained battery run for $PROJECT in $OUTPUT" >&2; exit 1; }
@@ -256,7 +363,7 @@ if $down; then
         unset STEP_E2E_COMPOSE_OVERLAY
     fi
     STEP_E2E_RUN_TOKEN=$token DOCKER=$DOCKER scripts/e2e/run.sh --down
-    rm -f -- "$retained"
+    rm -f -- "$retained" "$retained_step_robot"
     exit 0
 fi
 if [[ -f $retained ]]; then
@@ -487,7 +594,11 @@ stack_ready() {
 # by finish when the run is interrupted mid-lane, so it never outlives the run.
 watchdog=''
 stop_watchdog() {
-    if [[ -n $watchdog ]]; then kill "$watchdog" 2> /dev/null || true; fi
+    # It finishes an interrupt it started (and leaves its mark) before it stops.
+    if [[ -n $watchdog ]]; then
+        kill "$watchdog" 2> /dev/null || true
+        wait "$watchdog" 2> /dev/null || true
+    fi
     watchdog=''
 }
 robot_in() {
@@ -506,14 +617,46 @@ robot_in() {
     rm -f -- "$overran"
     if [[ -n $budget ]]; then
         (
-            trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+            # Stopped while it sleeps, it ends at once; stopped while it interrupts the lane, it
+            # finishes the interrupt and its mark first (stop_watchdog waits for it), so a lane the
+            # interrupt ended still fails.
+            stopping='' sleeper=''
+            trap 'stopping=1; [[ -z $sleeper ]] || kill "$sleeper" 2> /dev/null' TERM
             sleep "$budget" & sleeper=$!
             wait "$sleeper"
+            sleeper=''
+            [[ -z $stopping ]] || exit 0
             echo "Lane $lane used its budget of $budget seconds; stopping after the running case" >&2
+            # The mark only once the interrupt landed: a lane that ended meanwhile did not overrun.
+            # An interrupt that failed while the container still runs (or while Docker cannot say)
+            # is retried, three attempts in all; when every attempt fails the container is killed
+            # outright, and the lane fails.
+            interrupted=''
+            for attempt in 1 2 3; do
+                if $DOCKER kill --signal INT "$container" > /dev/null 2>&1; then
+                    interrupted=1
+                    break
+                fi
+                # Only a container Docker says is gone (stopped, or removed with the lane) ends the
+                # watchdog quietly; an inspect that failed otherwise leaves it unknown, retried.
+                if running=$($DOCKER inspect --format '{{.State.Running}}' "$container" 2>&1); then
+                    [[ $running == true ]] || exit 0
+                elif [[ $running == *'No such'* ]]; then
+                    exit 0
+                fi
+                echo "Lane $lane: interrupting its container failed (attempt $attempt)" >&2
+                sleep 2
+            done
             : > "$overran"
-            $DOCKER kill --signal INT "$container" > /dev/null 2>&1 || exit 0
+            if [[ -z $interrupted ]]; then
+                echo "Lane $lane: its container could not be interrupted; killing it" >&2
+                $DOCKER kill "$container" > /dev/null 2>&1 || true
+                exit 0
+            fi
+            [[ -z $stopping ]] || exit 0
             sleep 900 & sleeper=$!
             wait "$sleeper"
+            [[ -z $stopping ]] || exit 0
             $DOCKER kill "$container" > /dev/null 2>&1 || true
         ) &
         watchdog=$!
@@ -534,6 +677,7 @@ robot_in() {
         --env "STEP_E2E_SHARD=${STEP_E2E_SHARD:-}" --env "STEP_E2E_PLAN=${STEP_E2E_PLAN:-}" \
         --env "STEP_E2E_COMMIT=$commit" \
         --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
+        --env "STEP_E2E_REQUIRE_TOOLS=${STEP_E2E_REQUIRE_TOOLS:-}" \
         "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
@@ -552,18 +696,25 @@ robot_in() {
 }
 # The plurality lane's benchmarks judge each service's peak memory: the host samples the
 # services' cgroups into the lane's results, where the driver reads its cases' windows
-# (scripts/e2e/sample-memory.sh).
+# (scripts/e2e/sample-memory.sh). A required service with no running container is passed
+# without one, so the sampler names it and the benchmark cases fail; every other running
+# container of the stack is sampled for its CPU, since the cases calibrate the runner only
+# once the whole stack is idle.
 memory_services=(windmill trustee1 trustee2 harvest postgres postgres-b4v6 keycloak)
 memory_sampler=''
 start_memory_sampler() {
-    local service id pairs=()
+    local service id pairs=() others=()
     for service in "${memory_services[@]}"; do
         id=$(compose ps --quiet "$service" 2> /dev/null | head -n 1)
-        if [[ -n $id ]]; then pairs+=("$service=$id"); fi
+        pairs+=("$service=$id")
     done
-    ((${#pairs[@]})) || return 0
+    while read -r service id; do
+        [[ -n $service && -n ${id:-} ]] || continue
+        [[ " ${memory_services[*]} " == *" $service "* ]] && continue
+        others+=("$service=$id")
+    done < <(compose ps --format '{{.Service}} {{.ID}}' 2> /dev/null)
     DOCKER=$DOCKER scripts/e2e/sample-memory.sh "$OUTPUT/benchmarks/memory.tsv" \
-        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" &
+        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" -- ${others[@]+"${others[@]}"} &
     memory_sampler=$!
 }
 stop_memory_sampler() {
@@ -572,6 +723,17 @@ stop_memory_sampler() {
         wait "$memory_sampler" 2> /dev/null || true
         memory_sampler=''
     fi
+}
+# Any OOM kill the sampler counted fails the run, wherever it fell: the benchmark cases answer
+# for those from the lane's start to their last calibration, this for those after the last case
+# (and, since a container's count starts with the container, for any during the stack's start).
+memory_oom_kills() {
+    local samples="$OUTPUT/benchmarks/memory.tsv" killed
+    [[ -f $samples ]] || return 0
+    killed=$(awk -F '\t' '$1 !~ /^#/ && NF >= 5 && $3 != "cpu" && $5 + 0 > 0 { print $2 }' "$samples" | sort -u)
+    [[ -z $killed ]] && return 0
+    echo "The kernel killed processes of these services for lack of memory since their containers started: ${killed//$'\n'/ }" >&2
+    return 1
 }
 report() {
     local outputs=() lane mode=--report-only ran=() set=pr
@@ -607,8 +769,9 @@ finish() {
     fi
     if $keep && owned; then
         printf '%s %s %s\n' "$PROJECT" "$RUN_TOKEN" "${STEP_E2E_COMPOSE_OVERLAY:-}" > "$retained"
-        printf 'Retained %s. Remove it with: STEP_E2E_PROJECT=%s STEP_E2E_OUTPUT_DIR=%q %s --down\n' \
-            "$PROJECT" "$PROJECT" "$OUTPUT" scripts/e2e/run-battery.sh
+        printf '%s\n' "$STEP_ROBOT" > "$retained_step_robot"
+        printf 'Retained %s. Remove it with: STEP_E2E_PROJECT=%s STEP_E2E_OUTPUT_DIR=%q STEP_E2E_STEP_ROBOT=%q %s --down\n' \
+            "$PROJECT" "$PROJECT" "$OUTPUT" "$STEP_ROBOT" scripts/e2e/run-battery.sh
     else
         teardown || status=1
     fi
@@ -623,7 +786,8 @@ if $stack_lanes; then
     lines_of image_plan pulled "${started[@]}"
     pulled=(${lines[@]+"${lines[@]}"})
     if ((${#pulled[@]})); then pulling --quiet "${pulled[@]}"; fi
-    # Services, native trustees and B4, bootstrapped; run.sh claims the project with this token.
+    # Services, native trustees and B4, bootstrapped by the driver's step-robot; run.sh claims
+    # the project with this token.
     # Raw startup logs can contain service credentials. finish records only the service
     # name, state, health and exit code and scans the complete results directory.
     STEP_E2E_RUN_TOKEN=$RUN_TOKEN DOCKER=$DOCKER scripts/e2e/run.sh \
@@ -643,5 +807,8 @@ for lane in core plurality stack browser; do
     while IFS= read -r arg; do args+=("$arg"); done <<< "$(lane_args "$lane")"
     if [[ $lane == plurality ]]; then start_memory_sampler; fi
     robot_in "$lane" "${args[@]}"
-    if [[ $lane == plurality ]]; then stop_memory_sampler; fi
+    if [[ $lane == plurality ]]; then
+        stop_memory_sampler
+        memory_oom_kills || failed+=(plurality-oom)
+    fi
 done

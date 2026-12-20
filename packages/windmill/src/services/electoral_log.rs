@@ -1860,6 +1860,36 @@ impl ElectoralLog {
         .await
     }
 
+    /// Posts that the tie-break records `superseded` of `contest_id` were set
+    /// aside: by the revision of the records `by`, or, with `by` empty, because
+    /// the tally's rerun no longer came to their ties.
+    // The statement's fields and the actor, as the other tie-break posts take them.
+    #[allow(clippy::too_many_arguments)]
+    #[instrument(skip(self))]
+    pub async fn post_tally_tie_resolutions_superseded(
+        &self,
+        event_id: String,
+        election_ids_vec: Option<Vec<String>>,
+        contest_id: String,
+        superseded: Vec<String>,
+        by: Vec<String>,
+        user_id: Option<String>,
+        username: Option<String>,
+    ) -> Result<()> {
+        let event = EventIdString(event_id);
+        let election_ids = flatten_election_ids(election_ids_vec);
+        let election = ElectionIdString(election_ids);
+        let contest = ContestIdString(contest_id);
+
+        self.post_built(|sd| {
+            Message::tally_tie_resolutions_superseded(
+                event, election, contest, superseded, by, sd, user_id, username,
+            )
+            .context("Error posting tally tie resolutions superseded")
+        })
+        .await
+    }
+
     #[instrument(skip(self))]
     pub async fn post_tally_tie_resolution_updated(
         &self,

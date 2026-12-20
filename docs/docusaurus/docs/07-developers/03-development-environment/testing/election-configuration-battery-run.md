@@ -68,7 +68,16 @@ starts.
 lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
 that `scripts/e2e/run.sh --keep --bootstrap-only` starts in a Compose project of the run's own, under
 its project lock, and that `scripts/e2e/run.sh --down` removes. A run never touches a developer stack
-or another run's project.
+or another run's project. No Python runs on the way: `step-robot project-lock` holds the project
+lock (the lock `scripts/e2e/project_lock.py` takes for the Python journeys, so the two exclude each
+other), and the driver's `step-robot bootstrap` waits for the super tenant, enrols the
+administrator and registers and enrols the trustees.
+
+The runner's own tests are step-robot's Rust tests, with shell fakes for Docker:
+`cargo test -p step-robot --test run_battery --test project_lock --test sample_memory` from
+`packages` (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
+skipping them). The project lock is inherited by every process the run starts, the memory sampler
+and the lane watchdog included, so a project stays claimed until the last of them ends.
 
 ## First start
 
@@ -173,17 +182,34 @@ STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
 ```
 
 `--lanes` takes lane names separated by commas, without spaces (`--lanes core,stack`): a name with a
-space is refused rather than dropped. `--paths event,tally` limits the core, stack and browser lanes
+space, a newline or a capital is refused rather than dropped (only lowercase letters, digits,
+dashes and commas pass). `--paths event,tally` limits the core, stack and browser lanes
 to those battery directories; an entry may also name one suite file, such as
 `portal/ballot-layout.robot`. `--include TAG`,
 `--exclude TAG` and `--test NAME` narrow every lane. A selection that picks no case fails, in the
 dry run and after the run. `--skip-images` and `--skip-build` reuse what an earlier run built.
-`--build-only` builds and stops. `--keep` leaves the stack running; remove it with
-`STEP_E2E_PROJECT=<name> scripts/e2e/run-battery.sh --down`.
+`--build-only` builds and stops. `--keep` leaves the stack running and prints the command that
+removes it, `STEP_E2E_PROJECT=<name> STEP_E2E_OUTPUT_DIR=<results> STEP_E2E_STEP_ROBOT=<its
+step-robot> scripts/e2e/run-battery.sh --down`. `--down` checks the project's name first, then
+uses that step-robot, or the one the kept run recorded in its results, or `STEP_E2E_BIN_DIR`'s,
+provided it has `project-lock`. It runs the recorded one only when the record and the file it
+names are the user's own and the file lies in this checkout's bin or cargo target directory: the
+results directory is written by other processes too. With none of them it takes the same project
+lock with `flock(1)` (`scripts/e2e/flock-claim.sh`) and removes the stack all the same. It never
+builds anything: without `flock(1)` either it prints what is missing and the commands that remove
+the stack by hand (`docker compose --project-name <name> down --volumes --remove-orphans`).
 
 `STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
-it ran passed.
+it ran passed. A lane that ended on its own as the budget ran out (the interrupt found no container)
+does not fail for it. A `docker kill` that fails while the container still runs, or while
+`docker inspect` cannot say whether it does, is retried: three attempts in all. When every attempt
+fails, the container is killed outright and the lane fails; only a container Docker reports gone
+ends the watchdog without a mark. The lane's
+end waits for an interrupt in flight, so a lane the interrupt ended always fails, and the lane is
+killed 15 minutes after an interrupt it ignores. The lane's `explorer.json` then says
+`"interrupted": true`, so the Explorer's diff never reads that shard as whole, nor the benchmark
+cases a stopped plurality lane never reached as removed.
 
 `STEP_E2E_IMAGE_TAG` tags the two portal images: `local` by default, any name, or `tree` for the
 HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
@@ -314,9 +340,22 @@ reference count to a product result. Each rule in it cites the product code it r
 - The two-seat case runs `tally/random-elections/stack-external-tie-two-seats.json`: Board ties
   Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
   case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with
-  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. Only
-  that record may change; the rerun waits for the seat Ada and Bo now tie for, and giving it to
-  Ada elects Cy and Ada.
+  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. The
+  changed decision sets the second seat's record aside (`superseded`, never applied) and the
+  rerun waits for the seat Ada and Bo now tie for in a new record. While it waits, the case
+  revises the first seat back for Ada: that waiting record is set aside too, and the rerun waits
+  for the seat Bo and Cy tie for again rather than applying the set-aside decision for Bo; giving
+  it to Cy elects Ada and Cy. Every stop checks the session's records and their statuses, and
+  compares the stored results with the reference count as the other cases do, with the seats
+  decided so far.
+- A revision sets aside every later tie-break record of its contest, decided or waiting, even
+  one the latest results would not need: the stored results do not say which decisions a count
+  applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+  every live record is one the latest results apply, so this only matters for records left from
+  before records were set aside. The admin portal lists the earlier seats as revisable while a
+  later seat waits and warns how many later records a revision sets aside; each set-aside is in
+  the electoral log (`TallyTieResolutionsSuperseded`). See `do_tally` in the velvet pipes
+  documentation.
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
@@ -393,8 +432,8 @@ Windmill's beat reviews the boards, every 15 seconds by default on both lines
 may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
 the tolerance. The marginal cost is the difference of two such times, so it has two ticks.
 
-Report-only values are measured, shown and recorded, and fail only when the runner is too noisy to
-judge their case (below): the 99th percentile of a
+Report-only values are measured, shown and recorded (unless their calibration drifted past the
+bound, below), and never fail: the 99th percentile of a
 minute's casts, the sign-in, the import and the fill (on the uncapped services, which other work on
 a shared runner slows), the load case's storage (a few thousand ballots, whose per-ballot size the
 tables' fixed overhead moves) and the tally's time per ballot (which includes the tally's fixed
@@ -447,24 +486,117 @@ the import, the fill, casting under load) by the rate on every core the driver s
 memory are absolute and never scaled.
 
 Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates on a quiet host: before its work, and after it, each time once
-the stack has gone idle. The run script's sampler writes each sampled service's CPU time
-(`cpu.stat`'s `usage_usec`) beside its memory, and a calibration waits until those services have
-used less than 0.75 of a core together over the last 5 seconds (an idle release 10.1 stack used 0.44
-to 0.46), at most 180 seconds; past that it calibrates anyway and the case's table row says the
-stack was still busy. So a stack still busy with the case's work, or with a pull request that leaves
-it busy, never slows a calibration. Each wait is recorded in `run.json`'s `cases` and in the
-summary. A normalised value is scaled once, by the mean of its own calibration's two rates (one core
-for a one-core metric, all cores for an all-core one), and its drift is how far that rate moved
-between them. The mean is within half the drift of either rate, so the value's tolerance is widened
-by half its drift, never past the metric's largest tolerance (20% for a time, 30% for the load),
-shown as "tolerance widened by ... points for the runner's drift" in the table: at a 10% drift a
-tally may be 15% slower than its recorded runs scaled to this runner, so a 20% slower one fails.
+round. Each case measures both rates before its work and after it, each time once the whole stack
+has gone idle, and a case whose stack does not go idle fails. The run script's sampler writes the
+CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
+services beside their memory, and every other one (Hasura, the queues, the object store, the
+portals' backends...) on a CPU-only line. A calibration waits until those containers together have
+used less than the idle bound over the last few sampler rounds: four of the sampler's intervals,
+read from the spacing of its samples, and at least 5 seconds, so a sampler slowed down by a busy
+host still says whether the stack is idle. The bound is 30% of the runner's cores (1.2 cores on
+CI's four-core runners). It was set from CI's real runners: in the 25 calibrations of four
+plurality lanes on four-core runners (OVCS runs 50506344732 and 50520899163, release 10.1 runs
+50506348854 and 50515902206, Intel Xeon 6975P-C and 6973P-C and AMD EPYC 9V74) the idle stack
+used 0.04 to 0.97 of a core, Windmill's post-tally work most of the top of it. On release 10.1 the
+benchmark overlay checks RabbitMQ's health by connecting to its AMQP port: the base file's
+`rabbitmq-diagnostics` healthcheck took 0.55 of a core, every 5 seconds, which would have left the
+bound no room. The calibration before a case's work also waits for the level to settle: the CPU of
+the last window may be at most 7.5% of the cores (0.3 of a core on CI's runners) under the CPU of
+the window before it, so the previous case's work has finished winding down. A calibration waits at
+most 180 seconds; once a wait of the run has timed out, the next ones wait at most 20 seconds, so a
+stack that never goes idle fails its cases without adding minutes per calibration, and a wait that
+finds the stack idle gives the later ones their full 180 seconds again (a level that is idle but
+still falling when the wait ends is idle). The sampler also measures the stack while the rates are
+measured (the driver, which signs, is not one of the containers it watches): a stack that used more
+than the idle bound then made a busy calibration too. A busy calibration (not idle, or busy while
+it measured) does not measure the runner, and a stack that stays busy (a pull request that leaves
+a task spinning) is a regression of its own. A calibration without any CPU samples when
+`STEP_E2E_REQUIRE_TOOLS=1`, which CI sets, or one where any listed container had no CPU sample over
+the window (its cgroup was not resolved, it was recreated, or it was not running when the sampler
+started), cannot say whether the stack was idle: under `STEP_E2E_REQUIRE_TOOLS=1` it fails its
+case, on a pull request too. Locally it calibrates and says so. Each wait (how long, whether the
+stack went idle, its cores, the bound, the busiest containers of a busy stack and the containers
+without a sample) is recorded in `run.json`'s `cases`, in the summary and in the Explorer, beside
+each calibration's rates and the stack's cores.
+
+The stack may not be busier after a case's work than before it by more than 15% of the runner's
+cores (0.6 of a core on CI's runners): the calibration after the work would measure the runner
+beside the work the case left running. In the lanes above the level after a case was up to 0.75 of
+a core above the level before it when the calibration after the work did not wait for it, and fell
+back to 0.1 to 0.2 of a core within seconds of the work's end. So the calibration after the work
+waits for the stack to be under the level before it plus that share (and under the idle bound), and
+a level that does not come back within the wait makes it a busy calibration. A level that fell is
+no reason: the calibration after the work saw more of the runner, not less, and the all-core rate
+is corrected for the stack's level in both calibrations (below).
+
+What a busy calibration does is `STEP_ROBOT_BENCHMARK_BUSY`'s: `fail` (the default) or `warn`. The
+top of the idle level on CI's runners (0.97 of a core) sits near the bound (1.2), so a runner's
+neighbour could make the stack look busy: CI sets `fail` on pushes to the base branch and on a
+dispatch that resets the history, where runs are recorded, and `warn` on pull requests. So:
+
+- A pull request fails on a value judged slower or worse than its recorded runs, a missing value,
+  a runner too noisy to judge, an OOM kill, a stopped sampler, a refused cast, and a calibration
+  without the CPU samples to say whether the stack was idle.
+- A busy calibration only warns on a pull request: the case is judged on its values as measured,
+  it records nothing, and the warning is in the step's log, the job summary, a `::warning`
+  annotation on the shard's check, `run.json`'s case `warnings` and the Explorer. A 10,000-ballot
+  case that only warned is still the reference of the 100,000-ballot case's marginal cost, which is
+  judged, and that case records nothing either.
+- A push fails on all of these, busy calibrations included. A regression a pull request's own busy
+  stack hid (a task it left spinning, which slows its values and keeps them unjudged as busy) fails
+  the next push, and stays red on every later push and pull request until the history is reset
+  (Results, below): a value that failed is never recorded.
+
+A normalised value is scaled once, by the mean of its own calibration's two rates (one core for a
+one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
+them. The mean is within half the drift of either rate, so the value's tolerance is widened by half
+its drift, never past the metric's largest tolerance (20% for a time, 30% for the load), shown as
+"tolerance widened by ... points for the runner's drift" in the table. The mean can itself be off
+by up to half the drift from the speed the runner had during the work, so at the 10% bound the
+worst case lets through more than the tolerance says: a time may be 20% over its recorded runs
+scaled by a mean up to 5% too slow, about 26% slower than the runner's speed during the work
+(1.20 / 0.95), and casts per second may be 30% under a baseline scaled by a mean up to 5% too
+fast, about 33.5% lower (0.70 × 0.95). Without drift and with a steady history, a time more than
+10% slower (and more than one tick, for work Windmill's beat advances) or a load more than 15% lower
+than its recorded runs fails.
+
+The all-core rate is taken on the cores the stack left free: each calibration's all-core rate is
+multiplied by `cores / (cores − stack)`, the stack's cores being its level while the rates were
+measured (its level when the wait ended without samples of that time: a level still falling then
+would correct for a load that was gone), never more than the idle bound. The values
+recorded with it say so (`stack_corrected` in `history.json`); all-core values recorded before the
+correction are not compared with it, so the load's two judged values have no baseline until three
+pushes recorded corrected ones. Without the correction a load the stack keeps up at both
+calibrations (under the bound, so idle) lowers the all-core rate the history's values are scaled
+to: at 1.2 of four cores the rate falls to 70%, so casts per second could fall to 0.70 × 0.85 =
+0.595 of their recorded runs at the 15% tolerance (40.5% lower) or 0.70 × 0.70 = 0.49 at the 30%
+largest (51% lower) and pass; at the measured top of the idle level, 0.97 of a core, 1 − 0.7575 ×
+0.85 = 36% lower passed. With it the history is scaled to the rate on the free cores, so a load
+the calibrations see costs the judged all-core values nothing, and the worst case left is the
+rule's own: 15% lower, 30% with a spread history, and 33.5% at the 10% drift bound (above). Two
+things the correction cannot see: a stack that takes less of a core from the signing threads than
+it uses (the scheduler shares the cores between them and the stack), which makes the corrected rate
+too high and the judgement stricter, by at most 4 / (4 − 1.2) × 4 / (4 + 1.2) = 1.10 at the bound,
+never more lenient; and a core's second hardware thread, which a load on its sibling slows more
+than its share. The idle skew between runs (0.04 of a core in one run, 0.97 in another) is the same
+correction: each run's rate is the one on its own free cores.
+
+Only the load's values use the all-core rate: `casts_per_second` and `cast_p50_ms` (judged),
+`cast_p99_ms` and `login_p50_ms` (report only), and the 100,000-ballot case's
+`voter_import_seconds` and `ballot_box_fill_seconds` (report only). The key ceremony, the tally,
+its phases, its marginal cost and the results documents use the one-core rate, which the stack
+within the bound does not lower: it leaves the one signing thread a core of its own, so the
+one-core rate is not corrected.
+
 Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
 fails on every run, pull request or push, with "the runner is too noisy to judge this case": its
-normalised values, report-only ones included, are `unjudged`, and nothing of the case is recorded.
-The absolute values are judged whatever the drift.
+judged normalised values are `unjudged`, and nothing of the case is recorded. Only the rates the
+case's judged values use count: a report-only value is never judged, so its calibration's drift
+fails nothing (the 100,000-ballot case's all-core values, the import and the fill, are all
+report-only) and the value is shown but not recorded. A drift of the all-core rate therefore never
+fails the 100,000-ballot case nor takes its marginal cost away. The absolute values are judged
+whatever the drift.
 
 #### Memory
 
@@ -473,10 +605,21 @@ While the plurality lane runs, the run script samples every second the working s
 (`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results directory,
 which starts with one `# service` line per service and its memory limit). The driver has no Docker access; each benchmark case reads the samples of its own window when it
 ends: every case fails on an OOM kill in its window, and the 100,000-ballot case also judges each
-service's peak. A limited service with no sample in the 100,000-ballot case's window fails it, a
-file that names no service fails every case, and so does a sampler that stopped: a last sample older
-than three of its intervals (the file's `# interval` line) before the case's end fails the case
-rather than judge a partial window.
+service's peak. A kill outside every case's window is not lost: each case also fails on the kills
+since the previous case's last calibration (or the lane's start) up to its own work, and on those
+while its stack went idle and it calibrated after its work; and the run script fails the run
+(`plurality-oom`) on any kill the samples show during the lane, the time after the last case
+included. A required service with no running container when the sampler starts is written as a
+`# unsampled` line and fails every benchmark case. A limited service with no sample in the
+100,000-ballot case's window fails it, a file that names no service fails every case, and so does a
+sampler that stopped: a last sample older than three of its rounds before the case's end fails the
+case rather than judge a partial window. A round's spacing is the file's `# interval` line, or the
+median time between the rounds the file holds when that is longer (under the `docker stats`
+fallback a round takes a second or more per container), so a slow sampler is not read as stopped. The
+sampler inherits the run script's project lock; it exits as soon as the run script that started it
+is gone (killed with SIGKILL, say), so an orphaned sampler never holds the lock. Each case reads
+the OOM kills from the moment the case before it judged them, so a kill between two cases is
+counted once.
 `memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
@@ -509,34 +652,54 @@ the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is
 path in the checkout.
 
 A case records its values in the history only when nothing failed it (a refused cast, a missing
-value, an OOM kill, a stopped sampler, a runner too noisy to judge): a case with a missing value
-records none of its values. A value of a commit the history already holds a value of the same key
+value, an OOM kill, a stopped sampler, a busy calibration, warned or failed, a runner too noisy to
+judge), and of those only the ones that passed: a value judged slower or worse is never recorded,
+so the baseline never moves towards a regression. A case with a missing value records none of its
+values. A value of a commit the history already holds a value of the same key
 from is not recorded again, so a re-run of a push counts its commit once. A history that is not one
 (not JSON, another `version`, an entry without a key, a value or a calibration), or a
 `STEP_ROBOT_BENCHMARK_HISTORY` that names no file, fails every case of the run, and is never judged
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
-variable unset.
+variable unset: nothing can then fail against a baseline, so the summary and the Explorer say **No
+history: nothing judged** in bold, `run.json` has `"history": false`, and in CI the shard's run step
+emits a `::warning`, an `::error` annotation on a pull request's shard check (the check itself
+passes, since the pull request's author cannot restore the history) and a line in the job summary
+(a `::notice` on a dispatch that resets the history).
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
 jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-<run
 id>-<attempt>` (`v1` is the history's format, step-robot's `benchmark::VERSION`, so a history of
 another format is never restored; one key per attempt, so a re-run saves too), and pull requests
-restore the newest one. A push that was worse is recorded too, so a change that was merged becomes
-the baseline within three pushes. To accept an intended change at once, or to replace a corrupt
-history, delete the product's caches: the next push records a first run, and its values have no
-baseline until three pushes recorded theirs. The workflow's `reset_benchmark_history` input does the
-same from a manual run on the base branch, but GitHub offers a manual run only for a workflow the
-default branch has, so until the workflow is on `main` deleting the caches is the reset:
+restore the newest one. A push that was slower is not recorded, so a merged slowdown fails every
+later push and pull request until someone accepts it: to accept an intended change, or to replace a
+corrupt history, reset the history. Raise the repository variable `BENCHMARK_HISTORY_GENERATION`
+(unset is 0); the cache keys and the reports carry the generation, so the caches and reports of an
+older generation are never restored, and the next push records a first run, whose values have no
+baseline until three pushes recorded theirs:
 
 ```bash
-gh cache list --key benchmarks-v1-<product>- --limit 100 --json id --jq '.[].id' | xargs -r -n1 gh cache delete
+gh variable set BENCHMARK_HISTORY_GENERATION --body 1   # one more than the current value
 ```
+
+A manual run on the base branch with the workflow's `reset_benchmark_history` input resets it too,
+and records at once, but GitHub offers a manual run only for a workflow the default branch has.
+Deleting the caches alone no longer resets the history: the shards would restore it from the
+newest recording run's report (below).
 
 A newer push never cancels the running one, which finishes and records its benchmarks; GitHub keeps
 at most one more run of the group pending, so of several quick pushes the running one and the last
 record. The job summary shows each shard's benchmark table, from the copy the secret scan passed,
-and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires; the next
-push records a new history.
+and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires, and GitHub evicts the oldest caches past the
+repository's limit. A shard that finds no cache takes the history from the newest report of a run on the base branch
+that recorded one, within the 30 days reports are kept (`robot-election-shard-plurality`, whose
+`benchmarks/history.json` and `benchmarks/recorded.json` say what it recorded and in which
+generation; the job needs `actions: read`): a push, or a manual run that reset the history, of the
+current generation. It says so in a `::notice`, so an evicted cache does not leave pull requests
+unjudged until three pushes record again, and a reset is never undone. Each `gh` call is tried
+three times; one that keeps failing is a `::warning`, and the shard runs without a history. To
+restore the cache itself, re-run the plurality shard of that run: it restores the history from the
+report and saves it as the cache again. Only when no recording run of the last 30 days left a
+report is there no history; the next push then records a first run.
 
 The census arrives with each voter's password already hashed, with one PBKDF2 round
 (`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
@@ -551,7 +714,24 @@ STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run-batt
 
 #### Measured
 
-The latest run, with the rules and limits above (calibrations on the idle stack, half the drift,
+The latest run, with the rules and limits above, judged against the recorded runs of the run below
+and the ones before it, on the same 16-CPU development host while other agents' work shared it
+(debug binaries). Each wait is the whole stack's cores against the bound of one core:
+
+| Case | Wait for the idle stack, before / after | Drift, one core / all cores | Result |
+| --- | ---: | ---: | --- |
+| Load | 0 s (0.55 cores) / 3 s (0.77) | – / 2.6% | passed |
+| 10,000 ballots | 0 s (0.22) / 0 s (0.54) | 1.8% / – | passed |
+| 100,000 ballots | 0 s (0.52) / 0 s (0.91, Windmill 0.62) | 3.0% / – | passed |
+
+Every judged value was within, among them the 10,000-ballot tally, the 100,000-ballot tally, its
+mixing and results per ballot, the key ceremony, the stores' bytes per ballot and every service's
+peak (harvest 410 MiB allowed, against its limit only). An earlier run of the same rules with an
+idle bound of 0.75 passed too, but its stack measured 0.74 before the load: the whole stack's
+background leaves 0.75 no room. No OOM kill, and no service went unsampled.
+
+A run with the limits above and the rules before the idle check counted the whole stack, failed a
+case that did not go idle or let only judged values fail on drift (calibrations on the idle stack, half the drift,
 the 10% bound, Windmill judged against its limit, `postgres` and `keycloak` at 3 GiB with a
 1,536 MiB heap), judged against the three runs further below, on the same 16-CPU development
 host while other agents' builds and stacks shared it (debug binaries):
@@ -560,7 +740,7 @@ host while other agents' builds and stacks shared it (debug binaries):
 | --- | ---: | ---: | --- |
 | Load | 0 s (0.56 cores) / 3 s (0.27) | – / 5.3% | passed |
 | 10,000 ballots | 0 s (0.14) / 0 s (0.55) | 7.8% / – | passed |
-| 100,000 ballots | 0 s (0.44) / 2 s (0.69), again 9 s (0.69) | 6.7% / 24.8%, again 60.7% | failed: too noisy to judge, and three values |
+| 100,000 ballots | 0 s (0.44) / 2 s (0.69), again 9 s (0.69) | 6.7% / 24.8%, again 60.7% | failed: too noisy to judge, and three values (two now) |
 
 | Metric | Value | Allowed | Verdict |
 | --- | ---: | ---: | --- |
@@ -569,7 +749,7 @@ host while other agents' builds and stacks shared it (debug binaries):
 | `6000x2-8voters-60s/login_p50_ms` | 100 | – | report-only |
 | `6000x2-8voters-60s/ballot_box_bytes_per_ballot`, `electoral_log_bytes_per_ballot` | 2,499, 6,150 | – | report-only |
 | `10000x10/tally_seconds` | 59.4 | – | no-baseline (two recorded values) |
-| `100000x10/voter_import_seconds`, `ballot_box_fill_seconds` | 22.4, 144 | – | unjudged (all cores) |
+| `100000x10/voter_import_seconds`, `ballot_box_fill_seconds` | 22.4, 144 | – | unjudged (all cores; report-only now, and not recorded) |
 | `100000x10/key_ceremony_seconds` | 16.3 | 40.1 | within |
 | `100000x10/tally_seconds` | 284 | 274 | slower (widened by 3.3 points) |
 | `100000x10/tally_marginal_ms_per_ballot` | 2.50 | – | no-baseline |
@@ -579,20 +759,23 @@ host while other agents' builds and stacks shared it (debug binaries):
 | `100000x10/ballot_box_bytes_per_ballot`, `bulletin_board_bytes_per_ballot` | 2,145, 769 | 2,198, 784 | within |
 | `100000x10/peak_memory_windmill` | 1,054 MiB | 2,048 (80% of 2.5 GiB) | within |
 | `100000x10/peak_memory_trustee1`, `trustee2` | 214, 203 MiB | 297, 280 | within |
-| `100000x10/peak_memory_harvest` | 201 MiB | 197 | slower |
+| `100000x10/peak_memory_harvest` | 201 MiB | 197 | slower (within now: judged against its limit only, 410, 80% of 512 MiB) |
 | `100000x10/peak_memory_postgres` | 932 MiB | 2,458 (80% of 3 GiB) | within |
 | `100000x10/peak_memory_postgres_b4v6` | 49 MiB | 410 | within |
 | `100000x10/peak_memory_keycloak` | 1,416 MiB | 2,458 (80% of 3 GiB) | within |
 
-The stack went idle within seconds of every case (its own background work took 0.14 to 0.69 of a
-core). Other work held the host's cores when the 100,000-ballot case calibrated before its work
+The stack went idle within seconds of every case (the seven limited services' background work
+took 0.14 to 0.69 of a core; the idle check now counts every container of the stack). Other work held the host's cores when the 100,000-ballot case calibrated before its work
 (54,773 signatures per second on all cores against 85,000 to 88,000 otherwise): the all-core rate
 was 24.8% faster after the work and 60.7% faster when calibrated again, so the case failed as too
-noisy to judge, its import and fill unjudged and none of its values recorded. Its one-core rate
+noisy to judge, its import and fill unjudged and none of its values recorded. Under the rules above
+that drift fails nothing: the import and the fill, the only values the all-core rate scales in this
+case, are report-only, shown but not recorded, and the marginal cost is judged. Its one-core rate
 held (6.7%), so its one-core times were judged: the tally 284 s against 274 allowed and the mixing
 slower by 2%, which the same host contention explains (the capped services wait for cores the
 one-core rate does not miss). Harvest's peak, 201 MiB against peaks of 115 to 156 MiB recorded, was 4 MiB over their median
-plus the 64 MiB slack. The lane took 20 minutes with the stack start.
+plus the 64 MiB slack; harvest is now judged against its limit only, so the case would fail on the
+tally and the mixing alone. The lane took 20 minutes with the stack start.
 
 Before these rules:
 

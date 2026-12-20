@@ -191,7 +191,7 @@ fn repository() -> tempfile::TempDir {
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(
         &source,
-        "pub enum Order { Random, Custom, Alphabetical }\npub enum Algorithm {}\n// note and counting_algorithm are free text\n",
+        "pub enum Order { Random, Custom, Alphabetical }\npub enum Algorithm {}\npub struct Free { pub note: Option<String>, pub counting_algorithm: String }\n",
     )
     .unwrap();
     directory
@@ -279,14 +279,14 @@ fn every_enum_field_and_type_of_the_schema_is_indexed_or_recorded() {
     let source = repo.path().join("packages/sequent-core/src/types.rs");
     std::fs::write(
         &source,
-        "pub enum Order {}\npub enum Algorithm {}\n// layout is never read\nline\nline\nline\nline\nline\nline\n// receipts policy: only-here\n",
+        "pub enum Order {}\npub enum Algorithm {}\nlet layout = never_read();\nline\nline\nline\nline\nline\nline\nlet policy = only_here();\n",
     )
     .unwrap();
     let recorded = json!({"version": 1, "unindexed": [
         {"field": "event.presentation.receipts.policy", "enum": "event.presentation.receipts.policy",
-         "rationale": "Not configured by events (packages/sequent-core/src/types.rs `receipts policy: only-here`)."},
+         "rationale": "Not configured by events (packages/sequent-core/src/types.rs `let policy = only_here();`)."},
         {"field": "event.presentation.types.layout", "enum": "Order",
-         "rationale": "Never read (packages/sequent-core/src/types.rs `layout is never read`)."},
+         "rationale": "Never read (packages/sequent-core/src/types.rs `let layout = never_read();`)."},
         {"enum": "Algorithm", "rationale": "Stored elsewhere (packages/sequent-core/src/types.rs `pub enum Algorithm`)."}]});
     let checked = compare_all(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
@@ -322,12 +322,12 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
     assert!(
         far.problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical")),
+            .any(|p| p.contains("never names alphabetical")),
         "{:?}",
         far.problems
     );
     // The line itself.
-    assert!(compare(repo.path(), &cite("Alphabetical, // never"), &rows)
+    assert!(compare(repo.path(), &cite("Alphabetical,"), &rows)
         .problems
         .is_empty());
     // Review round 5: a line three lines away counted; only the quoted line
@@ -336,7 +336,7 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
     assert!(
         near.problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical")),
+            .any(|p| p.contains("never names alphabetical")),
         "{:?}",
         near.problems
     );
@@ -355,16 +355,236 @@ fn a_mention_keeps_its_case() {
             "rationale": format!("No writer (packages/sequent-core/src/long.rs `{quote}`).")}]})
     };
     for (line, mentioned) in [
-        ("    AlphaBetical, // x", false),
-        ("    alphaBetical, // x", false),
-        ("    Alphabetical, // x", true),
-        ("    ALPHABETICAL, // x", true),
+        ("    AlphaBetical,", false),
+        ("    alphaBetical,", false),
+        ("    Alphabetical,", true),
+        ("    ALPHABETICAL,", true),
         ("    \"alphabetical\" => x,", true),
     ] {
         std::fs::write(&source, format!("a\n{line}\nb\n")).unwrap();
         let problems = compare(repo.path(), &cite(line.trim()), &rows).problems;
         assert_eq!(problems.is_empty(), mentioned, "{line}: {problems:?}");
     }
+}
+
+/// Review round 8: the mention could sit in a comment, a message or a call's
+/// string argument on the quoted line, and a chain's anchors were never
+/// checked: only its last quote was. The name must be in the quote's code,
+/// or be a literal that is the serialized value itself.
+#[test]
+fn a_mention_is_in_the_quotes_code() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer (packages/sequent-core/src/long.rs {quote}).")}]})
+    };
+    std::fs::write(
+        &source,
+        "fn f() {\n    // the order\n    log(\"alphabetical\");\n    bail!(\"alphabetical is never set\");\n    Alphabetical,\n}\n#[serde(rename = \"alphabetical\")]\nfn g() {\n    Alphabetical,\n}\n",
+    )
+    .unwrap();
+    for (quote, why) in [
+        ("`log(\"alphabetical\");`", "never names alphabetical"),
+        (
+            "`bail!(\"alphabetical is never set\");`",
+            "never names alphabetical",
+        ),
+        ("`// the order` > `Alphabetical,`", "a comment"),
+    ] {
+        let problems = compare(repo.path(), &cite(quote), &rows).problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{quote}: {problems:?}"
+        );
+    }
+    for quote in [
+        "`#[serde(rename = \"alphabetical\")]`",
+        "`fn f() {` > `Alphabetical,`",
+    ] {
+        let problems = compare(repo.path(), &cite(quote), &rows).problems;
+        assert!(problems.is_empty(), "{quote}: {problems:?}");
+    }
+}
+
+/// Review round 9: a word's bytes include `-`, so `weighted-voting` is not named by
+/// `not-weighted-voting`.
+#[test]
+fn a_hyphenated_mention_is_a_whole_word() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/kind.rs");
+    std::fs::write(
+        &source,
+        "#[serde(rename = \"not-weighted-voting\")]\nNotWeighted,\n#[serde(rename = \"weighted-voting\")]\nWeighted,\n",
+    )
+    .unwrap();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "weighted-voting",
+            "rationale": format!("No writer (packages/sequent-core/src/kind.rs `{quote}`).")}]})
+    };
+    let problems = compare(
+        repo.path(),
+        &cite("#[serde(rename = \"not-weighted-voting\")]"),
+        &rows,
+    )
+    .problems;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("never names weighted-voting")),
+        "{problems:?}"
+    );
+    let problems = compare(
+        repo.path(),
+        &cite("#[serde(rename = \"weighted-voting\")]"),
+        &rows,
+    )
+    .problems;
+    assert!(
+        !problems.iter().any(|p| p.contains("never names")),
+        "{problems:?}"
+    );
+}
+
+/// Review round 9: a chain joined by anything but ` > ` (`>` without spaces, `→`) was read
+/// as its anchor alone.
+#[test]
+fn a_chain_is_joined_by_space_greater_than_space() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/chain.rs");
+    std::fs::write(&source, "impl Order {\n    fn alphabetical() {}\n}\n").unwrap();
+    for rationale in [
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >`fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` → `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {`  >  `fn alphabetical()`).",
+        // Review round 9c: other arrows.
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` -> `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` => `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >> `fn alphabetical()`).",
+        // Review round 9d.
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` › `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` » `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` &gt; `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >\n`fn alphabetical()`).",
+    ] {
+        let quoted = super::quoted_citations("place", rationale, repo.path());
+        assert!(
+            quoted
+                .errors
+                .iter()
+                .any(|error| error.contains("which is not ` > `")),
+            "{rationale}: {:?}",
+            quoted.errors
+        );
+    }
+    // Review round 9c: a colon between the path and its quote makes no citation.
+    let quoted = super::quoted_citations(
+        "place",
+        "No writer (packages/sequent-core/src/chain.rs: `fn alphabetical()`).",
+        repo.path(),
+    );
+    assert!(
+        quoted
+            .errors
+            .iter()
+            .any(|error| error.contains("followed by a colon")),
+        "{:?}",
+        quoted.errors
+    );
+    let quoted = super::quoted_citations(
+        "place",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` > `fn alphabetical()`).",
+        repo.path(),
+    );
+    assert!(quoted.errors.is_empty(), "{:?}", quoted.errors);
+}
+
+/// Review round 9c: what bounds a mention, deliberately. A word's bytes are
+/// letters, digits, `_` and `-`, so `PAUSED` is named by `(PAUSED)`,
+/// `"PAUSED"` or `Status::PAUSED`, not by `NOT_PAUSED`, `a-PAUSED` (another
+/// kebab-case value) or `PAUSED-x`.
+#[test]
+fn a_mention_is_bounded_by_anything_but_a_word_byte_or_a_hyphen() {
+    for named in [
+        "(PAUSED)",
+        "\"PAUSED\"",
+        "Status::PAUSED",
+        "x = PAUSED;",
+        "PAUSED",
+    ] {
+        assert!(variants::mentions("PAUSED", [named]), "{named}");
+    }
+    for other in ["NOT_PAUSED", "a-PAUSED", "PAUSED-x", "PAUSEDLY"] {
+        assert!(!variants::mentions("PAUSED", [other]), "{other}");
+    }
+}
+
+/// Review round 9c: an evidence rationale could cite `log("PAUSED")` for the
+/// value PAUSED: a quote that names the entry's value names it in its code.
+#[test]
+fn an_evidence_quote_names_its_value_in_code() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/evidence.rs");
+    std::fs::write(
+        &source,
+        "fn f() {\n    log(\"PAUSED\");\n    // PAUSED is handled here\n    handle(status);\n    if status == \"PAUSED\" {}\n}\n",
+    )
+    .unwrap();
+    let cite = |quote: &str| {
+        super::evidence_citations(
+            "place",
+            &format!("Handled at packages/sequent-core/src/evidence.rs `{quote}`."),
+            "PAUSED",
+            None,
+            repo.path(),
+        )
+    };
+    let logged = cite("log(\"PAUSED\");");
+    assert!(
+        logged
+            .iter()
+            .any(|error| error.contains("names PAUSED only outside its code")),
+        "{logged:?}"
+    );
+    assert!(cite("handle(status);").is_empty());
+    assert!(cite("if status == \"PAUSED\" {}").is_empty());
+}
+
+/// Review round 9d: an unreachable entry's citations must quote code that
+/// names its field; copied from another field's entry, they did not.
+#[test]
+fn an_unreachable_entrys_citations_name_its_field() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/slate.rs");
+    std::fs::write(
+        &source,
+        "pub struct Slate {\n    pub alias: Option<String>,\n    pub description: Option<String>,\n}\nfn build() {\n    annotations.insert(\"ivr:i18n\".to_string(), text);\n}\n",
+    )
+    .unwrap();
+    let cite = |field: &str, quote: &str| {
+        super::evidence_citations(
+            "place",
+            &format!("Declared at packages/sequent-core/src/slate.rs `{quote}`."),
+            "*",
+            Some(field),
+            repo.path(),
+        )
+    };
+    let copied = cite("description", "pub alias: Option<String>,");
+    assert!(
+        copied
+            .iter()
+            .any(|error| error.contains("names description")),
+        "{copied:?}"
+    );
+    assert!(cite("description", "pub description: Option<String>,").is_empty());
+    assert!(cite(
+        "ivr:i18n",
+        "annotations.insert(\"ivr:i18n\".to_string(), text);"
+    )
+    .is_empty());
 }
 
 /// Review round 5: a rationale could cite documentation, a README or the
@@ -423,10 +643,70 @@ fn a_mention_is_a_whole_word() {
         checked
             .problems
             .iter()
-            .any(|p| p.contains("never mention alphabetical as a whole word")),
+            .any(|p| p.contains("never names alphabetical as a whole word")),
         "{:?}",
         checked.problems
     );
+}
+
+/// Review round 6: a citation could quote a comment, a string, a test or the
+/// harness's own sources, which say whatever their author wrote. The quoted
+/// line must be the product's code.
+#[test]
+fn a_citation_quotes_product_code() {
+    let repo = repository();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let source = "pub enum Order {\n    Random, // alphabetical is never written\n}\nconst NOTE: &str = \"alphabetical never\";\n#[cfg(test)]\nmod tests {\n    fn alphabetical_unused() {}\n}\n";
+    let file = repo.path().join("packages/sequent-core/src/order.rs");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    let cite = |path: &str, quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer ({path} `{quote}`).")}]})
+    };
+    for (quote, why) in [
+        ("alphabetical is never written", "a comment"),
+        ("alphabetical never", "a string literal"),
+        ("fn alphabetical_unused", "#[cfg(test)] item"),
+    ] {
+        let problems = compare(
+            repo.path(),
+            &cite("packages/sequent-core/src/order.rs", quote),
+            &rows,
+        )
+        .problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{quote}: {problems:?}"
+        );
+    }
+    for (path, why) in [
+        ("packages/step-robot/src/order.rs", "own harness"),
+        ("packages/election-test-explorer/order.mjs", "own harness"),
+        ("packages/sequent-core/tests/order.rs", "a test or a story"),
+        (
+            "packages/sequent-core/src/order_tests.rs",
+            "a test or a story",
+        ),
+        (
+            "packages/admin-portal/src/Order.test.tsx",
+            "a test or a story",
+        ),
+        (
+            "packages/admin-portal/src/Order.stories.tsx",
+            "a test or a story",
+        ),
+        ("packages/admin-portal/src/gql/graphql.ts", "generated code"),
+    ] {
+        let file = repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "const alphabetical = 1;\n").unwrap();
+        let problems = compare(repo.path(), &cite(path, "const alphabetical = 1;"), &rows).problems;
+        assert!(
+            problems.iter().any(|p| p.contains(why)),
+            "{path}: {problems:?}"
+        );
+    }
 }
 
 /// Review round 4, 10.1 CI: the base added lines above every cited line, and
@@ -442,8 +722,7 @@ fn a_citation_quotes_its_line_and_survives_edits_above_it() {
         json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
             "rationale": rationale}]})
     };
-    let quoted =
-        cite("No writer sets it (packages/sequent-core/src/long.rs `Alphabetical, // never`).");
+    let quoted = cite("No writer sets it (packages/sequent-core/src/long.rs `Alphabetical,`).");
     let body = "line\n    Alphabetical, // never written\nline\n";
     std::fs::write(&source, body).unwrap();
     assert!(compare(repo.path(), &quoted, &rows).problems.is_empty());
@@ -486,17 +765,57 @@ fn a_citation_quotes_its_line_and_survives_edits_above_it() {
         "impl Sorted {\n    Alphabetical, // never written\n}\nimpl Order {\n    Alphabetical, // never written\n}\n",
     )
     .unwrap();
-    let narrowed = cite(
-        "No writer (packages/sequent-core/src/long.rs `impl Order {` > `Alphabetical, // never`).",
-    );
+    let narrowed =
+        cite("No writer (packages/sequent-core/src/long.rs `impl Order {` > `Alphabetical,`).");
     assert!(problems(&narrowed).is_empty(), "{:?}", problems(&narrowed));
     let missing = cite("No writer (packages/sequent-core/src/long.rs `impl Order {` > `Custom`).");
     assert!(
         problems(&missing)
             .iter()
-            .any(|p| p.contains("`Custom` after `impl Order {`")),
+            .any(|p| p.contains("`Custom` within the block of `impl Order {`")),
         "{:?}",
         problems(&missing)
+    );
+    // Text that holds a backtick is quoted in two backticks and a space.
+    std::fs::write(
+        &source,
+        "const a = 1;\n    <TextInput source={`presentation.alphabetical`} />\n",
+    )
+    .unwrap();
+    let templated = cite(
+        "No writer (packages/sequent-core/src/long.rs `` <TextInput source={`presentation.alphabetical`} /> ``).",
+    );
+    assert!(
+        problems(&templated).is_empty(),
+        "{:?}",
+        problems(&templated)
+    );
+    // Review round 7: a narrowed quote was the first match anywhere after its
+    // anchor. Past the anchor's block it is not found, and twice within it is
+    // ambiguous.
+    std::fs::write(
+        &source,
+        "impl Order {\n    fn a() {}\n}\nimpl Sorted {\n    Alphabetical, // never written\n}\n",
+    )
+    .unwrap();
+    assert!(
+        problems(&narrowed)
+            .iter()
+            .any(|p| p.contains("within the block of `impl Order {`")),
+        "{:?}",
+        problems(&narrowed)
+    );
+    std::fs::write(
+        &source,
+        "impl Order {\n    Alphabetical, // never written\n    Alphabetical, // never read\n}\n",
+    )
+    .unwrap();
+    assert!(
+        problems(&narrowed)
+            .iter()
+            .any(|p| p.contains("2 times within the block")),
+        "{:?}",
+        problems(&narrowed)
     );
 }
 
@@ -586,14 +905,14 @@ fn a_variant_without_a_level_fails_unless_recorded_unreachable() {
 
     let recorded = json!({"version": 1, "unreachable": [
         {"enum": "Order", "variant": "alphabetical",
-         "rationale": "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."}]});
+         "rationale": "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order { Random, Custom, Alphabetical }`)."}]});
     let checked = compare(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     let variant = &checked.document["enums"][0]["variants"][2];
     assert_eq!(variant["state"], "unreachable");
     assert_eq!(
         variant["rationale"],
-        "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."
+        "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order { Random, Custom, Alphabetical }`)."
     );
 
     let uncited = json!({"version": 1, "unreachable": [
@@ -670,7 +989,7 @@ fn text_fields_map_explicitly_or_are_recorded_without_an_enum() {
 
     let map = json!({"version": 1,
         "rows": [{"row": "contest.counting_algorithm", "enum": "Algorithm", "reason": "stored as text"}],
-        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs `note and counting_algorithm`)"}]});
+        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs `pub note: Option<String>, pub counting_algorithm: String`)"}]});
     let checked = compare(repo.path(), &map, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     assert_eq!(checked.document["enums"][0]["enum"], "Algorithm");
