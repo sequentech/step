@@ -13,6 +13,26 @@ export type NumericValue = number | string | null | undefined
 export type VotesByChannel = Readonly<Partial<Record<ParticipationChannel, NumericValue>>>
 export type ParticipationChannelNames = Record<KnownParticipationChannel, string>
 
+/**
+ * Rows of the participation summary table. Each row has the class
+ * `seq-tally-results-participation-summary__row` and the modifier
+ * `seq-tally-results-participation-summary__row--<value>`, which custom CSS
+ * targets: renaming a value breaks deployed styles.
+ */
+export enum EParticipationSummaryRow {
+    ELIGIBLE_CENSUS = "eligible-census",
+    TOTAL_AUDITABLE_VOTES = "total-auditable-votes",
+    TOTAL_VOTES_COUNTED = "total-votes-counted",
+    TOTAL_VALID_VOTES = "total-valid-votes",
+    TOTAL_INVALID_VOTES = "total-invalid-votes",
+    EXPLICIT_INVALID_VOTES = "explicit-invalid-votes",
+    IMPLICIT_INVALID_VOTES = "implicit-invalid-votes",
+    BLANK_VOTES = "blank-votes",
+    EXPLICIT_BLANK_VOTES = "explicit-blank-votes",
+    IMPLICIT_BLANK_VOTES = "implicit-blank-votes",
+    WEIGHT = "weight",
+}
+
 export interface ResultsParticipationSummary {
     id?: string | number
     eligibleCensus?: NumericValue
