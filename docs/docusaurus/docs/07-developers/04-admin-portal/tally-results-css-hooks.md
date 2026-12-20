@@ -32,6 +32,12 @@ a modifier for the figure it shows:
 | Implicit Blank Votes     | `.seq-tally-results-participation-summary__row--implicit-blank-votes`   |
 | Weight (weighted votes)  | `.seq-tally-results-participation-summary__row--weight`                 |
 
+Every row but Weight is shown whenever the table is. The Weight row is shown
+only in the results of an area, when the election event's weighted voting
+policy is areas weighted voting. A contest or area without a participation
+summary shows the message `.seq-tally-results-participation-summary__empty`
+instead of the table, so none of these rows exist there.
+
 Within a row, the cells are `.seq-tally-results-participation-summary__label-cell`,
 `.seq-tally-results-participation-summary__value-cell` and
 `.seq-tally-results-participation-summary__percent-cell`. The whole widget is
