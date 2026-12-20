@@ -238,6 +238,15 @@ cannot keep new events from being read. Each holds up to
 `DEFAULT_SQL_BATCH_SIZE` events, so they are written one at a time, with 10
 sent ahead.
 
+Each board gets 10 seconds to write its events of a batch, while 1,000 events
+take about 1.4 seconds. A board that does not answer in time, for example a
+large board whose index is still catching up after an immudb restart, keeps
+only its own events in the queue, and the other boards of the batch are
+written. The board is then skipped for 60 seconds, its events kept in the queue
+at once, before a write tries it again. A worker remembers the boards it skips
+across runs, so a board that hangs costs one wait a minute rather than one a
+run.
+
 A batch that is not written within 30 seconds, for example because immudb
 accepts connections but does not answer, is abandoned and ends the run. Its
 deliveries are handled like those of a board that could not be written, so
