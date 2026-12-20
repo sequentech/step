@@ -932,6 +932,16 @@ impl Calibrated {
         notes
     }
 
+    /// Whether a round with a level spread a gap in the sampler's rounds wider
+    /// than [`ROUND_SAMPLE_GAP_MS`]. Its level may carry part of a burst that
+    /// fell outside the round, overstating the cores free and so the rate
+    /// (review round 13, 1): the case is judged, and nothing of it recorded.
+    pub fn spreads_a_gap(&self) -> bool {
+        self.rounds
+            .iter()
+            .any(|round| round.stack.is_some() && round.gap_ms > ROUND_SAMPLE_GAP_MS)
+    }
+
     /// The best all-core round with a level ([`Calibrated::levelled_rounds`])
     /// on the cores the stack left free during it, or `None` without enough.
     fn corrected_rounds(&self, cores: usize) -> Option<f64> {
@@ -1112,7 +1122,8 @@ pub struct Case {
     /// with any measured something other than what it meant to: its values
     /// are judged and shown, and never recorded.
     failures: Vec<String>,
-    /// Whether a calibration of a busy stack only warned ([`BusyPolicy::Warn`])
+    /// Whether a calibration of a busy stack only warned ([`BusyPolicy::Warn`]),
+    /// a calibration used spread a sampler gap ([`Calibrated::spreads_a_gap`]),
     /// or the case's marginal cost was measured from such a case: it is judged
     /// on its values, which are not recorded.
     unrecorded: bool,
@@ -1413,6 +1424,15 @@ impl Case {
             for note in calibrated.round_notes(when) {
                 ctx.warn(note.clone());
                 self.warnings.push(note);
+            }
+            if calibrated.spreads_a_gap() && !self.unrecorded {
+                let note = format!(
+                    "The all-core calibration {when} spread a gap in the sampler's rounds: the \
+                     case is judged, and nothing of it is recorded."
+                );
+                ctx.warn(note.clone());
+                self.warnings.push(note);
+                self.unrecorded = true;
             }
         }
         let busy = busy_reasons(&waits);
@@ -1769,8 +1789,9 @@ impl Case {
                 Some((value, slack)) => {
                     if !recorded {
                         ctx.warn(
-                            "The 10,000-ballot case calibrated beside a busy stack: the marginal \
-                             cost measured from it is judged, and nothing of this case is recorded.",
+                            "The 10,000-ballot case was not recorded (a busy stack or a sampler \
+                             gap beside a calibration): the marginal cost measured from it is \
+                             judged, and nothing of this case is recorded.",
                         );
                         self.unrecorded = true;
                     }
@@ -3401,6 +3422,9 @@ mod tests {
             "{:?}",
             gap.free()
         );
+        // Review round 13 (1): a level spread over a gap may carry part of a burst from
+        // outside its round, so such a calibration's case is judged and never recorded.
+        assert!(gap.spreads_a_gap());
         let notes = gap.round_notes("before the case's work");
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(
@@ -3411,6 +3435,7 @@ mod tests {
         // and the other two correct the rate.
         let late = sampled(&every(1_250, 15_000));
         assert_eq!(late.rounds[0].stack, None);
+        assert!(!late.spreads_a_gap());
         assert!(late.corrected_per_round());
         assert!(
             (late.free().multi - 92_000.0).abs() < 1.0,
