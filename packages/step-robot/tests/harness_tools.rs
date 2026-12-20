@@ -1348,6 +1348,38 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
             .is_match(&battery),
         "the restore keys ignore the generation"
     );
+    // Review round 9 (D): a dispatch on the base branch accepts some keys' new level, and
+    // records; no other run drops a recorded run.
+    assert!(
+        Regex::new(r"STEP_ROBOT_BENCHMARK_ACCEPT: \$\{\{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/[a-z0-9./-]+' && inputs.accept_benchmark_keys \|\| '' \}\}\n")
+            .unwrap()
+            .is_match(&battery),
+        "the accepted keys reach a run other than a dispatch on the base branch"
+    );
+    assert_eq!(
+        battery
+            .matches("inputs.reset_benchmark_history || inputs.accept_benchmark_keys")
+            .count(),
+        2
+    );
+    assert!(battery.contains("accepted: $accepted}"));
+    let overlay =
+        std::fs::read_to_string(root().join(".devcontainer/docker-compose-robot-benchmark.yml"))
+            .unwrap();
+    assert!(overlay.contains("STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}"));
+    // Review round 9 (4): a pull request without the repository's variables checks the
+    // generation the newest recording run marked before judging against generation 0.
+    let check = battery
+        .find("name: Check the benchmarks' generation on a pull request without the repository's variables")
+        .unwrap();
+    let run = battery.find("name: Run the ").unwrap();
+    assert!(check < run);
+    assert!(battery.contains(
+        "if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && vars.BENCHMARK_HISTORY_GENERATION == ''"
+    ));
+    assert!(battery.contains(
+        "[[ $generation == 0 ]] && exit 0\n          rm -f .cache/benchmarks/history.json"
+    ));
     let checks = job(&workflow, "checks", "build");
     let build = checks.find("cargo build --locked -p step-robot").unwrap();
     let explorer = checks

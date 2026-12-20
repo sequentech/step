@@ -113,6 +113,7 @@ services:
       DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
       STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
       STEP_ROBOT_BENCHMARK_BUSY: ${STEP_ROBOT_BENCHMARK_BUSY:-}
+      STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}
       # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box is
       # sequent_backend.cast_vote and the bulletin board is b3's database. The electoral log
       # is in immudb, which has no tables to size.
