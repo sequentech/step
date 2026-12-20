@@ -37,12 +37,12 @@ const CUSTOM_CSS = `
 const validVotesValue = `.${ROW_CLASS}--total-valid-votes .${VALUE_CELL_CLASS}`
 const eligibleCensusValue = `.${ROW_CLASS}--eligible-census .${VALUE_CELL_CLASS}`
 
-async function outlineColors(browser: NightwatchAPI): Promise<string[]> {
+async function outlineColors(browser: NightwatchAPI): Promise<Array<string | null>> {
     return await browser.execute(
         function (selectors: string[]) {
             return selectors.map((selector) => {
                 const element = document.querySelector(selector)
-                return element ? getComputedStyle(element).outlineColor : ""
+                return element ? getComputedStyle(element).outlineColor : null
             })
         },
         [[validVotesValue, eligibleCensusValue]]
@@ -93,6 +93,8 @@ describe("tally results CSS hooks", function () {
 
     test("lets custom CSS restyle a single row", async function (browser: NightwatchAPI) {
         const [validVotesBefore, eligibleCensusBefore] = await outlineColors(browser)
+        browser.assert.ok(validVotesBefore !== null, "Total Valid Votes value cell is shown")
+        browser.assert.ok(eligibleCensusBefore !== null, "Eligible Census value cell is shown")
         browser.assert.notStrictEqual(validVotesBefore, MARKER_COLOR)
         await browser.execute(
             function (css: string) {
