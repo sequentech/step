@@ -51,6 +51,12 @@ pub const HISTORY_VARIABLE: &str = "STEP_ROBOT_BENCHMARK_HISTORY";
 /// the whole history. The workflow sets it only on a dispatch on the base
 /// branch that records (its `accept_benchmark_keys` input).
 pub const ACCEPT_VARIABLE: &str = "STEP_ROBOT_BENCHMARK_ACCEPT";
+/// The variable saying when the accepting run was created (RFC 3339): only
+/// the accepted keys' values recorded before it are dropped, so a re-run of
+/// the accepting dispatch keeps the values recorded since. The workflow sets
+/// it beside [`ACCEPT_VARIABLE`]; unset (a run on a workstation) every value
+/// of the keys is dropped.
+pub const ACCEPT_BEFORE_VARIABLE: &str = "STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE";
 
 /// The keys [`ACCEPT_VARIABLE`] names.
 fn accepted_keys() -> Vec<String> {
@@ -806,17 +812,28 @@ pub struct Calibrated {
 }
 
 /// An all-core calibration round's rate and the stack's CPU during it, in
-/// cores; `None` without samples of the round.
+/// cores; `None` without samples of the round. `gap_ms` is the widest
+/// interval between the samples an end of the round was interpolated
+/// between ([`benchmark::SpanLevel`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoundLevel {
     pub rate: f64,
     pub stack: Option<f64>,
+    pub gap_ms: u64,
 }
 
 /// How far apart the sampler's samples on either side of an all-core round's
-/// start or end may be to say the stack's CPU time then, in ms: with every
-/// core signing the sampler's rounds are up to 1.4 s apart.
+/// start or end are at most in its usual rounds, in ms: with every core
+/// signing they are up to 1.4 s apart. A round interpolated across a wider
+/// gap is said ([`Calibrated::round_notes`]).
 pub const ROUND_SAMPLE_GAP_MS: u64 = 3_000;
+
+/// How far apart those samples may be at all, in ms: across a gap of up to two
+/// rounds the cumulative CPU time still spreads the gap's CPU over the rounds
+/// on either side of it by their share of its time. The rounds run back to
+/// back, so dropping a round at a gap over [`ROUND_SAMPLE_GAP_MS`] dropped both
+/// rounds it lies between, and with one left the case failed.
+pub const ROUND_SAMPLE_MAX_GAP_MS: u64 = 10_000;
 
 /// How many all-core rounds with a level a calibration needs once one of its
 /// rounds has none ([`Calibrated::levelled_rounds`]).
@@ -830,14 +847,18 @@ pub const MIN_LEVELLED_ROUNDS: usize = 2;
 pub fn round_levels(samples: &str, rounds: &[benchmark::Round]) -> Vec<RoundLevel> {
     rounds
         .iter()
-        .map(|round| RoundLevel {
-            rate: round.rate,
-            stack: benchmark::cores_between(
+        .map(|round| {
+            let level = benchmark::cores_between(
                 samples,
                 round.start_ms,
                 round.end_ms,
-                ROUND_SAMPLE_GAP_MS,
-            ),
+                ROUND_SAMPLE_MAX_GAP_MS,
+            );
+            RoundLevel {
+                rate: round.rate,
+                stack: level.map(|level| level.cores),
+                gap_ms: level.map_or(0, |level| level.gap_ms),
+            }
         })
         .collect()
 }
@@ -884,6 +905,33 @@ impl Calibrated {
         enough.then_some(levelled)
     }
 
+    /// What this calibration's rounds leave out or spread, said as warnings
+    /// `when` it was taken: a round dropped for want of samples on both sides
+    /// of an end (while enough others have a level), and a round whose level
+    /// spread a gap in the sampler's rounds wider than [`ROUND_SAMPLE_GAP_MS`].
+    pub fn round_notes(&self, when: &str) -> Vec<String> {
+        let mut notes = Vec::new();
+        let enough = self.levelled_rounds().is_some();
+        for (index, round) in self.rounds.iter().enumerate() {
+            let number = index + 1;
+            if round.stack.is_none() && enough {
+                notes.push(format!(
+                    "All-core calibration round {number} {when} had no samples of the stack on \
+                     both sides of an end: it was dropped, and the rate taken from the rounds \
+                     with a level."
+                ));
+            } else if round.stack.is_some() && round.gap_ms > ROUND_SAMPLE_GAP_MS {
+                notes.push(format!(
+                    "All-core calibration round {number} {when} ended in a gap of {:.1} s in the \
+                     sampler's rounds: its level spreads the CPU of the gap over it by its share \
+                     of the gap's time.",
+                    round.gap_ms as f64 / 1000.0
+                ));
+            }
+        }
+        notes
+    }
+
     /// The best all-core round with a level ([`Calibrated::levelled_rounds`])
     /// on the cores the stack left free during it, or `None` without enough.
     fn corrected_rounds(&self, cores: usize) -> Option<f64> {
@@ -901,8 +949,9 @@ impl Calibrated {
         })
     }
 
-    /// Whether every all-core round was corrected by the stack's level during
-    /// it: the history's all-core values are marked so
+    /// Whether the all-core rate was corrected round by round: every round, or
+    /// at least [`MIN_LEVELLED_ROUNDS`] of them, had the stack's level during it
+    /// ([`Calibrated::levelled_rounds`]). The history's all-core values are marked so
     /// ([`benchmark::STACK_CORRECTION`]), and only those are compared with it.
     pub fn corrected_per_round(&self) -> bool {
         self.corrected_rounds(runner_cores()).is_some()
@@ -1069,6 +1118,10 @@ pub struct Case {
     unrecorded: bool,
     /// What only warned: each busy calibration under [`BusyPolicy::Warn`].
     warnings: Vec<String>,
+    /// Failures the run's report and the workflow's annotations name besides
+    /// the case's own failure: a case whose busy calibration left none of its
+    /// normalised values judged.
+    errors: Vec<String>,
 }
 
 /// The 10,000-ballot tally of the run, which the 100,000-ballot one's
@@ -1193,6 +1246,7 @@ impl Case {
             failures: Vec::new(),
             unrecorded: false,
             warnings: Vec::new(),
+            errors: Vec::new(),
         }
     }
 
@@ -1287,11 +1341,26 @@ impl Case {
             })?;
             let accepted = accepted_keys();
             if !accepted.is_empty() {
-                let (kept, dropped) = benchmark::without_keys(&history, &accepted);
+                let before = match std::env::var(ACCEPT_BEFORE_VARIABLE) {
+                    Ok(at) if !at.trim().is_empty() => Some(
+                        chrono::DateTime::parse_from_rfc3339(at.trim()).map_err(|error| {
+                            Failure::fail(format!(
+                                "{ACCEPT_BEFORE_VARIABLE}={at} is not an RFC 3339 time \
+                                 ({error}): the accepted keys' values to drop are unknown."
+                            ))
+                        })?,
+                    ),
+                    _ => None,
+                };
+                let (kept, dropped) = benchmark::without_keys(&history, &accepted, before);
+                let when = before.map_or(String::new(), |before| {
+                    format!(" (those recorded before the accepting run, created {before})")
+                });
                 ctx.warn(format!(
                     "Accepting a new level of {} ({ACCEPT_VARIABLE}): {dropped} recorded value(s) \
-                     of them dropped, so they are no-baseline and this run records their first \
-                     value; every other key is judged as usual.",
+                     of them dropped{when}, so they are judged against the values recorded \
+                     since, no-baseline until three are, and this run records its value; every \
+                     other key is judged as usual.",
                     accepted.join(", ")
                 ));
                 history = kept;
@@ -1340,6 +1409,12 @@ impl Case {
         }
         self.failures
             .extend(unsampled_reasons(&waits, require_samples));
+        for (calibrated, when) in [waits.first(), waits.last()].into_iter().flatten() {
+            for note in calibrated.round_notes(when) {
+                ctx.warn(note.clone());
+                self.warnings.push(note);
+            }
+        }
         let busy = busy_reasons(&waits);
         // Under BusyPolicy::Warn a calibration beside a busy stack only warns, and so does
         // the drift of the all-core rate a stack busy before the work alone causes
@@ -1406,18 +1481,58 @@ impl Case {
                 }
             })
             .collect();
+        // The marginal cost is one of the case's values before the drift's excuse names them.
+        self.add_marginal(ctx, session, mean_of(Calibration::SingleCore));
         let warned_noisy = warned_busy && busy.excuses_drift() && !drifted.is_empty();
         if warned_noisy {
+            // The normalised values the drift leaves unjudged, and those it leaves judged.
+            let (unjudged, still_judged): (Vec<&Metric>, Vec<&Metric>) = self
+                .values
+                .iter()
+                .map(|(metric, _)| metric)
+                .filter(|metric| {
+                    metric.rule != Rule::ReportOnly && matches!(metric.kind, Kind::Normalised(_))
+                })
+                .partition(|metric| match metric.kind {
+                    Kind::Normalised(which) => drifted.contains(&which),
+                    Kind::Absolute => false,
+                });
+            let names = |metrics: &[&Metric]| {
+                metrics
+                    .iter()
+                    .map(|metric| metric.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             let reason = format!(
                 "The calibration beside a stack busy before the work moved by more than the {:.0}% \
-                 a normalised value can be judged with ({}): the case's normalised values are \
+                 a normalised value can be judged with ({}): the case's normalised values {} are \
                  unjudged ({BUSY_VARIABLE}={}: a warning here, a failure on a push).",
                 benchmark::MAX_DRIFT * 100.0,
                 noisy.join("; "),
+                if unjudged.is_empty() {
+                    "on that rate".to_string()
+                } else {
+                    names(&unjudged)
+                },
                 BusyPolicy::Warn.as_str()
             );
             ctx.warn(reason.clone());
             self.warnings.push(reason);
+            // Nothing judged never passes: with every normalised value unjudged the excuse
+            // would leave the case passing on its absolute values alone.
+            if !unjudged.is_empty() && still_judged.is_empty() {
+                let error = format!(
+                    "Nothing of the case's normalised values was judged: the calibration beside a \
+                     stack busy before the work moved too far for {} to be judged, and the case \
+                     has no other. A busy calibration only warns ({BUSY_VARIABLE}={}), but a \
+                     case judged on nothing fails; run it again on a quieter runner.",
+                    names(&unjudged),
+                    BusyPolicy::Warn.as_str()
+                );
+                self.errors.push(error.clone());
+                self.failures.push(error);
+            }
         } else if !noisy.is_empty() {
             self.failures.push(format!(
                 "The runner is too noisy to judge this case: its calibration moved by more than \
@@ -1435,7 +1550,6 @@ impl Case {
         let product = product();
         let commit = std::env::var("GITHUB_SHA").unwrap_or_default();
         let recorded_at = chrono::Utc::now().to_rfc3339();
-        self.add_marginal(ctx, session, mean_of(Calibration::SingleCore));
         let missing = self.missing(&product);
         let mut failed = Vec::new();
         let mut judged = Vec::new();
@@ -1567,6 +1681,7 @@ impl Case {
                 "rounds": calibrated.rounds.iter().map(|round| json!({
                     "multi_measured": round.rate,
                     "stack_cores": round.stack.and_then(rounded),
+                    "sample_gap_ms": round.gap_ms,
                 })).collect::<Vec<_>>(),
             })
         };
@@ -1585,6 +1700,7 @@ impl Case {
             "remeasured": remeasured,
             "idle": {"before": self.before.quiet.to_json(), "after": after.quiet.to_json()},
             "warnings": self.warnings,
+            "errors": self.errors,
         }));
         // A case calibrated again keeps its first calibration after the work too.
         if let (Some(first), Some(case)) = (first_after, session.cases.last_mut()) {
@@ -3054,7 +3170,10 @@ mod tests {
         }
         // The tally's seconds accepted: no-baseline and recorded anew; the time per ballot
         // keeps its recorded runs.
+        std::thread::sleep(Duration::from_millis(5));
+        let created = chrono::Utc::now().to_rfc3339();
         std::env::set_var(ACCEPT_VARIABLE, format!(" {} ,", key(metrics::TALLY)));
+        std::env::set_var(ACCEPT_BEFORE_VARIABLE, &created);
         let (message, run) = push(&directory, &history, "accepted", 84.0);
         assert_eq!(message, "", "{message}");
         assert_eq!(
@@ -3082,6 +3201,23 @@ mod tests {
             assert_eq!(message, "", "{message}");
             assert_eq!(verdicts(&run, "ScalingTally")[metrics::TALLY], verdict);
         }
+        // Review round 12 (4): a re-run of the accepting dispatch, days later, dropped the
+        // key's values again, those recorded since at the new level too. With the accepting
+        // run's creation it drops only what was recorded before it: none of them.
+        std::env::set_var(ACCEPT_VARIABLE, key(metrics::TALLY));
+        std::env::set_var(ACCEPT_BEFORE_VARIABLE, &created);
+        let (message, run) = push(&directory, &history, "rerun", 84.0);
+        assert_eq!(message, "", "{message}");
+        assert_eq!(verdicts(&run, "ScalingTally")[metrics::TALLY], "within");
+        let written: Json =
+            serde_json::from_str(&std::fs::read_to_string(&history).unwrap()).unwrap();
+        assert_eq!(benchmark::recorded(&written, &key(metrics::TALLY)).len(), 5);
+        // A time that is not one fails the case rather than guess what to drop.
+        std::env::set_var(ACCEPT_BEFORE_VARIABLE, "yesterday");
+        let (message, _) = push(&directory, &history, "garbled", 84.0);
+        assert!(message.contains("is not an RFC 3339 time"), "{message}");
+        std::env::set_var(ACCEPT_VARIABLE, "");
+        std::env::set_var(ACCEPT_BEFORE_VARIABLE, "");
         let (message, _) = push(&directory, &history, "slower", 84.0 * 1.3);
         assert!(message.contains("tally_seconds"), "{message}");
     }
@@ -3176,22 +3312,75 @@ mod tests {
             calibrated.free()
         );
         assert!(calibrated.corrected_per_round());
-        // Review round 11 (3): one round without a level (a sampler's gap over 3 s at its
-        // edge) failed the case in both modes. It is dropped: the other two correct the rate.
-        let mut gap = calibrated.clone();
-        gap.rounds[1].stack = None;
+        assert!(calibrated.round_notes("before the case's work").is_empty());
+        // The samples at `offsets` (ms from the first round's start) alone.
+        let sampled = |offsets: &[u64]| -> Calibrated {
+            let mut text = String::from("#\tinterval\t1\n#\tidle\tgraphql-engine\n");
+            for offset in offsets {
+                let at = start + offset;
+                text.push_str(&format!("{at}\tgraphql-engine\tcpu\t{}\n", used(at) as u64));
+            }
+            Calibrated {
+                rounds: round_levels(&text, &rounds),
+                ..calibrated.clone()
+            }
+        };
+        let every = |from: u64, to: u64| -> Vec<u64> { (from..=to).step_by(1_250).collect() };
+        // Review rounds 11 (3) and 12 (2): a gap of 3.75 s in the sampler's rounds across the
+        // first two rounds' shared end left both without a level, and with one round left the
+        // case failed. The CPU time is cumulative: the gap's CPU is spread over the two rounds
+        // by their share of its time, both keep a level, and the gap is said.
+        let offsets: Vec<u64> = every(0, 15_000)
+            .into_iter()
+            .filter(|offset| !(3_750 < *offset && *offset < 7_500))
+            .collect();
+        let gap = sampled(&offsets);
+        assert!(
+            gap.rounds.iter().all(|round| round.stack.is_some()),
+            "{:?}",
+            gap.rounds
+        );
+        assert_eq!(gap.rounds[0].gap_ms, 3_750);
+        assert_eq!(gap.rounds[1].gap_ms, 3_750);
         assert!(gap.corrected_per_round());
         assert_eq!(gap.unsampled("before the case's work", true), None);
         assert!(
-            (gap.free().multi - 92_000.0).abs() < 1.0,
+            (gap.free().multi / 92_000.0 - 1.0).abs() < 0.05,
             "{:?}",
             gap.free()
         );
-        assert_ne!(gap.counted_multi().1, None);
-        // Two rounds without one: too few remain, no correction round by round, which CI
-        // fails on.
-        let mut unsampled = gap.clone();
-        unsampled.rounds[2].stack = None;
+        let notes = gap.round_notes("before the case's work");
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes[0].contains("round 1 before the case's work ended in a gap of 3.8 s"),
+            "{notes:?}"
+        );
+        // A sampler that started after the first round began: that round is dropped, said,
+        // and the other two correct the rate.
+        let late = sampled(&every(1_250, 15_000));
+        assert_eq!(late.rounds[0].stack, None);
+        assert!(late.corrected_per_round());
+        assert!(
+            (late.free().multi - 92_000.0).abs() < 1.0,
+            "{:?}",
+            late.free()
+        );
+        let notes = late.round_notes("before the case's work");
+        assert!(
+            notes[0].contains("round 1 before the case's work had no samples"),
+            "{notes:?}"
+        );
+        // Samples of the middle round alone: too few rounds remain, no correction round by
+        // round, which CI fails on.
+        let unsampled = sampled(&every(3_750, 11_250));
+        assert_eq!(
+            unsampled
+                .rounds
+                .iter()
+                .filter(|round| round.stack.is_some())
+                .count(),
+            1
+        );
         assert!(!unsampled.corrected_per_round());
         let reason = unsampled.unsampled("before the case's work", true).unwrap();
         assert!(
@@ -3216,6 +3405,7 @@ mod tests {
             rounds: vec![RoundLevel {
                 rate: 92_000.0,
                 stack: None,
+                gap_ms: 0,
             }],
         };
         assert_eq!(calibrated.stack(), Some(0.3));
@@ -3287,6 +3477,7 @@ mod tests {
             rounds: vec![RoundLevel {
                 rate: 92_000.0,
                 stack: during,
+                gap_ms: 0,
             }],
         };
         let (before, first, again) = (
@@ -3339,12 +3530,16 @@ mod tests {
         assert!(!busy(true, true).excuses_drift());
         assert!(!busy(false, true).excuses_drift());
         // The stack spins 1.6 cores before the 10,000-ballot case's work and is idle after
-        // it (the case's work rewrites the samples): the one-core rate's drift warns, its
-        // tally is unjudged, and the 100,000-ballot case's marginal cost is excused.
+        // it (the case's work rewrites the samples): the one-core rate's drift warns, naming
+        // the tally it leaves unjudged, and the 100,000-ballot case's marginal cost is
+        // excused. Review round 12 (3): the 10,000-ballot case then had no normalised value
+        // judged and passed on nothing; it fails, in warn mode too, with an error the
+        // workflow annotates.
         let memory = directory
             .join("out")
             .join(benchmark::DIRECTORY)
             .join(benchmark::MEMORY_FILE);
+        let memory_100k = memory.clone();
         let quiet_after = move |case: &mut Case| {
             std::fs::write(&memory, samples_with_engine(0.1, &[])).unwrap();
             the_10k_tally(case);
@@ -3371,11 +3566,32 @@ mod tests {
                 ),
             ],
         );
-        assert_eq!(messages, ["", ""], "{messages:?}");
+        assert!(
+            messages[0].contains("Nothing of the case's normalised values was judged")
+                && messages[0].contains(metrics::TALLY),
+            "{messages:?}"
+        );
+        assert_eq!(messages[1], "", "{messages:?}");
+        assert!(
+            run["cases"][0]["errors"][0]
+                .as_str()
+                .is_some_and(|error| error.contains("a case judged on nothing fails")),
+            "{run}"
+        );
         let warnings = run["cases"][0]["warnings"].to_string();
         assert!(
-            warnings.contains("beside a stack busy before the work moved by more than the 10%"),
+            warnings.contains("beside a stack busy before the work moved by more than the 10%")
+                && warnings.contains(&format!(
+                    "normalised values {} are unjudged",
+                    metrics::TALLY
+                )),
             "{warnings}"
+        );
+        let summary = benchmark::summary(&run);
+        assert!(
+            summary.contains("**Nothing judged (failed):**")
+                && summary.contains("- ScalingTally: Nothing of the case's normalised values"),
+            "{summary}"
         );
         assert_eq!(verdicts(&run, "ScalingTally")[metrics::TALLY], "unjudged");
         assert!(
@@ -3383,6 +3599,47 @@ mod tests {
             "{run}"
         );
         assert!(recorded_keys(&history).is_empty(), "{history}");
+        // A case the drift leaves a judged value passes with the warning. No case of the
+        // suite has judged values on both rates (its all-core times are report-only), so the
+        // key ceremony is made an all-core one here: the all-core rate drifts, it is unjudged
+        // and named, and the tally on one core is still judged.
+        *SESSION.lock().unwrap() = None;
+        let quiet_after_100k = move |case: &mut Case| {
+            std::fs::write(&memory_100k, samples_with_engine(0.1, &[])).unwrap();
+            the_100k_tally(case);
+            case.values
+                .retain(|(metric, _)| metric.name != metrics::KEY_CEREMONY);
+            let mut ceremony = Metric::capped_time(metrics::KEY_CEREMONY, Unit::Seconds, 15.0);
+            ceremony.kind = Kind::Normalised(Calibration::MultiCore);
+            case.record(ceremony, 25.4);
+        };
+        let (messages, run, _) = run_cases(
+            &directory,
+            &samples_with_engine(1.6, &[]),
+            vec![(
+                Profile::FullTally,
+                Box::new(quiet_after_100k),
+                vec![
+                    rates(9_500.0, 92_000.0),
+                    rates(9_500.0, 70_000.0),
+                    rates(9_500.0, 70_000.0),
+                ],
+                true,
+            )],
+        );
+        assert_eq!(messages, [""], "{messages:?}");
+        assert_eq!(run["cases"][0]["errors"], json!([]), "{run}");
+        let warnings = run["cases"][0]["warnings"].to_string();
+        assert!(
+            warnings.contains(&format!(
+                "normalised values {} are unjudged",
+                metrics::KEY_CEREMONY
+            )),
+            "{warnings}"
+        );
+        let judged = verdicts(&run, "FullTally");
+        assert_eq!(judged[metrics::KEY_CEREMONY], "unjudged");
+        assert_eq!(judged[metrics::TALLY], "no-baseline");
         // The stack spins 1.6 cores before and after the work: the drift fails the case as too
         // noisy, in warn mode as on a push, whichever rate moved.
         for policy in ["warn", "fail"] {

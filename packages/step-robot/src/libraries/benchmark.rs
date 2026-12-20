@@ -235,7 +235,9 @@ pub enum Rule {
     /// do not get shorter on a faster runner, so a run one tick later than its
     /// recorded runs does not fail on that alone where the runners differ by
     /// less than a tick's worth, and the credit never gives away more of the
-    /// runners' difference than one more quantum.
+    /// runners' difference than one more quantum. The credited allowance is
+    /// never above the median as recorded plus one `slack`, so a value later
+    /// than that passes only within the tolerance, as without the credit.
     Recorded {
         tolerance: f64,
         max_tolerance: f64,
@@ -719,7 +721,12 @@ pub fn judge(
             // and the scaled median plus two quanta. (Round 10 also capped it at the
             // tolerance's share of the scaled median, which bound only the times under
             // slack / tolerance, the ticks' own, and failed them one tick late on a runner
-            // 18% faster.)
+            // 18% faster.) The credit is at most the median as recorded less the scaled
+            // median, so the credited allowance is never above the median as recorded plus
+            // one quantum: a value later than that (a fixed overhead the work gained) passes
+            // only within the tolerance of the scaled median, as it would without the credit.
+            // Granting the credit only to a value within one quantum of the median as recorded
+            // would change no verdict.
             let quantised_from = if normalised && wall_credit && slack > 0.0 {
                 let mut values: Vec<f64> = recorded.iter().map(|entry| entry.value).collect();
                 let credit = (median(&mut values) - typical).max(0.0);
@@ -817,18 +824,35 @@ pub fn recorded_where(history: &Json, key: &str, keep: impl Fn(&Json) -> bool) -
 
 /// `history` without the entries of `keys`, and how many it dropped: a new
 /// level of those keys accepted deliberately (`STEP_ROBOT_BENCHMARK_ACCEPT`),
-/// which the run then records a first value of.
-pub fn without_keys(history: &Json, keys: &[String]) -> (Json, usize) {
+/// which the run then records a first value of. With `before` (when the
+/// accepting run was created) only the entries recorded before it are
+/// dropped: a re-run of the accepting run, days later, keeps the values
+/// recorded since at the new level. An entry without a readable
+/// `recorded_at` is an old one, and is dropped.
+pub fn without_keys(
+    history: &Json,
+    keys: &[String],
+    before: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> (Json, usize) {
     let mut kept = history.clone();
     let mut dropped = 0;
+    let since = |entry: &Json| {
+        before.is_some_and(|before| {
+            entry["recorded_at"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| at >= before)
+        })
+    };
     if let Some(entries) = kept["entries"].as_array_mut() {
-        let before = entries.len();
+        let count = entries.len();
         entries.retain(|entry| {
-            !keys
-                .iter()
-                .any(|key| entry["key"].as_str() == Some(key.as_str()))
+            since(entry)
+                || !keys
+                    .iter()
+                    .any(|key| entry["key"].as_str() == Some(key.as_str()))
         });
-        dropped = before - entries.len();
+        dropped = count - entries.len();
     }
     (kept, dropped)
 }
@@ -1058,6 +1082,26 @@ pub fn summary(run: &Json) -> String {
                 .collect::<Vec<_>>()
         })
         .collect();
+    let errors: Vec<String> = run["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|case| {
+            let name = case["case"].as_str().unwrap_or_default().to_string();
+            case["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .map(move |error| format!("- {name}: {error}\n"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !errors.is_empty() {
+        text.push_str("**Nothing judged (failed):** a busy calibration's drift left a case none of its normalised values to judge; a case judged on nothing fails, in warn mode too.\n\n");
+        text.push_str(&errors.concat());
+        text.push('\n');
+    }
     if !warnings.is_empty() {
         text.push_str("**Warned, not failed (`STEP_ROBOT_BENCHMARK_BUSY=warn`, a pull request's run):** a calibration found the stack busy. The case was judged on its values as measured and recorded nothing; on a push the same calibration fails the case.\n\n");
         text.push_str(&warnings.concat());
@@ -1370,10 +1414,22 @@ pub fn listed_services(samples: &str) -> Vec<String> {
     listed
 }
 
+/// The stack's CPU over a span ([`cores_between`]): its cores, and the widest
+/// interval between the samples it interpolated an end of the span between,
+/// in ms (0 for an end a sample fell on).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanLevel {
+    pub cores: f64,
+    pub gap_ms: u64,
+}
+
 /// The CPU the sampled services used between `start_ms` and `end_ms`
 /// exactly, in cores: each service's CPU time at either end interpolated
 /// between its samples on either side of it, which must be at most
-/// `max_gap_ms` apart. `None` when no service was sampled so, and when a
+/// `max_gap_ms` apart. The CPU time is cumulative, so across a gap in the
+/// sampler's rounds the interpolation spreads the CPU of the gap over it,
+/// each side of an end getting its share of the gap's time; how wide the gap
+/// was is [`SpanLevel::gap_ms`]. `None` when no service was sampled so, and when a
 /// service sampled within `max_gap_ms` of the span was not (a gap in the
 /// sampler's rounds at an edge): its share would be left out unsaid, so the
 /// span has no level rather than one too low. A service whose CPU time went
@@ -1387,7 +1443,7 @@ pub fn cores_between(
     start_ms: u64,
     end_ms: u64,
     max_gap_ms: u64,
-) -> Option<f64> {
+) -> Option<SpanLevel> {
     if end_ms <= start_ms {
         return None;
     }
@@ -1396,26 +1452,28 @@ pub fn cores_between(
         by_service.entry(service).or_default().push((at, cpu));
     }
     // A service's CPU time at `at`, from its samples on either side of it.
-    let at_time = |samples: &[(u64, u64)], at: u64| -> Option<(usize, f64)> {
+    let at_time = |samples: &[(u64, u64)], at: u64| -> Option<(usize, f64, u64)> {
         let after = samples.partition_point(|sample| sample.0 < at);
         let later = samples.get(after)?;
         if later.0 == at {
-            return Some((after, later.1 as f64));
+            return Some((after, later.1 as f64, 0));
         }
         let earlier = samples.get(after.checked_sub(1)?)?;
-        if later.0 - earlier.0 > max_gap_ms {
+        let gap = later.0 - earlier.0;
+        if gap > max_gap_ms {
             return None;
         }
-        let share = (at - earlier.0) as f64 / (later.0 - earlier.0) as f64;
+        let share = (at - earlier.0) as f64 / gap as f64;
         Some((
             after,
             earlier.1 as f64 + (later.1 as f64 - earlier.1 as f64) * share,
+            gap,
         ))
     };
-    let mut cores = None;
+    let mut level: Option<SpanLevel> = None;
     for samples in by_service.values_mut() {
         samples.sort_unstable();
-        let (Some((first, from)), Some((last, to))) =
+        let (Some((first, from, gap_from)), Some((last, to, gap_to))) =
             (at_time(samples, start_ms), at_time(samples, end_ms))
         else {
             let near = samples.iter().any(|(at, _)| {
@@ -1434,9 +1492,14 @@ pub fn cores_between(
         } else {
             (to - from) / 1000.0 / (end_ms - start_ms) as f64
         };
-        *cores.get_or_insert(0.0) += share;
+        let level = level.get_or_insert(SpanLevel {
+            cores: 0.0,
+            gap_ms: 0,
+        });
+        level.cores += share;
+        level.gap_ms = level.gap_ms.max(gap_from).max(gap_to);
     }
-    cores
+    level
 }
 
 /// The CPU the sampled services used between `start_ms` and `end_ms`, in
@@ -1648,6 +1711,48 @@ mod tests {
         let judged = judge(&tally, 106.5, Some(12_700.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Slower);
         assert!((judged.allowed.unwrap() - (91.5 * 10.0 / 12.7 + 32.0)).abs() < 1e-9);
+        // Review round 12 (1): a fixed overhead of 30 s on each tally, on a runner 15% faster
+        // than the recorded runs' (their work 15% faster too), fails the 10,000-ballot tally
+        // at both lines' sizes (46.4 s and 91.7 s): the allowance is the median as recorded
+        // plus one quantum, the credit being less than a quantum here.
+        for recorded_median in [46.4, 91.7] {
+            let scaled = recorded_median / 1.15;
+            let judged = judge(
+                &tally,
+                scaled + 30.0,
+                Some(11_500.0),
+                &runs(recorded_median, 10_000.0, 3),
+                0.0,
+            );
+            assert_eq!(judged.verdict, Verdict::Slower, "{judged:?}");
+            assert!(
+                (judged.allowed.unwrap() - (recorded_median + 16.0)).abs() < 1e-9,
+                "{judged:?}"
+            );
+        }
+        // The credited allowance is never above the median as recorded plus one quantum (nor
+        // the scaled median plus two), so a value later than that passes only within the
+        // tolerance, as it would without the credit: granting the credit only to a value
+        // within one quantum of the median as recorded would change no verdict.
+        for recorded_median in [20.0, 46.4, 91.7, 160.0, 230.4, 333.5] {
+            for faster in [0.7, 0.85, 1.0, 1.04, 1.15, 1.2, 1.4, 1.6] {
+                let scaled = recorded_median / faster;
+                let judged = judge(
+                    &tally,
+                    scaled,
+                    Some(10_000.0 * faster),
+                    &runs(recorded_median, 10_000.0, 3),
+                    0.0,
+                );
+                let allowed = judged.allowed.unwrap();
+                let bound = (scaled * 1.1).max(scaled.max(recorded_median) + 16.0);
+                assert!(
+                    allowed <= bound + 1e-9,
+                    "{recorded_median} {faster}: {judged:?}"
+                );
+                assert!(allowed <= (scaled * 1.1).max(scaled + 32.0) + 1e-9);
+            }
+        }
         // Review round 11 (1): the credit was also capped at the tolerance's share of the
         // scaled median, so a tick-bound time one tick late failed on a runner 20% faster:
         // 30 s recorded is 25 s scaled, allowed 25 + 2.5 + 16 = 43.5 s, and 45 s failed. It
@@ -1671,22 +1776,23 @@ mod tests {
         let text = "1000\tworker\tcpu\t0\n2000\tworker\tcpu\t2000000\n\
                     3000\tworker\tcpu\t2000000\n4000\tworker\tcpu\t2500000\n";
         // 1,500 to 3,500: 1 s of the first second's 2 cores and 0.25 s of the last's 0.5.
-        let cores = cores_between(text, 1_500, 3_500, 1_000).unwrap();
-        assert!((cores - 1.25 / 2.0).abs() < 1e-9, "{cores}");
-        assert_eq!(cores_between(text, 1_500, 3_500, 999), None);
-        assert_eq!(cores_between(text, 500, 3_500, 1_000), None);
-        assert_eq!(cores_between(text, 1_500, 4_500, 1_000), None);
+        let cores = |text: &str, start: u64, end: u64, gap: u64| {
+            cores_between(text, start, end, gap).map(|level| level.cores)
+        };
+        let level = cores_between(text, 1_500, 3_500, 1_000).unwrap();
+        assert!((level.cores - 1.25 / 2.0).abs() < 1e-9, "{level:?}");
+        assert_eq!(level.gap_ms, 1_000);
+        assert_eq!(cores(text, 1_500, 3_500, 999), None);
+        assert_eq!(cores(text, 500, 3_500, 1_000), None);
+        assert_eq!(cores(text, 1_500, 4_500, 1_000), None);
         let restarted = text.replace("3000\tworker\tcpu\t2000000", "3000\tworker\tcpu\t10");
-        assert_eq!(
-            cores_between(&restarted, 1_500, 3_500, 1_000),
-            Some(f64::INFINITY)
-        );
+        assert_eq!(cores(&restarted, 1_500, 3_500, 1_000), Some(f64::INFINITY));
         // Review round 11 (nit): a second service with a gap at an edge was left out of the
         // level unsaid. The span has no level; a service sampled far from it does not count.
         let gapped = format!("{text}1200\tother\tcpu\t0\n4000\tother\tcpu\t9000000\n");
-        assert_eq!(cores_between(&gapped, 1_500, 3_500, 1_000), None);
+        assert_eq!(cores(&gapped, 1_500, 3_500, 1_000), None);
         let gone = format!("{text}100\tother\tcpu\t0\n");
-        assert!((cores_between(&gone, 1_500, 3_500, 1_000).unwrap() - 0.625).abs() < 1e-9);
+        assert!((cores(&gone, 1_500, 3_500, 1_000).unwrap() - 0.625).abs() < 1e-9);
     }
 
     #[test]

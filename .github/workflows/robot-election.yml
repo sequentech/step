@@ -151,6 +151,13 @@ jobs:
           chmod +x "$robot"
           "$robot" benchmark-keys --check "$ACCEPT"
 
+      # Only a dispatch on the base branch records the benchmarks' history: anywhere else its
+      # accept_benchmark_keys (and reset_benchmark_history) are ignored, which is said.
+      - name: Say that a dispatch off the base branch accepts and resets nothing
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release/10.1' && (inputs.accept_benchmark_keys != '' || inputs.reset_benchmark_history)
+        run: |
+          echo "::notice title=Benchmarks::accept_benchmark_keys and reset_benchmark_history are ignored on $GITHUB_REF_NAME: only a dispatch on release/10.1 records the benchmarks' history, so this run accepts no key and resets nothing."
+
       # The shards come from one committed plan, scripts/e2e/battery-shards.json; the matrix and
       # the coverage job's expected shards derive from this selection. Each shard leaves out the
       # cases only the other product line supports (scripts/e2e/product), as run.sh does.
@@ -414,7 +421,7 @@ jobs:
               break
             fi
             runs=failed
-            sleep $((attempt * 5))
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
           done
           if [[ $runs == failed ]]; then
             echo "::warning title=Benchmarks::Listing the base branch's runs failed three times: the history could not be restored from a report."
@@ -434,7 +441,7 @@ jobs:
                 absent=1
                 break
               fi
-              sleep $((attempt * 5))
+              if (( attempt < 3 )); then sleep $((attempt * 5)); fi
             done
             if [[ -z $downloaded ]]; then
               if [[ -z $absent ]]; then
@@ -475,16 +482,18 @@ jobs:
           ARTIFACT: robot-election-10-1-shard-plurality
         run: |
           since=$(date -u -d '30 days ago' +%F)
-          generation='' history='' found='' failed=''
+          generation='' history='' found='' failed='' listed=''
           for attempt in 1 2 3; do
             if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
                 --created ">=$since" --limit 300 --json databaseId,event \
                 --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
+              listed=1
               break
             fi
             runs=''
-            sleep $((attempt * 5))
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
           done
+          [[ -n $listed ]] || failed="listing the runs on $BASE failed three times"
           while read -r run event; do
             [[ -n $run ]] || continue
             report="$RUNNER_TEMP/generation-report-$run"
@@ -498,14 +507,14 @@ jobs:
                 absent=1
                 break
               fi
-              sleep $((attempt * 5))
+              if (( attempt < 3 )); then sleep $((attempt * 5)); fi
             done
             # A run without the report (cancelled, or its report expired) is passed over, as the
             # restore above does; a download that failed ends the lookup: the next run may be of
             # an older generation than this one.
             [[ -n $absent ]] && continue
             if [[ -z $downloaded ]]; then
-              failed="downloading the report of run $run failed three times: ${out//$'\n'/ }"
+              failed="the download of run $run's report failed three times (${out//$'\n'/ })"
               break
             fi
             [[ -f $report/benchmarks/history.json ]] || continue
@@ -537,8 +546,27 @@ jobs:
           [[ -f .cache/benchmarks/history.json ]] || exit 0
           touch .cache/benchmarks/generation-unknown
           [[ -n $failed ]] || failed="no recording run's report on $BASE could be read"
-          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and $failed to say the history's generation: nothing is judged and every benchmark is no-baseline."
-          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and no recording run on %s said the generation.\n\n' "$BASE" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and the history's generation is unknown ($failed): nothing is judged and every benchmark is no-baseline."
+          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and the generation of the history is unknown (%s).\n\n' "$failed" >> "$GITHUB_STEP_SUMMARY"
+
+      # A dispatch accepting keys drops only their values recorded before it was created (the
+      # same time for every attempt of the run): a re-run of it, days later, keeps the values
+      # pushes recorded at the new level since. A time that cannot be read fails the shard
+      # rather than drop those too.
+      - name: Say when the run accepting benchmark keys was created
+        if: contains(matrix.lanes, 'plurality') && env.STEP_ROBOT_BENCHMARK_ACCEPT != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at) && [[ -n $created ]]; then
+              echo "STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE=$created" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+          done
+          echo "::error title=Benchmarks::Reading when this run was created failed three times: which recorded values of the accepted keys to drop is unknown, so none is dropped and the shard fails. Re-run it."
+          exit 1
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -672,13 +700,19 @@ jobs:
             echo "### Benchmarks: no summary was written" >> "$GITHUB_STEP_SUMMARY"
           fi
           # A pull request's busy calibrations only warn (STEP_ROBOT_BENCHMARK_BUSY=warn): the
-          # summary above lists them, and each is a warning annotation on the shard's check.
+          # summary above lists them, and each is a warning annotation on the shard's check. A
+          # case such a calibration left nothing to judge fails, and is an error annotation.
           run="$RUNNER_TEMP/robot-upload/benchmarks/run.json"
           if [[ -f $run ]]; then
             jq -r '.cases[]? | .case as $case | (.warnings // [])[] | "\($case): \(.)"' "$run" |
               while IFS= read -r warning; do
                 warning=${warning//'%'/'%25'}
                 echo "::warning title=Benchmarks (warned, not failed)::$warning"
+              done
+            jq -r '.cases[]? | .case as $case | (.errors // [])[] | "\($case): \(.)"' "$run" |
+              while IFS= read -r error; do
+                error=${error//'%'/'%25'}
+                echo "::error title=Benchmarks (nothing judged)::$error"
               done
           fi
 

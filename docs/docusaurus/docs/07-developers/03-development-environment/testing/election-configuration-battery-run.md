@@ -497,7 +497,10 @@ either, so a time of its own (not the marginal cost) is also credited towards it
 recorded, by at most one quantum: the allowance is the larger of the scaled median plus the
 tolerance and the scaled median plus `min(max(recorded median − scaled median, 0), quantum)` plus
 the quantum, never above the larger of the scaled median plus the tolerance and the scaled median
-plus two quanta. Round 10 also capped the credit at the tolerance's share of the scaled median,
+plus two quanta, nor above the median as recorded plus one quantum: a time later than that passes
+only within the tolerance of the scaled median, as it would without the credit (so granting the
+credit only to a time within one quantum of its median as recorded, as a review proposed, would
+change no verdict). Round 10 also capped the credit at the tolerance's share of the scaled median,
 which bound only times under quantum / tolerance (about 160 s), the tick-bound ones, and failed
 them one tick late on a runner about 18% faster: 30 s recorded on a runner 20% slower is 25 s
 scaled, was allowed 25 + 2.5 + 16 = 43.5 s and failed a run of 45 s; it is allowed 25 + 5 + 16 =
@@ -519,6 +522,15 @@ history (10%) the largest slowdown over the recorded runs scaled to this runner 
 | `tally_seconds`, 100,000 ballots (334 s) | 10% | 10.6% (15.3%) | 11.0% (20.5%) | 11.5% (25.8%) |
 | `tally_marginal_ms_per_ballot` (2.68 ms) | 13.3% | 14.6% (24.6%) | 15.3% (30.3%) | 15.9% (35.9%) |
 | `tally_seconds`, 10,000 ballots (92 s) | 17.4% | 29.2% | 35.1% | 40.9% |
+| A fixed overhead on each tally, in seconds (10,000 / 100,000 ballots) | 16.0 / 33.4 | 24.3 / 32.0 | 28.0 / 32.0 | 31.3 / 32.0 |
+
+The last row is the largest fixed overhead (the same seconds added to every tally, whatever its
+size) each tally lets through over its recorded runs scaled to this runner; the marginal cost, a
+difference of the two, cancels it, so the smaller of the two is what passes every guard: 16 s on
+the same runner and 31.3 s on one 20% faster, where a fixed 30 s passes. A fixed 30 s fails the
+10,000-ballot tally on a runner up to about 18% faster (the shared rule's tests hold it on one 15%
+faster at both lines' sizes). A credit smaller than one quantum would narrow this, at the cost of
+failing a tick-bound time one tick late on a faster runner (the 45 s tally above).
 
 A recorded history's spread widens each by up to 10 points. The 10,000-ballot tally is mostly
 ticks, so a tick is a large share of it on any runner: it is no guard of the work's speed, which
@@ -643,9 +655,14 @@ dispatch that resets the history, where runs are recorded, and `warn` on pull re
   case that only warned is still the reference of the 100,000-ballot case's marginal cost, which is
   judged, and that case records nothing either. A drift past 10% (of either rate) when only the
   calibration before the work was busy only warns too: that calibration is the one the stack
-  disturbed, and the work then ended its level. The case's normalised values are `unjudged`, and a
-  10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot case's marginal
-  cost, with a warning, instead of failing it. Any drift when the stack was still busy after the
+  disturbed, and the work then ended its level. The normalised values on the rate that moved are
+  `unjudged`, and the warning names them. A case so left with no normalised value judged fails, in
+  warn mode too, with an error in `run.json`'s case `errors`, the summary ("Nothing judged") and an
+  `::error` annotation: no case of the suite has judged values on both rates (its all-core times
+  are report-only), so in practice every such drift fails its case, and the excuse only spares the
+  next case: a 10,000-ballot case whose tally was left unjudged excuses the 100,000-ballot case's
+  marginal cost, with a warning, instead of failing it as missing. Round 11 let the case pass
+  judged on nothing. Any drift when the stack was still busy after the
   work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy on a
   pull request too: round 9 excused any drift beside any busy calibration, so a pull request that
   left 1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
@@ -674,12 +691,18 @@ multiplied by `cores / (cores − stack)`, the stack's cores being its level dur
 more than the idle bound, and the best corrected round counts. A round lasts five seconds: every
 core signing stretches the sampler's one-second rounds to 1.1 to 1.4 seconds (a release 10.1 lane),
 and the stack's CPU time is interpolated at the round's start and at its end between the samples on
-either side of each (at most 3 seconds apart; a round without them has no level), so its level is
-what the stack used over the round itself. A service sampled near the round but not on both sides
-of one of its ends leaves the round without a level, rather than a level that leaves it out. A
-round without a level (a gap of more than 3 seconds in the sampler's rounds at its edge) is
-dropped while two others have one; only with fewer left is the calibration without a correction
-round by round, which `STEP_E2E_REQUIRE_TOOLS=1` fails. Round 9 divided the CPU time between the first and last
+either side of each, so its level is what the stack used over the round itself. The CPU time is
+cumulative, so across a gap in the sampler's rounds (samples more than 3 seconds apart, up to 10)
+the interpolation spreads the gap's CPU over it, each round on either side of an edge getting its
+share of the gap's time: the rounds keep a level, and a warning names the round and the gap
+(`sample_gap_ms` in `run.json`'s calibration rounds). Round 11 dropped a round with a gap at its
+edge, and the rounds run back to back, so one gap at an inner edge dropped both rounds beside it
+and the case failed with one left (about one case in 16 with half a percent of the sampler's
+rounds slow). A service sampled near the round but not on both sides of one of its ends (a
+sampler that started late or stopped) leaves the round without a level, rather than a level that
+leaves it out; such a round is dropped, with a warning, while two others have one, and only with
+fewer left is the calibration without a correction round by round, which
+`STEP_E2E_REQUIRE_TOOLS=1` fails. Round 9 divided the CPU time between the first and last
 samples within the round by the time between them, which read a one-second burst between samples
 2.2 seconds apart at twice its share of the round, and the best of the three rounds then took the
 inflated round: a stack bursting two cores for one second in every five failed about one case in
@@ -832,8 +855,14 @@ request cannot: the input exists only on a manual run, and the workflow passes i
 branch. Before any shard runs, the plan job checks the keys against those the plurality lane can
 record (`step-robot benchmark-keys`, from the benchmark cases of `plurality.robot` and the services
 the benchmark overlay limits): a mistyped key fails the dispatch there, and a key whose case never
-recorded a run is still accepted. A dispatch that also resets the history ignores the keys (the
-reset drops every key). An accepted key is `no-baseline` until three recording runs hold its new
+recorded a run is still accepted. A list naming no key (blank, or commas alone) fails the check too. A
+dispatch that also resets the history ignores the keys (the reset drops every key), and a dispatch
+off the base branch ignores both inputs with a `::notice`. Only the keys' values recorded before
+the accepting run was created are dropped (`STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE`, which the shard
+reads from GitHub and which every attempt of the run shares, failing if it cannot): a re-run of the
+dispatch, days later, keeps the values pushes recorded at the new level since, rather than drop
+them again (skipping the drop on a second attempt would lose the accept of a first attempt that
+failed before it recorded). An accepted key is `no-baseline` until three recording runs hold its new
 level: until then any value of it passes, a regression included, so accept only the keys the
 change moved and read their next values. A dispatch runs the whole battery (this line's workflow
 has no input that selects a lane), so it takes as long as a full run. The recording runs of the base branch (its pushes and the
@@ -858,7 +887,9 @@ a fork's pull request is judged after a reset too. A run whose report is absent 
 expired) is passed over; a download is tried three times, and one that still fails ends the
 lookup rather than fall back to an older run's report, of an older generation maybe. When the
 lookup fails (no run listed, a download that failed, or a malformed `recorded.json`) it keeps the
-restored history but judges nothing, with a `::warning` and a line in the job summary, rather
+restored history but judges nothing, with a `::warning` and a line in the job summary that say
+which (the listing failed, the download of which run's report failed, or which marker is
+malformed), rather
 than judge against a history a reset may have replaced. A pull request from the repository
 itself reads the variable and never looks it up.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
