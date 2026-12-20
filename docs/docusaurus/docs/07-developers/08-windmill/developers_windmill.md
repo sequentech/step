@@ -252,10 +252,11 @@ own 10 seconds, and a close that fails or does not answer does not put
 committed events back in the queue.
 
 A batch that is not written within 30 seconds, for example because immudb
-accepts connections but does not answer, is abandoned and ends the run. Its
-deliveries are handled like those of a board that could not be written, so
-none reaches the delivery limit. A write that still commits after it was
-abandoned is found by its receipts, and its events are not written twice.
+accepts connections but does not answer, is abandoned and ends the run. The
+deliveries of the boards written by then are acknowledged. The others are
+handled like those of a board that could not be written, so none reaches the
+delivery limit. A write that still commits after it was abandoned is found by
+its receipts, and its events are not written twice.
 
 The dispatcher consumes the queue with a prefetch window of one batch.
 Deliveries RabbitMQ sent ahead that a run did not take go back to the queue
