@@ -810,7 +810,7 @@ fn a_row_with_an_indexed_reader_cannot_be_declared_inert() {
         Some(with(
             inert(),
             "rationale",
-            json!("See packages/core/types.rs `pub struct Fam {`"),
+            json!("See packages/core/types.rs `pub order: Option<String>,`"),
         )),
     )]));
     let report = browser_report(&fx);
@@ -822,10 +822,15 @@ fn a_row_with_an_indexed_reader_cannot_be_declared_inert() {
 fn each_finite_level_needs_its_own_storage_case() {
     let fx = Fixture::new();
     passing_suite(&fx, &[], &[]);
+    // An unreachable entry's citation names its field.
+    write(
+        &fx.root.join("packages/core/policy.rs"),
+        "pub fn policy() {}\n",
+    );
     let declared = with(
         inert(),
         "rationale",
-        json!("Declared at packages/core/types.rs `pub label: Option<String>,`"),
+        json!("Declared at packages/core/policy.rs `pub fn policy() {}`"),
     );
     fx.evidence(&full_evidence(vec![
         (("policy", "on"), Some(with(stored(), "case", json!("On")))),
@@ -1324,7 +1329,7 @@ impl Strictness {
             entry("show-in-help", "Audit button in help"),
             {"scope": "election", "field": "eml", "value": "*", "layer": "service-behaviour",
              "state": "unreachable", "kind": "output", "reason": "no-release-reader",
-             "rationale": "packages/sequent-core/src/ballot.rs `pub enable_checkable_lists: Option<String>`"},
+             "rationale": "packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`"},
         ]);
         write(&battery.join("probe/evidence.json"), &py::dumps(&evidence));
         let root = crate::tools::root();
@@ -1630,7 +1635,7 @@ fn an_unreachable_entry_needs_a_known_reason_and_a_citation() {
     let gate = st.gate();
     let entry = json!({"scope": "election", "field": "eml", "value": "*", "layer": "service-behaviour",
                        "state": "unreachable", "kind": "output", "reason": "no-release-reader",
-                       "rationale": "packages/sequent-core/src/ballot.rs `pub enable_checkable_lists: Option<String>`", "origin": "probe"});
+                       "rationale": "packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`", "origin": "probe"});
     let known = BTreeSet::from([(Some("election".to_string()), "eml".to_string())]);
     let errors = |changes: Json| {
         let mut data = entry.clone();
@@ -1703,7 +1708,7 @@ fn an_unreachable_entry_needs_a_known_reason_and_a_citation() {
     ));
     assert_eq!(
         errors(
-            json!({"rationale": "No reader (packages/sequent-core/src/ballot.rs `pub collapsible_lists: Option<String>`)."})
+            json!({"rationale": "No reader (packages/sequent-core/src/types/hasura/core.rs `pub eml: Option<String>,`)."})
         ),
         Vec::<String>::new()
     );
@@ -1732,7 +1737,7 @@ fn an_unreachable_entry_beside_evidence_for_the_same_row_or_value_is_structural(
     let stale = |value: &str| {
         json!({"scope": "election.presentation", "field": "audit_button_cfg", "layer": "portal-behaviour",
                "state": "unreachable", "kind": "configurable", "reason": "not-exposed-on-service-or-portal",
-               "rationale": "packages/sequent-core/src/ballot.rs `pub enable_checkable_lists: Option<String>`", "value": value})
+               "rationale": "packages/sequent-core/src/ballot.rs `pub audit_button_cfg: Option<AuditButtonCfg>,`", "value": value})
     };
     assert_eq!(problems(vec![]), Vec::<String>::new());
     let value = problems(vec![stale("show")]);

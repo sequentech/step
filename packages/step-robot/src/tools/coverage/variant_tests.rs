@@ -463,6 +463,11 @@ fn a_chain_is_joined_by_space_greater_than_space() {
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` -> `fn alphabetical()`).",
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` => `fn alphabetical()`).",
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` >> `fn alphabetical()`).",
+        // Review round 9d.
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` › `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` » `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` &gt; `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >\n`fn alphabetical()`).",
     ] {
         let quoted = super::quoted_citations("place", rationale, repo.path());
         assert!(
@@ -532,6 +537,7 @@ fn an_evidence_quote_names_its_value_in_code() {
             "place",
             &format!("Handled at packages/sequent-core/src/evidence.rs `{quote}`."),
             "PAUSED",
+            None,
             repo.path(),
         )
     };
@@ -544,6 +550,41 @@ fn an_evidence_quote_names_its_value_in_code() {
     );
     assert!(cite("handle(status);").is_empty());
     assert!(cite("if status == \"PAUSED\" {}").is_empty());
+}
+
+/// Review round 9d: an unreachable entry's citations must quote code that
+/// names its field; copied from another field's entry, they did not.
+#[test]
+fn an_unreachable_entrys_citations_name_its_field() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/slate.rs");
+    std::fs::write(
+        &source,
+        "pub struct Slate {\n    pub alias: Option<String>,\n    pub description: Option<String>,\n}\nfn build() {\n    annotations.insert(\"ivr:i18n\".to_string(), text);\n}\n",
+    )
+    .unwrap();
+    let cite = |field: &str, quote: &str| {
+        super::evidence_citations(
+            "place",
+            &format!("Declared at packages/sequent-core/src/slate.rs `{quote}`."),
+            "*",
+            Some(field),
+            repo.path(),
+        )
+    };
+    let copied = cite("description", "pub alias: Option<String>,");
+    assert!(
+        copied
+            .iter()
+            .any(|error| error.contains("names description")),
+        "{copied:?}"
+    );
+    assert!(cite("description", "pub description: Option<String>,").is_empty());
+    assert!(cite(
+        "ivr:i18n",
+        "annotations.insert(\"ivr:i18n\".to_string(), text);"
+    )
+    .is_empty());
 }
 
 /// Review round 5: a rationale could cite documentation, a README or the
