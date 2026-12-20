@@ -163,6 +163,10 @@ Enable it only where the admins who hold the `trustees-export` permission may ho
 
 The export reads each trustee's configuration where `trustee.sh` stores it: the secret `secrets/<TRUSTEE_NAME>_config` of AWS Secrets Manager (after `AWS_SM_KEY_PREFIX`) or HashiCorp Vault. The name of the trustee in the admin portal must be its `TRUSTEE_NAME`. With `EnvVarMasterSecret`, each trustee keeps its configuration in its own `TRUSTEE_CONFIG_PATH`, which the platform cannot read, so the export is refused.
 
+A trustee whose `TRUSTEE_CONFIG_PATH` already holds a configuration when it starts uses that file and neither reads nor writes the secrets backend. Store that same configuration at its secret before exporting: otherwise the export fails for that trustee, or holds an older configuration if the secret has one.
+
+With HashiCorp Vault, the windmill service also needs `VAULT_SERVER_URL` and `VAULT_TOKEN`.
+
 The export is always an encrypted zip (`openssl enc -aes-256-cbc -md md5`), with a password of at least 12 characters that the admin portal generates and shows once. It holds `<name>/<name>.toml` for each trustee.
 
 ## Upgrading Trustees
