@@ -167,6 +167,19 @@ jobs:
           name: robot-election-step-robot
           path: ${{ runner.temp }}/step-robot
 
+      # A dispatch's accepted keys must be keys the plurality lane can record (step-robot
+      # benchmark-keys, from plurality.robot's benchmark cases and the benchmark overlay): a
+      # mistyped key fails the dispatch here, before any shard runs, rather than accept nothing.
+      # A dispatch that also resets the history ignores them: the reset drops every key.
+      - name: Check the benchmark keys a dispatch accepts
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys != ''
+        env:
+          ACCEPT: ${{ inputs.accept_benchmark_keys }}
+        run: |
+          robot="$RUNNER_TEMP/step-robot/step-robot"
+          chmod +x "$robot"
+          "$robot" benchmark-keys --check "$ACCEPT"
+
       # Each shard gets the request's intersection with it, read with Robot's own filters; a
       # shard that would select no case is left out. A request no shard can run fails here, as
       # does an unknown lane or family.
@@ -375,8 +388,9 @@ jobs:
       # are never restored, and the next push records a first run.
       BENCHMARK_GENERATION: ${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}
       # The keys whose recorded runs a dispatch on the base branch drops (its
-      # accept_benchmark_keys); never on any other run.
-      STEP_ROBOT_BENCHMARK_ACCEPT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && inputs.accept_benchmark_keys || '' }}
+      # accept_benchmark_keys, which the plan job checked); never on any other run, nor on a
+      # dispatch that also resets the history, which drops every key.
+      STEP_ROBOT_BENCHMARK_ACCEPT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -498,7 +512,7 @@ jobs:
           ARTIFACT: robot-election-shard-plurality
         run: |
           since=$(date -u -d '30 days ago' +%F)
-          generation='' history='' found=''
+          generation='' history='' found='' failed=''
           for attempt in 1 2 3; do
             if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
                 --created ">=$since" --limit 300 --json databaseId,event \
@@ -511,11 +525,34 @@ jobs:
           while read -r run event; do
             [[ -n $run ]] || continue
             report="$RUNNER_TEMP/generation-report-$run"
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" >/dev/null 2>&1 || continue
+            downloaded='' absent=''
+            for attempt in 1 2 3; do
+              if out=$(gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" 2>&1); then
+                downloaded=1
+                break
+              fi
+              if [[ $out == *'no valid artifacts'* || $out == *'no artifact matches'* || $out == *'expired'* ]]; then
+                absent=1
+                break
+              fi
+              sleep $((attempt * 5))
+            done
+            # A run without the report (cancelled, or its report expired) is passed over, as the
+            # restore above does; a download that failed ends the lookup: the next run may be of
+            # an older generation than this one.
+            [[ -n $absent ]] && continue
+            if [[ -z $downloaded ]]; then
+              failed="downloading the report of run $run failed three times: ${out//$'\n'/ }"
+              break
+            fi
             [[ -f $report/benchmarks/history.json ]] || continue
             marker=$report/benchmarks/recorded.json
             if [[ -f $marker ]]; then
-              generation=$(jq -r '.generation // "0"' "$marker")
+              if ! generation=$(jq -er '.generation // "0" | tostring' "$marker" 2>/dev/null); then
+                failed="the benchmarks/recorded.json of run $run is malformed"
+                generation=''
+                break
+              fi
             elif [[ $event == push ]]; then
               generation=0
             else
@@ -536,7 +573,8 @@ jobs:
           # deleted on a failed lookup), but nothing is judged against a generation unknown.
           [[ -f .cache/benchmarks/history.json ]] || exit 0
           touch .cache/benchmarks/generation-unknown
-          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and no recording run's report on $BASE could be read to say the history's generation: nothing is judged and every benchmark is no-baseline."
+          [[ -n $failed ]] || failed="no recording run's report on $BASE could be read"
+          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and $failed to say the history's generation: nothing is judged and every benchmark is no-baseline."
           printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and no recording run on %s said the generation.\n\n' "$BASE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the ${{ matrix.shard }} shard
