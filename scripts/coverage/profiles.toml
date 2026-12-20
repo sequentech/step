@@ -224,6 +224,9 @@ DOC_RENDERER_BACKEND = "inplace"
 
 [profiles.wrap-map-err]
 package = "wrap-map-err"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 consumer_packages = ["windmill"]
 features = []
 limitations = [
@@ -320,6 +323,9 @@ ELECTORAL_LOG_PG_SSLMODE = "disable"
 
 [profiles.windmill]
 package = "windmill"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 features = ["operational-signing-candidate"]
 test_arguments = [
     "--include-ignored",

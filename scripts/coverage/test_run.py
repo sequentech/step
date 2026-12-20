@@ -14,6 +14,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -450,6 +451,47 @@ ELECTORAL_LOG_PG_PROVISIONING_USER = ""
                 "ELECTORAL_LOG_PG_PROVISIONING_USER": "",
             },
         )
+
+    def test_builds_two_crates_at_once_unless_the_profile_says_otherwise(
+        self,
+    ) -> None:
+        code, summary = self.attempt()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["build_environment"]["CARGO_BUILD_JOBS"], "2")
+        for summary_file in self.root.glob("coverage/sequent-core/*/summary.json"):
+            shutil.rmtree(summary_file.parent)
+        self.command_environments = []
+        self.config.write_text(
+            self.config.read_text().replace(
+                'package = "sequent-core"\n',
+                'package = "sequent-core"\nbuild_jobs = 1\n',
+                1,
+            )
+        )
+        code, summary = self.attempt()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["build_environment"]["CARGO_BUILD_JOBS"], "1")
+        self.assertTrue(
+            all(env["CARGO_BUILD_JOBS"] == "1" for env in self.command_environments)
+        )
+
+    def test_a_build_job_count_below_one_fails_before_cargo_runs(self) -> None:
+        for value in ("0", '"1"', "true"):
+            with self.subTest(build_jobs=value):
+                self.config.write_text(
+                    self.config.read_text().replace(
+                        'package = "sequent-core"\n',
+                        f'package = "sequent-core"\nbuild_jobs = {value}\n',
+                        1,
+                    )
+                )
+                with patch.object(run, "execute", side_effect=self.tool_output):
+                    with self.assertRaisesRegex(ValueError, "build_jobs"):
+                        run.measure("sequent-core", False, offline=True)
+                self.assertEqual(self.command_environments, [])
+                self.config.write_text(
+                    self.config.read_text().replace(f"build_jobs = {value}\n", "", 1)
+                )
 
     def test_offline_mode_applies_to_probes_tests_and_report_commands(self) -> None:
         self.attempt()
