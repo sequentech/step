@@ -231,12 +231,11 @@ pub enum Rule {
     /// plus the driver's poll of the work's status). A quantum is wall time and
     /// does not scale with the runner, so it is added after scaling. With
     /// `wall_credit`, a normalised value's scaled median is also raised towards
-    /// the median as recorded, by at most one `slack` and at most the
-    /// tolerance's share of the scaled median: the ticks a run waits do not get
-    /// shorter on a faster runner, so a run one tick later than its recorded
-    /// runs does not fail on that alone where the runners differ by little,
-    /// and the credit never gives away more of the runners' difference than
-    /// the lesser of one more quantum and the tolerance.
+    /// the median as recorded, by at most one `slack`: the ticks a run waits
+    /// do not get shorter on a faster runner, so a run one tick later than its
+    /// recorded runs does not fail on that alone where the runners differ by
+    /// less than a tick's worth, and the credit never gives away more of the
+    /// runners' difference than one more quantum.
     Recorded {
         tolerance: f64,
         max_tolerance: f64,
@@ -716,13 +715,15 @@ pub fn judge(
             // raised towards the median as recorded (a run on a faster runner does not get
             // through the beat's ticks any sooner, but its work is faster: the whole
             // difference of the runners would let a slower work through). The credit is at
-            // most one quantum and at most the tolerance's share of the scaled median, so the
-            // allowance is never above both the tolerance plus a quantum and the scaled
-            // median plus two quanta.
+            // most one quantum, so the allowance is never above the larger of the tolerance
+            // and the scaled median plus two quanta. (Round 10 also capped it at the
+            // tolerance's share of the scaled median, which bound only the times under
+            // slack / tolerance, the ticks' own, and failed them one tick late on a runner
+            // 18% faster.)
             let quantised_from = if normalised && wall_credit && slack > 0.0 {
                 let mut values: Vec<f64> = recorded.iter().map(|entry| entry.value).collect();
                 let credit = (median(&mut values) - typical).max(0.0);
-                typical + credit.min(slack).min(typical * tolerance)
+                typical + credit.min(slack)
             } else {
                 typical
             };
@@ -1372,8 +1373,11 @@ pub fn listed_services(samples: &str) -> Vec<String> {
 /// The CPU the sampled services used between `start_ms` and `end_ms`
 /// exactly, in cores: each service's CPU time at either end interpolated
 /// between its samples on either side of it, which must be at most
-/// `max_gap_ms` apart. Only services sampled so at both ends count; `None`
-/// when none was. A service whose CPU time went down between the samples
+/// `max_gap_ms` apart. `None` when no service was sampled so, and when a
+/// service sampled within `max_gap_ms` of the span was not (a gap in the
+/// sampler's rounds at an edge): its share would be left out unsaid, so the
+/// span has no level rather than one too low. A service whose CPU time went
+/// down between the samples
 /// restarted, which is not idle: its share is infinite. [`busy_cores`]
 /// instead divides the CPU time between the first and last sample within the
 /// span by the time between them, which reads a burst between two samples a
@@ -1414,6 +1418,12 @@ pub fn cores_between(
         let (Some((first, from)), Some((last, to))) =
             (at_time(samples, start_ms), at_time(samples, end_ms))
         else {
+            let near = samples.iter().any(|(at, _)| {
+                *at + max_gap_ms >= start_ms && *at <= end_ms.saturating_add(max_gap_ms)
+            });
+            if near {
+                return None;
+            }
             continue;
         };
         let restarted = samples[first.saturating_sub(1)..=last.min(samples.len() - 1)]
@@ -1633,11 +1643,18 @@ mod tests {
         let judged = judge(&tally, 45.0, Some(9_500.0), &thirty, 0.0);
         assert_eq!(judged.verdict, Verdict::Within);
         assert!((judged.allowed.unwrap() - 46.0).abs() < 1e-9, "{judged:?}");
-        // The credit is at most one quantum and the tolerance's share: 27% faster, 91.5 s
-        // recorded is 72 s scaled, credited 7.2 s, and 106.5 s is more than 72 + 7.2 + 16.
+        // The credit is one quantum at most: 27% faster, 91.5 s recorded is 72 s scaled, and
+        // 106.5 s is more than 72 + 16 + 16.
         let judged = judge(&tally, 106.5, Some(12_700.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Slower);
-        assert!((judged.allowed.unwrap() - (91.5 * 10.0 / 12.7 * 1.1 + 16.0)).abs() < 1e-9);
+        assert!((judged.allowed.unwrap() - (91.5 * 10.0 / 12.7 + 32.0)).abs() < 1e-9);
+        // Review round 11 (1): the credit was also capped at the tolerance's share of the
+        // scaled median, so a tick-bound time one tick late failed on a runner 20% faster:
+        // 30 s recorded is 25 s scaled, allowed 25 + 2.5 + 16 = 43.5 s, and 45 s failed. It
+        // is allowed 25 + 5 + 16 = 46 s.
+        let judged = judge(&tally, 45.0, Some(12_000.0), &runs(30.0, 10_000.0, 3), 0.0);
+        assert_eq!(judged.verdict, Verdict::Within, "{judged:?}");
+        assert!((judged.allowed.unwrap() - 46.0).abs() < 1e-9, "{judged:?}");
         // A value without a quantum is scaled as before.
         let spread = Metric::spread_time("ballot_box_fill_seconds", Unit::Seconds);
         assert_eq!(
@@ -1664,6 +1681,12 @@ mod tests {
             cores_between(&restarted, 1_500, 3_500, 1_000),
             Some(f64::INFINITY)
         );
+        // Review round 11 (nit): a second service with a gap at an edge was left out of the
+        // level unsaid. The span has no level; a service sampled far from it does not count.
+        let gapped = format!("{text}1200\tother\tcpu\t0\n4000\tother\tcpu\t9000000\n");
+        assert_eq!(cores_between(&gapped, 1_500, 3_500, 1_000), None);
+        let gone = format!("{text}100\tother\tcpu\t0\n");
+        assert!((cores_between(&gone, 1_500, 3_500, 1_000).unwrap() - 0.625).abs() < 1e-9);
     }
 
     #[test]

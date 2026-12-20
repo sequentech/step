@@ -1332,6 +1332,26 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     let version = format!("benchmarks-v{}-", step_robot::libraries::benchmark::VERSION);
     assert_eq!(battery.matches("benchmarks-v").count(), 3, "{battery}");
     assert_eq!(battery.matches(&version).count(), 3, "{version}");
+    // Review round 11 (nit): the keys' product and generation suffix are pinned.
+    let product = std::fs::read_to_string(root().join("scripts/e2e/product")).unwrap();
+    let prefix = format!(
+        "{version}{}-g${{{{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}}}-",
+        product.trim()
+    );
+    assert_eq!(
+        battery
+            .matches(&format!(
+                "key: {prefix}${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}\n"
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        battery
+            .matches(&format!("restore-keys: {prefix}\n"))
+            .count(),
+        1
+    );
     let keys =
         Regex::new(r"key: benchmarks-v[0-9]+-[a-z0-9.-]+-g\$\{\{ vars.BENCHMARK_HISTORY_GENERATION \|\| '0' \}\}-\$\{\{ github.run_id \}\}(.*)").unwrap();
     let found: Vec<String> = keys
@@ -1353,9 +1373,27 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
         "the restore keys ignore the generation"
     );
     // Review round 9 (D): a dispatch on the base branch accepts some keys' new level, and
-    // records; no other run drops a recorded run.
+    // records; no other run drops a recorded run. Review round 11 (4): not with a reset, and
+    // the plan job checks the keys against the ones the lane can record before any shard.
+    let plan = job(&workflow, "plan", "checks");
+    let check_keys = plan
+        .find("name: Check the benchmark keys a dispatch accepts")
+        .unwrap();
+    assert!(check_keys < plan.find("name: Select the shards from the plan").unwrap());
+    assert!(plan.contains("\"$robot\" benchmark-keys --check \"$ACCEPT\""));
     assert!(
-        Regex::new(r"STEP_ROBOT_BENCHMARK_ACCEPT: \$\{\{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/[a-z0-9./-]+' && inputs.accept_benchmark_keys \|\| '' \}\}\n")
+        plan.contains("&& !inputs.reset_benchmark_history && inputs.accept_benchmark_keys != ''")
+    );
+    let product = std::fs::read_to_string(root().join("scripts/e2e/product")).unwrap();
+    let tally = format!("{}/10000x10/tally_seconds", product.trim());
+    let checked = |keys: &str| step_robot(&["benchmark-keys", "--check", keys], &[], &root());
+    let known = checked(&tally);
+    assert_eq!(known.status.code(), Some(0), "{known:?}");
+    let mistyped = checked(&format!("{tally},{}/10000x10/tally_secs", product.trim()));
+    assert_eq!(mistyped.status.code(), Some(1), "{mistyped:?}");
+    assert!(String::from_utf8_lossy(&mistyped.stderr).contains("10000x10/tally_secs."));
+    assert!(
+        Regex::new(r"STEP_ROBOT_BENCHMARK_ACCEPT: \$\{\{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/[a-z0-9./-]+' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys \|\| '' \}\}\n")
             .unwrap()
             .is_match(&battery),
         "the accepted keys reach a run other than a dispatch on the base branch"
@@ -1388,6 +1426,17 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     ));
     let step = &battery[check..run];
     assert!(!step.contains("rm -f"), "{step}");
+    // Review round 11 (5, nit): a report of the newest run that failed to download was passed
+    // over for an older run's, of an older generation maybe, and a malformed recorded.json
+    // failed the step under bash -e. The download is tried three times, only an absent report
+    // is passed over, and either failure keeps the history and judges nothing.
+    assert!(!step.contains(">/dev/null 2>&1 || continue"), "{step}");
+    assert!(step.contains("[[ -n $absent ]] && continue"), "{step}");
+    assert!(step.contains("failed=\"downloading the report of run $run failed three times"));
+    assert!(step.contains(
+        "if ! generation=$(jq -er '.generation // \"0\" | tostring' \"$marker\" 2>/dev/null); then"
+    ));
+    assert!(step.contains("if [[ -n $found && $generation == 0"));
     assert!(step.contains("cp \"$history\" .cache/benchmarks/history.json"));
     assert!(step.contains("touch .cache/benchmarks/generation-unknown"));
     let unknown = battery
