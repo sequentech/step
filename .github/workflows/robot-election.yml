@@ -81,6 +81,15 @@ on:
           this run as the new history (replaces a corrupt or outdated one)
         type: boolean
         default: false
+      # A deliberate change of some benchmarks' level (a new runner image, an accepted
+      # trade-off): their recorded runs alone are dropped, so they record a first value and
+      # every other benchmark is judged as usual. Only a dispatch on the base branch can.
+      accept_benchmark_keys:
+        description: >-
+          On the base branch: benchmark keys (product/shape/metric, comma-separated) whose
+          recorded runs this run drops and records anew, accepting their new level
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -350,16 +359,19 @@ jobs:
       # glibc like the step-record-pc08 below.
       STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/.cache/robot-election/bin/step-robot
       # Whether this run records the benchmarks' history: a push to the base branch, or a
-      # dispatch on it that resets the history. Every run fails on a value it could not judge
+      # dispatch on it that resets the history or accepts some keys' new level. Every run fails on a value it could not judge
       # (the runner too noisy), so a history never stops silently.
-      STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
+      STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'true' || 'false' }}
       # A calibration that finds the stack busy fails the case where runs are recorded and
       # warns elsewhere: the idle stack's top level on these runners sits near the bound.
-      STEP_ROBOT_BENCHMARK_BUSY: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'fail' || 'warn' }}
+      STEP_ROBOT_BENCHMARK_BUSY: ${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'fail' || 'warn' }}
       # The history's generation: the repository variable BENCHMARK_HISTORY_GENERATION (0
       # unset). Raising it resets the history: the caches and reports of an older generation
       # are never restored, and the next push records a first run.
       BENCHMARK_GENERATION: ${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}
+      # The keys whose recorded runs a dispatch on the base branch drops (its
+      # accept_benchmark_keys); never on any other run.
+      STEP_ROBOT_BENCHMARK_ACCEPT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && inputs.accept_benchmark_keys || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -464,6 +476,54 @@ jobs:
             exit 0
           done <<< "$runs"
 
+      # GitHub documents repository variables for neither a pull request from a fork nor one
+      # Dependabot opens, and a variable a run is not given reads as empty, as an unset one
+      # does: such a pull request would read generation 0's history, which a raised
+      # BENCHMARK_HISTORY_GENERATION replaced. Without the variable a pull request keeps the
+      # history only when the newest recording run on the base branch marked generation 0
+      # (benchmarks/recorded.json); otherwise, or when that cannot be read, it judges
+      # nothing and says so.
+      - name: Check the benchmarks' generation on a pull request without the repository's variables
+        if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && vars.BENCHMARK_HISTORY_GENERATION == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ovcs
+          ARTIFACT: robot-election-shard-plurality
+        run: |
+          [[ -f .cache/benchmarks/history.json ]] || exit 0
+          since=$(date -u -d '30 days ago' +%F)
+          generation=''
+          for attempt in 1 2 3; do
+            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
+                --created ">=$since" --limit 300 --json databaseId,event \
+                --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
+              break
+            fi
+            runs=''
+            sleep $((attempt * 5))
+          done
+          while read -r run event; do
+            [[ -n $run ]] || continue
+            report="$RUNNER_TEMP/generation-report-$run"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" >/dev/null 2>&1 || continue
+            [[ -f $report/benchmarks/history.json ]] || continue
+            marker=$report/benchmarks/recorded.json
+            if [[ -f $marker ]]; then
+              generation=$(jq -r '.generation // "0"' "$marker")
+            elif [[ $event == push ]]; then
+              generation=0
+            else
+              continue
+            fi
+            break
+          done <<< "$runs"
+          [[ $generation == 0 ]] && exit 0
+          rm -f .cache/benchmarks/history.json
+          mkdir -p .cache/benchmarks
+          touch .cache/benchmarks/generation-unknown
+          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and the newest recording run on $BASE ${generation:+marked generation $generation}${generation:-could not be read}: generation 0's history may be one a reset replaced, so nothing is judged and every benchmark is no-baseline."
+          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION.\n\n' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run the ${{ matrix.shard }} shard
         env:
           LANES: ${{ matrix.lanes }}
@@ -487,6 +547,8 @@ jobs:
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           if [[ -f .cache/benchmarks/history.json ]]; then
             export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
+          elif [[ -f .cache/benchmarks/generation-unknown ]]; then
+            : # Said by the generation check above.
           elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
             echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
           elif [[ ,$LANES, == *,plurality,* ]]; then
@@ -503,7 +565,8 @@ jobs:
       # Every push to the base branch that reached a benchmark adds the values that passed
       # to the recorded runs. A value judged slower or worse never joins them: the baseline
       # does not move towards a regression, which fails every later push and pull request
-      # until a dispatch with reset_benchmark_history accepts it. Values the runner's noise
+      # until a dispatch accepts it (accept_benchmark_keys for its keys, reset_benchmark_history
+      # for every one). Values the runner's noise
       # left unjudged, those of a case that failed (a refused cast, an OOM kill, a missing
       # value, a busy calibration), and a commit the history already holds (a re-run
       # attempt) are never recorded. benchmarks/recorded.json marks the report of a run
@@ -516,8 +579,9 @@ jobs:
           if [[ -f $history ]]; then
             mkdir -p .cache/benchmarks
             cp "$history" .cache/benchmarks/history.json
-            printf '{"recorded": true, "run": %s, "event": "%s", "generation": "%s"}\n' \
-              "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$BENCHMARK_GENERATION" \
+            jq -n --argjson run "$GITHUB_RUN_ID" --arg event "$GITHUB_EVENT_NAME" \
+              --arg generation "$BENCHMARK_GENERATION" --arg accepted "$STEP_ROBOT_BENCHMARK_ACCEPT" \
+              '{recorded: true, run: $run, event: $event, generation: $generation, accepted: $accepted}' \
               > "$STEP_E2E_OUTPUT_DIR/benchmarks/recorded.json"
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi

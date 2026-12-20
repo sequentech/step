@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value as Json};
 
 use super::benchmark::{Metric, Unit};
-use super::benchmark_case::{self, metrics, Case, Profile, TICK_SECONDS};
+use super::benchmark_case::{
+    self, metrics, Case, Profile, IMPORT_POLL_SECONDS, POLL_SECONDS, TICK_SECONDS,
+};
 use super::benchmark_storage::{self, Store};
 use super::cast_load::{self, Plan};
 use super::fixtures;
@@ -547,7 +549,8 @@ impl PluralityElection {
             grouped(&count)
         ));
         self.measured(
-            Metric::spread_time(metrics::VOTER_IMPORT, Unit::Seconds),
+            Metric::spread_time(metrics::VOTER_IMPORT, Unit::Seconds)
+                .quantised(IMPORT_POLL_SECONDS),
             imported,
         );
         Ok(())
@@ -647,7 +650,11 @@ impl PluralityElection {
         timeout: u64,
     ) -> Result<(), Failure> {
         // A benchmark sees the end of the work sooner.
-        let interval = if self.bench.is_some() { 1.0 } else { 3.0 };
+        let interval = if self.bench.is_some() {
+            POLL_SECONDS
+        } else {
+            3.0
+        };
         let query = format!("query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}");
         let admin = Hasura::admin()?;
         let mut last: Json = Json::Null;
@@ -706,7 +713,11 @@ impl PluralityElection {
             600,
         )?;
         self.measured(
-            Metric::capped_time(metrics::KEY_CEREMONY, Unit::Seconds, TICK_SECONDS),
+            Metric::capped_time(
+                metrics::KEY_CEREMONY,
+                Unit::Seconds,
+                TICK_SECONDS + POLL_SECONDS,
+            ),
             started.elapsed().as_secs_f64(),
         );
         let row = py::single(
@@ -1051,7 +1062,7 @@ impl PluralityElection {
         self.tally_succeeded = Some(Instant::now());
         ctx.info(format!("The tally took {seconds:.1} seconds."));
         self.measured(
-            Metric::capped_time(metrics::TALLY, Unit::Seconds, TICK_SECONDS),
+            Metric::capped_time(metrics::TALLY, Unit::Seconds, TICK_SECONDS + POLL_SECONDS),
             seconds,
         );
         let ballots = self.ballots;
@@ -1064,7 +1075,7 @@ impl PluralityElection {
                 Metric::capped_time(
                     metrics::TALLY_PER_BALLOT,
                     Unit::Milliseconds,
-                    TICK_SECONDS * per_ballot,
+                    (TICK_SECONDS + POLL_SECONDS) * per_ballot,
                 ),
                 seconds * per_ballot,
             );
@@ -1211,7 +1222,11 @@ impl PluralityElection {
             "The results documents were stored {seconds:.1} seconds after the tally succeeded."
         ));
         self.measured(
-            Metric::capped_time(metrics::RESULTS_DOCUMENTS, Unit::Seconds, TICK_SECONDS),
+            Metric::capped_time(
+                metrics::RESULTS_DOCUMENTS,
+                Unit::Seconds,
+                TICK_SECONDS + RESULTS_DOCUMENTS_POLL,
+            ),
             seconds,
         );
         Ok(())

@@ -428,9 +428,25 @@ large change. Each key keeps its last five values. A key with fewer than three r
 no baseline yet: its value is shown as `no-baseline`, recorded, and fails nothing, so one early run
 cannot set the bar. The key ceremony, the tally, its phases and the results documents advance when
 Windmill's beat reviews the boards, every 15 seconds by default on both lines
-(`review_boards_interval`), so their time moves by up to one tick with no change in the work: they
-may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
-the tolerance. The marginal cost is the difference of two such times, so it has two ticks.
+(`review_boards_interval`), and the driver sees their end at its next poll of the work's status
+(every second for the ceremony and the tally, every half second for the documents; the phases come
+from the tally's execution timestamps, without a poll). So their time moves by up to one tick and
+one poll with no change in the work: they may exceed their recorded runs by that quantum (16
+seconds for the tally, or its share per ballot) even when that is more than the tolerance. The
+quantum is wall time, which a faster runner does not shorten: it is added after the recorded values
+are scaled to this runner, to the larger of their scaled median and their median as recorded, so a
+run one tick later than its recorded runs never fails on that alone, whichever runner recorded
+them. In a release 10.1 lane a 10,000-ballot tally of 106.5 s, one tick after its recorded runs'
+91.5 s, failed against 104.2 s allowed: the tick was added to the recorded runs scaled down to
+87.3 s for a faster runner. A tally 30% slower than its recorded runs still fails (the shared
+rule's test holds both, for the seconds, the times per ballot, the phases and the marginal cost,
+recorded on a faster runner and on a slower one). For a time the beat dominates a faster runner is
+not faster, so the scaled median alone would hold it to a time it cannot reach; the price is that
+on a runner much faster than the recorded runs' a slowdown of the work itself up to the runners'
+difference passes. The marginal cost is the difference of two such times, so it has two ticks and
+two polls. `step-cli`'s import polls its task every 3 seconds, so the import's time has that
+quantum too (it is report-only); the fill inserts its copies in one command per area, without a
+poll.
 
 Report-only values are measured, shown and recorded (unless their calibration drifted past the
 bound, below), and never fail: the 99th percentile of a
@@ -485,8 +501,9 @@ the rate on one core; work spread over uncapped services (Keycloak, Hasura, harv
 the import, the fill, casting under load) by the rate on every core the driver sees. Sizes and
 memory are absolute and never scaled.
 
-Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates before its work and after it, each time once the whole stack
+The one-core rate is the fastest of five one-second rounds, since other work on the runner only
+slows a round; the all-core rate is the best of three three-second rounds, each corrected for the
+stack's level during it (below). Each case measures both rates before its work and after it, each time once the whole stack
 has gone idle, and a case whose stack does not go idle fails. The run script's sampler writes the
 CPU time (`cpu.stat`'s `usage_usec`) of every running container of the Compose project: the limited
 services beside their memory, and every other one (Hasura, the queues, the object store, the
@@ -513,7 +530,8 @@ it measured) does not measure the runner, and a stack that stays busy (a pull re
 a task spinning) is a regression of its own. A calibration without any CPU samples when
 `STEP_E2E_REQUIRE_TOOLS=1`, which CI sets, or one where any listed container had no CPU sample over
 the window (its cgroup was not resolved, it was recreated, or it was not running when the sampler
-started), cannot say whether the stack was idle: under `STEP_E2E_REQUIRE_TOOLS=1` it fails its
+started), whether the wait ended idle or busy, or one without samples of the time its rates were
+measured or of each all-core round, cannot say whether the stack was idle: under `STEP_E2E_REQUIRE_TOOLS=1` it fails its
 case, on a pull request too. Locally it calibrates and says so. Each wait (how long, whether the
 stack went idle, its cores, the bound, the busiest containers of a busy stack and the containers
 without a sample) is recorded in `run.json`'s `cases`, in the summary and in the Explorer, beside
@@ -541,7 +559,12 @@ dispatch that resets the history, where runs are recorded, and `warn` on pull re
   it records nothing, and the warning is in the step's log, the job summary, a `::warning`
   annotation on the shard's check, `run.json`'s case `warnings` and the Explorer. A 10,000-ballot
   case that only warned is still the reference of the 100,000-ballot case's marginal cost, which is
-  judged, and that case records nothing either.
+  judged, and that case records nothing either. A drift past 10% that follows a busy calibration
+  only warns too (the stack's level, not the runner, moved it): the case's normalised values are
+  `unjudged`, and a 10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot
+  case's marginal cost, with a warning, instead of failing it. Only the calibrations a case is
+  judged with give busy reasons: a first calibration after the work that was taken again for its
+  drift is not one of them.
 - A push fails on all of these, busy calibrations included. A regression a pull request's own busy
   stack hid (a task it left spinning, which slows its values and keeps them unjudged as busy) fails
   the next push, and stays red on every later push and pull request until the history is reset
@@ -560,13 +583,21 @@ fast, about 33.5% lower (0.70 × 0.95). Without drift and with a steady history,
 10% slower (and more than one tick, for work Windmill's beat advances) or a load more than 15% lower
 than its recorded runs fails.
 
-The all-core rate is taken on the cores the stack left free: each calibration's all-core rate is
-multiplied by `cores / (cores − stack)`, the stack's cores being its level while the rates were
-measured (its level when the wait ended without samples of that time: a level still falling then
-would correct for a load that was gone), never more than the idle bound. The values
-recorded with it say so (`stack_corrected` in `history.json`); all-core values recorded before the
-correction are not compared with it, so the load's two judged values have no baseline until three
-pushes recorded corrected ones. Without the correction a load the stack keeps up at both
+The all-core rate is taken on the cores the stack left free: each all-core round's rate is
+multiplied by `cores / (cores − stack)`, the stack's cores being its level during that round, never
+more than the idle bound, and the best corrected round counts. A round lasts three seconds, three of
+the sampler's one-second rounds, so its samples within each round (two at least, two seconds apart
+or more) say what the stack used during it. Round 8 corrected the fastest round by the stack's level
+over the whole calibration, which over-corrected: a bursty idle stack's fastest round is the one it
+paused in. Levels of 0.97, 0.04 and 0.5 of a core over three rounds over-corrected by 13%, and a
+review's simulation of 0.1 of a core with bursts of 1.5 cores for 3 seconds every 15 gave 23% of
+false drift on the load cases, after which inflated calibrations in the history let a 25% drop pass
+a third of the time. Without samples of each round the fastest round is corrected by the stack's
+level while the rates were measured, or when the wait ended; under `STEP_E2E_REQUIRE_TOOLS=1` that
+fails the case (above). The values recorded with the round-by-round correction say so
+(`"stack_corrected": "per_round"` in `history.json`) and are compared only with values that do, and
+values without it only with values without it: values recorded before it (round 8's `true`) have no
+baseline until three pushes recorded corrected ones. Without the correction a load the stack keeps up at both
 calibrations (under the bound, so idle) lowers the all-core rate the history's values are scaled
 to: at 1.2 of four cores the rate falls to 70%, so casts per second could fall to 0.70 × 0.85 =
 0.595 of their recorded runs at the 15% tolerance (40.5% lower) or 0.70 × 0.70 = 0.49 at the 30%
@@ -590,7 +621,9 @@ one-core rate is not corrected.
 
 Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
-fails on every run, pull request or push, with "the runner is too noisy to judge this case": its
+fails on every run, pull request or push (but a pull request's busy calibration, above), with "the
+runner is too noisy to judge this case", which gives the all-core rates as corrected for the stack,
+with the rates measured and the stack's cores beside each: its
 judged normalised values are `unjudged`, and nothing of the case is recorded. Only the rates the
 case's judged values use count: a report-only value is never judged, so its calibration's drift
 fails nothing (the 100,000-ballot case's all-core values, the import and the fill, are all
@@ -683,6 +716,30 @@ gh variable set BENCHMARK_HISTORY_GENERATION --body 1   # one more than the curr
 
 A manual run on the base branch with the workflow's `reset_benchmark_history` input resets it too,
 and records at once, but GitHub offers a manual run only for a workflow the default branch has.
+
+To accept a deliberate change of a few values' level (a new runner image, an accepted trade-off)
+without leaving every other value unjudged for three pushes, a manual run on the base branch with
+the workflow's `accept_benchmark_keys` input (keys as `product/shape/metric`, comma-separated, as
+`run.json` and the summary name them) drops those keys' recorded runs alone
+(`STEP_ROBOT_BENCHMARK_ACCEPT`): they are `no-baseline` and record a first value, and every other key
+is judged as usual. The run records like a push, in the current generation, and its
+`benchmarks/recorded.json` names the keys it accepted, so neither the cache (it saves the newest)
+nor the restore from a report (the newest recording run's) brings the dropped runs back. A pull
+request cannot: the input exists only on a manual run, and the workflow passes it only on the base
+branch.
+
+```bash
+gh workflow run robot-election.yml --ref ovcs -f lanes=plurality \
+  -f accept_benchmark_keys=ovcs/10000x10/tally_seconds,ovcs/100000x10/tally_seconds
+```
+
+GitHub documents repository variables for neither a pull request from a fork nor one Dependabot
+opens, and a variable a run is not given reads as empty, like an unset one. So a pull request that
+sees no `BENCHMARK_HISTORY_GENERATION` checks the generation the newest recording run on the base
+branch marked (`benchmarks/recorded.json`, or a push from before the marker: generation 0): it keeps
+generation 0's history only when that run's generation is 0, and otherwise (or when no report can
+be read) judges nothing, with a `::warning` and a line in the job summary, rather than judge against
+a history a reset replaced.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
 newest recording run's report (below).
 

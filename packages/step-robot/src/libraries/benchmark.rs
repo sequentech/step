@@ -130,10 +130,16 @@ pub const SUMMARY_FILE: &str = "summary.md";
 pub const MEMORY_PREFIX: &str = "peak_memory_";
 /// The memory samples the run script writes (see [`memory_peaks`]).
 pub const MEMORY_FILE: &str = "memory.tsv";
-/// How long each calibration round signs for.
+/// How long each one-core calibration round signs for.
 const ROUND_SECONDS: f64 = 1.0;
 /// Calibration rounds; the fastest counts, since other work on the host only slows a round.
 const ROUNDS: usize = 5;
+/// How long each all-core calibration round signs for: three of the memory
+/// sampler's one-second rounds, so its samples within each round (two at
+/// least, two seconds apart or more) say what the stack used during it.
+pub const MULTI_ROUND_SECONDS: f64 = 3.0;
+/// All-core calibration rounds.
+const MULTI_ROUNDS: usize = 3;
 
 /// Which way is better.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,7 +224,12 @@ pub enum Rule {
     /// up to `max_tolerance`, so a noisy history cannot fail a run as good as
     /// the runs it holds, and one bad recorded run cannot hide a large change.
     /// The allowance is at least `slack` (in the metric's unit) beyond the
-    /// median: the quantum of a time a periodic task advances.
+    /// median: the quantum of a time a periodic task advances (Windmill's beat,
+    /// plus the driver's poll of the work's status). A quantum is wall time and
+    /// does not scale with the runner: for a normalised value it is added after
+    /// scaling, to the larger of the scaled median and the median as recorded,
+    /// so a run one quantum later than its recorded runs never fails on that
+    /// alone, on a faster runner too.
     Recorded {
         tolerance: f64,
         max_tolerance: f64,
@@ -302,7 +313,8 @@ impl Metric {
 
     /// A time of work in the capped services, judged by [`TIME_RULE`] with
     /// `tick` of slack: Windmill's beat advances that work once per tick, so
-    /// the time moves by up to one tick with no change in the work.
+    /// the time moves by up to one tick with no change in the work (the caller
+    /// adds the interval it polls the work's status at).
     pub fn capped_time(name: &str, unit: Unit, tick: f64) -> Self {
         let rule = match TIME_RULE {
             Rule::Recorded {
@@ -334,6 +346,16 @@ impl Metric {
             Kind::Normalised(Calibration::MultiCore),
             TIME_RULE,
         )
+    }
+
+    /// The same metric with `quantum` of slack (see [`Rule::Recorded`]): a
+    /// time measured by polling at that interval.
+    #[must_use]
+    pub fn quantised(mut self, quantum: f64) -> Self {
+        if let Rule::Recorded { slack, .. } = &mut self.rule {
+            *slack = slack.max(quantum);
+        }
+        self
     }
 
     /// Bytes per ballot, judged by [`STORAGE_RULE`].
@@ -449,13 +471,28 @@ pub struct Rates {
     pub multi: f64,
 }
 
+/// One all-core calibration round: when it signed (ms since the epoch) and
+/// its rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Round {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub rate: f64,
+}
+
 impl Rates {
     /// Measures both rates.
     pub fn measure() -> Self {
-        Self {
-            single: single_core(),
-            multi: multi_core(),
-        }
+        Self::measure_rounds().0
+    }
+
+    /// Measures both rates, with each all-core round: the all-core rate is
+    /// the fastest round's.
+    pub fn measure_rounds() -> (Self, Vec<Round>) {
+        let single = single_core();
+        let rounds = multi_core_rounds();
+        let multi = rounds.iter().map(|round| round.rate).fold(0.0, f64::max);
+        (Self { single, multi }, rounds)
     }
 
     /// The rate `calibration` names.
@@ -483,30 +520,45 @@ pub fn drift(before: f64, after: f64) -> f64 {
 
 /// Signatures per second while `threads` threads sign: the fastest of [`ROUNDS`] rounds.
 fn signing_rate(threads: usize) -> f64 {
-    signing_rounds(threads, ROUNDS)
+    signing_rounds(threads, ROUNDS, ROUND_SECONDS)
+        .iter()
+        .map(|round| round.rate)
+        .fold(0.0, f64::max)
 }
 
-/// The fastest of `rounds` rounds of `threads` threads signing.
-fn signing_rounds(threads: usize, rounds: usize) -> f64 {
+/// `rounds` rounds of `threads` threads signing for `seconds` each.
+fn signing_rounds(threads: usize, rounds: usize, seconds: f64) -> Vec<Round> {
+    let epoch_ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            })
+    };
     (0..rounds)
         .map(|_| {
+            let start_ms = epoch_ms();
             let start = Instant::now();
             let signed: u64 = std::thread::scope(|scope| {
                 let workers: Vec<_> = (0..threads)
-                    .map(|thread| scope.spawn(move || sign_for(thread)))
+                    .map(|thread| scope.spawn(move || sign_for(thread, seconds)))
                     .collect();
                 workers
                     .into_iter()
                     .map(|worker| worker.join().unwrap_or(0))
                     .sum()
             });
-            signed as f64 / start.elapsed().as_secs_f64()
+            Round {
+                start_ms,
+                end_ms: epoch_ms(),
+                rate: signed as f64 / start.elapsed().as_secs_f64(),
+            }
         })
-        .fold(0.0, f64::max)
+        .collect()
 }
 
-/// Signs for [`ROUND_SECONDS`]; how many signatures.
-fn sign_for(thread: usize) -> u64 {
+/// Signs for `seconds`; how many signatures.
+fn sign_for(thread: usize, seconds: f64) -> u64 {
     let seed = [u8::try_from(thread % 256).unwrap_or(0); 32];
     let Ok(pair) = ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed) else {
         return 0;
@@ -514,7 +566,7 @@ fn sign_for(thread: usize) -> u64 {
     let start = Instant::now();
     let mut signed = 0u64;
     let mut message = [0u8; 64];
-    while start.elapsed().as_secs_f64() < ROUND_SECONDS {
+    while start.elapsed().as_secs_f64() < seconds {
         for _ in 0..64 {
             let signature = pair.sign(&message);
             message[..8].copy_from_slice(&signature.as_ref()[..8]);
@@ -529,9 +581,14 @@ pub fn single_core() -> f64 {
     signing_rate(1)
 }
 
-/// Ed25519 signatures per second on every core this process may use.
-pub fn multi_core() -> f64 {
-    signing_rate(std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+/// Ed25519 signatures per second on every core this process may use, in
+/// each of [`MULTI_ROUNDS`] rounds of [`MULTI_ROUND_SECONDS`].
+pub fn multi_core_rounds() -> Vec<Round> {
+    signing_rounds(
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+        MULTI_ROUNDS,
+        MULTI_ROUND_SECONDS,
+    )
 }
 
 fn median(values: &mut [f64]) -> f64 {
@@ -624,12 +681,21 @@ pub fn judge(
                 return judged(Verdict::NoBaseline, None, None, None);
             }
             let typical = median(&mut scaled_values);
+            // A quantised time: its quantum is added after scaling, to no less than the
+            // median as recorded (a run on a faster runner does not get through the beat's
+            // ticks any sooner).
+            let quantised_from = if normalised && slack > 0.0 {
+                let mut values: Vec<f64> = recorded.iter().map(|entry| entry.value).collect();
+                typical.max(median(&mut values))
+            } else {
+                typical
+            };
             let steady = tolerance.max(spread(&scaled_values).min(max_tolerance));
             let widening = if normalised { drift / 2.0 } else { 0.0 };
             let tolerance = (steady + widening).min(max_tolerance.max(steady));
             let widened = tolerance - steady;
             let allowed = match metric.direction {
-                Direction::Lower => (typical * (1.0 + tolerance)).max(typical + slack),
+                Direction::Lower => (typical * (1.0 + tolerance)).max(quantised_from + slack),
                 Direction::Higher => (typical * (1.0 - tolerance)).min(typical - slack),
             };
             let tolerance = if typical > 0.0 {
@@ -690,9 +756,15 @@ pub fn recorded(history: &Json, key: &str) -> Vec<Recorded> {
 
 /// The field an entry of an all-core value carries when its calibration is
 /// the all-core rate on the cores the stack left free (see
-/// `benchmark_case::free_rates`): an entry without it was calibrated beside
-/// whatever the idle stack used, and is not compared with one that was not.
+/// `benchmark_case::free_rates`), with [`STACK_CORRECTION`]: an entry
+/// without it was calibrated beside whatever the idle stack used, or
+/// corrected another way, and is not compared with one that was not.
 pub const STACK_CORRECTED: &str = "stack_corrected";
+/// How the all-core rate was corrected: each all-core round by the stack's
+/// level during that round, the best corrected round counting. (Review round
+/// 8's `true` corrected the fastest round by the level over the whole
+/// calibration.)
+pub const STACK_CORRECTION: &str = "per_round";
 
 /// [`recorded`], of the entries `keep` accepts.
 pub fn recorded_where(history: &Json, key: &str, keep: impl Fn(&Json) -> bool) -> Vec<Recorded> {
@@ -708,6 +780,24 @@ pub fn recorded_where(history: &Json, key: &str, keep: impl Fn(&Json) -> bool) -
             })
         })
         .collect()
+}
+
+/// `history` without the entries of `keys`, and how many it dropped: a new
+/// level of those keys accepted deliberately (`STEP_ROBOT_BENCHMARK_ACCEPT`),
+/// which the run then records a first value of.
+pub fn without_keys(history: &Json, keys: &[String]) -> (Json, usize) {
+    let mut kept = history.clone();
+    let mut dropped = 0;
+    if let Some(entries) = kept["entries"].as_array_mut() {
+        let before = entries.len();
+        entries.retain(|entry| {
+            !keys
+                .iter()
+                .any(|key| entry["key"].as_str() == Some(key.as_str()))
+        });
+        dropped = before - entries.len();
+    }
+    (kept, dropped)
 }
 
 /// `history` with `entries` appended, keeping the last [`KEPT_RUNS`] of each
@@ -1401,6 +1491,57 @@ mod tests {
         );
     }
 
+    /// Review round 8: the 10,000-ballot tally of a release 10.1 lane took 106.5 s, one
+    /// beat tick after its recorded runs' 91.5 s, and failed against 104.2 s allowed: the
+    /// recorded runs, from a slower runner, were scaled down to 87.3 s before the tick was
+    /// added. The tick (and the driver's one-second poll) is added after scaling, to no
+    /// less than the recorded median; a 30% slower tally still fails.
+    #[test]
+    fn a_tally_one_tick_late_passes_and_thirty_percent_slower_fails() {
+        let tally = Metric::capped_time("tally_seconds", Unit::Seconds, 16.0);
+        // The lane's history and its run (calibrations 10,579 and 10,316: their mean).
+        let recorded = [
+            at(90.583, 10_067.455),
+            at(106.555, 9_970.985),
+            at(91.551, 9_821.344),
+        ];
+        let now = (10_579.0 + 10_316.0) / 2.0;
+        assert_eq!(verdict(&tally, 106.532, now, &recorded), Verdict::Within);
+        assert_eq!(
+            verdict(&tally, 92.53 + 15.0, now, &recorded),
+            Verdict::Within
+        );
+        assert_eq!(
+            verdict(&tally, 91.551 * 1.3, now, &recorded),
+            Verdict::Slower
+        );
+        // Recorded on a faster runner (12,700 signatures per second) and judged on a
+        // slower one: the scaled baseline is 116.2 s.
+        let recorded = runs(91.5, 12_700.0, 3);
+        let scaled = 91.5 * 12_700.0 / 10_000.0;
+        assert_eq!(
+            verdict(&tally, scaled + 15.0, 10_000.0, &recorded),
+            Verdict::Within
+        );
+        assert_eq!(
+            verdict(&tally, scaled * 1.3, 10_000.0, &recorded),
+            Verdict::Slower
+        );
+        // And the other way round: the beat's ticks are no shorter on a faster runner.
+        let recorded = runs(91.5, 10_000.0, 3);
+        assert_eq!(verdict(&tally, 106.5, 12_700.0, &recorded), Verdict::Within);
+        assert_eq!(
+            verdict(&tally, 91.5 * 1.3, 12_700.0, &recorded),
+            Verdict::Slower
+        );
+        // A value without a quantum is scaled as before.
+        let spread = Metric::spread_time("ballot_box_fill_seconds", Unit::Seconds);
+        assert_eq!(
+            verdict(&spread, 91.5 * 1.15, 12_700.0, &recorded),
+            Verdict::Slower
+        );
+    }
+
     #[test]
     fn a_first_run_has_no_baseline() {
         assert_eq!(verdict(&time(), 100.0, 1000.0, &[]), Verdict::NoBaseline);
@@ -2085,8 +2226,14 @@ broken line
 
     #[test]
     fn calibration_measures_positive_rates() {
-        let rates = Rates::measure();
+        let (rates, rounds) = Rates::measure_rounds();
         assert!(rates.single > 0.0);
         assert!(rates.multi >= rates.single * 0.5);
+        assert_eq!(rounds.len(), MULTI_ROUNDS);
+        for round in &rounds {
+            let took = round.end_ms - round.start_ms;
+            assert!((2_900..6_000).contains(&took), "{round:?}");
+            assert!(round.rate <= rates.multi);
+        }
     }
 }
