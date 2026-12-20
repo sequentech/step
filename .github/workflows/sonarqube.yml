@@ -168,6 +168,10 @@ jobs:
         with:
           java-version: '17'
           distribution: 'corretto'
+          # Reruns take the dependencies from here instead of Maven Central,
+          # which sometimes refuses GitHub's runners (429) for minutes.
+          cache: maven
+          cache-dependency-path: packages/keycloak-extensions/**/pom.xml
       - name: Ensure Maven
         shell: bash
         run: |
