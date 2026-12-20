@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5080/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5080/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5080/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5080/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5080/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5080/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5080/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/pr-preview/pr-5080/assets/js/runtime~main.5a411c91.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5080/assets/js/runtime~main.2fb2c8fb.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5080/assets/js/main.7d52b0c3.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -164,14 +164,18 @@ queued by an earlier version get at most half of a run, so a backlog of them
 cannot keep new events from being read. Each holds up to
 <code>DEFAULT_SQL_BATCH_SIZE</code> events, so they are written one at a time, with 10
 sent ahead.</p>
-<p>Each board gets 10 seconds to write its events of a batch, while 1,000 events
-take about 1.4 seconds. A board that does not answer in time, for example a
-large board whose index is still catching up after an immudb restart, keeps
-only its own events in the queue, and the other boards of the batch are
-written. The board is then skipped for 60 seconds, its events kept in the queue
-at once, before a write tries it again. A worker remembers the boards it skips
-across runs, so a board that hangs costs one wait a minute rather than one a
-run.</p>
+<p>Each step of a board&#x27;s write, such as opening its session or one immudb
+transaction, gets 10 seconds, while 1,000 events take about 1.4 seconds. A
+board that does not answer a step in time, for example a large board whose
+index is still catching up after an immudb restart, keeps only its own events
+in the queue, and the other boards of the batch are written. A slow board that
+answers every step is not cut off, even when its write takes several
+transactions. A board that did not answer is then skipped for 60 seconds, its
+events kept in the queue at once, before a write tries it again. A worker
+remembers the boards it skips across runs, so a board that hangs costs one wait
+a minute rather than one a run. Closing the session after the write has its
+own 10 seconds, and a close that fails or does not answer does not put
+committed events back in the queue.</p>
 <p>A batch that is not written within 30 seconds, for example because immudb
 accepts connections but does not answer, is abandoned and ends the run. Its
 deliveries are handled like those of a board that could not be written, so
