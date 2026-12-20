@@ -352,8 +352,48 @@ pub async fn store_log_events<S>(
 where
     S: LogEventStore + Send,
 {
+    Ok(store_log_events_until(store, events, None).await?.outcomes)
+}
+
+/// The outcome of each event of a batch, in order, and whether the batch
+/// reached its deadline before all of its boards were written.
+pub struct StoredBatch {
+    pub outcomes: Vec<EventOutcome>,
+    pub deadline_reached: bool,
+}
+
+/// Runs `step` until `deadline`, if there is one: `None` once it is reached.
+async fn until_deadline<F>(deadline: Option<Instant>, step: F) -> Option<F::Output>
+where
+    F: std::future::Future,
+{
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, step).await.ok(),
+        None => Some(step.await),
+    }
+}
+
+/// Writes the events to their boards like `store_log_events`, by `deadline`.
+/// A batch that reaches it keeps the events of the boards already written,
+/// and the events of the board being written and of the boards after it are
+/// retained. On reaching it the write is dropped with its connections; a
+/// write that still commits is found by its receipts when it is read again.
+pub async fn store_log_events_until<S>(
+    store: &mut S,
+    events: Vec<IdentifiedLogEvent>,
+    deadline: Option<Instant>,
+) -> Result<StoredBatch>
+where
+    S: LogEventStore + Send,
+{
     let inputs: Vec<LogEventInput> = events.iter().map(|event| event.input.clone()).collect();
-    let preparations = match store.prepare(&inputs).await {
+    let Some(prepared) = until_deadline(deadline, store.prepare(&inputs)).await else {
+        return Ok(StoredBatch {
+            outcomes: events.iter().map(|_| EventOutcome::Retained).collect(),
+            deadline_reached: true,
+        });
+    };
+    let preparations = match prepared {
         Ok(preparations) => {
             ensure!(
                 preparations.len() == events.len(),
@@ -365,7 +405,10 @@ where
         }
         Err(err) => {
             error!(error = ?err, "Error preparing electoral log events");
-            return Ok(events.iter().map(|_| EventOutcome::Retained).collect());
+            return Ok(StoredBatch {
+                outcomes: events.iter().map(|_| EventOutcome::Retained).collect(),
+                deadline_reached: false,
+            });
         }
     };
 
@@ -411,12 +454,25 @@ where
         }
     }
 
+    let mut deadline_reached = false;
     for (board, (indexes, deliveries)) in by_board {
         let delivery_ids: Vec<String> = deliveries
             .iter()
             .map(|delivery| delivery.delivery_id.clone())
             .collect();
-        let receipts = match store.persist(&board, deliveries).await {
+        let persisted = if deadline_reached {
+            None
+        } else {
+            until_deadline(deadline, store.persist(&board, deliveries)).await
+        };
+        let Some(persisted) = persisted else {
+            deadline_reached = true;
+            for index in indexes {
+                outcomes[index] = Some(EventOutcome::Retained);
+            }
+            continue;
+        };
+        let receipts = match persisted {
             Ok(receipts) if receipts.len() == indexes.len() => receipts,
             Ok(receipts) => {
                 error!(
@@ -456,10 +512,14 @@ where
         });
     }
 
-    outcomes
+    let outcomes = outcomes
         .into_iter()
         .map(|outcome| outcome.ok_or_else(|| anyhow!("Electoral log event has no outcome")))
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(StoredBatch {
+        outcomes,
+        deadline_reached,
+    })
 }
 
 /// A step of a board's write did not answer within `BOARD_STORE_LIMIT`.
@@ -566,8 +626,9 @@ where
 }
 
 /// A batch's events were not prepared and written within the store limit.
-/// The run stopped: its deliveries go back to the queue, and the queues the
-/// run had not read yet are left to the next run.
+/// The run stopped: the deliveries of the batch not written by then go back
+/// to the queue, and the queues the run had not read yet are left to the
+/// next run.
 #[derive(Debug, thiserror::Error)]
 #[error("Electoral log events were not written within {0:?}")]
 pub struct BatchStoreStalled(pub Duration);
@@ -596,8 +657,9 @@ where
 /// deliveries as were ready when it started, so new arrivals cannot prolong it,
 /// takes no new batch after `deadline`, so a delivery is never held for
 /// much longer than the run's budget, and fails if it left any delivery
-/// unacknowledged. A batch not written within `store_limit` is retained and
-/// ends the run with `BatchStoreStalled`.
+/// unacknowledged. A batch not written within `store_limit` ends the run with
+/// `BatchStoreStalled`: the deliveries of the boards written by then are
+/// acknowledged, and the others retained.
 pub async fn drain_log_event_queue_until<Q, S>(
     queue: &mut Q,
     store: &mut S,
@@ -651,22 +713,16 @@ where
         }
 
         let event_count = events.len();
-        // On timeout the write is dropped with its connections. A write that
-        // still commits is found by its receipts when it is read again.
-        let outcomes =
-            match tokio::time::timeout(store_limit, store_log_events(store, events)).await {
-                Ok(outcomes) => outcomes?,
-                Err(_) => {
-                    error!(
-                        events = event_count,
-                        "Electoral log events not written within {store_limit:?}; ending the run"
-                    );
-                    stalled = true;
-                    std::iter::repeat_with(|| EventOutcome::Retained)
-                        .take(event_count)
-                        .collect()
-                }
-            };
+        let batch =
+            store_log_events_until(store, events, Some(Instant::now() + store_limit)).await?;
+        if batch.deadline_reached {
+            error!(
+                events = event_count,
+                "Electoral log events not written within {store_limit:?}; ending the run"
+            );
+            stalled = true;
+        }
+        let outcomes = batch.outcomes;
         let mut retained = vec![false; decoded.len()];
         let mut rejections: Vec<Vec<anyhow::Error>> = decoded.iter().map(|_| Vec::new()).collect();
         for (owner, outcome) in owners.into_iter().zip(outcomes) {
@@ -2214,6 +2270,43 @@ mod tests {
         assert_eq!(store.store.persisted, vec!["written"]);
         assert_eq!(queue.acked, vec![5]);
         assert_eq!(queue.unacked_tags(), vec![1, 2, 3, 4]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn boards_written_before_the_batch_limit_keep_their_events_written() {
+        let step = BOARD_STORE_LIMIT - Duration::from_secs(1);
+        let boards = ["ee1", "ee2", "ee3", "ee4"];
+        let mut slow = FakeStore::default();
+        for id in boards {
+            slow.slow_steps.insert(board_of(id), vec![step]);
+        }
+        let stalled = StalledBoards::default();
+        let mut store = SkipStalledBoards::new(slow, &stalled);
+        let mut queue = FakeQueue::with(boards.iter().map(|id| event(id, id)).collect());
+        let started = Instant::now();
+
+        // Three boards answer within the batch limit, and the fourth is still
+        // writing when it is reached.
+        let err = drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT)
+            .await
+            .expect_err("the batch is not written within its limit");
+        assert!(err.downcast_ref::<BatchStoreStalled>().is_some(), "{err:#}");
+        assert_eq!(started.elapsed(), BATCH_STORE_LIMIT);
+        assert_eq!(queue.acked.len(), 3);
+        assert_eq!(queue.unacked_tags().len(), 1);
+        assert_eq!(store.store.persisted.len(), 3);
+        // Each of them answered, so none is skipped.
+        for id in boards {
+            assert_eq!(stalled.skipped_until(&board_of(id)), None, "{id}");
+        }
+
+        queue.requeue_unacked();
+        drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT)
+            .await
+            .expect("drained");
+        let mut persisted = store.store.persisted.clone();
+        persisted.sort();
+        assert_eq!(persisted, boards.to_vec());
     }
 
     #[tokio::test(start_paused = true)]
