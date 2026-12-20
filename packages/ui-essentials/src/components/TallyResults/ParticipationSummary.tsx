@@ -23,11 +23,12 @@ import {
 import {Chart, ChartPanel} from "./ChartPanel"
 import {withEscapedChartText} from "../../services/chartOptions"
 import {ParticipationByChannel} from "./ParticipationByChannel"
-import type {
-    NumericValue,
-    ResultsAndParticipationLabelOverrides,
-    ResultsAndParticipationLabels,
-    ResultsParticipationSummary,
+import {
+    EParticipationSummaryRow,
+    type NumericValue,
+    type ResultsAndParticipationLabelOverrides,
+    type ResultsAndParticipationLabels,
+    type ResultsParticipationSummary,
 } from "./types"
 import {mergeLabels, percentOrDash, toFiniteNumber, valueOrDash} from "./utils"
 
@@ -45,7 +46,7 @@ interface ParticipationSummaryProps {
 }
 
 interface SummaryRow {
-    key: string
+    key: EParticipationSummaryRow
     label: string
     value?: NumericValue
     percent?: NumericValue
@@ -109,61 +110,61 @@ const buildSummaryRows = (
 ): SummaryRow[] => {
     const rows: SummaryRow[] = [
         {
-            key: "eligible-census",
+            key: EParticipationSummaryRow.ELIGIBLE_CENSUS,
             label: labels.eligibleCensus,
             value: result.eligibleCensus,
             showPercent: false,
         },
         {
-            key: "total-auditable-votes",
+            key: EParticipationSummaryRow.TOTAL_AUDITABLE_VOTES,
             label: labels.totalAuditableVotes,
             value: result.totalAuditableVotes,
             percent: result.totalAuditableVotesPercent,
         },
         {
-            key: "total-votes-counted",
+            key: EParticipationSummaryRow.TOTAL_VOTES_COUNTED,
             label: labels.totalVotesCounted,
             value: result.totalVotes,
             percent: result.totalVotesPercent,
         },
         {
-            key: "total-valid-votes",
+            key: EParticipationSummaryRow.TOTAL_VALID_VOTES,
             label: labels.totalValidVotes,
             value: result.totalValidVotes,
             percent: result.totalValidVotesPercent,
         },
         {
-            key: "total-invalid-votes",
+            key: EParticipationSummaryRow.TOTAL_INVALID_VOTES,
             label: labels.totalInvalidVotes,
             value: result.totalInvalidVotes,
             percent: result.totalInvalidVotesPercent,
         },
         {
-            key: "explicit-invalid-votes",
+            key: EParticipationSummaryRow.EXPLICIT_INVALID_VOTES,
             label: labels.explicitInvalidVotes,
             value: result.explicitInvalidVotes,
             percent: result.explicitInvalidVotesPercent,
         },
         {
-            key: "implicit-invalid-votes",
+            key: EParticipationSummaryRow.IMPLICIT_INVALID_VOTES,
             label: labels.implicitInvalidVotes,
             value: result.implicitInvalidVotes,
             percent: result.implicitInvalidVotesPercent,
         },
         {
-            key: "blank-votes",
+            key: EParticipationSummaryRow.BLANK_VOTES,
             label: labels.blankVotes,
             value: result.blankVotes,
             percent: result.blankVotesPercent,
         },
         {
-            key: "explicit-blank-votes",
+            key: EParticipationSummaryRow.EXPLICIT_BLANK_VOTES,
             label: labels.explicitBlankVotes,
             value: result.explicitBlankVotes,
             percent: result.explicitBlankVotesPercent,
         },
         {
-            key: "implicit-blank-votes",
+            key: EParticipationSummaryRow.IMPLICIT_BLANK_VOTES,
             label: labels.implicitBlankVotes,
             value: result.implicitBlankVotes,
             percent: result.implicitBlankVotesPercent,
@@ -172,7 +173,7 @@ const buildSummaryRows = (
 
     if (showWeight) {
         rows.push({
-            key: "weight",
+            key: EParticipationSummaryRow.WEIGHT,
             label: labels.weight,
             value: result.weight,
             showPercent: false,
