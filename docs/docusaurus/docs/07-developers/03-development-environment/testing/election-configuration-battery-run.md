@@ -702,7 +702,10 @@ rounds slow). A service sampled near the round but not on both sides of one of i
 sampler that started late or stopped) leaves the round without a level, rather than a level that
 leaves it out; such a round is dropped, with a warning, while two others have one, and only with
 fewer left is the calibration without a correction round by round, which
-`STEP_E2E_REQUIRE_TOOLS=1` fails. Round 9 divided the CPU time between the first and last
+`STEP_E2E_REQUIRE_TOOLS=1` fails. The samples of a calibration are read once the sampler's round after the
+first one past its end has begun: the sampler appends a round's services one by one, and a read
+while it was half written left the services not yet written without a sample past the end, which
+dropped the last round of both tallies' calibrations after the work in a release 10.1 lane. Round 9 divided the CPU time between the first and last
 samples within the round by the time between them, which read a one-second burst between samples
 2.2 seconds apart at twice its share of the round, and the best of the three rounds then took the
 inflated round: a stack bursting two cores for one second in every five failed about one case in

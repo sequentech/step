@@ -1938,7 +1938,13 @@ fn samples_past(path: &Path, until_ms: u64) -> String {
         let wait = MEMORY_SAMPLE_WAIT.max(Duration::from_millis(lag));
         // A sampler already further behind than its rounds allow stopped.
         let stopped = last.saturating_add(lag) < until_ms.min(now_ms());
-        if last >= until_ms || stopped || waited.elapsed() >= wait {
+        // The sampler writes a round's services one by one: the first round past `until_ms`
+        // is whole once the next one began. Read while it was half written, the services
+        // not yet written had no sample past the end, and the calibration's last all-core
+        // round lost its level (both tallies' calibrations after the work in a release 10.1
+        // lane of review round 12).
+        let whole = benchmark::rounds_from(&text, until_ms) >= 2;
+        if whole || stopped || waited.elapsed() >= wait {
             break text;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -2776,6 +2782,52 @@ mod tests {
             messages[0].contains("found no running container of keycloak"),
             "{messages:?}"
         );
+    }
+
+    /// Review round 12 (2): the samples past a calibration's end were read as soon as
+    /// any sample of a round past it was written, while the sampler was still appending
+    /// that round's other services; they had no sample past the end, and the last all-core
+    /// round lost its level. The read waits for the round after it to begin.
+    #[test]
+    fn the_samples_past_an_end_hold_the_whole_round_past_it() {
+        let (_keep, directory) = test_directory();
+        let path = directory.join("memory.tsv");
+        let end = now_ms();
+        // A round as the sampler writes it: the limited services first, then the others'
+        // CPU alone, every line under the round's time.
+        let limited = |at: u64| format!("{at}\twindmill\t1000\t2000\t0\t{}\n", at * 10);
+        let cpu = |at: u64, service: &str| format!("{at}\t{service}\tcpu\t{}\n", at * 20);
+        let round = |at: u64| format!("{}{}{}", limited(at), cpu(at, "b3"), cpu(at, "beat"));
+        let mut text = String::from("#\tinterval\t1\n#\tservice\twindmill\t2000\n");
+        text.push_str(&round(end - 1_000));
+        // The round past the end, half written.
+        text.push_str(&limited(end + 200));
+        std::fs::write(&path, &text).unwrap();
+        let writer = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                std::thread::sleep(Duration::from_millis(1_200));
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap();
+                for service in ["b3", "beat"] {
+                    file.write_all(cpu(end + 200, service).as_bytes()).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(600));
+                file.write_all(limited(end + 1_400).as_bytes()).unwrap();
+            })
+        };
+        let read = samples_past(&path, end);
+        writer.join().unwrap();
+        assert!(read.contains(&round(end + 200)), "{read}");
+        let rounds = [benchmark::Round {
+            start_ms: end - 900,
+            end_ms: end,
+            rate: 92_000.0,
+        }];
+        assert!(round_levels(&read, &rounds)[0].stack.is_some(), "{read}");
     }
 
     /// Review round 6: under docker stats the sampler's rounds are seconds
