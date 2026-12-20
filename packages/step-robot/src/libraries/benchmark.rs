@@ -1319,6 +1319,19 @@ pub fn last_sample_ms(samples_text: &str) -> Option<u64> {
     samples(samples_text).map(|sample| sample.at).max()
 }
 
+/// How many of the sampler's rounds began at or after `at_ms`: the distinct
+/// times of its samples from then. The sampler appends a round's services
+/// one by one under the round's time, so the first such round is whole only
+/// once a later one began.
+pub fn rounds_from(samples_text: &str, at_ms: u64) -> usize {
+    samples(samples_text)
+        .map(|sample| sample.at)
+        .chain(cpu_samples(samples_text).map(|(at, _, _)| at))
+        .filter(|at| *at >= at_ms)
+        .collect::<std::collections::BTreeSet<u64>>()
+        .len()
+}
+
 /// The sampler's interval in seconds, from its `#\tinterval\t<seconds>` line;
 /// one second when it names none.
 pub fn sample_interval(samples_text: &str) -> f64 {
