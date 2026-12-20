@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.5cb57cc1.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.49e0c76f.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -374,7 +374,10 @@ either, so a time of its own (not the marginal cost) is also credited towards it
 recorded, by at most one quantum: the allowance is the larger of the scaled median plus the
 tolerance and the scaled median plus <code>min(max(recorded median − scaled median, 0), quantum)</code> plus
 the quantum, never above the larger of the scaled median plus the tolerance and the scaled median
-plus two quanta. Round 10 also capped the credit at the tolerance&#x27;s share of the scaled median,
+plus two quanta, nor above the median as recorded plus one quantum: a time later than that passes
+only within the tolerance of the scaled median, as it would without the credit (so granting the
+credit only to a time within one quantum of its median as recorded, as a review proposed, would
+change no verdict). Round 10 also capped the credit at the tolerance&#x27;s share of the scaled median,
 which bound only times under quantum / tolerance (about 160 s), the tick-bound ones, and failed
 them one tick late on a runner about 18% faster: 30 s recorded on a runner 20% slower is 25 s
 scaled, was allowed 25 + 2.5 + 16 = 43.5 s and failed a run of 45 s; it is allowed 25 + 5 + 16 =
@@ -390,7 +393,14 @@ plurality lanes measured one-core rates of 7,964 to 12,800 signatures per second
 varied by up to 7%), and crediting the whole difference let a slower work through. With a steady
 history (10%) the largest slowdown over the recorded runs scaled to this runner that passes is
 (in brackets, with the whole difference credited, as before; release 10.1 sizes: 91.7 s, 333.5 s, 2.68 ms):</p>
-<table><thead><tr><th>Value</th><th>Same runner</th><th>Runner 10% faster</th><th>Runner 15% faster</th><th>Runner 20% faster</th></tr></thead><tbody><tr><td><code>tally_seconds</code>, 100,000 ballots (334 s)</td><td>10%</td><td>10.6% (15.3%)</td><td>11.0% (20.5%)</td><td>11.5% (25.8%)</td></tr><tr><td><code>tally_marginal_ms_per_ballot</code> (2.68 ms)</td><td>13.3%</td><td>14.6% (24.6%)</td><td>15.3% (30.3%)</td><td>15.9% (35.9%)</td></tr><tr><td><code>tally_seconds</code>, 10,000 ballots (92 s)</td><td>17.4%</td><td>29.2%</td><td>35.1%</td><td>40.9%</td></tr></tbody></table>
+<table><thead><tr><th>Value</th><th>Same runner</th><th>Runner 10% faster</th><th>Runner 15% faster</th><th>Runner 20% faster</th></tr></thead><tbody><tr><td><code>tally_seconds</code>, 100,000 ballots (334 s)</td><td>10%</td><td>10.6% (15.3%)</td><td>11.0% (20.5%)</td><td>11.5% (25.8%)</td></tr><tr><td><code>tally_marginal_ms_per_ballot</code> (2.68 ms)</td><td>13.3%</td><td>14.6% (24.6%)</td><td>15.3% (30.3%)</td><td>15.9% (35.9%)</td></tr><tr><td><code>tally_seconds</code>, 10,000 ballots (92 s)</td><td>17.4%</td><td>29.2%</td><td>35.1%</td><td>40.9%</td></tr><tr><td>A fixed overhead on each tally, in seconds (10,000 / 100,000 ballots)</td><td>16.0 / 33.4</td><td>24.3 / 32.0</td><td>28.0 / 32.0</td><td>31.3 / 32.0</td></tr></tbody></table>
+<p>The last row is the largest fixed overhead (the same seconds added to every tally, whatever its
+size) each tally lets through over its recorded runs scaled to this runner; the marginal cost, a
+difference of the two, cancels it, so the smaller of the two is what passes every guard: 16 s on
+the same runner and 31.3 s on one 20% faster, where a fixed 30 s passes. A fixed 30 s fails the
+10,000-ballot tally on a runner up to about 18% faster (the shared rule&#x27;s tests hold it on one 15%
+faster at both lines&#x27; sizes). A credit smaller than one quantum would narrow this, at the cost of
+failing a tick-bound time one tick late on a faster runner (the 45 s tally above).</p>
 <p>A recorded history&#x27;s spread widens each by up to 10 points. The 10,000-ballot tally is mostly
 ticks, so a tick is a large share of it on any runner: it is no guard of the work&#x27;s speed, which
 the 100,000-ballot tally and the marginal cost judge. The marginal cost is the difference of two
@@ -500,9 +510,14 @@ annotation on the shard&#x27;s check, <code>run.json</code>&#x27;s case <code>wa
 case that only warned is still the reference of the 100,000-ballot case&#x27;s marginal cost, which is
 judged, and that case records nothing either. A drift past 10% (of either rate) when only the
 calibration before the work was busy only warns too: that calibration is the one the stack
-disturbed, and the work then ended its level. The case&#x27;s normalised values are <code>unjudged</code>, and a
-10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot case&#x27;s marginal
-cost, with a warning, instead of failing it. Any drift when the stack was still busy after the
+disturbed, and the work then ended its level. The normalised values on the rate that moved are
+<code>unjudged</code>, and the warning names them. A case so left with no normalised value judged fails, in
+warn mode too, with an error in <code>run.json</code>&#x27;s case <code>errors</code>, the summary (&quot;Nothing judged&quot;) and an
+<code>::error</code> annotation: no case of the suite has judged values on both rates (its all-core times
+are report-only), so in practice every such drift fails its case, and the excuse only spares the
+next case: a 10,000-ballot case whose tally was left unjudged excuses the 100,000-ballot case&#x27;s
+marginal cost, with a warning, instead of failing it as missing. Round 11 let the case pass
+judged on nothing. Any drift when the stack was still busy after the
 work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy on a
 pull request too: round 9 excused any drift beside any busy calibration, so a pull request that
 left 1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
@@ -530,12 +545,24 @@ multiplied by <code>cores / (cores − stack)</code>, the stack&#x27;s cores bei
 more than the idle bound, and the best corrected round counts. A round lasts five seconds: every
 core signing stretches the sampler&#x27;s one-second rounds to 1.1 to 1.4 seconds (a release 10.1 lane),
 and the stack&#x27;s CPU time is interpolated at the round&#x27;s start and at its end between the samples on
-either side of each (at most 3 seconds apart; a round without them has no level), so its level is
-what the stack used over the round itself. A service sampled near the round but not on both sides
-of one of its ends leaves the round without a level, rather than a level that leaves it out. A
-round without a level (a gap of more than 3 seconds in the sampler&#x27;s rounds at its edge) is
-dropped while two others have one; only with fewer left is the calibration without a correction
-round by round, which <code>STEP_E2E_REQUIRE_TOOLS=1</code> fails. Round 9 divided the CPU time between the first and last
+either side of each, so its level is what the stack used over the round itself. The CPU time is
+cumulative, so across a gap in the sampler&#x27;s rounds (samples more than 3 seconds apart, up to 10)
+the interpolation spreads the gap&#x27;s CPU over it, each round on either side of an edge getting its
+share of the gap&#x27;s time: the rounds keep a level, and a warning names the round and the gap
+(<code>sample_gap_ms</code> in <code>run.json</code>&#x27;s calibration rounds). A level spread over a gap can carry part of
+a burst that fell outside its round and overstate the cores free (by up to about 14% for a
+short burst in a gap of 7 to 10 seconds), so a case whose calibration spread a gap is judged and
+nothing of it is recorded. Round 11 dropped a round with a gap at its
+edge, and the rounds run back to back, so one gap at an inner edge dropped both rounds beside it
+and the case failed with one left (about one case in 16 with half a percent of the sampler&#x27;s
+rounds slow). A service sampled near the round but not on both sides of one of its ends (a
+sampler that started late or stopped) leaves the round without a level, rather than a level that
+leaves it out; such a round is dropped, with a warning, while two others have one, and only with
+fewer left is the calibration without a correction round by round, which
+<code>STEP_E2E_REQUIRE_TOOLS=1</code> fails. The samples of a calibration are read once the sampler&#x27;s round after the
+first one past its end has begun: the sampler appends a round&#x27;s services one by one, and a read
+while it was half written left the services not yet written without a sample past the end, which
+dropped the last round of both tallies&#x27; calibrations after the work in a release 10.1 lane. Round 9 divided the CPU time between the first and last
 samples within the round by the time between them, which read a one-second burst between samples
 2.2 seconds apart at twice its share of the round, and the best of the three rounds then took the
 inflated round: a stack bursting two cores for one second in every five failed about one case in
@@ -672,8 +699,14 @@ request cannot: the input exists only on a manual run, and the workflow passes i
 branch. Before any shard runs, the plan job checks the keys against those the plurality lane can
 record (<code>step-robot benchmark-keys</code>, from the benchmark cases of <code>plurality.robot</code> and the services
 the benchmark overlay limits): a mistyped key fails the dispatch there, and a key whose case never
-recorded a run is still accepted. A dispatch that also resets the history ignores the keys (the
-reset drops every key). An accepted key is <code>no-baseline</code> until three recording runs hold its new
+recorded a run is still accepted. A list naming no key (blank, or commas alone) fails the check too. A
+dispatch that also resets the history ignores the keys (the reset drops every key), and a dispatch
+off the base branch ignores both inputs with a <code>::notice</code>. Only the keys&#x27; values recorded before
+the accepting run was created are dropped (<code>STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE</code>, which the shard
+reads from GitHub and which every attempt of the run shares, failing if it cannot): a re-run of the
+dispatch, days later, keeps the values pushes recorded at the new level since, rather than drop
+them again (skipping the drop on a second attempt would lose the accept of a first attempt that
+failed before it recorded). An accepted key is <code>no-baseline</code> until three recording runs hold its new
 level: until then any value of it passes, a regression included, so accept only the keys the
 change moved and read their next values. A dispatch runs the whole battery (this line&#x27;s workflow
 has no input that selects a lane), so it takes as long as a full run. The recording runs of the base branch (its pushes and the
@@ -693,7 +726,9 @@ a fork&#x27;s pull request is judged after a reset too. A run whose report is ab
 expired) is passed over; a download is tried three times, and one that still fails ends the
 lookup rather than fall back to an older run&#x27;s report, of an older generation maybe. When the
 lookup fails (no run listed, a download that failed, or a malformed <code>recorded.json</code>) it keeps the
-restored history but judges nothing, with a <code>::warning</code> and a line in the job summary, rather
+restored history but judges nothing, with a <code>::warning</code> and a line in the job summary that say
+which (the listing failed, the download of which run&#x27;s report failed, or which marker is
+malformed), rather
 than judge against a history a reset may have replaced. A pull request from the repository
 itself reads the variable and never looks it up.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
