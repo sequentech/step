@@ -490,18 +490,40 @@ Windmill's beat reviews the boards, every 15 seconds by default on both lines
 from the tally's execution timestamps, without a poll). So their time moves by up to one tick and
 one poll with no change in the work: they may exceed their recorded runs by that quantum (16
 seconds for the tally, or its share per ballot) even when that is more than the tolerance. The
-quantum is wall time, which a faster runner does not shorten: it is added after the recorded values
-are scaled to this runner, to the larger of their scaled median and their median as recorded, so a
-run one tick later than its recorded runs never fails on that alone, whichever runner recorded
-them. In a release 10.1 lane a 10,000-ballot tally of 106.5 s, one tick after its recorded runs'
-91.5 s, failed against 104.2 s allowed: the tick was added to the recorded runs scaled down to
-87.3 s for a faster runner. A tally 30% slower than its recorded runs still fails (the shared
-rule's test holds both, for the seconds, the times per ballot, the phases and the marginal cost,
-recorded on a faster runner and on a slower one). For a time the beat dominates a faster runner is
-not faster, so the scaled median alone would hold it to a time it cannot reach; the price is that
-on a runner much faster than the recorded runs' a slowdown of the work itself up to the runners'
-difference passes. The marginal cost is the difference of two such times, so it has two ticks and
-two polls. `step-cli`'s import polls its task every 3 seconds, so the import's time has that
+quantum is wall time, which a faster runner does not shorten, so it is added after the recorded
+values are scaled to this runner. The ticks a run waits do not get shorter on a faster runner
+either, so a time of its own (not the marginal cost) is also credited towards its median as
+recorded, by at most one quantum and at most the tolerance's share of the scaled median: the
+allowance is the larger of the scaled median plus the tolerance and the scaled median plus
+`min(max(recorded median − scaled median, 0), quantum, scaled median × tolerance)` plus the
+quantum. It is never above the lower of the scaled median plus the tolerance plus one quantum and
+the scaled median plus two quanta. In a release 10.1 lane a 10,000-ballot tally of 106.5 s, one tick
+after its recorded runs' 91.5 s, failed against 104.2 s allowed: the tick was added to the
+recorded runs scaled down to 87.3 s for a runner 4% faster; it is now allowed 87.3 + 4.2 + 16 =
+107.5 s. A 45 s tally against 30 s recorded at 9,000 signatures per second, judged at 9,500
+(28.4 s scaled), is allowed 28.4 + 1.6 + 16 = 46 s. On a much faster runner a run one tick later
+than its recorded runs as recorded can fail; one tick after them scaled to this runner always
+passes. The credit is capped because CI's runners differ far more than a tick's worth: four
+plurality lanes measured one-core rates of 7,964 to 12,800 signatures per second (an AMD EPYC
+9V74 against Xeon 6975P-C and 6973P-C runners, 61% apart; within one runner model the rates
+varied by up to 7%), and crediting the whole difference let a slower work through. With a steady
+history (10%) the largest slowdown over the recorded runs scaled to this runner that passes is
+(in brackets, with the whole difference credited, as before; release 10.1 sizes: 91.7 s, 333.5 s, 2.68 ms):
+
+| Value | Same runner | Runner 10% faster | Runner 15% faster | Runner 20% faster |
+| --- | --- | --- | --- | --- |
+| `tally_seconds`, 100,000 ballots (334 s) | 10% | 10.6% (15.3%) | 11.0% (20.5%) | 11.5% (25.8%) |
+| `tally_marginal_ms_per_ballot` (2.68 ms) | 13.3% | 14.6% (24.6%) | 15.3% (30.3%) | 15.9% (35.9%) |
+| `tally_seconds`, 10,000 ballots (92 s) | 17.4% | 29.2% | 30.1% (35.1%) | 30.9% (40.9%) |
+
+A recorded history's spread widens each by up to 10 points. The 10,000-ballot tally is mostly
+ticks, so a tick is a large share of it on any runner: it is no guard of the work's speed, which
+the 100,000-ballot tally and the marginal cost judge. The marginal cost is the difference of two
+such times: their ticks cancel, so it earns no credit and scales with the work, and its slack is
+two ticks and two polls. A time 30% slower than its recorded runs fails (the shared rule's tests hold
+one quantum late passing and 30% slower failing for the seconds, the times per ballot, the phases
+and the marginal cost, recorded on a runner 15% faster and on one 15% slower, and a 100,000-ballot
+tally and a marginal cost 22% slower fail on runners 15% and 20% faster). `step-cli`'s import polls its task every 3 seconds, so the import's time has that
 quantum too (it is report-only); the fill inserts its copies in one command per area, without a
 poll.
 
@@ -615,12 +637,16 @@ dispatch that resets the history, where runs are recorded, and `warn` on pull re
   it records nothing, and the warning is in the step's log, the job summary, a `::warning`
   annotation on the shard's check, `run.json`'s case `warnings` and the Explorer. A 10,000-ballot
   case that only warned is still the reference of the 100,000-ballot case's marginal cost, which is
-  judged, and that case records nothing either. A drift past 10% that follows a busy calibration
-  only warns too (the stack's level, not the runner, moved it): the case's normalised values are
-  `unjudged`, and a 10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot
-  case's marginal cost, with a warning, instead of failing it. Only the calibrations a case is
-  judged with give busy reasons: a first calibration after the work that was taken again for its
-  drift is not one of them.
+  judged, and that case records nothing either. A drift past 10% of the all-core rate when only the
+  calibration before the work was busy only warns too (the stack's level, which the work then
+  ended, not the runner, moved it): the case's normalised values are `unjudged`, and a
+  10,000-ballot case whose tally was so left unjudged excuses the 100,000-ballot case's marginal
+  cost, with a warning, instead of failing it. A drift of the one-core rate, and any drift when the
+  stack was still busy after the work (or its idle level rose to it), fail as too noisy on a pull
+  request too: round 9 excused any drift beside any busy calibration, so a pull request that left
+  1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
+  calibrations a case is judged with give busy reasons or must have CPU samples: a first
+  calibration after the work that was taken again for its drift is neither.
 - A push fails on all of these, busy calibrations included. A regression a pull request's own busy
   stack hid (a task it left spinning, which slows its values and keeps them unjudged as busy) fails
   the next push, and stays red on every later push and pull request until the history is reset
@@ -643,8 +669,15 @@ The all-core rate is taken on the cores the stack left free: each all-core round
 multiplied by `cores / (cores − stack)`, the stack's cores being its level during that round, never
 more than the idle bound, and the best corrected round counts. A round lasts five seconds: every
 core signing stretches the sampler's one-second rounds to 1.1 to 1.4 seconds (a release 10.1 lane),
-so a round's own samples span at least 2.2 seconds of it and say what the stack used during it (a
-round whose samples span less than 1.5 seconds has no level). Three-second rounds held two samples
+and the stack's CPU time is interpolated at the round's start and at its end between the samples on
+either side of each (at most 3 seconds apart; a round without them has no level), so its level is
+what the stack used over the round itself. Round 9 divided the CPU time between the first and last
+samples within the round by the time between them, which read a one-second burst between samples
+2.2 seconds apart at twice its share of the round, and the best of the three rounds then took the
+inflated round: a stack bursting two cores for one second in every five failed about one case in
+ten as too noisy. Interpolated, such a stack reads within 0.11 of a core of its 0.4, wherever the
+round and the sampler's rounds fall (the error is at most a share of a sampler's round of work at
+each end). Three-second rounds held two samples
 1.3 seconds apart, too few: most rounds of that lane had no level. Round 8 corrected the fastest round by the stack's level
 over the whole calibration, which over-corrected: a bursty idle stack's fastest round is the one it
 paused in. Levels of 0.97, 0.04 and 0.5 of a core over three rounds over-corrected by 13%, and a
@@ -772,6 +805,10 @@ baseline until three pushes recorded theirs:
 gh variable set BENCHMARK_HISTORY_GENERATION --body 1   # one more than the current value
 ```
 
+Set it explicitly, to 0 too (`--body 0`) before any reset: runs of the repository read it either
+way, but a pull request from a fork or Dependabot that reads it as empty, unset or not given, looks
+up the generation the newest recording run marked (below) before it judges.
+
 A manual run on the base branch with the workflow's `reset_benchmark_history` input resets it too,
 and records at once, but GitHub offers a manual run only for a workflow the default branch has.
 
@@ -784,7 +821,14 @@ is judged as usual. The run records like a push, in the current generation, and 
 `benchmarks/recorded.json` names the keys it accepted, so neither the cache (it saves the newest)
 nor the restore from a report (the newest recording run's) brings the dropped runs back. A pull
 request cannot: the input exists only on a manual run, and the workflow passes it only on the base
-branch.
+branch. An accepted key is `no-baseline` until three recording runs hold its new level: until then
+any value of it passes, a regression included, so accept only the keys the change moved and read
+their next values. A key the history holds no recorded run of (a mistyped one) fails every case of
+the dispatch, which then records nothing. The recording runs of the base branch (its pushes and the
+dispatches that reset the history or accept keys) share one concurrency group and run one at a time,
+so a push in flight never saves its history over the dispatch's record, nor the dispatch over the
+push's; GitHub keeps one run of the group pending, and a newer one cancels the pending one, so a
+dispatch cancelled while it waited must be dispatched again.
 
 ```bash
 gh workflow run robot-election.yml --ref release/10.1 -f lanes=plurality \
@@ -792,18 +836,21 @@ gh workflow run robot-election.yml --ref release/10.1 -f lanes=plurality \
 ```
 
 GitHub documents repository variables for neither a pull request from a fork nor one Dependabot
-opens, and a variable a run is not given reads as empty, like an unset one. So a pull request that
-sees no `BENCHMARK_HISTORY_GENERATION` checks the generation the newest recording run on the base
-branch marked (`benchmarks/recorded.json`, or a push from before the marker: generation 0): it keeps
-generation 0's history only when that run's generation is 0, and otherwise (or when no report can
-be read) judges nothing, with a `::warning` and a line in the job summary, rather than judge against
-a history a reset replaced.
+opens, and a variable a run is not given reads as empty, like an unset one. So a pull request
+from a fork, or one Dependabot opens, that sees no `BENCHMARK_HISTORY_GENERATION` looks up the
+generation the newest recording run on the base branch marked (`benchmarks/recorded.json`, or a
+push from before the marker: generation 0): when it is 0 it judges against generation 0's restored
+history, and otherwise against that run's own history (its report's `benchmarks/history.json`), so
+a fork's pull request is judged after a reset too. When no recording run's report can be read it
+keeps the restored history but judges nothing, with a `::warning` and a line in the job summary,
+rather than judge against a history a reset may have replaced. A pull request from the repository
+itself reads the variable and never looks it up.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
 newest recording run's report (below).
 
-A newer push never cancels the running one, which finishes and records its benchmarks; GitHub keeps
-at most one more run of the group pending, so of several quick pushes the running one and the last
-record. The job summary shows each shard's benchmark table, from the copy the secret scan passed,
+A newer recording run never cancels the running one, which finishes and records its benchmarks;
+GitHub keeps at most one more run of the group pending, so of several quick pushes the running one
+and the last record. The job summary shows each shard's benchmark table, from the copy the secret scan passed,
 and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires, and GitHub evicts the oldest caches past the
 repository's limit. A shard that finds no cache takes the history from the newest report of a run on the base branch
 that recorded one, within the 30 days reports are kept (`robot-election-10-1-shard-plurality`, whose

@@ -68,13 +68,18 @@ permissions:
   contents: read
 
 concurrency:
-  # Pushes have a group of their own: cancel-in-progress is read from the incoming run, so a
-  # dispatch on the base branch would otherwise cancel a running push and its benchmark record.
-  group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
-  # A newer push never cancels a running one, which finishes and records its benchmarks. GitHub
-  # keeps at most one more run of the group pending, though: a third push replaces the pending
-  # second, so of several quick pushes only the running one and the last record.
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  # The runs that record the benchmarks' history (a push, or a dispatch on the base branch that
+  # resets the history or accepts some keys' new level) share one group of their branch and
+  # run one at a time: each restores the history the one before it saved, so a push in flight
+  # never saves over an accepting dispatch's record, nor the dispatch over the push's.
+  # cancel-in-progress is read from the incoming run: no other run joins the group, where it
+  # would cancel a running record.
+  group: robot-election-${{ (github.event_name == 'push' || (github.ref == 'refs/heads/release/10.1' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'record' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer recording run never cancels a running one, which finishes and records its
+  # benchmarks. GitHub keeps at most one more run of the group pending, though: a newer one
+  # replaces (cancels) the pending one, so of several quick pushes only the running one and the
+  # last record, and a dispatch cancelled so must be dispatched again.
+  cancel-in-progress: ${{ !(github.event_name == 'push' || (github.ref == 'refs/heads/release/10.1' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) }}
 
 env:
   # Pull requests, the schedule and the default dispatch run every browser combination.
@@ -441,21 +446,22 @@ jobs:
 
       # GitHub documents repository variables for neither a pull request from a fork nor one
       # Dependabot opens, and a variable a run is not given reads as empty, as an unset one
-      # does: such a pull request would read generation 0's history, which a raised
-      # BENCHMARK_HISTORY_GENERATION replaced. Without the variable a pull request keeps the
-      # history only when the newest recording run on the base branch marked generation 0
-      # (benchmarks/recorded.json); otherwise, or when that cannot be read, it judges
-      # nothing and says so.
-      - name: Check the benchmarks' generation on a pull request without the repository's variables
-        if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && vars.BENCHMARK_HISTORY_GENERATION == ''
+      # does: such a pull request restores generation 0's cache, which a raised
+      # BENCHMARK_HISTORY_GENERATION may have replaced. It judges against the history of the
+      # generation the newest recording run on the base branch marked (its report's
+      # benchmarks/recorded.json): the restored cache when that is 0, otherwise that run's own
+      # history. When no recording run's report can be read it keeps the restored history but
+      # judges nothing, and says so. A pull request from the repository itself reads the
+      # variable and never looks (set it, to 0 too: see the run guide).
+      - name: Check the benchmarks' generation on a pull request from a fork or Dependabot
+        if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && vars.BENCHMARK_HISTORY_GENERATION == ''
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: release/10.1
           ARTIFACT: robot-election-10-1-shard-plurality
         run: |
-          [[ -f .cache/benchmarks/history.json ]] || exit 0
           since=$(date -u -d '30 days ago' +%F)
-          generation=''
+          generation='' history='' found=''
           for attempt in 1 2 3; do
             if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
                 --created ">=$since" --limit 300 --json databaseId,event \
@@ -478,14 +484,23 @@ jobs:
             else
               continue
             fi
+            history=$report/benchmarks/history.json found=$run
             break
           done <<< "$runs"
-          [[ $generation == 0 ]] && exit 0
-          rm -f .cache/benchmarks/history.json
           mkdir -p .cache/benchmarks
+          if [[ -n $found && $generation == 0 && -f .cache/benchmarks/history.json ]]; then
+            exit 0
+          elif [[ -n $found ]]; then
+            cp "$history" .cache/benchmarks/history.json
+            echo "::notice title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be): it judges against the history of run $found, the newest recording run on $BASE (generation $generation)."
+            exit 0
+          fi
+          # The lookup failed: the restored history may well be current, so it is kept (never
+          # deleted on a failed lookup), but nothing is judged against a generation unknown.
+          [[ -f .cache/benchmarks/history.json ]] || exit 0
           touch .cache/benchmarks/generation-unknown
-          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and the newest recording run on $BASE ${generation:+marked generation $generation}${generation:-could not be read}: generation 0's history may be one a reset replaced, so nothing is judged and every benchmark is no-baseline."
-          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION.\n\n' >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and no recording run's report on $BASE could be read to say the history's generation: nothing is judged and every benchmark is no-baseline."
+          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and no recording run on %s said the generation.\n\n' "$BASE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -505,10 +520,10 @@ jobs:
             export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
             if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           fi
-          if [[ -f .cache/benchmarks/history.json ]]; then
+          if [[ -f .cache/benchmarks/generation-unknown ]]; then
+            : # Said by the generation check above: nothing is judged.
+          elif [[ -f .cache/benchmarks/history.json ]]; then
             export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
-          elif [[ -f .cache/benchmarks/generation-unknown ]]; then
-            : # Said by the generation check above.
           elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
             echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
           elif [[ ,$LANES, == *,plurality,* ]]; then
