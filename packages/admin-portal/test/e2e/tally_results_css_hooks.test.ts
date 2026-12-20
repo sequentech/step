@@ -26,14 +26,28 @@ const ROW_MODIFIERS = [
     "implicit-blank-votes",
 ]
 const WEIGHT_MODIFIER = "weight"
+// A color no tenant style uses, so the check does not depend on the tenant's own custom CSS.
+const MARKER_COLOR = "rgb(1, 2, 3)"
 const CUSTOM_CSS = `
 .${ROW_CLASS}--total-valid-votes td,
 .${ROW_CLASS}--total-valid-votes th {
-    font-weight: 700;
+    outline: 1px solid ${MARKER_COLOR};
 }
 `
 const validVotesValue = `.${ROW_CLASS}--total-valid-votes .${VALUE_CELL_CLASS}`
 const eligibleCensusValue = `.${ROW_CLASS}--eligible-census .${VALUE_CELL_CLASS}`
+
+async function outlineColors(browser: NightwatchAPI): Promise<string[]> {
+    return await browser.execute(
+        function (selectors: string[]) {
+            return selectors.map((selector) => {
+                const element = document.querySelector(selector)
+                return element ? getComputedStyle(element).outlineColor : ""
+            })
+        },
+        [[validVotesValue, eligibleCensusValue]]
+    )
+}
 
 describe("tally results CSS hooks", function () {
     const test = configured ? it : it.skip
@@ -77,19 +91,20 @@ describe("tally results CSS hooks", function () {
         browser.assert.deepStrictEqual(shown, ROW_MODIFIERS)
     })
 
-    test("lets custom CSS restyle a single row", function (browser: NightwatchAPI) {
-        browser.assert.not
-            .cssProperty(validVotesValue, "font-weight", "700")
-            .execute(
-                function (css: string) {
-                    const style = document.createElement("style")
-                    style.textContent = css
-                    document.head.appendChild(style)
-                },
-                [CUSTOM_CSS]
-            )
-            .assert.cssProperty(validVotesValue, "font-weight", "700")
-            .assert.not.cssProperty(eligibleCensusValue, "font-weight", "700")
+    test("lets custom CSS restyle a single row", async function (browser: NightwatchAPI) {
+        const [validVotesBefore, eligibleCensusBefore] = await outlineColors(browser)
+        browser.assert.notStrictEqual(validVotesBefore, MARKER_COLOR)
+        await browser.execute(
+            function (css: string) {
+                const style = document.createElement("style")
+                style.textContent = css
+                document.head.appendChild(style)
+            },
+            [CUSTOM_CSS]
+        )
+        const [validVotesAfter, eligibleCensusAfter] = await outlineColors(browser)
+        browser.assert.strictEqual(validVotesAfter, MARKER_COLOR)
+        browser.assert.strictEqual(eligibleCensusAfter, eligibleCensusBefore)
     })
 
     after(function (browser) {
