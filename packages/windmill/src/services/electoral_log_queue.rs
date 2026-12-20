@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::tasks::electoral_log::LogEventInput;
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use async_trait::async_trait;
 use electoral_log::client::board_client::DeliveryReceipt;
 use futures::StreamExt;
@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::str::FromStr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
 use tracing::{error, info};
@@ -48,6 +49,18 @@ pub const MIN_TX_ENTRIES: usize = 3;
 /// before their limit, and the run ends: a store that does not answer would
 /// hold every later batch too.
 pub const BATCH_STORE_LIMIT: Duration = Duration::from_secs(30);
+/// Longest one board may take to write its deliveries of a batch, far above
+/// the ~1.4 s that 1,000 events take. A board that does not answer in time
+/// keeps only its own events retained, and the other boards of the batch are
+/// written.
+pub const BOARD_STORE_LIMIT: Duration = Duration::from_secs(10);
+/// How long a board that did not answer within `BOARD_STORE_LIMIT` is
+/// skipped, its events retained at once, before a write tries it again. Runs
+/// follow each other within seconds, so a board that hangs would otherwise
+/// cost each of them the board limit and leave an immudb session behind.
+pub const STALLED_BOARD_COOLDOWN: Duration = Duration::from_secs(60);
+// A batch with a board that does not answer still has time for the others.
+const _: () = assert!(BOARD_STORE_LIMIT.as_secs() * 2 <= BATCH_STORE_LIMIT.as_secs());
 /// A retained delivery handed back this many times is replaced by a fresh
 /// copy instead. RabbitMQ 4 drops a quorum queue message handed back more
 /// often than its `delivery-limit` (20 by default) when the queue has no
@@ -445,6 +458,85 @@ where
         .into_iter()
         .map(|outcome| outcome.ok_or_else(|| anyhow!("Electoral log event has no outcome")))
         .collect()
+}
+
+/// Boards that did not answer within `BOARD_STORE_LIMIT`, with when a write
+/// may try each of them again. Runs share it, so a board that hangs is not
+/// tried by every run.
+#[derive(Debug, Default)]
+pub struct StalledBoards(Mutex<HashMap<String, Instant>>);
+
+impl StalledBoards {
+    /// Until when `board` is skipped, if it is.
+    fn skipped_until(&self, board: &str) -> Option<Instant> {
+        let now = Instant::now();
+        let mut stalled = self.lock();
+        stalled.retain(|_, until| *until > now);
+        stalled.get(board).copied()
+    }
+
+    fn skip(&self, board: &str, until: Instant) {
+        self.lock().insert(board.to_string(), until);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A store whose boards each get `BOARD_STORE_LIMIT` to write their
+/// deliveries. A board that does not answer in time fails its write, so only
+/// its events are retained, and is skipped for `STALLED_BOARD_COOLDOWN`.
+pub struct BoardWriteLimit<'a, S> {
+    pub store: S,
+    stalled: &'a StalledBoards,
+}
+
+impl<'a, S> BoardWriteLimit<'a, S> {
+    pub fn new(store: S, stalled: &'a StalledBoards) -> Self {
+        BoardWriteLimit { store, stalled }
+    }
+}
+
+#[async_trait]
+impl<S> LogEventStore for BoardWriteLimit<'_, S>
+where
+    S: LogEventStore + Send,
+{
+    type Message = S::Message;
+
+    async fn prepare(
+        &mut self,
+        events: &[LogEventInput],
+    ) -> Result<Vec<LogEventPreparation<Self::Message>>> {
+        self.store.prepare(events).await
+    }
+
+    async fn persist(
+        &mut self,
+        board: &str,
+        deliveries: Vec<BoardDelivery<Self::Message>>,
+    ) -> Result<Vec<DeliveryReceipt>> {
+        if let Some(until) = self.stalled.skipped_until(board) {
+            bail!(
+                "Board {board} did not answer within {BOARD_STORE_LIMIT:?}; skipped for another {:?}",
+                until.saturating_duration_since(Instant::now())
+            );
+        }
+        // On timeout the write is dropped with its connections. A write that
+        // still commits is found by its receipts when it is read again.
+        let write = self.store.persist(board, deliveries);
+        match tokio::time::timeout(BOARD_STORE_LIMIT, write).await {
+            Ok(receipts) => receipts,
+            Err(_) => {
+                let until = Instant::now() + STALLED_BOARD_COOLDOWN;
+                self.stalled.skip(board, until);
+                bail!(
+                    "Board {board} did not answer within {BOARD_STORE_LIMIT:?}; skipping it for {STALLED_BOARD_COOLDOWN:?}"
+                )
+            }
+        }
+    }
 }
 
 /// A batch's events were not prepared and written within the store limit.
@@ -1012,6 +1104,10 @@ mod tests {
         /// Writes never answer, as with an immudb that accepts connections
         /// but is frozen.
         stalled: bool,
+        /// Boards whose writes never answer.
+        stalled_boards: HashSet<String>,
+        /// The board of each write tried.
+        attempts: Vec<String>,
     }
 
     fn board_of(election_event_id: &str) -> String {
@@ -1052,7 +1148,8 @@ mod tests {
             board: &str,
             deliveries: Vec<BoardDelivery<String>>,
         ) -> Result<Vec<DeliveryReceipt>> {
-            if self.stalled {
+            self.attempts.push(board.to_string());
+            if self.stalled || self.stalled_boards.contains(board) {
                 futures::future::pending::<()>().await;
             }
             ensure!(
@@ -1885,5 +1982,196 @@ mod tests {
         assert_eq!(queue.republished, vec![1, 1]);
         assert_eq!(queue.ready.len(), 1);
         assert_eq!(queue.ready[0].1.as_deref(), Some("task-1"));
+    }
+
+    fn with_stalled_boards(election_event_ids: &[&str]) -> FakeStore {
+        FakeStore {
+            stalled_boards: election_event_ids.iter().map(|id| board_of(id)).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn attempts_on(store: &FakeStore, election_event_id: &str) -> usize {
+        let board = board_of(election_event_id);
+        store
+            .attempts
+            .iter()
+            .filter(|attempt| **attempt == board)
+            .count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_that_never_answers_holds_back_only_its_events() {
+        // Whichever board of the batch is written first.
+        for (hanging, held, written, persisted) in [
+            ("ee1", vec![1, 3], vec![2, 4], vec!["b", "d"]),
+            ("ee2", vec![2, 4], vec![1, 3], vec!["a", "c"]),
+        ] {
+            let mut queue = FakeQueue::with(vec![
+                event("ee1", "a"),
+                event("ee2", "b"),
+                event("ee1", "c"),
+                event("ee2", "d"),
+            ]);
+            let stalled = StalledBoards::default();
+            let mut store = BoardWriteLimit::new(with_stalled_boards(&[hanging]), &stalled);
+            let started = Instant::now();
+
+            let err =
+                drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT)
+                    .await
+                    .expect_err("the hanging board's events are left in the queue");
+
+            assert!(
+                err.downcast_ref::<BatchStoreStalled>().is_none(),
+                "{hanging}: {err:#}"
+            );
+            assert_eq!(started.elapsed(), BOARD_STORE_LIMIT, "{hanging}");
+            let mut acked = queue.acked.clone();
+            acked.sort();
+            assert_eq!(acked, written, "{hanging}");
+            assert_eq!(queue.unacked_tags(), held, "{hanging}");
+            assert_eq!(store.store.persisted, persisted, "{hanging}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_that_did_not_answer_is_skipped_until_its_cooldown_ends() {
+        let stalled = StalledBoards::default();
+        let mut store = BoardWriteLimit::new(with_stalled_boards(&["ee1"]), &stalled);
+        let mut legacy = FakeQueue::with(vec![
+            event("ee1", "a"),
+            event("ee2", "b"),
+            event("ee1", "c"),
+        ]);
+        let mut live = FakeQueue::with(vec![event("ee1", "d"), event("ee2", "e")]);
+        for delivery in live.ready.iter_mut() {
+            delivery.1 = Some(format!("live-{}", delivery.0));
+        }
+        let started = Instant::now();
+
+        // A run reads both queues, one delivery per batch, with one store.
+        for queue in [&mut legacy, &mut live] {
+            let _ =
+                drain_log_event_queue_until(queue, &mut store, 1, None, BATCH_STORE_LIMIT).await;
+        }
+
+        // Only the first write to the board waited for it.
+        assert_eq!(started.elapsed(), BOARD_STORE_LIMIT);
+        assert_eq!(attempts_on(&store.store, "ee1"), 1);
+        assert_eq!(store.store.persisted, vec!["b", "e"]);
+        assert_eq!(legacy.unacked_tags(), vec![1, 3]);
+        assert_eq!(live.unacked_tags(), vec![1]);
+
+        // The next runs skip it until its cooldown ends.
+        tokio::time::advance(STALLED_BOARD_COOLDOWN - Duration::from_secs(1)).await;
+        for queue in [&mut legacy, &mut live] {
+            queue.requeue_unacked();
+            let _ =
+                drain_log_event_queue_until(queue, &mut store, 1, None, BATCH_STORE_LIMIT).await;
+        }
+        assert_eq!(attempts_on(&store.store, "ee1"), 1);
+
+        // Then a write tries it again, and it answers.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        store.store.stalled_boards.clear();
+        for queue in [&mut legacy, &mut live] {
+            queue.requeue_unacked();
+            drain_log_event_queue_until(queue, &mut store, 1, None, BATCH_STORE_LIMIT)
+                .await
+                .expect("drained");
+            assert!(queue.ready.is_empty());
+            assert!(queue.unacked.is_empty());
+        }
+        let mut persisted = store.store.persisted.clone();
+        persisted.sort();
+        assert_eq!(persisted, vec!["a", "b", "c", "d", "e"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_still_hanging_after_its_cooldown_is_skipped_again() {
+        let stalled = StalledBoards::default();
+        let mut store = BoardWriteLimit::new(with_stalled_boards(&["ee1"]), &stalled);
+        let mut queue = FakeQueue::with(vec![event("ee1", "a"), event("ee1", "b")]);
+
+        let _ =
+            drain_log_event_queue_until(&mut queue, &mut store, 1, None, BATCH_STORE_LIMIT).await;
+        tokio::time::advance(STALLED_BOARD_COOLDOWN).await;
+        queue.requeue_unacked();
+        let started = Instant::now();
+        let _ =
+            drain_log_event_queue_until(&mut queue, &mut store, 1, None, BATCH_STORE_LIMIT).await;
+
+        // One write tries it and waits the board limit; the next is skipped.
+        assert_eq!(started.elapsed(), BOARD_STORE_LIMIT);
+        assert_eq!(attempts_on(&store.store, "ee1"), 2);
+        assert_eq!(queue.unacked_tags(), vec![1, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn boards_hanging_past_the_batch_limit_are_skipped_by_the_next_run() {
+        let hanging = ["ee1", "ee2", "ee3", "ee4"];
+        let mut payloads: Vec<Vec<u8>> = hanging.iter().map(|id| event(id, "held")).collect();
+        payloads.push(event("ee5", "written"));
+        let mut queue = FakeQueue::with(payloads);
+        let stalled = StalledBoards::default();
+        let mut store = BoardWriteLimit::new(with_stalled_boards(&hanging), &stalled);
+
+        // More boards hang than the batch limit allows for: the first run
+        // ends at the batch limit with the boards it waited for skipped.
+        let err = drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT)
+            .await
+            .expect_err("the batch is not written within its limit");
+        assert!(err.downcast_ref::<BatchStoreStalled>().is_some(), "{err:#}");
+        queue.requeue_unacked();
+
+        // The next run waits only for the boards it has not tried yet.
+        let err = drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT)
+            .await
+            .expect_err("the hanging boards' events are left in the queue");
+        assert!(err.downcast_ref::<BatchStoreStalled>().is_none(), "{err:#}");
+        assert_eq!(store.store.persisted, vec!["written"]);
+        assert_eq!(queue.acked, vec![5]);
+        assert_eq!(queue.unacked_tags(), vec![1, 2, 3, 4]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_that_hangs_for_long_loses_no_event() {
+        let stalled = StalledBoards::default();
+        let mut store = BoardWriteLimit::new(with_stalled_boards(&["ee1"]), &stalled);
+        let mut queue = FakeQueue::with(vec![event("ee1", "a"), event("ee1", "b")]);
+
+        // Runs follow each other every few seconds while the board hangs.
+        for run in 0..60 {
+            let _ = drain_log_event_queue_until(&mut queue, &mut store, 1, None, BATCH_STORE_LIMIT)
+                .await;
+            // The channel closes at the end of the run.
+            queue.requeue_unacked();
+            let handed_back = queue
+                .ready
+                .iter()
+                .map(|delivery| delivery.3)
+                .max()
+                .unwrap_or(0);
+            assert!(
+                handed_back < 20,
+                "handed back {handed_back} times by run {run}"
+            );
+            assert_eq!(queue.ready.len(), 2, "run {run}");
+            tokio::time::advance(Duration::from_secs(5)).await;
+        }
+        assert!(queue.republished.len() >= 2);
+
+        // Once the board answers again, both events are written once.
+        store.store.stalled_boards.clear();
+        tokio::time::advance(STALLED_BOARD_COOLDOWN).await;
+        drain_log_event_queue_until(&mut queue, &mut store, 1, None, BATCH_STORE_LIMIT)
+            .await
+            .expect("drained");
+        let mut persisted = store.store.persisted.clone();
+        persisted.sort();
+        assert_eq!(persisted, vec!["a", "b"]);
+        assert!(queue.ready.is_empty());
+        assert!(queue.unacked.is_empty());
     }
 }

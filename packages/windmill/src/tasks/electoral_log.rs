@@ -12,8 +12,8 @@ use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::relay_configured_log_events;
 use crate::services::electoral_log_queue::{
     drain_log_event_queue_until, identify_log_events, store_log_events, AmqpLogEventQueue,
-    BatchStoreStalled, BoardDelivery, DispatcherSettings, EventOutcome, LogEventPreparation,
-    LogEventStore, BATCH_STORE_LIMIT,
+    BatchStoreStalled, BoardDelivery, BoardWriteLimit, DispatcherSettings, EventOutcome,
+    LogEventPreparation, LogEventStore, StalledBoards, BATCH_STORE_LIMIT,
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
 use crate::services::users::get_user_area_id;
@@ -686,6 +686,9 @@ pub(crate) fn queue_batching(source: &Queue, batch_size: usize) -> (usize, u16) 
     }
 }
 
+/// The boards this worker's dispatcher runs skip after they did not answer.
+static STALLED_BOARDS: Lazy<StalledBoards> = Lazy::new(StalledBoards::default);
+
 async fn dispatch_queued_log_events(
     slug: &str,
     settings: &DispatcherSettings,
@@ -695,7 +698,7 @@ async fn dispatch_queued_log_events(
     // Get the batch size from PgConfig.
     let batch_size: usize = PgConfig::from_env()?.default_sql_batch_size.try_into()?;
     let started = tokio::time::Instant::now();
-    let mut boards = ElectoralLogBoards::new(settings);
+    let mut boards = BoardWriteLimit::new(ElectoralLogBoards::new(settings), &STALLED_BOARDS);
 
     let mut failed_queues = Vec::new();
     for source in [Queue::ElectoralLogBatch, Queue::ElectoralLogEvent] {
