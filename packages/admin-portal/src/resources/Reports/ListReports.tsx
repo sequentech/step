@@ -75,7 +75,6 @@ import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 import {useSignedAction} from "@/hooks/useSignedAction"
 import {
     GenerateSignedReportDialog,
-    ReportSignaturesCell,
     ReportRequestLinks,
     heldByReports,
     useReportSignatures,
@@ -567,17 +566,14 @@ const ListReports: React.FC<ListReportsProps> = ({electionEventId}) => {
                     <FunctionField
                         label={String(t("signing.results.signatures"))}
                         render={(record: Sequent_Backend_Report) => (
-                            <>
-                                <ReportSignaturesCell
-                                    needs={signatures.needs(record.report_type)}
-                                />
-                                <ReportRequestLinks
-                                    electionEventId={electionEventId}
-                                    reportType={record.report_type}
-                                    electionId={record.election_id}
-                                    reportId={record.id}
-                                />
-                            </>
+                            <ReportRequestLinks
+                                electionEventId={electionEventId}
+                                reportType={record.report_type}
+                                electionId={record.election_id}
+                                reportId={record.id}
+                                variant="compact"
+                                needs={signatures.needs(record.report_type)}
+                            />
                         )}
                     />
                     <FunctionField

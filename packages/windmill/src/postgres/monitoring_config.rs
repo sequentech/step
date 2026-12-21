@@ -355,14 +355,48 @@ pub async fn lock_election_event(transaction: &Transaction<'_>, event: EventRef)
         .is_some())
 }
 
-/// Makes now the checks the tables defer to commit, so that a change the
-/// electoral log is about to record is one that will commit.
+/// Holds the monitoring row before choosing between first initialization and
+/// a mode-only change. Resets and saves take the same row lock when they raise
+/// the generation, so a first enable cannot overwrite a concurrent change.
+pub async fn lock_monitoring_event(transaction: &Transaction<'_>, event: EventRef) -> Result<()> {
+    transaction
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.monitoring_event
+         WHERE tenant_id = $1 AND election_event_id = $2 FOR UPDATE",
+            &[&event.tenant_id, &event.election_event_id],
+        )
+        .await
+        .context("Failed to lock the monitoring configuration")?;
+    Ok(())
+}
+
+/// The checks the configuration tables defer to commit: a head names a
+/// stored revision, and a stored revision is its document's head.
+const DEFERRED_CONFIG_CONSTRAINTS: &str =
+    "sequent_backend.monitoring_config_head_names_a_revision, \
+     sequent_backend.monitoring_config_revision_is_the_head";
+
+/// Makes now the checks the configuration tables defer to commit, so that a
+/// change the electoral log is about to record is one that will commit.
+///
+/// Only those checks are made, and they are deferred again afterwards: the
+/// caller's transaction may go on to write more, such as a package import
+/// that configures several events in one transaction. Left immediate, the
+/// next head written would be checked before its revision exists.
 #[instrument(err, skip(transaction))]
 pub async fn check_deferred_constraints(transaction: &Transaction<'_>) -> Result<()> {
     transaction
-        .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+        .batch_execute(&format!(
+            "SET CONSTRAINTS {DEFERRED_CONFIG_CONSTRAINTS} IMMEDIATE"
+        ))
         .await
-        .context("The monitoring configuration change does not pass the tables' checks")
+        .context("The monitoring configuration change does not pass the tables' checks")?;
+    transaction
+        .batch_execute(&format!(
+            "SET CONSTRAINTS {DEFERRED_CONFIG_CONSTRAINTS} DEFERRED"
+        ))
+        .await
+        .context("Failed to defer the monitoring configuration checks again")
 }
 
 /// The revision a document's head names; `None` for a document never saved.

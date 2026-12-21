@@ -8,9 +8,11 @@ import {ArrowIcon, CopyIcon, WarningIcon} from "../icons"
 import type {MessageKey} from "../i18n"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {EnrollmentStep, dynamicText, enrollmentFrame, textFor, type Text} from "../scanovate/text"
+import {ACTION_PARAM, CaptureAction} from "../scanovate/form"
 import {AttemptsLeft, CheckList} from "../scanovate/parts"
-
-const RETRY_ACTION = "retry"
+import {stepBack} from "../stepBack"
+import {enrollmentStartUrl, isIPad} from "../scanovate/device"
+import {IPadHint} from "../scanovate/IPadHint"
 
 const CAPTURE_TIPS: MessageKey[] = [
     "scanovateTipLight",
@@ -116,6 +118,7 @@ export default function ScanovateError(props: ScanovatePageProps<"scanovate-erro
             doUseDefaultCss={doUseDefaultCss}
             classes={classes}
             {...enrollmentFrame(kcContext, i18n, EnrollmentStep.VerifyIdentity)}
+            back={stepBack(kcContext, text("enrollmentBack"))}
             symbol={<WarningIcon />}
             symbolTone={SymbolTone.Warning}
             headerNode={title.text}
@@ -124,6 +127,10 @@ export default function ScanovateError(props: ScanovatePageProps<"scanovate-erro
             <p className="auth-lead" lang={reason.lang}>
                 {reason.text}
             </p>
+            {/* By the device: the voter already reads that the face check failed. */}
+            {error === "scanovateLivenessError" && isIPad() && (
+                <IPadHint text={text} startUrl={enrollmentStartUrl(kcContext)} />
+            )}
             {canRetry && (
                 <>
                     <section className="auth-panel" aria-labelledby="scanovate-tips">
@@ -138,7 +145,7 @@ export default function ScanovateError(props: ScanovatePageProps<"scanovate-erro
                         action={url.loginAction}
                         className="auth-actions"
                     >
-                        <input type="hidden" name="action" value={RETRY_ACTION} />
+                        <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Retry} />
                         <Button
                             type="submit"
                             variant="contained"

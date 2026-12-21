@@ -215,7 +215,7 @@ export interface ISentMessagesProps {
 }
 
 /**
- * What the dev fake provider routes received: every message in a table, or
+ * What the dev local provider routes received: every message in a table, or
  * one channel as its app shows it.
  */
 export const SentMessages: React.FC<ISentMessagesProps> = ({

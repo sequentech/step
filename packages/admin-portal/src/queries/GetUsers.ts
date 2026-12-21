@@ -21,6 +21,7 @@ export const LIST_USERS = gql`
         $email_verified: Boolean
         $sort: jsonb
         $has_voted: Boolean
+        $authorized_to_election_alias: String
     ) {
         get_users(
             body: {
@@ -40,6 +41,7 @@ export const LIST_USERS = gql`
                 email_verified: $email_verified
                 sort: $sort
                 has_voted: $has_voted
+                authorized_to_election_alias: $authorized_to_election_alias
             }
         ) {
             items {
@@ -59,7 +61,6 @@ export const LIST_USERS = gql`
                 votes_info {
                     election_id
                     num_votes
-                    last_voted_at
                 }
             }
             total {
@@ -145,5 +146,6 @@ export const customBuildGetUsersVariables =
             email_verified: filter.email_verified ?? null,
             sort: sort ? formatUserSortToJsonb(sort) : null,
             has_voted: filter.has_voted ?? null,
+            authorized_to_election_alias: filter.authorized_to_election_alias || null,
         }
     }

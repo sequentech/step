@@ -18,6 +18,8 @@ import {
     type KcContext,
 } from "../KcContext"
 import {ArrowIcon} from "../icons"
+import {stepBack} from "../stepBack"
+import {resendCountdownStart} from "../resendCountdown"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
 
 type OtpContext = Extract<KcContext, {pageId: "message-otp.login.ftl"}>
@@ -77,12 +79,18 @@ function resendSecondsLeft(): number {
 
 /**
  * The seconds until the voter can ask for the code again. A send that just happened, delivered or
- * not, starts the countdown; a failed send never lifts it, as Keycloak's own timer doesn't.
+ * not, starts the countdown; a failed send never lifts it, as Keycloak's own timer doesn't. A page
+ * shown again without a send (after Back) continues the server's count.
  */
-function useResendCountdown(seconds: number, sendAttempted: boolean): number {
+function useResendCountdown(
+    seconds: number,
+    sendAttempted: boolean,
+    serverSecondsLeft: number | undefined
+): number {
     const [remaining, setRemaining] = useState(() => {
-        if (sendAttempted) {
-            startResendCountdown(seconds)
+        const start = resendCountdownStart(seconds, sendAttempted, serverSecondsLeft)
+        if (start !== undefined) {
+            startResendCountdown(start)
         }
         return resendSecondsLeft()
     })
@@ -94,6 +102,43 @@ function useResendCountdown(seconds: number, sendAttempted: boolean): number {
         return () => clearTimeout(timer)
     }, [remaining])
     return remaining
+}
+
+/**
+ * The resend button with its countdown. The countdown's state lives here, so a tick re-renders
+ * only the button, never the page's other lines.
+ */
+function ResendButton(props: {
+    kcContext: OtpContext
+    i18n: I18n
+    flow: "otl" | "auth"
+    seconds: number
+    sendAttempted: boolean
+}) {
+    const {kcContext, i18n, flow, seconds, sendAttempted} = props
+    const remaining = useResendCountdown(seconds, sendAttempted, kcContext.resendSecondsLeft)
+    return (
+        <Button
+            id="resend-otp-btn"
+            type="submit"
+            name="resend"
+            value="true"
+            formNoValidate
+            variant="outlined"
+            disabled={remaining > 0}
+            onClick={() => startResendCountdown(seconds)}
+            className="auth-resend"
+            lang={messageLanguage(
+                kcContext,
+                i18n,
+                `messageOtp.${flow}.resend.${remaining > 0 ? "timer" : "button"}`
+            )}
+        >
+            {remaining > 0
+                ? i18n.msgStr(`messageOtp.${flow}.resend.timer`, String(remaining))
+                : i18n.msgStr(`messageOtp.${flow}.resend.button`)}
+        </Button>
+    )
 }
 
 /** When checking by itself ends: the code's lifetime after its link was first shown. */
@@ -372,10 +417,6 @@ export default function MessageOtpLogin(props: OtpPageProps) {
     const unconfirmed = deliveryState === DeliveryState.Unknown
     const failed = deliveryState === DeliveryState.Failed
     const resendSeconds = Number(resendTimer ?? DEFAULT_RESEND_SECONDS)
-    const remaining = useResendCountdown(
-        resendSeconds,
-        kcContext.resendTimerStarted === true || codeJustSent === true
-    )
 
     const focusInput = (index: number) => {
         if (index >= length) {
@@ -453,10 +494,13 @@ export default function MessageOtpLogin(props: OtpPageProps) {
                 </Typography>
             )
         }
-        if (failed && channel) {
+        if (failed) {
+            // A step that names no channel (email, SMS or both) says the failure too.
             return (
                 <Typography id="otp-delivery" role="alert" className="auth-address">
-                    {msg("messageOtp.delivery.failed", channelLabel)}
+                    {channel
+                        ? msg("messageOtp.delivery.failed", channelLabel)
+                        : msg("messageOtp.delivery.failedCode")}
                 </Typography>
             )
         }
@@ -509,6 +553,10 @@ export default function MessageOtpLogin(props: OtpPageProps) {
             classes={classes}
             displayInfo={ttl !== undefined}
             symbol={channel ? <ChannelIcon channel={channel} /> : undefined}
+            back={stepBack(kcContext, {
+                text: msgStr("enrollmentBack"),
+                lang: messageLanguage(kcContext, i18n, "enrollmentBack"),
+            })}
             {...(messenger
                 ? {
                       headerNode: msg("messageOtp.messenger.title"),
@@ -541,7 +589,16 @@ export default function MessageOtpLogin(props: OtpPageProps) {
                     {msgStr(codeNote.key, ...codeNote.args)}
                 </Typography>
             )}
-            {appInstruction ? (
+            {failed ? (
+                // Nothing was sent: no "enter the code we sent", but what to do next.
+                <Typography
+                    id="otp-instructions"
+                    className="auth-instructions"
+                    lang={messageLanguage(kcContext, i18n, "messageOtp.delivery.retry")}
+                >
+                    {msg("messageOtp.delivery.retry")}
+                </Typography>
+            ) : appInstruction ? (
                 <Typography
                     id="otp-instructions"
                     className="auth-instructions"
@@ -669,26 +726,13 @@ export default function MessageOtpLogin(props: OtpPageProps) {
                         </Box>
                     </>
                 )}
-                <Button
-                    id="resend-otp-btn"
-                    type="submit"
-                    name="resend"
-                    value="true"
-                    formNoValidate
-                    variant="outlined"
-                    disabled={remaining > 0}
-                    onClick={() => startResendCountdown(resendSeconds)}
-                    className="auth-resend"
-                    lang={messageLanguage(
-                        kcContext,
-                        i18n,
-                        `messageOtp.${flow}.resend.${remaining > 0 ? "timer" : "button"}`
-                    )}
-                >
-                    {remaining > 0
-                        ? msgStr(`messageOtp.${flow}.resend.timer`, String(remaining))
-                        : msgStr(`messageOtp.${flow}.resend.button`)}
-                </Button>
+                <ResendButton
+                    kcContext={kcContext}
+                    i18n={i18n}
+                    flow={flow}
+                    seconds={resendSeconds}
+                    sendAttempted={kcContext.resendTimerStarted === true || codeJustSent === true}
+                />
                 {channel === MessageChannel.Messenger && (
                     <Button
                         id="messenger-check"

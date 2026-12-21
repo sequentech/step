@@ -4,9 +4,11 @@
 
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::maintenance::vacuum_analyze_direct;
-use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditActor, AuditObject};
+use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditObject};
 use crate::services::delete_election_event::drop_uncommitted_event_database;
 use crate::services::electoral_log::ElectoralLogAdminContext;
+use crate::services::import::configuration_package::PackageMember;
+use crate::services::import::event_realms;
 use crate::services::import::import_users::ImportUsersPrivileges;
 use crate::services::import::rejection::problems_of;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
@@ -29,7 +31,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{event, info, instrument, Level};
 
-#[derive(Deserialize, Debug, Clone, Serialize)]
+/// `Debug` is written by hand: it never shows the archive's password.
+#[derive(Deserialize, Clone, Serialize)]
 pub struct ImportElectionEventBody {
     pub tenant_id: String,
     pub document_id: String,
@@ -54,6 +57,19 @@ pub struct ImportElectionEventBody {
     pub privileges: ImportUsersPrivileges,
 }
 
+impl std::fmt::Debug for ImportElectionEventBody {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ImportElectionEventBody")
+            .field("tenant_id", &self.tenant_id)
+            .field("document_id", &self.document_id)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("check_only", &self.check_only)
+            .field("sha256", &self.sha256)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The tenant log's entry of an imported election event: the SHA-256 of the
 /// file it read, the checksum the importer declared when there was one to
 /// check, and what it imported.
@@ -64,11 +80,10 @@ fn imported_entry(
     name: Option<&str>,
     imported: &ImportedElectionEvent,
 ) -> anyhow::Result<AdminChange> {
-    let actor = object.importer.as_ref().map(|importer| AuditActor {
-        user_id: Some(importer.user_id.clone()),
-        username: importer.username.clone(),
-        role: None,
-    });
+    let actor = object
+        .importer
+        .as_ref()
+        .map(ElectoralLogAdminContext::audit_actor);
     let mut extra = task_audit::imported_document(
         &object.document_id,
         &imported.file_sha256,
@@ -103,7 +118,7 @@ fn imported_event_name(event: &ElectionEvent) -> Option<String> {
         .filter(|name| !name.is_empty() && name != "-")
 }
 
-#[instrument(err)]
+#[instrument(err, skip(object, task_execution))]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task]
 pub async fn import_election_event(
@@ -112,35 +127,104 @@ pub async fn import_election_event(
     tenant_id: String,
     task_execution: TasksExecution,
 ) -> Result<()> {
+    execute(object, election_event_id, tenant_id, task_execution).await
+}
+
+/// The task's work, also run in-process by the package application, which
+/// must not wait on another task in its own queue.
+pub async fn execute(
+    object: ImportElectionEventBody,
+    election_event_id: String,
+    tenant_id: String,
+    task_execution: TasksExecution,
+) -> Result<()> {
+    execute_with_package_snapshot(
+        object,
+        vec![(election_event_id, PackageMember::Standalone)],
+        tenant_id,
+        task_execution,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Only full-package Apply may pass its already-admitted original snapshot.
+/// It is not present on either of the serialized import task bodies.
+///
+/// Each of `events` is imported from the same document into its own event,
+/// in one transaction: a package's official event and the companions it
+/// declares exist together or not at all.
+pub(crate) async fn execute_with_package_snapshot(
+    object: ImportElectionEventBody,
+    events: Vec<(String, PackageMember)>,
+    tenant_id: String,
+    task_execution: TasksExecution,
+    package_snapshot: Option<std::sync::Arc<[u8]>>,
+    package_messaging: Option<
+        std::sync::Arc<crate::services::import::configuration_package_messaging::PackageMessaging>,
+    >,
+) -> Result<()> {
+    if events.is_empty() {
+        return Err("an import needs at least one event".into());
+    }
+    // Which events have a realm before the import, so that a failed import
+    // deletes only the realms it created (sequentech/meta#15549).
+    let realms_before = {
+        let event_ids: Vec<String> = events.iter().map(|(id, _)| id.clone()).collect();
+        let read = async {
+            let client = sequent_core::services::keycloak::KeycloakAdminClient::pub_new().await?;
+            event_realms::RealmsBefore::read(&client, &tenant_id, &event_ids).await
+        }
+        .await;
+        match read {
+            Ok(before) => before,
+            Err(error) => {
+                let err_str =
+                    format!("Error reading the event realms before the import: {error:#}");
+                let _ = update_fail(&task_execution, &err_str).await;
+                return Err(err_str.into());
+            }
+        }
+    };
     // What the import left out, with its reason, for the task's log.
     let notes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let result = provide_hasura_transaction(|hasura_transaction| {
         let object = object.clone();
         let tenant_id = tenant_id.clone();
-        let election_event_id = election_event_id.clone();
+        let events = events.clone();
         let notes = notes.clone();
+        let package_snapshot = package_snapshot.clone();
+        let package_messaging = package_messaging.clone();
 
         Box::pin(async move {
-            let imported = import_election_event_service::process_document(
-                hasura_transaction,
-                object.clone(),
-                election_event_id.clone(),
-                tenant_id.clone(),
-            )
-            .await?;
-            let name = imported_name(hasura_transaction, &tenant_id, &election_event_id).await?;
-            stage(
-                hasura_transaction,
-                &imported_entry(
-                    &object,
-                    &tenant_id,
-                    &election_event_id,
-                    name.as_deref(),
-                    &imported,
-                )?,
-            )
-            .await?;
-            *notes.lock().unwrap_or_else(|e| e.into_inner()) = imported.notes;
+            let mut collected = Vec::new();
+            for (election_event_id, member) in &events {
+                let imported = import_election_event_service::process_document(
+                    hasura_transaction,
+                    object.clone(),
+                    election_event_id.clone(),
+                    tenant_id.clone(),
+                    package_snapshot.as_deref(),
+                    package_messaging.as_deref(),
+                    *member,
+                )
+                .await?;
+                let name = imported_name(hasura_transaction, &tenant_id, election_event_id).await?;
+                stage(
+                    hasura_transaction,
+                    &imported_entry(
+                        &object,
+                        &tenant_id,
+                        election_event_id,
+                        name.as_deref(),
+                        &imported,
+                    )?,
+                )
+                .await?;
+                collected.extend(imported.notes);
+            }
+            *notes.lock().unwrap_or_else(|e| e.into_inner()) = collected;
             Ok(())
         })
     })
@@ -167,7 +251,15 @@ pub async fn import_election_event(
         }
         Err(error) => {
             let err_str = format!("Error processing election event document: {error:#}");
-            drop_uncommitted_event_database(&tenant_id, &election_event_id).await;
+            for (election_event_id, _) in &events {
+                drop_uncommitted_event_database(&tenant_id, election_event_id).await;
+            }
+            // The rolled-back transaction did not take the realms with it.
+            if let Err(cleanup) = event_realms::discard_created_realms(&realms_before).await {
+                tracing::error!(
+                    "Could not delete the event realms of the failed import: {cleanup:?}"
+                );
+            }
             let _ = match problems_of(error) {
                 Some(problems) => {
                     update_fail_with_problems(&task_execution, &err_str, &problems).await
@@ -182,6 +274,7 @@ pub async fn import_election_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::audit_log::AuditActor;
     use crate::services::import::import_election_event::ImportedCounts;
 
     const TENANT_ID: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
@@ -200,6 +293,19 @@ mod tests {
             "encryption_protocol": "RSA256",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn debug_never_shows_the_archive_password() {
+        let synthetic = "synthetic-archive-password-91c2";
+        let object = body(json!({
+            "tenant_id": TENANT_ID,
+            "document_id": "document",
+            "password": synthetic,
+        }));
+        let formatted = format!("{object:?}");
+        assert!(!formatted.contains(synthetic), "{formatted}");
+        assert!(formatted.contains("<redacted>"));
     }
 
     /// The name is read from the presentation, in the default language: the

@@ -24,7 +24,9 @@ SPDX-License-Identifier: AGPL-3.0-only
                           name="channel"
                           value="${option}"
                           required
-                          <#if option?index == 0>checked</#if>
+                          <#if messagingChosen??>
+                              <#if option == messagingChosen>checked</#if>
+                          <#elseif option?index == 0>checked</#if>
                         />
                         <label for="app-channel-${option}">${msg("messageChannel." + option)}</label>
                     </div>
@@ -37,9 +39,23 @@ SPDX-License-Identifier: AGPL-3.0-only
                             <p>${msg("messageOtp.messenger.connectHelp", messagingPage)}</p>
                         </#if>
                     <#elseif option == "EMAIL">
-                        <#if messagingEmail??>
-                            <p>${msg("messaging.email.account", messagingEmail)}</p>
-                        </#if>
+                        <label for="app-contact-${option}" class="${properties.kcLabelClass!}">
+                            ${msg("messaging.email.label")}
+                        </label>
+                        <input
+                          id="app-contact-${option}"
+                          name="contact"
+                          type="email"
+                          inputmode="email"
+                          autocomplete="email"
+                          class="${properties.kcInputClass!}"
+                          aria-describedby="app-contact-help-${option}"
+                          value="${messagingEmail!''}"
+                          required
+                        />
+                        <div id="app-contact-help-${option}" class="${properties.kcInputHelperTextAfterClass!}">
+                            ${msg("messaging.email.help", messagingOrganization)}
+                        </div>
                     <#else>
                         <label for="app-contact-${option}" class="${properties.kcLabelClass!}">
                             ${msg("messaging.number." + option)}
@@ -52,6 +68,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                           autocomplete="tel"
                           class="${properties.kcInputClass!}"
                           aria-describedby="app-contact-help-${option}"
+                          <#if messagingNumber?? && (messagingChosen!'') == option>value="${messagingNumber}"</#if>
                           required
                         />
                         <div id="app-contact-help-${option}" class="${properties.kcInputHelperTextAfterClass!}">

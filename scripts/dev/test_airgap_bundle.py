@@ -10,6 +10,7 @@ the bundle's `.env` lacks breaks every service of the next release, not only
 the one that uses it.
 """
 
+import json
 import os
 import re
 import shutil
@@ -60,6 +61,36 @@ class AirgapBundleTest(unittest.TestCase):
                     needed.add(name)
         self.assertEqual(sorted(needed - names), [])
 
+    @unittest.skipUnless(shutil.which("docker"), "docker is not installed")
+    def test_ballot_log_domain_uses_harvest_unless_explicitly_overridden(self):
+        for overrides, expected in (
+            ({}, "harvest:8400"),
+            ({"HARVEST_DOMAIN": "custom-harvest:9400"}, "custom-harvest:9400"),
+            ({"HARVEST_BALLOT_LOG_DOMAIN": ""}, "harvest:8400"),
+            ({"HARVEST_BALLOT_LOG_DOMAIN": "proxy:8080"}, "proxy:8080"),
+        ):
+            with self.subTest(overrides=overrides):
+                result = subprocess.run(
+                    [
+                        "docker", "compose", "--project-directory", str(BUNDLE),
+                        "--env-file", str(BUNDLE / ".env"),
+                        "-f", str(BUNDLE / "docker-compose.yml"),
+                        "--profile", "full", "config", "--format", "json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    env={"PATH": os.environ.get("PATH", ""), **overrides},
+                    check=True,
+                )
+                services = json.loads(result.stdout)["services"]
+                environment = services["graphql-engine"]["environment"]
+                self.assertEqual(environment.get("HARVEST_BALLOT_LOG_DOMAIN"), expected)
+                self.assertEqual(
+                    environment["HARVEST_DOMAIN"],
+                    overrides.get("HARVEST_DOMAIN", "harvest:8400"),
+                )
+                self.assertNotIn("harvest-edge", services)
+
     def test_airgap_trustees_keep_native_identity_and_session_state(self):
         for relative in (
             ".devcontainer/docker-compose-airgap-preparation.yml",
@@ -91,6 +122,28 @@ class AirgapBundleTest(unittest.TestCase):
                         f"{variable}: ${{{variable}:-{default}}}",
                         service_block(compose, service),
                     )
+
+    def test_board_forwards_target_each_deployments_harvest_port(self):
+        # nginx files take no environment, so their Harvest port is hardcoded.
+        airgap = ".devcontainer/admin-portal-nginx/b4.conf"
+        for forward, env in (
+            (airgap, "scripts/airgap-files/.env"),
+            (airgap, ".devcontainer/.env.development"),
+            (
+                ".devcontainer/nginx/default.conf.template",
+                ".devcontainer/.env.remote-deployment.example",
+            ),
+        ):
+            with self.subTest(forward=forward, env=env):
+                port = re.search(
+                    r'^HARVEST_PORT="?(\d+)"?$', (ROOT / env).read_text(), re.M
+                )
+                upstream = re.search(
+                    r"set \$harvest_upstream harvest:(\d+);",
+                    (ROOT / forward).read_text(),
+                )
+                self.assertTrue(port and upstream)
+                self.assertEqual(upstream.group(1), port.group(1))
 
     def test_harvest_is_not_published_on_the_host(self):
         harvest = service_block(self.compose, "harvest")

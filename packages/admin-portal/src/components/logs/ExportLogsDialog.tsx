@@ -32,8 +32,11 @@ import {
     EExportLogsFormat,
     EExportLogsScope,
     eventExportVariables,
+    exportFailureMessage,
     exportLogsScopes,
     exportScopeReady,
+    EExportLogsAccountKind,
+    wholeLogReport,
     isAccountScope,
     tenantExportScope,
     tenantExportVariables,
@@ -104,6 +107,10 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
     const [withElectionEvents, setWithElectionEvents] = useState(false)
     const [electionId, setElectionId] = useState<string | null>(null)
     const [areaId, setAreaId] = useState<string | null>(null)
+    const [postId, setPostId] = useState<string | null>(null)
+    const [areaIds, setAreaIds] = useState<string[]>([])
+    const [accountKind, setAccountKind] = useState<EExportLogsAccountKind | null>(null)
+    const [tallyAuthorization, setTallyAuthorization] = useState(false)
     const choice = chosen ?? (byElection ? ROW_ZONES : (zones[0] ?? ""))
     // Each row in its own zone: the range is read in the primary.
     const rowZones = choice === ROW_ZONES
@@ -121,7 +128,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
             pagination: PICKER_PAGE,
             sort: {field: "created_at", order: "ASC"},
         },
-        {enabled: open && !!electionEventId && scope === EExportLogsScope.ELECTION}
+        {
+            enabled:
+                open &&
+                !!electionEventId &&
+                (scope === EExportLogsScope.ELECTION || scope === EExportLogsScope.ALL),
+        }
     )
     const {data: areas} = useGetList<Sequent_Backend_Area>(
         "sequent_backend_area",
@@ -130,7 +142,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
             pagination: PICKER_PAGE,
             sort: {field: "name", order: "ASC"},
         },
-        {enabled: open && !!electionEventId && scope === EExportLogsScope.AREA}
+        {
+            enabled:
+                open &&
+                !!electionEventId &&
+                (scope === EExportLogsScope.AREA || scope === EExportLogsScope.ALL),
+        }
     )
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
     const start = resolveBound(from, zone)
@@ -147,7 +164,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
         username,
         electionId,
         areaId,
+        postId,
+        areaIds,
+        accountKind,
+        tallyAuthorization,
     }
+    const reportFilters = !tenantLog && wholeLogReport(request, format)
     const ready = validRange && exportScopeReady(request)
     const boundNote = (local: string, resolved: typeof start) => {
         if (!local) return undefined
@@ -179,7 +201,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
                     variables: tenantExportVariables(request, format, range),
                 })
                 if (errors) {
-                    updateWidgetFail(widget.identifier)
+                    updateWidgetFail(widget.identifier, exportFailureMessage(errors))
                     return
                 }
                 setWidgetTaskId(widget.identifier, data?.export_tenant_logs?.task_execution.id)
@@ -189,12 +211,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
                 variables: eventExportVariables(electionEventId, request, format, range),
             })
             if (errors) {
-                updateWidgetFail(widget.identifier)
+                updateWidgetFail(widget.identifier, exportFailureMessage(errors))
                 return
             }
             setWidgetTaskId(widget.identifier, data?.export_election_event_logs?.task_execution.id)
-        } catch {
-            updateWidgetFail(widget.identifier)
+        } catch (error) {
+            updateWidgetFail(widget.identifier, exportFailureMessage(error))
         }
     }
 
@@ -282,6 +304,73 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
                         onChange={(event) => setUsername(event.target.value)}
                         autoComplete="off"
                     />
+                ) : null}
+                {reportFilters ? (
+                    <>
+                        <TextField
+                            select
+                            label={electionLabel}
+                            value={postId ?? ""}
+                            onChange={(event) => setPostId(event.target.value || null)}
+                            className="export-logs-post"
+                        >
+                            <MenuItem value="">{t("logsScreen.exportdialog.filters.all")}</MenuItem>
+                            {(elections ?? []).map((election) => (
+                                <MenuItem key={election.id} value={election.id}>
+                                    {aliasRenderer(election)}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                        <TextField
+                            select
+                            label={t("logsScreen.exportdialog.filters.countries")}
+                            value={areaIds}
+                            SelectProps={{multiple: true}}
+                            onChange={(event) =>
+                                setAreaIds(
+                                    typeof event.target.value === "string"
+                                        ? event.target.value.split(",")
+                                        : (event.target.value as unknown as string[])
+                                )
+                            }
+                            className="export-logs-countries"
+                        >
+                            {(areas ?? []).map((area) => (
+                                <MenuItem key={area.id} value={area.id}>
+                                    {area.name}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                        <TextField
+                            select
+                            label={t("logsScreen.exportdialog.filters.accountKind")}
+                            value={accountKind ?? ""}
+                            onChange={(event) =>
+                                setAccountKind(
+                                    (event.target.value as EExportLogsAccountKind) || null
+                                )
+                            }
+                            className="export-logs-account-kind"
+                        >
+                            <MenuItem value="">{t("logsScreen.exportdialog.filters.all")}</MenuItem>
+                            {Object.values(EExportLogsAccountKind).map((kind) => (
+                                <MenuItem key={kind} value={kind}>
+                                    {t(`logsScreen.exportdialog.filters.kind.${kind}`)}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    checked={tallyAuthorization}
+                                    onChange={(event) =>
+                                        setTallyAuthorization(event.target.checked)
+                                    }
+                                />
+                            }
+                            label={t("logsScreen.exportdialog.filters.tallyAuthorization")}
+                        />
+                    </>
                 ) : null}
                 {tenantLog && isAccountScope(scope) ? (
                     <FormControlLabel

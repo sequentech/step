@@ -5,9 +5,11 @@
 use crate::routes::signing::{signing_failure, SigningReply};
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_election_permission_labels,
+    authorize, authorize_document_elections,
+    authorize_election_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
+use crate::services::signing_gate::{caller, waiting, Guarded};
 use crate::services::signing_http::SigningError as SigningFailure;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
@@ -28,6 +30,7 @@ use windmill::services::electoral_log::{
 use windmill::services::signing::actions::reports::{
     held_report_requests, reads_report_requests, HeldReportRequest,
 };
+use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::{SigningCaller, SigningError};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
@@ -37,7 +40,15 @@ use uuid::Uuid;
 use windmill::postgres::reports::Report;
 use windmill::postgres::reports::{get_report_by_type, ReportType};
 use windmill::{
-    postgres::{document::get_document, reports::get_report_by_id},
+    postgres::{
+        document::get_document,
+        reports::get_report_by_id,
+        tally_provenance::{
+            bound_tally, get_document_tally_bindings, TallyBindingError,
+            LEGACY_TALLY_POLICY,
+        },
+        tally_session::get_tally_session_by_id_if_exist,
+    },
     services::reports::template_renderer::{
         EReportEncryption, GenerateReportMode,
     },
@@ -110,6 +121,13 @@ pub async fn render_document_pdf(
             format!("Document not found: {}", document_id),
         ));
     };
+    // A Post's report is rendered only within the caller's Posts, as it is
+    // downloaded.
+    authorize_document_elections(&hasura_transaction, &claims, &found_document)
+        .await?;
+    // The PDF is queued for, and stored in, the document's own event (from
+    // its row, never from the request), so it keeps the document's Posts.
+    let event_id = found_document.election_event_id.clone();
 
     if let Some(media_type) = found_document.media_type {
         if "text/html".to_string() != media_type {
@@ -124,6 +142,45 @@ pub async fn render_document_pdf(
             format!("Document {}: missing media type", document_id),
         ));
     };
+
+    // A tally session gives the render its PDF options only when the tally
+    // worker recorded it for the one results event that lists the document:
+    // the results events are read by tenant and document id, in every event,
+    // and must be of the document row's event. A document that two results
+    // events list, or that is listed outside its event, is refused (403, as
+    // the access check refuses such a document); another session is refused
+    // (400). Both before a task row is written. No tally session or
+    // execution row is read (admin-user may edit them); a legacy document
+    // follows LEGACY_TALLY_POLICY, which only changes the PDF options: it is
+    // rendered with the default options and the session is not sent.
+    let listed = get_document_tally_bindings(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &found_document.id,
+    )
+    .await
+    .map_err(|e| {
+        (
+            Status::InternalServerError,
+            format!("Error reading the tally sessions: {e:?}"),
+        )
+    })?;
+    let tally_session_id = bound_tally(
+        input.tally_session_id.as_deref(),
+        event_id.as_deref(),
+        &listed,
+        LEGACY_TALLY_POLICY,
+    )
+    .map_err(|error| {
+        let status = match &error {
+            TallyBindingError::InvalidId
+            | TallyBindingError::NotTheDocuments(_) => Status::BadRequest,
+            TallyBindingError::NotTheDocumentsEvent
+            | TallyBindingError::ManyResultsEvents => Status::Forbidden,
+        };
+        (status, error.to_string())
+    })?
+    .map(|tally| tally.tally_session_id);
 
     let executer_name = claims
         .name
@@ -149,7 +206,7 @@ pub async fn render_document_pdf(
         .ledger
         .post(
             &claims.hasura_claims.tenant_id,
-            election_event_id.as_deref(),
+            event_id.as_deref(),
             ETasksExecution::RENDER_DOCUMENT_PDF,
             &executer_name,
         )
@@ -166,11 +223,11 @@ pub async fn render_document_pdf(
             windmill::tasks::render_document_pdf::render_document_pdf::new(
                 claims.hasura_claims.tenant_id.clone(),
                 document_id.clone(),
-                election_event_id.clone(),
+                event_id.clone(),
                 task_execution.clone(),
                 Some(executer_username),
                 output_document_id.clone(),
-                input.tally_session_id.clone(),
+                tally_session_id,
             ),
         )
         .await
@@ -192,7 +249,13 @@ pub async fn render_document_pdf(
 #[derive(Serialize, Deserialize, Debug)]
 pub struct GenerateTemplateResponse {
     pub document_id: String,
-    pub task_execution: TasksExecution,
+    /// Absent while a protected VVPAT waits for its signatures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_execution: Option<TasksExecution>,
+    /// The request VVPAT waits for (meta#15669); the slips are generated
+    /// when its last signature arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_request: Option<SigningRequestSummary>,
 }
 
 #[instrument(skip(claims, services))]
@@ -201,7 +264,7 @@ pub async fn generate_template(
     claims: JwtClaims,
     body: Json<EGenerateTemplate>,
     services: &State<HarvestServices>,
-) -> Result<Json<GenerateTemplateResponse>, (Status, String)> {
+) -> Result<Json<GenerateTemplateResponse>, Guarded<(Status, String)>> {
     let input = body.into_inner();
     info!("Generating report: {input:?}");
     authorize(
@@ -243,9 +306,29 @@ pub async fn generate_template(
             format!("The task queues are not available: {error:#}"),
         )
     })?;
-    let EGenerateTemplate::BallotImages {
-        election_event_id, ..
-    } = input.clone();
+    // VVPAT is the second type of ballot images (sequentech/meta#15669),
+    // and a protected action: it may wait for the inspectors' signatures.
+    let election_event_id = input.election_event_id().to_string();
+    let outcome = windmill::services::signing::actions::vvpat::start(
+        &hasura_transaction,
+        &caller(&claims),
+        &claims.hasura_claims.tenant_id,
+        &input,
+    )
+    .await?;
+    if let Some(summary) = waiting(outcome) {
+        hasura_transaction.commit().await.map_err(|e| {
+            (
+                Status::InternalServerError,
+                format!("Error committing the signing request: {e:?}"),
+            )
+        })?;
+        return Ok(Json(GenerateTemplateResponse {
+            document_id,
+            task_execution: None,
+            signing_request: Some(summary),
+        }));
+    }
 
     // Insert the task execution record
     let task_execution = services
@@ -282,7 +365,8 @@ pub async fn generate_template(
 
     Ok(Json(GenerateTemplateResponse {
         document_id: document_id,
-        task_execution: task_execution.clone(),
+        task_execution: Some(task_execution.clone()),
+        signing_request: None,
     }))
 }
 
@@ -309,11 +393,18 @@ pub async fn generate_report(
 ) -> Result<Json<GenerateReportResponse>, (Status, String)> {
     let input = body.into_inner();
     info!("Generating report: {input:?}");
+    // The report is read in the tenant the request names, so that is the
+    // tenant authorized; generating needs the mode's own permission, as the
+    // Reports tab asks for it.
+    let mode_permission = match input.report_mode {
+        GenerateReportMode::REAL => Permissions::REPORT_GENERATE,
+        GenerateReportMode::PREVIEW => Permissions::REPORT_PREVIEW,
+    };
     authorize(
         &claims,
         true,
-        Some(claims.hasura_claims.tenant_id.clone()),
-        vec![Permissions::REPORT_READ],
+        Some(input.tenant_id.clone()),
+        vec![Permissions::REPORT_READ, mode_permission],
     )?;
 
     let mut hasura_db_client: DbClient =
@@ -361,6 +452,21 @@ pub async fn generate_report(
         )
     })?
     .ok_or_else(|| (Status::NotFound, "Report not found".to_string()))?;
+    // The task row is written under the event the request names.
+    if input
+        .election_event_id
+        .as_ref()
+        .is_some_and(|event| *event != report.election_event_id)
+    {
+        return Err((
+            Status::BadRequest,
+            "The report belongs to another election event".to_string(),
+        ));
+    }
+    // Permission labels belong to the caller's own tenant: the elections are
+    // looked up there. A super-admin acting on another tenant (the only
+    // caller whose tenant can differ, see `authorize`) is therefore not
+    // label-restricted, as on the other super-admin routes.
     authorize_election_permission_labels(
         &hasura_transaction,
         &claims,
@@ -372,6 +478,18 @@ pub async fn generate_report(
         ReportType::from_str(&report.report_type).map_err(|error| {
             (Status::BadRequest, format!("Invalid report type: {error}"))
         })?;
+    // The list of voters who voted names them: whoever generates it must
+    // be allowed to read voters. Its preview draws sample voters.
+    if report_type == ReportType::OV_WHO_VOTED
+        && input.report_mode == GenerateReportMode::REAL
+    {
+        authorize(
+            &claims,
+            true,
+            Some(report.tenant_id.clone()),
+            vec![Permissions::VOTER_READ],
+        )?;
+    }
     if input.report_mode == GenerateReportMode::REAL {
         if let Some(refusal) = signed_generation_refusal(
             &hasura_transaction,
@@ -597,6 +715,199 @@ pub async fn encrypt_report_route(
     kick_audit_log_outbox();
 
     Ok(Json(output))
+}
+
+/// A server error saying what failed, then why.
+fn server_error<E: std::fmt::Debug>(
+    what: &'static str,
+) -> impl FnOnce(E) -> (Status, String) {
+    move |error| (Status::InternalServerError, format!("{what}: {error:?}"))
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct GenerateTransmissionReportBody {
+    pub tenant_id: String,
+    pub election_event_id: String,
+    pub election_id: Option<String>,
+    pub tally_session_id: Option<String>,
+}
+
+/// The Transmission Report of an election (a Post) after its tally: one
+/// page per area with its counts, the transmission status of each of its
+/// destinations and its SBEI members. It uses the election's saved report,
+/// when there is one, for its template.
+#[instrument(skip(claims, services))]
+#[post("/generate-transmission-report", format = "json", data = "<body>")]
+pub async fn generate_transmission_report(
+    claims: JwtClaims,
+    body: Json<GenerateTransmissionReportBody>,
+    services: &State<HarvestServices>,
+) -> Result<Json<GenerateReportResponse>, (Status, String)> {
+    let input = body.into_inner();
+    authorize(
+        &claims,
+        true,
+        Some(input.tenant_id.clone()),
+        vec![Permissions::TRANSMISSION_REPORT_GENERATE],
+    )?;
+    let election_id = input.election_id.clone().ok_or_else(|| {
+        (
+            Status::BadRequest,
+            "The transmission report is generated for one election".to_string(),
+        )
+    })?;
+    let tally_session_id = input.tally_session_id.clone().ok_or_else(|| {
+        (
+            Status::BadRequest,
+            "Tally session id is required to generate transmission report"
+                .to_string(),
+        )
+    })?;
+    Uuid::parse_str(&election_id)
+        .map_err(|_| (Status::BadRequest, "Invalid election id".to_string()))?;
+    Uuid::parse_str(&tally_session_id).map_err(|_| {
+        (Status::BadRequest, "Invalid tally session id".to_string())
+    })?;
+
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(server_error("Error obtaining hasura client"))?;
+    let hasura_transaction = hasura_db_client
+        .transaction()
+        .await
+        .map_err(server_error("Error obtaining hasura transaction"))?;
+    authorize_election_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        Some(std::slice::from_ref(&election_id)),
+    )
+    .await?;
+    let tally_session = get_tally_session_by_id_if_exist(
+        &hasura_transaction,
+        &input.tenant_id,
+        &input.election_event_id,
+        &tally_session_id,
+    )
+    .await
+    .map_err(server_error("Error reading the tally session"))?
+    .ok_or_else(|| {
+        (
+            Status::NotFound,
+            format!("Tally session {tally_session_id} not found"),
+        )
+    })?;
+    if !tally_session
+        .election_ids
+        .as_ref()
+        .is_some_and(|ids| ids.contains(&election_id))
+    {
+        return Err((
+            Status::BadRequest,
+            format!(
+                "Tally session {tally_session_id} does not count election {election_id}"
+            ),
+        ));
+    }
+
+    let report = get_report_by_type(
+        &hasura_transaction,
+        &input.tenant_id,
+        &input.election_event_id,
+        &ReportType::TRANSMISSION_REPORT.to_string(),
+        &input.election_id,
+    )
+    .await
+    .map_err(server_error("Error getting report by type"))?
+    .unwrap_or_else(|| Report {
+        id: Uuid::new_v4().to_string(),
+        election_event_id: input.election_event_id.clone(),
+        tenant_id: input.tenant_id.clone(),
+        election_id: input.election_id.clone(),
+        report_type: ReportType::TRANSMISSION_REPORT.to_string(),
+        template_alias: None,
+        encryption_policy: EReportEncryption::Unencrypted,
+        cron_config: None,
+        created_at: chrono::Utc::now(),
+        permission_label: None,
+        copies: None,
+        output_formats: None,
+    });
+
+    let executer_name = claims
+        .name
+        .clone()
+        .unwrap_or_else(|| claims.hasura_claims.user_id.clone());
+    let executer_username = claims
+        .preferred_username
+        .clone()
+        .unwrap_or_else(|| executer_name.clone());
+    let celery_app = services.tasks.connect().await.map_err(|error| {
+        (
+            Status::InternalServerError,
+            format!("The task queues are not available: {error:#}"),
+        )
+    })?;
+    let task_execution = services
+        .ledger
+        .post(
+            &input.tenant_id,
+            Some(input.election_event_id.as_str()),
+            ETasksExecution::GENERATE_TRANSMISSION_REPORT,
+            &executer_name,
+        )
+        .await
+        .map_err(server_error("Failed to insert task execution record"))?;
+
+    let document_id: String = Uuid::new_v4().to_string();
+    celery_app
+        .send_task(windmill::tasks::generate_report::generate_report::new(
+            report.clone(),
+            document_id.clone(),
+            GenerateReportMode::REAL,
+            false,
+            Some(task_execution.clone()),
+            Some(executer_username),
+            Some(tally_session_id),
+            false,
+            Some(SigningCaller::from_claims(&claims)),
+        ))
+        .await
+        .map_err(|e| {
+            (
+                Status::InternalServerError,
+                format!("Error generating report: {e:?}"),
+            )
+        })?;
+
+    let change = audit::change(
+        &claims,
+        audit::target(
+            &input.tenant_id,
+            Some(input.election_event_id.as_str()),
+        )?,
+        AuditObject::new(
+            "report",
+            &report.id,
+            Some(report.report_type.as_str()),
+        ),
+        AdminAction::Export,
+    )
+    .with_description(format!(
+        "Requested the {} report of election {election_id}",
+        report.report_type
+    ));
+    audit::record(services, &change).await?;
+
+    Ok(Json(GenerateReportResponse {
+        document_id,
+        encryption_policy: report.encryption_policy,
+        task_execution,
+    }))
 }
 
 #[cfg(test)]

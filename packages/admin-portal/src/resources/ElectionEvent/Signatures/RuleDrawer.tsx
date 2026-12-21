@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
 import React, {useCallback, useId, useMemo, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {useGetList, useNotify} from "react-admin"
@@ -26,6 +27,7 @@ import {
 import CloseIcon from "@mui/icons-material/Close"
 import type {IRole} from "@sequentech/ui-core"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {useSignedAction} from "@/hooks/useSignedAction"
 import {actionDescription} from "@/components/signing/format"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
@@ -52,10 +54,13 @@ import {
     rolesChanged,
     sortRolesByName,
     ruleInputOf,
+    signingError,
+    SigningErrorCode,
     type ISignaturesAccess,
     type IRuleDraft,
 } from "./signingSettings"
 import {usePutRule, useWriteErrorMessage} from "./useSigningSettings"
+import {SignedChangeRetry, signedChangeRetry} from "./signedChange"
 import {RuleChangeNotice, appliesKey, useRuleChangePreview} from "./RuleChangeNotice"
 
 export interface IRuleDrawerProps {
@@ -68,6 +73,25 @@ export interface IRuleDrawerProps {
     lockedDown?: boolean
     onClose: () => void
     onSaved: () => void
+    /**
+     * A save was refused as stale: the tab closes the drawer, reloads the rule
+     * and its capacity, and reopens it on both.
+     */
+    onStale?: () => void | Promise<void>
+    /** Reopened after a stale refusal: the form shows the rule as it is now. */
+    refreshed?: boolean
+}
+
+/**
+ * The settings-change request a save started (sequentech/meta#15516): it signs
+ * exactly this draft of the rule at this revision, and applies only with the
+ * revision it binds.
+ */
+interface ISignedChange {
+    requestId: string
+    expectedRevision: number
+    ruleRevision: number
+    draft: IRuleDraft
 }
 
 /** The value of the expiry select; the select can't hold null. */
@@ -82,6 +106,8 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     lockedDown = false,
     onClose,
     onSaved,
+    onStale,
+    refreshed: reopened = false,
 }) => {
     const {t, i18n} = useTranslation()
     const notify = useNotify()
@@ -97,8 +123,15 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     // The draft holds group ids; the capacity and the role list give their names.
     const initialRoles = useMemo(() => (capacity?.roles ?? []).map(({id}) => id), [capacity])
     const initial = useMemo(() => draftOf(rule, initialRoles), [rule, initialRoles])
-    const [draft, setDraft] = useState<IRuleDraft>(initial)
+    const hsmOnly = directHsmApprovalBuild()
+    const [draft, setDraft] = useState<IRuleDraft>(() =>
+        hsmOnly && !readOnly ? {...initial, requirement: SigningRequirement.Required} : initial
+    )
     const [saveError, setSaveError] = useState<string | null>(null)
+    const [signedChange, setSignedChange] = useState<ISignedChange | null>(null)
+    // Shown until the user edits the reloaded rule.
+    const [refreshed, setRefreshed] = useState(reopened)
+    const openSigning = useSignedAction()
     const titleId = useId()
     const [putRule, {loading: saving}] = usePutRule()
     const {data: roleRecords} = useGetList<IRole & {id: string}>(
@@ -162,28 +195,71 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     })()
     const changed = draftChanged(initial, draft)
     // The rule as it would be saved, for the preview of how it applies to scheduled transitions.
-    const pending = {
+    const previewRule = {
         required: draft.requirement === SigningRequirement.Required,
         signatures: parseSignatures(draft.signatures),
     }
-    const preview = useRuleChangePreview(electionEventId, rule.action, pending, changed)
+    const preview = useRuleChangePreview(electionEventId, rule.action, previewRule, changed)
     const valid = !required || trustee || check.problem === null
     const waiting = capacity?.waiting ?? 0
 
+    // The started request applies only to the rule and draft it was started for.
+    const pending =
+        signedChange &&
+        signedChange.ruleRevision === rule.revision &&
+        !draftChanged(signedChange.draft, draft)
+            ? signedChange
+            : null
+
     const update = (change: Partial<IRuleDraft>) => {
         setSaveError(null)
+        setSignedChange(null)
+        setRefreshed(false)
         setDraft((current) => ({...current, ...change}))
     }
 
     const save = async () => {
         setSaveError(null)
         const input = ruleInputOf(electionEventId, rule, draft, initialRoles)
+        const variables = pending
+            ? {
+                  ...input,
+                  roles: input.roles ?? null,
+                  expected_revision: pending.expectedRevision,
+                  signing_request_id: pending.requestId,
+              }
+            : {...input, roles: input.roles ?? null}
         let saved: ISaveSigningRuleOutput | undefined
         try {
-            const {data} = await putRule({variables: {...input, roles: input.roles ?? null}})
+            const {data} = await putRule({variables})
             saved = data?.signingPutRule
         } catch (error) {
-            setSaveError(writeErrorMessage(error, "signing.rule.saveError", {lockedDown}))
+            const refusal = signingError(error)
+            const retry = pending ? signedChangeRetry(refusal) : SignedChangeRetry.Keep
+            // A request that can never apply is dropped: the next save starts a new one.
+            if (retry === SignedChangeRetry.StartNew) setSignedChange(null)
+            // The rule moved on: the tab reloads it and its capacity and reopens the
+            // form on them, for review; the next save binds the new revision.
+            if (refusal.code === SigningErrorCode.Conflict) void onStale?.()
+            setSaveError(
+                retry === SignedChangeRetry.AwaitSignatures
+                    ? t("signing.rule.notSignedYet")
+                    : retry === SignedChangeRetry.StartNew
+                      ? t("signing.rule.startAgain")
+                      : writeErrorMessage(error, "signing.rule.saveError", {lockedDown})
+            )
+            return
+        }
+        // Nothing saved yet: the change waits for its signature, then applies with it.
+        const requestId = saved?.signing_request?.id
+        if (requestId) {
+            setSignedChange({
+                requestId,
+                expectedRevision: saved?.expected_revision ?? input.expected_revision,
+                ruleRevision: rule.revision,
+                draft,
+            })
+            openSigning(saved, {eventId: electionEventId})
             return
         }
         // With new roles, the server tells which Posts can't reach the number yet.
@@ -251,24 +327,28 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                 {readOnly && <Alert severity="info">{t("signing.readOnly.rules")}</Alert>}
 
                 <Box>
-                    <FormControlLabel
-                        control={
-                            <Switch
-                                checked={required}
-                                disabled={readOnly}
-                                onChange={(event) =>
-                                    update({
-                                        requirement: event.target.checked
-                                            ? SigningRequirement.Required
-                                            : SigningRequirement.NotRequired,
-                                    })
-                                }
-                            />
-                        }
-                        label={t(
-                            trustee ? "signing.rule.trusteesSign" : "signing.rule.needsSignatures"
-                        )}
-                    />
+                    {!hsmOnly && (
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={required}
+                                    disabled={readOnly}
+                                    onChange={(event) =>
+                                        update({
+                                            requirement: event.target.checked
+                                                ? SigningRequirement.Required
+                                                : SigningRequirement.NotRequired,
+                                        })
+                                    }
+                                />
+                            }
+                            label={t(
+                                trustee
+                                    ? "signing.rule.trusteesSign"
+                                    : "signing.rule.needsSignatures"
+                            )}
+                        />
+                    )}
                     {trustee && (
                         <Typography variant="body2" color="text.secondary">
                             {t("signing.rule.trusteesHelp")}
@@ -421,6 +501,14 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                     <Alert severity="info">{t("signing.pendingRequests", {count: waiting})}</Alert>
                 )}
 
+                {!readOnly && pending && (
+                    <Alert severity="info">{t("signing.rule.signatureNeeded")}</Alert>
+                )}
+
+                {!readOnly && refreshed && (
+                    <Alert severity="warning">{t("signing.rule.refreshed")}</Alert>
+                )}
+
                 {saveError && <Alert severity="error">{saveError}</Alert>}
 
                 <Divider />
@@ -435,7 +523,7 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                                 disabled={!changed || !valid || saving}
                                 onClick={save}
                             >
-                                {t("signing.rule.save")}
+                                {t(pending ? "signing.rule.applySigned" : "signing.rule.save")}
                             </Button>
                         </>
                     )}

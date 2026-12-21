@@ -26,7 +26,7 @@ use crate::{
     domain::{ElectoralLogMessage, LogEntry, LogQuery, StoredRecord},
     ports::ElectoralLogStore,
 };
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use async_trait::async_trait;
 use std::{
     collections::HashMap,
@@ -109,6 +109,12 @@ pub struct RetiredEventDatabase {
     pub election_event_id: String,
     pub tenant_id: String,
     pub database_name: String,
+}
+
+#[derive(Clone, Copy)]
+enum RetiredAccess {
+    ReadOnly,
+    PrivacyPurge,
 }
 
 /// Whose log a board is.
@@ -702,6 +708,125 @@ impl EventDatabases {
         F: FnOnce(PostgresStore) -> Fut,
         Fut: std::future::Future<Output = Result<T>>,
     {
+        self.with_retired_store(retired, RetiredAccess::ReadOnly, read)
+            .await
+    }
+
+    /// The ballots in the tenant's retired event databases: those of election
+    /// events deleted earlier, kept until erased. A tenant reset drops these
+    /// databases, so it counts them as ballots it would erase. Each copy is
+    /// read the way historical verification reads it.
+    pub async fn retired_ballots(&self, tenant_id: &str) -> Result<u64> {
+        let mut ballots = 0u64;
+        for retired in self.retired_events(tenant_id).await? {
+            let count = self
+                .read_retired_event(&retired, |store| async move {
+                    let client = store.client().await?;
+                    // A copy older than the ballot box has none.
+                    let exists: bool = client
+                        .query_one("SELECT to_regclass('ballot_box_ballot') IS NOT NULL", &[])
+                        .await?
+                        .get(0);
+                    if !exists {
+                        return Ok(0i64);
+                    }
+                    Ok(client
+                        .query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+                        .await?
+                        .get(0))
+                })
+                .await
+                .with_context(|| {
+                    format!("Error counting the ballots of {}", retired.database_name)
+                })?;
+            ballots += count as u64;
+        }
+        Ok(ballots)
+    }
+
+    /// Visit the active database and every retained copy of this event. Each
+    /// copy uses its own bounded transaction; retries finish partially purged
+    /// copies without changing their public ballot/log evidence.
+    pub async fn purge_event_privacy(
+        &self,
+        tenant: &str,
+        event: &str,
+        scope: super::privacy::PrivacyPurge,
+        limit_per_copy: i64,
+    ) -> Result<u64> {
+        let tenant = canonical_uuid(tenant)?;
+        let event = canonical_uuid(event)?;
+        let active = self.event(&event).await?;
+        if let Some(active) = &active {
+            ensure!(
+                active.tenant_id == tenant,
+                "Retention event does not belong to tenant"
+            );
+        }
+        let retired = self
+            .retired_events(&tenant)
+            .await?
+            .into_iter()
+            .filter(|copy| copy.election_event_id == event)
+            .collect::<Vec<_>>();
+        ensure!(
+            active.is_some() || !retired.is_empty(),
+            "No active or retired event for privacy retention"
+        );
+        let mut removed = 0;
+        if active.is_some() {
+            removed += self
+                .store(&event)
+                .await?
+                .purge_privacy_batch(&event, scope.clone(), limit_per_copy)
+                .await?;
+        }
+        for copy in retired {
+            removed += self
+                .purge_retired_privacy(&copy, scope.clone(), limit_per_copy)
+                .await?;
+        }
+        Ok(removed)
+    }
+
+    /// A retention worker can remove private data without exposing a writable
+    /// retired store to callers. The catalog lock and connection closure are
+    /// identical to read-only historical verification.
+    pub async fn purge_retired_privacy(
+        &self,
+        retired: &RetiredEventDatabase,
+        scope: super::privacy::PrivacyPurge,
+        limit: i64,
+    ) -> Result<u64> {
+        let event = retired.election_event_id.clone();
+        self.with_retired_store(retired, RetiredAccess::PrivacyPurge, |store| async move {
+            let exists: bool = store
+                .client()
+                .await?
+                .query_one(
+                    "SELECT to_regclass('sequent_backend.ballot_identity') IS NOT NULL",
+                    &[],
+                )
+                .await?
+                .get(0);
+            if !exists {
+                return Ok(0);
+            }
+            store.purge_privacy_batch(&event, scope, limit).await
+        })
+        .await
+    }
+
+    async fn with_retired_store<T, F, Fut>(
+        &self,
+        retired: &RetiredEventDatabase,
+        access: RetiredAccess,
+        read: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(PostgresStore) -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
         let tenant = canonical_uuid(&retired.tenant_id)?;
         let event = canonical_uuid(&retired.election_event_id)?;
         self.initialize().await?;
@@ -741,10 +866,15 @@ impl EventDatabases {
                 ))
                 .await
                 .with_context(|| format!("Error opening database {}", retired.database_name))?;
-            let store = self
-                .inner
-                .connection
-                .read_only_store_of(&retired.database_name, 1)?;
+            let store = match access {
+                RetiredAccess::ReadOnly => self
+                    .inner
+                    .connection
+                    .read_only_store_of(&retired.database_name, 1)?,
+                RetiredAccess::PrivacyPurge => {
+                    self.inner.connection.store_of(&retired.database_name, 1)?
+                }
+            };
             let result = read(store.clone()).await;
             store.close();
             result
@@ -881,6 +1011,92 @@ impl EventDatabases {
             .await?;
         // A request of this process may have opened the database again meanwhile.
         self.forget(&event);
+        Self::release(client).await;
+        Ok(())
+    }
+
+    /// Drop a retired election event's database and its catalog entry: what a tenant
+    /// reset does with the events it deletes, whose records the reset erases.
+    /// Idempotent. Refuses a database the catalog does not list as the tenant's retired
+    /// one.
+    pub async fn drop_retired(&self, retired: &RetiredEventDatabase) -> Result<()> {
+        self.initialize().await?;
+        let tenant = canonical_uuid(&retired.tenant_id)?;
+        let event = canonical_uuid(&retired.election_event_id)?;
+        let client = self.locked_client().await?;
+        // The catalog belongs to the application role.
+        self.act_as_owner(&client).await?;
+        let listed = client
+            .query_opt(
+                "SELECT tenant_id::text, election_event_id::text \
+                 FROM electoral_log_retired_events WHERE database_name = $1",
+                &[&retired.database_name],
+            )
+            .await?;
+        let Some(listed) = listed else {
+            // Already dropped by an earlier attempt.
+            Self::release(client).await;
+            return Ok(());
+        };
+        let (owner, listed_event): (String, String) = (listed.get(0), listed.get(1));
+        if owner != tenant || listed_event != event {
+            Self::release(client).await;
+            bail!(
+                "Database {} is not a retired database of tenant {tenant}",
+                retired.database_name
+            );
+        }
+        let failure = format!("Error dropping database {}", retired.database_name);
+        client
+            .batch_execute(&format!(
+                "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                quote_identifier(&retired.database_name)
+            ))
+            .await
+            .context(failure)?;
+        client
+            .execute(
+                "DELETE FROM electoral_log_retired_events WHERE database_name = $1",
+                &[&retired.database_name],
+            )
+            .await?;
+        Self::release(client).await;
+        Ok(())
+    }
+
+    /// Drop a tenant's log database and its catalog entry, closing every connection to
+    /// it, those of other processes included: what deleting the tenant does. Idempotent:
+    /// a tenant without a log database has nothing to drop.
+    pub async fn drop_tenant(&self, tenant_id: &str) -> Result<()> {
+        self.initialize().await?;
+        let tenant = canonical_uuid(tenant_id)?;
+        let pool = format!("{TENANT_POOL_PREFIX}{tenant}");
+        let client = self.locked_client().await?;
+        // Unregistered: a database may still exist under the derived name
+        // (created before its registration), unless that name can't exist.
+        let database = match self.tenant(&tenant).await? {
+            Some(entry) => Some(entry.database_name),
+            None => self.tenant_database_name(&tenant).ok(),
+        };
+        self.act_as_owner(&client).await?;
+        self.forget(&pool);
+        if let Some(database) = &database {
+            client
+                .batch_execute(&format!(
+                    "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                    quote_identifier(database)
+                ))
+                .await
+                .with_context(|| format!("Error dropping database {database}"))?;
+        }
+        client
+            .execute(
+                "DELETE FROM electoral_log_tenants WHERE tenant_id = $1::text::uuid",
+                &[&tenant],
+            )
+            .await?;
+        // A request of this process may have opened the database again meanwhile.
+        self.forget(&pool);
         Self::release(client).await;
         Ok(())
     }

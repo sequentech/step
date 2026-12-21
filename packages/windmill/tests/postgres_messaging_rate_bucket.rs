@@ -116,8 +116,10 @@ async fn viber_account_with(
         .await
         .unwrap();
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
+        content_mode: Default::default(),
         approved_templates: BTreeMap::from([(
             MessagePurpose::NOTICE,
             BTreeMap::from([("en".to_string(), "tpl-notice".to_string())]),
@@ -613,6 +615,7 @@ async fn due_retry(client: &mut Client, delivery: &Delivery) -> MessageRecord {
             error: Some("provider unavailable".to_string()),
             failure: Some(FailureKind::TRANSIENT),
             billing_category: None,
+            expires_at: None,
         },
     )
     .await
@@ -712,6 +715,43 @@ async fn a_due_retry_without_capacity_stays_due_and_the_pass_goes_on() {
     let failed = due_retry(&mut client, &delivery).await;
     let renderer = RetryOf { tenant, delivery };
 
+    // Exercise both sweep limits without relying on a slow send or another
+    // test's due row to make the next iteration run out of time.
+    struct MustNotRender;
+    #[async_trait::async_trait]
+    impl RetryRenderer for MustNotRender {
+        async fn render(&self, _record: &MessageRecord) -> anyhow::Result<RetryContent> {
+            panic!("an exhausted sweep must stop before rendering a retry");
+        }
+    }
+    let before = attempts_of(&mut client, &tenant, "application:busy-retry").await;
+    assert_eq!(before.len(), 1);
+    for exhausted in [
+        SweepLimits {
+            max_retries: 0,
+            ..SweepLimits::default()
+        },
+        SweepLimits {
+            retry_budget: Duration::ZERO,
+            ..SweepLimits::default()
+        },
+    ] {
+        let (summary, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            sweep_messages_with(&mut client, &dispatcher, &MustNotRender, &exhausted),
+        )
+        .await
+        .expect("an exhausted sweep returns without sending")
+        .unwrap();
+        assert_eq!(summary.retried, 0);
+        assert!(server.requests().is_empty());
+        let attempts = attempts_of(&mut client, &tenant, "application:busy-retry").await;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].state, MessageAttemptState::FAILED);
+        assert_eq!(attempts[0].error, before[0].error);
+        assert_eq!(attempts[0].next_retry_at, before[0].next_retry_at);
+    }
+
     let started = Instant::now();
     sweep_retry(&mut client, &dispatcher, &renderer).await;
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -771,6 +811,7 @@ async fn messenger_link_with(
         .await
         .unwrap();
     let sender = AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: Some("Elections".to_string()),
         page_username: Some("elections".to_string()),
@@ -880,9 +921,15 @@ async fn get_started(
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(APP_SECRET.as_bytes()).unwrap();
     mac.update(body.as_bytes());
     let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
-    meta_callback(client, key, Some(&signature), body.as_bytes())
-        .await
-        .unwrap()
+    meta_callback(
+        client,
+        &Endpoints::default(),
+        key,
+        Some(&signature),
+        body.as_bytes(),
+    )
+    .await
+    .unwrap()
 }
 
 async fn link_state(client: &Client, tenant: &Uuid) -> (String, Option<String>) {

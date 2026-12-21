@@ -394,10 +394,14 @@ async fn get_tasks_by_election_event_id_returns_the_event_tasks_of_the_tenant() 
     task_row(&tx, &w.tenant, Some(&w.event), &w.id(11)).await;
     task_row(&tx, &w.tenant, Some(&w.other_event), &w.id(12)).await;
     task_row(&tx, &w.tenant, None, &w.id(13)).await;
+    // Historical receipt tasks contain the voter and generated receipt link;
+    // they must never be included in the administrative task export.
+    task_row(&tx, &w.tenant, Some(&w.event), &w.id(15)).await;
+    tx.execute("UPDATE sequent_backend.tasks_execution SET type = 'CREATE_BALLOT_RECEIPT' WHERE id = $1::text::uuid", &[&w.id(15)]).await.unwrap();
     // No foreign key ties a task's event to its tenant.
     task_row(&tx, &w.other_tenant, Some(&w.event), &w.id(14)).await;
 
-    let tasks = tasks_execution::get_tasks_by_election_event_id(&tx, &w.tenant, &w.event)
+    let tasks = tasks_execution::get_tasks_by_election_event_id(&tx, &w.tenant, &w.event, &[])
         .await
         .unwrap();
 
@@ -408,13 +412,73 @@ async fn get_tasks_by_election_event_id_returns_the_event_tasks_of_the_tenant() 
     tx.rollback().await.unwrap();
 }
 
+/// meta#15628: the export holds the tasks Hasura shows the requester. A task
+/// of a labelled Post only for its label, a task of an unlabelled Post or of
+/// no Post for everyone.
+#[tokio::test]
+async fn get_tasks_by_election_event_id_leaves_out_other_posts_tasks() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    for (post, label) in [
+        (w.id(20), Some("north")),
+        (w.id(21), Some("south")),
+        (w.id(22), None),
+    ] {
+        tx.execute(
+            "INSERT INTO sequent_backend.election
+                 (id, tenant_id, election_event_id, permission_label)
+             VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4)",
+            &[&post, &w.tenant, &w.event, &label],
+        )
+        .await
+        .unwrap();
+    }
+    for (task, post) in [
+        (w.id(10), Some(w.id(20))),
+        (w.id(11), Some(w.id(21))),
+        (w.id(12), Some(w.id(22))),
+        (w.id(13), None),
+    ] {
+        task_row(&tx, &w.tenant, Some(&w.event), &task).await;
+        tx.execute(
+            "UPDATE sequent_backend.tasks_execution SET election_id = $2::text::uuid
+             WHERE id = $1::text::uuid",
+            &[&task, &post],
+        )
+        .await
+        .unwrap();
+    }
+    let visible = |labels: &'static [&'static str]| {
+        let tx = &tx;
+        let w = &w;
+        async move {
+            let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+            let tasks =
+                tasks_execution::get_tasks_by_election_event_id(tx, &w.tenant, &w.event, &labels)
+                    .await
+                    .unwrap();
+            sorted(tasks.into_iter().map(|task| task.id).collect())
+        }
+    };
+
+    assert_eq!(visible(&["north"]).await, [w.id(10), w.id(12), w.id(13)]);
+    assert_eq!(visible(&["south"]).await, [w.id(11), w.id(12), w.id(13)]);
+    assert_eq!(
+        visible(&["north", "south"]).await,
+        [w.id(10), w.id(11), w.id(12), w.id(13)]
+    );
+    assert_eq!(visible(&[]).await, [w.id(12), w.id(13)]);
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn get_tasks_by_election_event_id_calls_an_invalid_event_id_a_task_uuid() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
 
-    let error = tasks_execution::get_tasks_by_election_event_id(&tx, &w.tenant, "event-1")
+    let error = tasks_execution::get_tasks_by_election_event_id(&tx, &w.tenant, "event-1", &[])
         .await
         .unwrap_err();
 
@@ -525,6 +589,7 @@ async fn insert_scheduled_event_returns_and_stores_the_schedule() {
             "event_payload": {"template_id": "template-1"},
             "created_by": null,
             "task_id": "send-template-1",
+            "participation_authorization": null,
             "cron_config": {"cron": null, "scheduled_date": "2026-02-01T10:00:00Z"},
         })
     );
@@ -598,6 +663,7 @@ async fn insert_new_scheduled_event_keeps_every_supplied_column() {
             "event_payload": {"election_id": w.id(20)},
             "created_by": null,
             "task_id": "allow-tally-1",
+            "participation_authorization": null,
             "cron_config": {"cron": null, "scheduled_date": "2026-02-01T10:00:00Z"},
         })
     );
@@ -2762,5 +2828,49 @@ async fn render_report_task_fails_on_an_invalid_template_before_writing_a_docume
         .to_string()
         .starts_with("Failed to parse template Template error: invalid handlebars syntax"));
     assert_eq!(documents_named(&tx, &name).await, 0);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn receipt_document_classification_cannot_be_changed_to_expose_it() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    for (id, name, annotations) in [
+        (
+            w.id(10),
+            "receipt.pdf",
+            serde_json::json!({"purpose":"ballot-receipt"}),
+        ),
+        (w.id(11), "ballot_receipt_legacy.pdf", serde_json::json!({})),
+    ] {
+        tx.execute("INSERT INTO sequent_backend.document (id,tenant_id,election_event_id,name,annotations,is_public) VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid,$4,$5,false)", &[&id,&w.tenant,&w.event,&name,&annotations]).await.unwrap();
+        for assignment in [
+            "name='ordinary.pdf'",
+            "annotations='{\"purpose\":\"ordinary\"}'::jsonb",
+            "is_public=true",
+        ] {
+            tx.batch_execute("SAVEPOINT receipt_update").await.unwrap();
+            let error = tx
+                .execute(
+                    &format!(
+                        "UPDATE sequent_backend.document SET {assignment} WHERE id=$1::text::uuid"
+                    ),
+                    &[&id],
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.as_db_error().unwrap().message(),
+                "Receipt document classification is immutable"
+            );
+            tx.batch_execute("ROLLBACK TO SAVEPOINT receipt_update")
+                .await
+                .unwrap();
+        }
+    }
+    let ordinary = w.id(12);
+    tx.execute("INSERT INTO sequent_backend.document (id,tenant_id,election_event_id) VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid)", &[&ordinary,&w.tenant,&w.event]).await.unwrap();
+    assert_eq!(tx.execute("UPDATE sequent_backend.document SET name='ordinary.pdf',is_public=true WHERE id=$1::text::uuid", &[&ordinary]).await.unwrap(),1);
     tx.rollback().await.unwrap();
 }

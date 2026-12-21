@@ -1,10 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import React from "react"
 import {renderHook} from "@testing-library/react"
+import {Provider} from "react-redux"
 import type {IReceivedBallot} from "@sequentech/ui-core"
 import {addCastVotes} from "../store/castVotes/castVotesSlice"
 import {IReceivedCast, signReceivedCast, useCastReceivedBallot} from "./useCastReceivedBallot"
+import {clearVoterSession, store} from "../store/store"
+import {setAuditableBallot} from "../store/auditableBallots/auditableBallotsSlice"
+import type {IAuditableBallot} from "@sequentech/ui-core"
 
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({
@@ -18,8 +23,13 @@ jest.mock("../store/hooks", () => ({
 jest.mock("@apollo/client/react", () => ({
     useMutation: () => [mockCastBallot],
 }))
+jest.mock("../services/BrowserVoterKey", () => ({
+    holdsBrowserVoterKey: (...args: unknown[]) => mockHoldsBrowserVoterKey(...args),
+    signCastWithBrowserVoterKey: (...args: unknown[]) => mockSignCastWithBrowserVoterKey(...args),
+}))
 jest.mock("../services/BallotService", () => ({
     provideBallotService: () => ({
+        castStatementBytes: (...args: unknown[]) => mockCastStatementBytes(...args),
         signBallotCast: (...args: unknown[]) => mockSignBallotCast(...args),
         verifyCastReceipt: (...args: unknown[]) => mockVerifyCastReceipt(...args),
         forgetVoterSigningKey: (...args: unknown[]) => mockForgetVoterSigningKey(...args),
@@ -29,6 +39,9 @@ jest.mock("../services/BallotService", () => ({
 const mockDispatch = jest.fn()
 const mockCastBallot = jest.fn()
 const mockSignBallotCast = jest.fn()
+const mockHoldsBrowserVoterKey = jest.fn()
+const mockSignCastWithBrowserVoterKey = jest.fn()
+const mockCastStatementBytes = jest.fn()
 const mockVerifyCastReceipt = jest.fn()
 const mockForgetVoterSigningKey = jest.fn()
 const setErrorMsg = jest.fn()
@@ -59,31 +72,54 @@ const ANSWER = {
     cast_receipt_signature: "ballot-box-cast-signature",
 }
 
-const cast = () => renderHook(() => useCastReceivedBallot()).result.current(CAST, setErrorMsg)
+const cast = () =>
+    renderHook(() => useCastReceivedBallot(), {
+        wrapper: ({children}) => <Provider store={store}>{children}</Provider>,
+    }).result.current(CAST, setErrorMsg)
 
 beforeEach(() => {
     jest.clearAllMocks()
+    store.dispatch(clearVoterSession())
     jest.spyOn(console, "log").mockImplementation(() => undefined)
     jest.spyOn(console, "error").mockImplementation(() => undefined)
     mockCastBallot.mockResolvedValue({data: {cast_ballot: ANSWER}})
     mockVerifyCastReceipt.mockReturnValue(true)
+    mockHoldsBrowserVoterKey.mockResolvedValue(false)
 })
 afterEach(() => jest.restoreAllMocks())
 
-it("signs the cast of the Ballot ID with the key that signed the ballot", () => {
+it("signs the cast of the Ballot ID with the key that signed the ballot", async () => {
     mockSignBallotCast.mockReturnValue("cast-signature")
 
-    expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).toEqual(CAST)
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).resolves.toEqual(CAST)
     expect(mockSignBallotCast).toHaveBeenCalledWith("election-1", "voter-key", "FTBE-MHRX")
+    expect(mockSignCastWithBrowserVoterKey).not.toHaveBeenCalled()
 })
 
-it("does not make up a cast when the key that signed the ballot is gone", () => {
+it("signs the cast with the browser's key when that key signed the ballot", async () => {
+    mockHoldsBrowserVoterKey.mockResolvedValue(true)
+    mockCastStatementBytes.mockReturnValue("Y2FzdA==")
+    mockSignCastWithBrowserVoterKey.mockResolvedValue("cast-signature")
+
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).resolves.toEqual(CAST)
+    expect(mockHoldsBrowserVoterKey).toHaveBeenCalledWith("election-1", "voter-key")
+    expect(mockCastStatementBytes).toHaveBeenCalledWith("election-1", "FTBE-MHRX")
+    expect(mockSignCastWithBrowserVoterKey).toHaveBeenCalledWith(
+        "election-1",
+        "voter-key",
+        "FTBE-MHRX",
+        "Y2FzdA=="
+    )
+    expect(mockSignBallotCast).not.toHaveBeenCalled()
+})
+
+it("does not make up a cast when the key that signed the ballot is gone", async () => {
     const gone = new Error("The key that signed the ballot is no longer in memory")
     mockSignBallotCast.mockImplementation(() => {
         throw gone
     })
 
-    expect(() => signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).toThrow(gone)
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).rejects.toThrow(gone)
 })
 
 it("casts by the Ballot ID and the signature, without sending the ballot again", async () => {
@@ -143,6 +179,53 @@ it("records the cast vote and drops the voter's key once the receipt verifies", 
     expect(mockForgetVoterSigningKey).toHaveBeenCalledWith("election-1")
 })
 
+it("disposes audit plaintext after a verified cast while preserving the confirmation code", async () => {
+    store.dispatch(clearVoterSession())
+    store.dispatch(
+        setAuditableBallot({
+            electionId: "election-1",
+            isBlankBallot: false,
+            auditableBallot: {ballot_hash: BALLOT_HASH} as IAuditableBallot,
+        })
+    )
+    mockDispatch.mockImplementation(store.dispatch)
+    try {
+        expect(await cast()).toBe(true)
+        expect(store.getState().auditableBallots["election-1"]?.auditableBallot).toBeUndefined()
+        expect(store.getState().confirmationScreenData["election-1"]?.ballotId).toBe("FTBE-MHRX")
+    } finally {
+        mockDispatch.mockImplementation(() => undefined)
+    }
+})
+
+it("preserves a new ballot prepared while an earlier cast was pending", async () => {
+    let finishCast!: (value: {data: {cast_ballot: typeof ANSWER}}) => void
+    mockCastBallot.mockReturnValue(
+        new Promise((resolve) => {
+            finishCast = resolve
+        })
+    )
+    mockDispatch.mockImplementation(store.dispatch)
+    try {
+        const pending = cast()
+        store.dispatch(
+            setAuditableBallot({
+                electionId: "election-1",
+                isBlankBallot: false,
+                auditableBallot: {ballot_hash: "a-new-ballot"} as IAuditableBallot,
+            })
+        )
+        finishCast({data: {cast_ballot: ANSWER}})
+        expect(await pending).toBe(true)
+        expect(store.getState().auditableBallots["election-1"]?.auditableBallot?.ballot_hash).toBe(
+            "a-new-ballot"
+        )
+        expect(mockForgetVoterSigningKey).not.toHaveBeenCalled()
+    } finally {
+        mockDispatch.mockImplementation(() => undefined)
+    }
+})
+
 it("does not confirm a cast whose receipt the ballot box did not sign", async () => {
     mockVerifyCastReceipt.mockImplementation(() => {
         throw new Error("The ballot box signature does not verify")
@@ -185,4 +268,15 @@ it("shows the generic cast error when the request fails without a reason", async
 
     expect(await cast()).toBe(false)
     expect(setErrorMsg).toHaveBeenCalledWith("reviewScreen.error.CAST_VOTE")
+})
+
+it("does not mutate voter state when a verified response belongs to an abandoned attempt", async () => {
+    const hook = renderHook(() => useCastReceivedBallot(), {
+        wrapper: ({children}) => <Provider store={store}>{children}</Provider>,
+    })
+    expect(await hook.result.current(CAST, setErrorMsg, () => false)).toBe(false)
+    expect(mockVerifyCastReceipt).toHaveBeenCalled()
+    expect(mockDispatch).not.toHaveBeenCalled()
+    expect(mockForgetVoterSigningKey).not.toHaveBeenCalled()
+    expect(setErrorMsg).not.toHaveBeenCalled()
 })

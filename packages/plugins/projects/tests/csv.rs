@@ -48,6 +48,7 @@ fn export_has_known_columns_and_safe_spreadsheet_cells() {
         status: TaskStatus::Done,
         notes: "'literal".into(),
         order: 0,
+        source: None,
     };
     let text = export(&[(Uuid::nil(), task.clone())], "Asia/Manila").unwrap();
     assert!(text.starts_with(HEADER));

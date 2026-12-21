@@ -17,7 +17,9 @@ import {
 } from "@sequentech/ui-essentials"
 import {
     stringToHtml,
+    zoneName,
     EShowCastVoteLogsPolicy,
+    EBallotIdentity,
     formatVotingPortalDateTime,
     translateHtml,
     stringToText,
@@ -54,6 +56,7 @@ import TablePagination from "@mui/material/TablePagination"
 import TableHead from "@mui/material/TableHead"
 import TableRow from "@mui/material/TableRow"
 import Paper from "@mui/material/Paper"
+import {BallotBoxLog} from "../components/BallotBoxLog"
 import {ICastVoteEntry} from "../types/castVoteLogEntry"
 import {selectBallotStyleByElectionId} from "../store/ballotStyles/ballotStylesSlice"
 import {ballotTimeZones, formatBallotTime} from "../services/ElectionTimeZones"
@@ -108,15 +111,21 @@ const MessageFailed = styled(Box)`
     overflow-wrap: anywhere;
 `
 
+// A whole Ballot ID in hexadecimal characters (BALLOT_ID_LENGTH_CHARS in windmill's
+// electoral_log.rs): the server rejects a longer filter.
+const BALLOT_ID_MAX_LENGTH = 64
+
 function isHex(str: string) {
-    if (str.trim() === "") {
+    // Surrounding spaces don't count, as on the server.
+    const text = str.trim()
+    if (text === "") {
         return true
     }
-    if (str.length % 2 !== 0) {
+    if (text.length % 2 !== 0 || text.length > BALLOT_ID_MAX_LENGTH) {
         return false
     }
     const regex = /^[0-9a-fA-F]+$/
-    return regex.test(str)
+    return regex.test(text)
 }
 
 interface TabPanelProps {
@@ -184,6 +193,8 @@ const BallotLocator: React.FC = () => {
             ?.presentation,
         ballotStyle?.ballot_eml
     )
+    const pseudonymous =
+        logsElectionEvent?.presentation?.ballot_identity === EBallotIdentity.PSEUDONYM
     const formatLogTime = (timestamp: number) =>
         formatBallotTime(new Date(timestamp), {
             event: logsElectionEvent,
@@ -210,46 +221,69 @@ const BallotLocator: React.FC = () => {
     })
 
     let fetchTimeout: any = useRef(undefined)
+    // Only the latest cast-vote request may update the table or the error.
+    const latestRequestId = useRef(0)
+    // A deferred fetch doesn't outlive the page.
+    useEffect(() => () => clearTimeout(fetchTimeout.current), [])
 
     const requestCVMsgs = async (headerName?: string, newOrder?: string) => {
+        if (pseudonymous) return
         let duration = lastCVRequestTimestamp.current
             ? Date.now() - lastCVRequestTimestamp.current
             : undefined
         let tooQuick = duration ? duration < 500 : false
         lastCVRequestTimestamp.current = Date.now()
+        if (!validatedBallotId) {
+            // A malformed filter is never sent, and it supersedes the earlier
+            // requests: a deferred one is dropped, an in-flight one is ignored.
+            clearTimeout(fetchTimeout.current)
+            latestRequestId.current++
+            return
+        }
+        // With DISABLE_AUTH only the deferred path fetches.
+        if (globalSettings.DISABLE_AUTH && !tooQuick) {
+            return
+        }
+        // This request supersedes the earlier ones as soon as it is accepted,
+        // even while it waits for its deferred start.
+        const requestId = ++latestRequestId.current
+        clearTimeout(fetchTimeout.current)
+        const ballotIdFilter = inputBallotId.trim()
         async function tryFetchMessages() {
             try {
                 let limit = rowsPerPage
                 let offset = page * rowsPerPage
                 const {data} = await refetch({
-                    ballotId: inputBallotId,
+                    ballotId: ballotIdFilter,
                     orderBy: {[headerName ?? "id"]: newOrder ?? "desc"},
                     limit,
                     offset,
                 })
+                if (requestId !== latestRequestId.current) {
+                    return
+                }
                 console.log(data)
+                setSomethingWentWrongErr(false)
                 if (data?.list_cast_vote_messages) {
                     setRows((data?.list_cast_vote_messages?.list ?? []) as ICastVoteEntry[])
                     setTotal(data?.list_cast_vote_messages?.total)
                     setBallotIdNotFoundErr(
-                        inputBallotId.length > 0 && data?.list_cast_vote_messages?.list.length === 0
+                        ballotIdFilter.length > 0 &&
+                            data?.list_cast_vote_messages?.list.length === 0
                     )
                 }
             } catch (e) {
+                if (requestId !== latestRequestId.current) {
+                    return
+                }
                 setSomethingWentWrongErr(true)
             }
         }
 
         if (tooQuick) {
-            // Start interval
-            // if timeout is already running, destroy it and create a new one.
-            clearTimeout(fetchTimeout.current)
             fetchTimeout.current = setTimeout(async () => {
                 await tryFetchMessages()
             }, 1000)
-        }
-
-        if (globalSettings.DISABLE_AUTH || tooQuick || !validatedBallotId) {
             return
         }
         await tryFetchMessages()
@@ -270,7 +304,12 @@ const BallotLocator: React.FC = () => {
             getChecksPeriod(presentation, new Date()).status === EChecksPeriodStatus.ENDED
         setShowCVLogsPolicy(showLogs === EShowCastVoteLogsPolicy.SHOW_LOGS_TAB && !checksEnded)
         // the length must be an even number of characters
-        if (showLogs && !checksEnded && allowSendRequest.current) {
+        if (
+            showLogs === EShowCastVoteLogsPolicy.SHOW_LOGS_TAB &&
+            !pseudonymous &&
+            !checksEnded &&
+            allowSendRequest.current
+        ) {
             allowSendRequest.current = false
             requestCVMsgs()
         }
@@ -296,8 +335,11 @@ const BallotLocator: React.FC = () => {
         setValue(newValue)
     }
 
-    const captureEnter: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    // Every change of the filter, typed or pasted, is a new request from the first page.
+    const changeFilter = (value: string) => {
         allowSendRequest.current = true
+        setInputBallotId(value)
+        setPage(0)
     }
 
     return (
@@ -348,27 +390,44 @@ const BallotLocator: React.FC = () => {
                     />
                 </CustomTabPanel>
                 <CustomTabPanel className="cast-vote-logs-panel" value={value} index={1}>
-                    <Box className="cast-vote-logs-filter" marginTop="48px">
-                        <BallotIdInput
-                            inputBallotId={inputBallotId}
-                            setInputBallotId={setInputBallotId}
-                            validatedBallotId={validatedBallotId}
-                            ballotIdNotFoundErr={ballotIdNotFoundErr}
-                            captureEnter={captureEnter}
-                            placeholderLabel="ballotLocator.filterByBallotId"
+                    {pseudonymous && showCVLogsPolicy && eventId ? (
+                        <BallotBoxLog
+                            electionEventId={eventId}
+                            electionId={electionId}
+                            timeZoneLabel={
+                                zones
+                                    ? zoneName(zones.timeZone, {
+                                          t,
+                                          lang: i18n.resolvedLanguage || i18n.language,
+                                      })
+                                    : undefined
+                            }
+                            formatTime={(timestamp) => formatLogTime(new Date(timestamp).getTime())}
                         />
-                    </Box>
-                    <LogsTable
-                        rows={rows}
-                        total={total}
-                        onOrderBy={onClickHeader}
-                        rowsPerPage={rowsPerPage}
-                        handleChangeRowsPerPage={handleChangeRowsPerPage}
-                        page={page}
-                        handleChangePage={handleChangePage}
-                        somethingWentWrongErr={somethingWentWrongErr}
-                        formatDateTime={formatLogTime}
-                    />
+                    ) : (
+                        <>
+                            <Box className="cast-vote-logs-filter" marginTop="48px">
+                                <BallotIdInput
+                                    inputBallotId={inputBallotId}
+                                    setInputBallotId={changeFilter}
+                                    validatedBallotId={validatedBallotId}
+                                    ballotIdNotFoundErr={ballotIdNotFoundErr}
+                                    placeholderLabel="ballotLocator.filterByBallotId"
+                                />
+                            </Box>
+                            <LogsTable
+                                rows={rows}
+                                total={total}
+                                onOrderBy={onClickHeader}
+                                rowsPerPage={rowsPerPage}
+                                handleChangeRowsPerPage={handleChangeRowsPerPage}
+                                page={page}
+                                handleChangePage={handleChangePage}
+                                somethingWentWrongErr={somethingWentWrongErr}
+                                formatDateTime={formatLogTime}
+                            />
+                        </>
+                    )}
                 </CustomTabPanel>
                 <Box
                     className="ballot-locator-actions"
@@ -604,7 +663,7 @@ interface BallotIdInputProps {
     setInputBallotId: (value: string) => void
     validatedBallotId: boolean
     ballotIdNotFoundErr?: boolean
-    captureEnter: React.KeyboardEventHandler<HTMLDivElement>
+    captureEnter?: React.KeyboardEventHandler<HTMLDivElement>
     placeholderLabel: string
 }
 
@@ -717,8 +776,9 @@ const BallotLocatorLogic: React.FC<BallotLocatorLogicProps> = ({
           )
         : ""
     const ambiguousBallotId = located?.status === ELocateBallotStatus.AMBIGUOUS
-    const ballotContent =
-        located?.status === ELocateBallotStatus.FOUND ? (located.content ?? null) : null
+    const ballotFound = located?.status === ELocateBallotStatus.FOUND
+    // A found ballot has no content when the event's stored ballots are sealed.
+    const ballotContent = ballotFound ? (located?.content ?? null) : null
 
     const locate = (withBallotId = false) => {
         let id = withBallotId ? typedBallotId(inputBallotId) : ""
@@ -731,7 +791,9 @@ const BallotLocatorLogic: React.FC<BallotLocatorLogicProps> = ({
     }
 
     const captureEnter: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
-        if ("Enter" === event.key) {
+        // Same condition as the locate button: a rejected id stays in the input
+        // with its error.
+        if ("Enter" === event.key && validatedBallotId && inputBallotId.trim() !== "") {
             locate(true)
         }
     }
@@ -828,7 +890,7 @@ const BallotLocatorLogic: React.FC<BallotLocatorLogicProps> = ({
                         <MessageFailed className="ballot-locator-failure">
                             {translateHtml(t, "ballotLocator.ambiguous", {ballotId})}
                         </MessageFailed>
-                    ) : ballotContent ? (
+                    ) : ballotFound ? (
                         <MessageSuccess className="ballot-locator-success">
                             {translateHtml(t, "ballotLocator.found", {ballotId})}
                         </MessageSuccess>
@@ -848,7 +910,7 @@ const BallotLocatorLogic: React.FC<BallotLocatorLogicProps> = ({
                     placeholderLabel="ballotLocator.description"
                 />
             )}
-            {hasBallotId && !checksEnded && ballotContent && (
+            {hasBallotId && !checksEnded && ballotFound && (
                 <>
                     {located?.cast_at && (
                         <Typography className="ballot-cast-at" component="div">
@@ -861,10 +923,18 @@ const BallotLocatorLogic: React.FC<BallotLocatorLogicProps> = ({
                             })}
                         </Typography>
                     )}
-                    <Typography className="ballot-content-description" component="div">
-                        {stringToHtml(t("ballotLocator.contentDesc"))}
-                    </Typography>
-                    <InfoDataBox className="ballot-content">{ballotContent}</InfoDataBox>
+                    {ballotContent ? (
+                        <>
+                            <Typography className="ballot-content-description" component="div">
+                                {stringToHtml(t("ballotLocator.contentDesc"))}
+                            </Typography>
+                            <InfoDataBox className="ballot-content">{ballotContent}</InfoDataBox>
+                        </>
+                    ) : (
+                        <Typography className="ballot-content-sealed" component="div">
+                            {t("ballotLocator.contentSealed")}
+                        </Typography>
+                    )}
                 </>
             )}
 

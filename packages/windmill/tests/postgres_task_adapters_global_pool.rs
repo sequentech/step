@@ -312,6 +312,9 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "id": task.id,
                 "tenant_id": ids.id(1),
                 "election_event_id": ids.id(2),
+                // The Post a task acts on (sequentech/meta#15628): an export
+                // of the whole event has none.
+                "election_id": null,
                 "name": "Export event",
                 "type": "EXPORT_ELECTION_EVENT",
                 "execution_status": "IN_PROGRESS",
@@ -319,6 +322,7 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "labels": {"origin": "admin"},
                 "logs": logs(),
                 "executed_by_user": "admin-user",
+                "participation_authorization": null,
             })
         );
         tenant.delete().await;
@@ -556,19 +560,19 @@ fn update_task_execution_status_rejects_an_invalid_task_id() {
 }
 
 #[test]
-fn update_export_task_execution_status_if_in_progress_finishes_an_active_export() {
+fn update_task_execution_status_if_in_progress_finishes_an_active_export() {
     run(async {
         let ids = ids!();
         let tenant = Tenant::new(ids.id(1)).await;
         let task = export(&tenant, &ids.id(2)).await;
         let before = server_now().await;
 
-        let updated = tasks_execution::update_export_task_execution_status_if_in_progress(
+        let updated = tasks_execution::update_task_execution_status_if_in_progress(
             &tenant.0,
             &task.id,
             TasksExecutionStatus::SUCCESS,
             None,
-            json!({"document_id": "document-1"}),
+            Some(json!({"document_id": "document-1"})),
         )
         .await
         .unwrap();
@@ -589,30 +593,30 @@ fn update_export_task_execution_status_if_in_progress_finishes_an_active_export(
 }
 
 #[test]
-fn update_export_task_execution_status_if_in_progress_leaves_a_finished_export_unchanged() {
+fn update_task_execution_status_if_in_progress_leaves_a_finished_export_unchanged() {
     run(async {
         // A late or duplicate delivery must not turn a SUCCESS into a FAILED.
         let ids = ids!();
         let tenant = Tenant::new(ids.id(1)).await;
         let task = export(&tenant, &ids.id(2)).await;
         assert!(
-            tasks_execution::update_export_task_execution_status_if_in_progress(
+            tasks_execution::update_task_execution_status_if_in_progress(
                 &tenant.0,
                 &task.id,
                 TasksExecutionStatus::SUCCESS,
                 Some(logs()),
-                json!({"document_id": "document-1"}),
+                Some(json!({"document_id": "document-1"})),
             )
             .await
             .unwrap()
         );
 
-        let updated = tasks_execution::update_export_task_execution_status_if_in_progress(
+        let updated = tasks_execution::update_task_execution_status_if_in_progress(
             &tenant.0,
             &task.id,
             TasksExecutionStatus::FAILED,
             None,
-            json!({"document_id": "document-2"}),
+            Some(json!({"document_id": "document-2"})),
         )
         .await
         .unwrap();
@@ -632,18 +636,18 @@ fn update_export_task_execution_status_if_in_progress_leaves_a_finished_export_u
 }
 
 #[test]
-fn update_export_task_execution_status_if_in_progress_is_false_for_another_tenant() {
+fn update_task_execution_status_if_in_progress_is_false_for_another_tenant() {
     run(async {
         let ids = ids!();
         let (tenant, other_tenant) = (Tenant::new(ids.id(1)).await, Tenant::new(ids.id(3)).await);
         let task = export(&other_tenant, &ids.id(2)).await;
 
-        let updated = tasks_execution::update_export_task_execution_status_if_in_progress(
+        let updated = tasks_execution::update_task_execution_status_if_in_progress(
             &tenant.0,
             &task.id,
             TasksExecutionStatus::FAILED,
             None,
-            json!({}),
+            Some(json!({})),
         )
         .await
         .unwrap();
@@ -759,3 +763,6 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
         assert!(matches!(refused, Err(CastVoteError::AreaNotFound)));
     })
 }
+
+#[path = "support/imported_account_mfa.rs"]
+mod imported_account_mfa;

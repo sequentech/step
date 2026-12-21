@@ -30,9 +30,13 @@ use windmill::tasks::migrate_messaging_attributes::migrate_messaging_attributes;
 use windmill::tasks::migrate_realm_permissions::{migrate_realm_permissions, RunOnce};
 use windmill::tasks::migrate_registration_flows::migrate_registration_flows;
 use windmill::tasks::migrate_tenant_logs::migrate_tenant_logs;
+use windmill::tasks::migrate_vote_privacy_realms::migrate_vote_privacy_realms;
 use windmill::tasks::publish_electoral_log_checkpoint::publish_periodic_electoral_log_checkpoints;
 use windmill::tasks::purge_queue_archives::{
     purge_interval_secs, purge_queue_archives, DEFAULT_PURGE_INTERVAL_SECS,
+};
+use windmill::tasks::purge_staged_credentials::{
+    purge_staged_credentials, PURGE_STAGED_CREDENTIALS_INTERVAL_SECS,
 };
 use windmill::tasks::recompute_schedule_instants::{
     recompute_schedule_instants, RECOMPUTE_INTERVAL_SECONDS,
@@ -95,6 +99,9 @@ struct CeleryOpt {
 async fn main() -> Result<()> {
     dotenv().ok();
     init_log(true);
+    // Beat schedules the tasks. Only the processes that send and check
+    // accounts need the vault key for simulator credentials.
+    messaging::providers::Endpoints::from_env()?;
     set_is_app_active(false);
     setup_probe(AppName::BEAT).await;
     let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
@@ -232,6 +239,15 @@ async fn main() -> Result<()> {
                 )),
                 args = (),
             },
+            // Bounded passes: expired staged messaging credentials leave the
+            // vault for every tenant, independently of any later upload.
+            purge_staged_credentials::NAME => {
+                purge_staged_credentials,
+                schedule = DeltaSchedule::new(Duration::from_secs(
+                    PURGE_STAGED_CREDENTIALS_INTERVAL_SECS,
+                )),
+                args = (),
+            },
             // Hourly passes; each checks only the accounts due (daily, or
             // after an identity change).
             check_messaging_accounts::NAME => {
@@ -259,6 +275,7 @@ async fn main() -> Result<()> {
             post_signing_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             post_audit_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             migrate_tenant_logs::NAME => Queue::Short.queue_name(),
+            migrate_vote_privacy_realms::NAME => Queue::Short.queue_name(),
             expire_signing_requests::NAME => Queue::Beat.queue_name(),
             sweep_signing_executions::NAME => Queue::Beat.queue_name(),
             refresh_staff_crls::NAME => Queue::Beat.queue_name(),
@@ -268,6 +285,7 @@ async fn main() -> Result<()> {
             publish_periodic_electoral_log_checkpoints::NAME => Queue::Beat.queue_name(),
             schedule_ballot_box_sequencers::NAME => Queue::ElectoralLogBeat.queue_name(),
             purge_queue_archives::NAME => Queue::Beat.queue_name(),
+            purge_staged_credentials::NAME => Queue::Beat.queue_name(),
             check_messaging_accounts::NAME => Queue::Beat.queue_name(),
             recount_messaging_voters_due::NAME => Queue::Beat.queue_name(),
         ],
@@ -293,6 +311,9 @@ async fn main() -> Result<()> {
     // Tenants made before the tenant log get their log, its key and the
     // realm settings that feed it, once whenever beat starts (EMS-AUDIT).
     beat.schedule_task(migrate_tenant_logs::new(), RunOnce);
+    // Existing event realms retain their audit settings and custom listeners;
+    // remove the built-in process logger that emits raw network metadata.
+    beat.schedule_task(migrate_vote_privacy_realms::new(), RunOnce);
 
     set_is_app_active(true);
     let monitor = async {

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React from "react"
+import React, {useEffect} from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, fireEvent, userEvent, waitFor, within} from "storybook/test"
 import {GraphQLError} from "graphql"
-import {ResourceContextProvider} from "react-admin"
+import {ResourceContextProvider, ResourceDefinitionContextProvider} from "react-admin"
+import {useLocation} from "react-router-dom"
 import {
     formatDateTimeZone,
     formatMyTime,
@@ -101,6 +102,15 @@ const outcomesOf = (configuration: Scenario["configuration"]): Array<IScheduledO
 
 let graphql: ReturnType<typeof graphqlBoundary>
 let data: ReturnType<typeof resourceBoundary>
+let location = ""
+
+function LocationProbe() {
+    const {pathname, search} = useLocation()
+    useEffect(() => {
+        location = `${pathname}${search}`
+    }, [pathname, search])
+    return null
+}
 
 const ALL_ROLES = [
     IPermissions.SCHEDULED_EVENT_WRITE,
@@ -132,6 +142,7 @@ const meta = {
         },
     },
     beforeEach: async ({args}) => {
+        location = ""
         const configuration =
             args.configuration === "none" ? null : CONFIGURATIONS[args.configuration]()
         const schedule = configuration ? lifecycleSchedule(configuration) : scheduledEventRecords()
@@ -221,11 +232,25 @@ const meta = {
             roles={roles}
             auth={{tenantId: TENANT_ID}}
         >
-            <MyTimeZoneProvider zone={MY_TIME_ZONE}>
-                <ResourceContextProvider value="sequent_backend_election_event">
-                    <ListScheduledEvents electionEventId={EVENT_ID} />
-                </ResourceContextProvider>
-            </MyTimeZoneProvider>
+            <ResourceDefinitionContextProvider
+                definitions={{
+                    // Match App.tsx: an implicit row click would open the edit route.
+                    [SCHEDULED_EVENT_RESOURCE]: {
+                        name: SCHEDULED_EVENT_RESOURCE,
+                        hasList: true,
+                        hasEdit: true,
+                        hasCreate: false,
+                        hasShow: false,
+                    },
+                }}
+            >
+                <LocationProbe />
+                <MyTimeZoneProvider zone={MY_TIME_ZONE}>
+                    <ResourceContextProvider value="sequent_backend_election_event">
+                        <ListScheduledEvents electionEventId={EVENT_ID} />
+                    </ResourceContextProvider>
+                </MyTimeZoneProvider>
+            </ResourceDefinitionContextProvider>
         </AdminStoryProvider>
     ),
 } satisfies WidgetMeta<Scenario>
@@ -286,6 +311,26 @@ export const Populated: Story = {
     },
 }
 
+/** Clicking a row must not leave the event tab for the unscoped resource route. */
+export const RowClickKeepsEventScope: Story = {
+    play: async ({canvasElement}) => {
+        const row = await eventRow(canvasElement, EventProcessors.START_VOTING_PERIOD)
+        const initialLocation = location
+        for (let click = 0; click < 3; click++) {
+            await userEvent.click(within(row).getByText("Council"))
+            expect(location).toBe(initialLocation)
+            await expect(row).toBeVisible()
+        }
+        for (const {args} of listCalls()) {
+            expect(args[1]).toMatchObject({
+                filter: {election_event_id: EVENT_ID, tenant_id: TENANT_ID},
+            })
+        }
+        expect(document.body.querySelector(".MuiDrawer-root")).toBeNull()
+        expect(scheduled()).toEqual([])
+    },
+}
+
 export const Empty: Story = {
     args: {populated: false},
     parameters: {expectedFailure: null},
@@ -317,6 +362,11 @@ export const ReadOnly: Story = {
             within(canvasElement).queryByRole("button", {name: i18n.t("common.label.add")})
         ).toBeNull()
     },
+}
+
+export const ReadOnlyRowClickKeepsEventScope: Story = {
+    ...ReadOnly,
+    play: RowClickKeepsEventScope.play,
 }
 
 export const ScheduleAnEvent: Story = {
@@ -433,6 +483,25 @@ const rowOf = async (canvasElement: HTMLElement, name: string, type: string) => 
     return within(row)
 }
 
+/**
+ * A pending row words its time twice: in the scheduled time column and, after "Pending ·", in the
+ * Status column.
+ */
+const expectPendingAt = async (
+    row: ReturnType<typeof within>,
+    {inZone, mine}: ReturnType<typeof zonedTexts>
+) => {
+    for (const line of [inZone, mine]) {
+        const shown = row.getAllByText(line)
+        expect(shown).toHaveLength(2)
+        for (const text of shown) await expect(text).toBeVisible()
+    }
+    const status = row.getAllByText(inZone)[1].closest("td")
+    expect(status?.textContent).toBe(
+        `${i18n.t("eventsScreen.fields.statusKind.pending")} · ${inZone}${mine}`
+    )
+}
+
 /** tz-schedule: each Post opens at 00:00 its time; the common close is event-wide. */
 export const OverseasSchedule: Story = {
     args: {configuration: "overseas", published: true},
@@ -441,8 +510,7 @@ export const OverseasSchedule: Story = {
         const dubai = configuration.schedule[0]
         const row = await rowOf(canvasElement, "Dubai PCG", "START_VOTING_PERIOD")
         const times = zonedTexts(dubai.local, dubai.timezone)
-        await expect(row.getByText(times.inZone)).toBeVisible()
-        await expect(row.getByText(times.mine)).toBeVisible()
+        await expectPendingAt(row, times)
         await expect(row.getByText(i18n.t("scheduledOutcome.chip.runs"))).toBeVisible()
         const close = configuration.schedule.find(
             ({event_processor}) => event_processor === "END_VOTING_PERIOD"
@@ -452,9 +520,7 @@ export const OverseasSchedule: Story = {
             i18n.t("lifecycle.schedule.allElections"),
             "END_VOTING_PERIOD"
         )
-        await expect(
-            closeRow.getByText(zonedTexts(close.local, close.timezone).inZone)
-        ).toBeVisible()
+        await expectPendingAt(closeRow, zonedTexts(close.local, close.timezone))
         await expect(closeRow.getByText(i18n.t("scheduledOutcome.chip.runsUnsigned"))).toBeVisible()
     },
 }
@@ -529,7 +595,7 @@ export const MadridAssociation: Story = {
             "Council: Canary Islands office",
             "START_VOTING_PERIOD"
         )
-        await expect(row.getByText(zonedTexts(canary.local, canary.timezone).inZone)).toBeVisible()
+        await expectPendingAt(row, zonedTexts(canary.local, canary.timezone))
         await expect(row.getByText(i18n.t("scheduledOutcome.chip.runs"))).toBeVisible()
     },
 }

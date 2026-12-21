@@ -64,6 +64,7 @@ import org.keycloak.sessions.AuthenticationSessionCompoundId;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.theme.FreeMarkerException;
 import org.keycloak.theme.Theme;
+import org.keycloak.theme.beans.LinkExpirationFormatterMethod;
 import org.keycloak.theme.beans.MessageFormatterMethod;
 import org.keycloak.theme.freemarker.FreeMarkerProvider;
 import org.keycloak.userprofile.UserProfileProvider;
@@ -110,6 +111,14 @@ public class Utils {
   public final String SENDER_ID = "senderId";
   public final String ONE_TIME_LINK = "one-time-link";
   public final String OTL_VISITED = "one-time-link.visited";
+
+  /**
+   * Set by Back ({@link StepBack}): the code step reached again sends its first code only once the
+   * resend timer allows, so going back and forth can't send one message after another. Every send
+   * clears it.
+   */
+  public final String CODE_PACED = "code-paced";
+
   public static final String EMAIL_VERIFIED = "Email verified";
   public static final String USER_ID = "userId";
   public final String TEL_USER_ATTRIBUTE = "telUserAttribute";
@@ -146,6 +155,22 @@ public class Utils {
     }
     long sentAt = Long.parseLong(codeExpiryMillis) - Long.parseLong(codeTtlSeconds) * 1000L;
     return sentAt + Long.parseLong(resendTimerSeconds) * 1000L < nowMillis;
+  }
+
+  /**
+   * The whole seconds until a resend is allowed, counted from the last send, or empty without one.
+   * The page's countdown shows it, so rendering the page again never restarts the wait.
+   */
+  public Optional<Long> resendSecondsLeft(
+      String codeExpiryMillis, String codeTtlSeconds, String resendTimerSeconds, long nowMillis) {
+    if (codeExpiryMillis == null || codeTtlSeconds == null || resendTimerSeconds == null) {
+      return Optional.empty();
+    }
+    long allowedAt =
+        Long.parseLong(codeExpiryMillis)
+            - Long.parseLong(codeTtlSeconds) * 1000L
+            + Long.parseLong(resendTimerSeconds) * 1000L;
+    return Optional.of(Math.max(0L, (allowedAt - nowMillis + 999L) / 1000L));
   }
 
   /** The most wrong codes a challenge takes; resends never reset the count. */
@@ -606,6 +631,30 @@ public class Utils {
     }
   }
 
+  /**
+   * Forgets the live code or link, where it went, and everything a code verified, for when the
+   * contact may change: the voter is back at the form that entered it. An old code or link must not
+   * verify a contact entered after it was sent. The resend timer ({@link #CODE_TTL}) and the wrong
+   * codes stay, so going back and forward again neither sends at once nor resets the limit.
+   */
+  public void forgetCodeAndVerification(AuthenticationSessionModel authSession) {
+    for (String note :
+        List.of(
+            CODE,
+            OTL_VISITED,
+            EMAIL_VERIFIED,
+            MessagingAttributes.NOTE_DELIVERY_STATE,
+            MessagingAttributes.NOTE_CODE_CHANNEL,
+            MessagingAttributes.NOTE_CODE_DESTINATION,
+            MessagingAttributes.NOTE_VERIFIED_CHANNEL,
+            MessagingAttributes.NOTE_VERIFIED_DESTINATION,
+            MessagingAttributes.NOTE_VERIFIED_MESSENGER_ID,
+            MessagingAttributes.NOTE_VERIFIED_MESSENGER_PAGE)) {
+      authSession.removeAuthNote(note);
+    }
+    clearMessengerLink(authSession);
+  }
+
   /** Forgets the Messenger link of the previous code, so it cannot confirm a contact. */
   void clearMessengerLink(AuthenticationSessionModel authSession) {
     authSession.removeAuthNote(MessagingAttributes.NOTE_MESSENGER_REFERENCE);
@@ -739,6 +788,7 @@ public class Utils {
     authSession.setAuthNote(
         Utils.CODE_TTL, Long.toString(System.currentTimeMillis() + (ttl * 1000L)));
     authSession.setAuthNote(MessagingAttributes.NOTE_CODE_ID, UUID.randomUUID().toString());
+    authSession.removeAuthNote(CODE_PACED);
     clearMessengerLink(authSession);
     if (target.isPresent()) {
       authSession.setAuthNote(MessagingAttributes.NOTE_CODE_CHANNEL, target.get().channel().name());
@@ -866,8 +916,19 @@ public class Utils {
     String text =
         formatLoginMessage(
             session, realm, user, textKey, List.of(getRealmName(realm), code, minutes));
+    List<String> parameters = List.of(code, minutes);
+    String templateCode = isOtl ? null : code;
     MessageContent content =
-        new MessageContent(null, text, null, List.of(code, minutes), isOtl ? null : code);
+        channel == MessageChannel.EMAIL
+            ? emailContent(
+                session,
+                realm,
+                user,
+                codeEmail(realm, isOtl, code, Math.floorDiv(ttl, 60)),
+                text,
+                parameters,
+                templateCode)
+            : new MessageContent(null, text, null, parameters, templateCode);
     String expiresAt =
         Instant.ofEpochMilli(Long.parseLong(authSession.getAuthNote(Utils.CODE_TTL))).toString();
     String language = languageCode(session, realm, user);
@@ -1077,6 +1138,23 @@ public class Utils {
     return new MessageFormat(messages.getProperty(key, key), locale).format(attributes.toArray());
   }
 
+  /**
+   * What a pending or rejected enrollment's reason tells the voter, as the finish page says it: the
+   * reason's key when the theme has no text for it, can't be read, or has a text MessageFormat
+   * refuses.
+   */
+  static String reasonText(KeycloakSession session, RealmModel realm, String reasonKey) {
+    if (reasonKey == null) {
+      return "";
+    }
+    try {
+      return formatLoginMessage(session, realm, null, reasonKey, List.of()).trim();
+    } catch (IOException | IllegalArgumentException e) {
+      log.warnv("reasonText(): no text for {0}: {1}", reasonKey, e.getMessage());
+      return reasonKey;
+    }
+  }
+
   /** The tenant of an election event or tenant realm, from its name. */
   public String tenantId(RealmModel realm) {
     Matcher matcher =
@@ -1208,7 +1286,8 @@ public class Utils {
             otlAuthNotesNames,
             isDeferredUser,
             redirectUri,
-            authSession.getClient().getClientId());
+            authSession.getClient().getClientId(),
+            authSession.getAuthNote(MessagingAttributes.NOTE_CODE_ID));
 
     // Generate the OTL link
     return linkFromActionToken(session, realm, token);
@@ -1292,9 +1371,11 @@ public class Utils {
 
       Properties messages = theme.getEnhancedMessages(realm, locale);
       attributes.put("msg", new MessageFormatterMethod(locale, messages));
+      attributes.put(
+          "linkExpirationFormatter", new LinkExpirationFormatterMethod(messages, locale));
 
       attributes.put("properties", theme.getProperties());
-      attributes.put("realmName", realm.getName());
+      attributes.put("realmName", getRealmName(realm));
       if (user != null) {
         attributes.put("user", new ProfileBean(user, session));
       }
@@ -1568,6 +1649,65 @@ public class Utils {
   public record KeycloakNotice(MessageCourier courier, String email, String mobileNumber) {}
 
   /**
+   * An email of the realm's email theme: its subject's message key and parameters, and its template
+   * with the template's attributes. Harvest carries a message by email as this email, rendered the
+   * way Keycloak's own email renders it.
+   */
+  public record TemplatedEmail(
+      String subjectKey,
+      List<Object> subjectAttributes,
+      String template,
+      Supplier<Map<String, Object>> attributes) {}
+
+  /**
+   * What harvest sends by email: {@code email} rendered, with the message's parameters and code. An
+   * email that can't be rendered goes as the message's text, with the reason logged.
+   */
+  static MessageContent emailContent(
+      KeycloakSession session,
+      RealmModel realm,
+      UserModel user,
+      TemplatedEmail email,
+      String text,
+      List<String> parameters,
+      String code) {
+    try {
+      EmailTemplate rendered =
+          processEmailTemplate(
+              session,
+              realm,
+              user,
+              email.subjectKey(),
+              email.subjectAttributes(),
+              email.template(),
+              new HashMap<>(email.attributes().get()));
+      return new MessageContent(
+          rendered.getSubject(), rendered.getTextBody(), rendered.getHtmlBody(), parameters, code);
+    } catch (EmailException e) {
+      log.warnv(
+          "emailContent(): the {0} email could not be rendered, so it goes as text: {1}",
+          email.template(), e.getMessage());
+      return new MessageContent(null, text, null, parameters, code);
+    }
+  }
+
+  /** The code's email, as Keycloak's own email sends it. */
+  static TemplatedEmail codeEmail(RealmModel realm, boolean isOtl, String code, int minutes) {
+    String realmName = getRealmName(realm);
+    return new TemplatedEmail(
+        isOtl ? SEND_LINK_EMAIL_SUBJECT : SEND_CODE_EMAIL_SUBJECT,
+        List.of(realmName),
+        isOtl ? SEND_LINK_EMAIL_FTL : SEND_CODE_EMAIL_FTL,
+        () -> {
+          Map<String, Object> body = new HashMap<>();
+          body.put("realmName", realmName);
+          body.put("code", code);
+          body.put("ttl", minutes);
+          return body;
+        });
+  }
+
+  /**
    * What happened to a notice. Refusals and failures are never collapsed into "handled": a caller
    * that must know whether the voter may have received it (a temporary password, a reset link)
    * reads {@link #handedOver()} and {@link #reason()}.
@@ -1684,6 +1824,39 @@ public class Utils {
       Object context,
       MessageRecipient recipientKind)
       throws IOException {
+    return sendNotice(
+        session,
+        realm,
+        user,
+        recipient,
+        configured,
+        email,
+        mobileNumber,
+        textKey,
+        attributes,
+        context,
+        recipientKind,
+        null);
+  }
+
+  /**
+   * {@link #sendNotice} with the notice's email: what harvest sends when the voter's channel is
+   * email. Without one, an email notice is its text alone.
+   */
+  public static NoticeOutcome sendNotice(
+      KeycloakSession session,
+      RealmModel realm,
+      UserModel user,
+      NoticeRecipient recipient,
+      MessageCourier configured,
+      String email,
+      String mobileNumber,
+      String textKey,
+      Supplier<List<String>> attributes,
+      Object context,
+      MessageRecipient recipientKind,
+      TemplatedEmail noticeEmail)
+      throws IOException {
     MessageSenderProvider sender = VoterChannels.sender(session);
     Optional<VoterChannel> channel = recipient.channel();
     if (configured != MessageCourier.CHOSEN && recipient.shape() == VoterChannel.Source.LEGACY) {
@@ -1701,6 +1874,10 @@ public class Utils {
         String text = formatLoginMessage(session, realm, user, textKey, parameters);
         MessageChannel name = channel.map(VoterChannel::channel).orElse(null);
         String destination = channel.map(VoterChannel::destination).orElse(null);
+        MessageContent content =
+            name == MessageChannel.EMAIL && noticeEmail != null
+                ? emailContent(session, realm, user, noticeEmail, text, parameters, null)
+                : new MessageContent(null, text, null, parameters, null);
         SendMessageResponse response =
             sender.send(
                 new SendMessageRequest(
@@ -1711,7 +1888,7 @@ public class Utils {
                     MessagePurpose.NOTICE,
                     destination,
                     languageCode(session, realm, user),
-                    new MessageContent(null, text, null, parameters, null),
+                    content,
                     "notice:" + UUID.randomUUID(),
                     null,
                     textKey,
@@ -1789,6 +1966,21 @@ public class Utils {
       throws EmailException, IOException {
     log.info("sendConfirmation(): start");
     String username = user.getEmail() != null ? user.getEmail() : mobileNumber;
+    String realmName = getRealmName(realm);
+    TemplatedEmail confirmation =
+        new TemplatedEmail(
+            SEND_SUCCESS_EMAIL_SUBJECT,
+            List.of(realmName),
+            SEND_SUCCESS_EMAIL_FTL,
+            () -> {
+              Map<String, Object> body = new HashMap<>();
+              body.put("realmName", realmName);
+              body.put("username", username);
+              body.put("enrollmentUrl", buildAuthUrl(session, realm.getId(), "enroll"));
+              body.put("loginUrl", buildAuthUrl(session, realm.getId(), "login"));
+              body.put("isKiosk", getClientName(context).endsWith("-kiosk"));
+              return body;
+            });
     Optional<KeycloakNotice> keycloak =
         sendNotice(
                 session,
@@ -1802,7 +1994,9 @@ public class Utils {
                 () ->
                     List.of(
                         buildAuthUrl(session, realm.getId(), "login"), String.valueOf(username)),
-                context)
+                context,
+                null,
+                confirmation)
             .keycloak();
     if (keycloak.isEmpty()) {
       return;
@@ -1902,6 +2096,21 @@ public class Utils {
     // going to be
     // either email or mobileNumber.
     String username = user.getEmail() != null ? user.getEmail() : mobileNumber;
+    String realmName = getRealmName(realm);
+    TemplatedEmail confirmation =
+        new TemplatedEmail(
+            SEND_SUCCESS_EMAIL_SUBJECT,
+            List.of(realmName),
+            SEND_SUCCESS_EMAIL_DIFF_POST_FTL,
+            () -> {
+              Map<String, Object> body = new HashMap<>();
+              body.put("realmName", realmName);
+              body.put("username", username);
+              body.put("embassy", user.getFirstAttribute("embassy"));
+              body.put("enrollmentUrl", buildAuthUrl(session, realm.getId(), "enroll"));
+              body.put("loginUrl", buildAuthUrl(session, realm.getId(), "login"));
+              return body;
+            });
     Optional<KeycloakNotice> keycloak =
         sendNotice(
                 session,
@@ -1915,7 +2124,9 @@ public class Utils {
                 () ->
                     List.of(
                         buildAuthUrl(session, realm.getId(), "login"), String.valueOf(username)),
-                context)
+                context,
+                null,
+                confirmation)
             .keycloak();
     if (keycloak.isEmpty()) {
       return;
@@ -2036,6 +2247,21 @@ public class Utils {
       Object context)
       throws EmailException, IOException {
     log.info("sendManualCommunication(): start");
+    TemplatedEmail pending =
+        new TemplatedEmail(
+            SEND_PENDING_EMAIL_SUBJECT,
+            List.of(getRealmName(realm)),
+            SEND_PENDING_EMAIL_FTL,
+            () -> {
+              Map<String, Object> body = new HashMap<>();
+              body.put("rejectReasonKey", rejectReasonKey);
+              body.put(
+                  "mismatchedFieldsPlain", convertToString(mismatchedFields, "\n", "- %s: %s"));
+              body.put(
+                  "mismatchedFieldsHtml",
+                  convertToString(mismatchedFields, "<br>", "- %s: <strong>%s</strong>"));
+              return body;
+            });
     Optional<KeycloakNotice> keycloak =
         sendNotice(
                 session,
@@ -2048,9 +2274,11 @@ public class Utils {
                 SEND_PENDING_SMS_I18N_KEY,
                 () ->
                     List.of(
-                        String.valueOf(rejectReasonKey),
+                        reasonText(session, realm, rejectReasonKey),
                         convertToString(mismatchedFields, ", ", null)),
-                context)
+                context,
+                null,
+                pending)
             .keycloak();
     if (keycloak.isEmpty()) {
       return;
@@ -2106,7 +2334,9 @@ public class Utils {
 
       SmsSenderProvider smsSenderProvider = session.getProvider(SmsSenderProvider.class);
       List<String> smsAttributes =
-          ImmutableList.of(rejectReasonKey, convertToString(mismatchedFields, ", ", null));
+          ImmutableList.of(
+              reasonText(session, realm, rejectReasonKey),
+              convertToString(mismatchedFields, ", ", null));
 
       String formattedText =
           smsSenderProvider.send(
@@ -2149,6 +2379,17 @@ public class Utils {
       Object context)
       throws EmailException, IOException {
     log.info("sendRejectCommunication(): start");
+    TemplatedEmail rejection =
+        new TemplatedEmail(
+            SEND_REJECT_EMAIL_SUBJECT,
+            List.of(getRealmName(realm)),
+            SEND_REJECT_EMAIL_FTL,
+            () -> {
+              Map<String, Object> body = new HashMap<>();
+              body.put("rejectReasonKey", rejectReasonKey);
+              body.put("missmatchedFields", convertToString(mismatchedFields, ", ", null));
+              return body;
+            });
     Optional<KeycloakNotice> keycloak =
         sendNotice(
                 session,
@@ -2161,9 +2402,11 @@ public class Utils {
                 SEND_REJECT_SMS_I18N_KEY,
                 () ->
                     List.of(
-                        String.valueOf(rejectReasonKey),
+                        reasonText(session, realm, rejectReasonKey),
                         convertToString(mismatchedFields, ", ", null)),
-                context)
+                context,
+                null,
+                rejection)
             .keycloak();
     if (keycloak.isEmpty()) {
       return;
@@ -2215,7 +2458,9 @@ public class Utils {
 
       SmsSenderProvider smsSenderProvider = session.getProvider(SmsSenderProvider.class);
       List<String> smsAttributes =
-          ImmutableList.of(rejectReasonKey, convertToString(mismatchedFields, ", ", null));
+          ImmutableList.of(
+              reasonText(session, realm, rejectReasonKey),
+              convertToString(mismatchedFields, ", ", null));
 
       String formattedText =
           smsSenderProvider.send(

@@ -5,7 +5,9 @@
 use crate::services::access::authorize_any;
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_tally_session_permission_labels,
+    authorize, authorize_keys_ceremony_permission_labels,
+    authorize_shared_custody_ceremony_creation,
+    authorize_tally_custody_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_gate::Guarded;
@@ -29,7 +31,8 @@ use uuid::Uuid;
 use windmill::postgres;
 use windmill::postgres::election::get_elections;
 use windmill::services::ceremonies::keys_ceremony::{
-    self, validate_permission_labels, CustodyRequestDownloadUnavailable,
+    self, may_create_all_elections_ceremony, validate_permission_labels,
+    CustodyRequestDownloadUnavailable,
 };
 use windmill::services::database::get_hasura_pool;
 use windmill::services::signing::custody_proofs::{
@@ -39,6 +42,7 @@ use windmill::services::signing::custody_proofs::{
 };
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::SigningCaller;
+use windmill::services::trustee_registration::TrusteeKeysError;
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
 
@@ -135,6 +139,14 @@ pub async fn confirm_key_custody(
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
     audit::act_for(&hasura_transaction, &claims).await?;
 
+    authorize_keys_ceremony_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        &input.keys_ceremony_id,
+    )
+    .await?;
+
     let outcome = take_custody_proof_step(
         &hasura_transaction,
         &SigningCaller::from_claims(&claims),
@@ -229,6 +241,26 @@ pub async fn custody_proof_signature_status(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    match kind {
+        CustodyProofKind::Confirm => {
+            authorize_keys_ceremony_permission_labels(
+                &hasura_transaction,
+                &claims,
+                &input.election_event_id,
+                target_id,
+            )
+            .await?;
+        }
+        CustodyProofKind::Contribute => {
+            authorize_tally_custody_permission_labels(
+                &hasura_transaction,
+                &claims,
+                &input.election_event_id,
+                target_id,
+            )
+            .await?;
+        }
+    }
     let status =
         windmill::services::signing::custody_proofs::custody_proof_signature_status(
             &hasura_transaction,
@@ -286,6 +318,14 @@ fn custody_request_download_error(
         .is_some()
     {
         custody_request_download_unavailable()
+    } else if error.downcast_ref::<TrusteeKeysError>()
+        == Some(&TrusteeKeysError::SealedKeysPending)
+    {
+        ErrorResponse::new(
+            Status::Conflict,
+            &error.to_string(),
+            ErrorCode::SealedKeysPending,
+        )
     } else {
         error!(
             election_event_id = %election_event_id,
@@ -297,11 +337,12 @@ fn custody_request_download_error(
 }
 
 // The trustee custody action
-#[instrument(skip(claims))]
+#[instrument(skip(claims, services))]
 #[post("/get-custody-request", format = "json", data = "<body>")]
 pub async fn get_custody_request(
     body: Json<GetCustodyRequestInput>,
     claims: JwtClaims,
+    services: &State<HarvestServices>,
 ) -> Result<Json<GetCustodyRequestOutput>, JsonError> {
     authorize(
         &claims,
@@ -321,7 +362,9 @@ pub async fn get_custody_request(
     let input = body.into_inner();
     let tenant_id = claims.hasura_claims.tenant_id.clone();
 
-    let mut hasura_db_client: DbClient = get_hasura_pool()
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
         .await
         .get()
         .await
@@ -341,18 +384,26 @@ pub async fn get_custody_request(
         .await
         .map_err(audit::json_error)?;
 
-    if let Some(tally_id) = &input.tally_session_id {
-        authorize_tally_session_permission_labels(
+    let permission_check = if let Some(tally_id) = &input.tally_session_id {
+        authorize_tally_custody_permission_labels(
             &hasura_transaction,
             &claims,
             &input.election_event_id,
             tally_id,
         )
         .await
-        .map_err(|(status, message)| {
-            ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
-        })?;
-    }
+    } else {
+        authorize_keys_ceremony_permission_labels(
+            &hasura_transaction,
+            &claims,
+            &input.election_event_id,
+            &input.keys_ceremony_id,
+        )
+        .await
+    };
+    permission_check.map_err(|(status, message)| {
+        ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+    })?;
 
     let custody_request_json =
         if let Some(tally_id) = &input.tally_session_id {
@@ -420,6 +471,31 @@ pub struct CreateKeysCeremonyInput {
 pub enum CreateKeysError {
     #[strum(serialize = "permission-labels")]
     PermissionLabels,
+    #[strum(serialize = "all-elections-permission-labels")]
+    AllElectionsWithPermissionLabels,
+    /// Retryable: an HSM runner has not registered the keys its trustee's
+    /// row holds yet.
+    #[strum(serialize = "trustee-runner-not-registered")]
+    TrusteeRunnerNotRegistered,
+    /// Retryable: the tenant is being reset.
+    #[strum(serialize = "tenant-resetting")]
+    TenantResetting,
+}
+
+/// The typed refusal of a ceremony refused before anything was stored, for
+/// a reason the admin retries after (HSM runners not registered yet, tenant
+/// being reset), or `None` for a server failure. The detail (which trustees)
+/// stays in the server log.
+fn retryable_refusal(error: &anyhow::Error) -> Option<CreateKeysError> {
+    match error.downcast_ref::<TrusteeKeysError>() {
+        Some(TrusteeKeysError::RunnerNotRegistered) => {
+            Some(CreateKeysError::TrusteeRunnerNotRegistered)
+        }
+        Some(TrusteeKeysError::TenantResetting) => {
+            Some(CreateKeysError::TenantResetting)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -446,6 +522,20 @@ pub async fn create_keys_ceremony(
     let user_id = claims.hasura_claims.user_id.clone();
     let user_permission_labels = claims.hasura_claims.permission_labels.clone();
 
+    // Users restricted by permission labels must choose one election: a
+    // ceremony for all the elections is reserved to unrestricted admins.
+    if input.election_id.is_none()
+        && !may_create_all_elections_ceremony(user_permission_labels.as_deref())
+    {
+        error!("A user with permission labels can't create an all-elections keys ceremony");
+        return Ok(Json(CreateKeysCeremonyOutput {
+            keys_ceremony_id: "".to_string(),
+            error_message: Some(
+                CreateKeysError::AllElectionsWithPermissionLabels.to_string(),
+            ),
+        }));
+    }
+
     let username = claims.preferred_username.clone().unwrap_or("-".to_string());
 
     let mut hasura_db_client: DbClient = get_hasura_pool()
@@ -459,6 +549,14 @@ pub async fn create_keys_ceremony(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
     audit::act_for(&hasura_transaction, &claims).await?;
+
+    authorize_shared_custody_ceremony_creation(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        input.election_id.as_deref(),
+    )
+    .await?;
 
     let valid_permissions_label = validate_permission_labels(
         &hasura_transaction,
@@ -483,7 +581,7 @@ pub async fn create_keys_ceremony(
         }));
     }
 
-    let keys_ceremony_id = keys_ceremony::create_keys_ceremony(
+    let created = keys_ceremony::create_keys_ceremony(
         &hasura_transaction,
         tenant_id,
         &user_id,
@@ -495,8 +593,30 @@ pub async fn create_keys_ceremony(
         input.name,
         input.is_automatic_ceremony,
     )
-    .await
-    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    .await;
+    let keys_ceremony_id = match created {
+        Ok(keys_ceremony_id) => keys_ceremony_id,
+        // Nothing was stored (the transaction is dropped): the admin retries
+        // once the runners register or the reset finishes.
+        Err(error) => match retryable_refusal(&error) {
+            Some(refusal) => {
+                event!(
+                    Level::INFO,
+                    "Keys Ceremony refused, retryable: {error:#}"
+                );
+                return Ok(Json(CreateKeysCeremonyOutput {
+                    keys_ceremony_id: "".to_string(),
+                    error_message: Some(refusal.to_string()),
+                }));
+            }
+            None => {
+                return Err((
+                    Status::InternalServerError,
+                    format!("{:?}", error),
+                ));
+            }
+        },
+    };
 
     hasura_transaction
         .commit()

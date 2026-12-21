@@ -85,47 +85,46 @@ export type KcContextExtension = {
         loginHintUsernamePolicy: LoginHintUsernamePolicy
         voterAccessibilitySettingsPolicy: EVoterAccessibilitySettingsPolicy
         audioInstructionsPolicy: EAudioInstructionsPolicy
+        // The realm's loginCustomCss localization text, which the FreeMarker login themes inject too.
+        loginCustomCss?: string
     }
 }
 
-export enum ScanovateSide {
-    Front = "FRONT",
-    Back = "BACK",
-}
-
-// The Liveness Plus API that checks the voter's face frames, with Keycloak's
-// one-time token for it.
-export type ScanovateLiveness = {
+// A Scanovate page to embed: the OCR document scan or Liveness Plus.
+export type ScanovateService = {
+    // Complete URL of the Scanovate page to embed, with its one-time token and case id.
     url: string
-    token: string
-    caseId: string
 }
 
-// Where the page uploads its captures, with Keycloak's one-time token for it:
-// Keycloak can't take files on its login actions URL.
+// Where the page uploads the photo of the voter holding their document.
 export type ScanovateUpload = {
+    // Root-relative URL of the upload endpoint.
     url: string
+    // One-time token of the page, sent in the X-Capture-Token header.
     token: string
-}
-
-// Physical format of the document, which the capture guide takes the shape of.
-export enum DocumentFormat {
-    // ISO/IEC 7810 ID-1 cards: national IDs, driver's licenses.
-    Id1 = "ID_1",
-    // ICAO 9303 TD3 passport data pages.
-    Td3 = "TD3",
 }
 
 export type ScanovateCaptureSettings = {
     documentType: string
-    // Absent on pages rendered by earlier authenticators: ID-1.
-    format?: DocumentFormat
-    sides: ScanovateSide[]
-    videoSeconds: number
     attemptsLeft: number
     maxAttempts: number
-    upload: ScanovateUpload
-    liveness: ScanovateLiveness
+    ocr: ScanovateService
+    liveness: ScanovateService
+    // The camera the document scan starts with on a phone or tablet: the
+    // authenticator's document-camera setting. Absent from an authenticator
+    // that predates it, which is the rear camera.
+    documentCamera?: "rear" | "front"
+    // Present when the authenticator's holding-photo policy asks for the photo.
+    holding?: ScanovateHolding
+}
+
+// The photo of the voter holding their document: where it goes, and how long
+// the voter holds still before the page takes it.
+export type ScanovateHolding = ScanovateUpload & {
+    seconds: number
+    // Where the page asks whether the face check passed, with the Liveness Plus
+    // token of its page, before the photo. Absent from an older authenticator.
+    livenessResult?: ScanovateUpload
 }
 
 export type ScanovateStoredAttribute = {
@@ -177,6 +176,40 @@ type EnrollmentFinish = {
     supportReference?: string
 }
 
+// What the messaging consent covers, as whoever approved its placement declares it.
+export enum MessagingConsentScope {
+    Transactional = "TRANSACTIONAL",
+}
+
+/**
+ * An explicit opt-in to show the Email channel's messaging consent, with its separate notice,
+ * just before the submit button instead of under the channel choice. deferred-registration-user-
+ * creation sends it (context.ftl bridges its messagingConsentPlacementJson) only when its
+ * messaging-consent-placement is BEFORE_SUBMIT, the form has no terms of service, and the realm's
+ * sequent.message-consent-placement holds approved text for the current consent version. Without
+ * it (or with any part missing or wrong) the consent stays in place.
+ */
+export type MessagingConsentPlacement = {
+    // Only the literal true moves the consent.
+    beforeSubmit: true
+    scope: MessagingConsentScope.Transactional
+    // The consent version the notice was approved for; it must be messagingConsentVersion.
+    consentVersion: string
+    // The approved notice, by language tag, exactly as shown. A language without one keeps the
+    // consent in place.
+    notice: Record<string, string>
+    // Approved, enrollment-only transactional checkbox wording by language tag.
+    consentLabel: Record<string, string>
+}
+
+// How a voter proves who they are at each sign-in, as voter-enrollment reads the choice.
+export enum SecondFactor {
+    // A code sent to the chosen channel.
+    MessageCode = "MESSAGE_CODE",
+    // A code from an authenticator app; the code that confirms the address goes to Email.
+    AuthenticatorApp = "AUTHENTICATOR_APP",
+}
+
 // The channel choice of the enrollment form, when the flow asks for one.
 export type MessagingChoice = {
     // The channels of the submitted Post (every restricted election's common channels before one
@@ -194,6 +227,26 @@ export type MessagingChoice = {
     // What the voter submitted in these fields, when the form comes back with errors
     // (context.ftl's bridge of register.formData).
     messagingFormData?: Record<string, string | undefined>
+    messagingConsentPlacement?: MessagingConsentPlacement
+    // The second factors the flow offers, sent with the channels.
+    messagingSecondFactors?: SecondFactor[]
+}
+
+// What an authenticator app needs to add the voter's account: time-based codes from a shared key.
+export type AuthenticatorAppSetup = {
+    // The key in Base32, in groups for reading: "ABCD EFGH ...".
+    secret: string
+    // The QR code as a base64 PNG, without the data: prefix.
+    qrCode: string
+    // The account name the app shows: the voter's email.
+    account: string
+    issuer: string
+    digits: number
+    // Seconds each code lasts.
+    period: number
+    algorithm: string
+    // Message keys of the apps to suggest, such as totpAppGoogleName.
+    applications: string[]
 }
 
 // context.ftl serializes the authenticator's Java enum as its wire value.
@@ -208,6 +261,8 @@ export type KcContextExtensionPerPage = {
         codeJustSent?: boolean
         // A send was attempted now, delivered or not: the resend countdown starts.
         resendTimerStarted?: boolean
+        // Seconds until a resend is allowed, when the page is shown without a send.
+        resendSecondsLeft?: number
         resendTimer?: string
         ttl?: string
         codeLength?: string
@@ -236,24 +291,38 @@ export type KcContextExtensionPerPage = {
         // With the code progress policy, which of the flow's codes this is, from 1.
         codeRequest?: number
         codeRequests?: number
+        // The flow has a previous step to go back to.
+        stepBack?: boolean
     }
     "scanovate-capture.ftl": {
         scanovate: ScanovateCaptureSettings
+        stepBack?: boolean
+        // The client's base URL, for the public enrollment link of the iPad notice.
+        clientBaseUrl?: string
     }
     "scanovate-error.ftl": {
         error: string
         canRetry: boolean
         code_id: string
         attemptsLeft?: number
+        stepBack?: boolean
+        clientBaseUrl?: string
     }
     "scanovate-confirmation.ftl": {
         storedAttributes: ScanovateStoredAttribute[]
         documentType?: string
+        // Keys of attributes read with less certainty: the voter must check them (viz-ocr tier B).
+        reviewAttributes?: string[]
+        // Keys of attributes the document shows it doesn't have, such as no middle name.
+        noneAttributes?: string[]
     }
     "register.ftl": {
         // Absent on pages rendered without context.ftl's bridge.
         sequentRegistration?: SequentRegistration
     } & MessagingChoice
+    "enrollment-authenticator-app.ftl": {
+        enrollmentAuthenticatorApp: AuthenticatorAppSetup
+    }
     "registration-finish.ftl": EnrollmentFinish
     "registration-manual-finish.ftl": EnrollmentFinish
     "registration-rejected-finish.ftl": EnrollmentFinish

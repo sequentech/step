@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::adapters::tally_execution::{PgTallyExecution, RandomTrusteeOrder, TallyExecutionLogs};
 use crate::domain::tally_execution::{execution_conclusion, TrusteeSelection};
+use crate::domain::trustee_signatures::TrusteeSignatures;
 use crate::ports::tally_execution::{ExecutionRecord, ExecutionScope};
 use crate::postgres::area::get_event_areas;
 use crate::postgres::election::set_election_initialization_report_generated;
@@ -21,11 +22,15 @@ use crate::postgres::tally_session_resolution::get_resolution_by_tally_session;
 use crate::postgres::tally_sheet::get_approved_tally_sheets_by_event;
 use crate::postgres::template::get_template_by_alias;
 use crate::services::ballot_box_reads::count_unresolved_votes;
+use crate::services::cast_vote_seal::SealedBallotsRefused;
 use crate::services::cast_votes::ElectionCastVotes;
 use crate::services::celery_app::get_celery_app;
 use crate::services::ceremonies::results::populate_results_tables;
 use crate::services::ceremonies::serialize_logs::{append_tally_finished, append_tally_updated};
-use crate::services::ceremonies::tally_boards::extract_tally_boards;
+use crate::services::ceremonies::tally_boards::{
+    extract_tally_boards, record_election_electorates, recorded_election_electorates,
+    ElectionElectorates,
+};
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
 use crate::services::ceremonies::tally_ceremony::{
     get_tally_ceremony_status, set_tally_session_completed,
@@ -36,7 +41,9 @@ use crate::services::ceremonies::tally_execution::{
 use crate::services::ceremonies::tally_resolution::{
     build_tie_resolutions_map, handle_pending_irv_resolutions,
 };
-use crate::services::ceremonies::tally_session_error::handle_tally_session_error;
+use crate::services::ceremonies::tally_session_error::{
+    fail_tally_session_over_sealed_ballots, handle_tally_session_error,
+};
 use crate::services::ceremonies::velvet_tally::run_velvet_tally;
 use crate::services::ceremonies::velvet_tally::AreaContestDataType;
 use crate::services::database::get_hasura_pool;
@@ -58,6 +65,9 @@ use crate::services::reports::template_renderer::{
 use crate::services::reports::utils::get_public_asset_template;
 use crate::services::signing::actions::reports::start_held_tally_reports;
 use crate::services::signing::custody_proofs::tally_trustee_signatures;
+use crate::services::signing::operational_policy::{
+    direct_hsm_approval_build, verified_automated_zero_report,
+};
 use crate::services::tally_sheets::validation::validate_tally_sheet;
 use crate::services::tasks_semaphore::acquire_semaphore;
 use crate::services::temp_path::{
@@ -98,7 +108,9 @@ use sequent_core::types::ceremonies::TallyExecutionStatus;
 use sequent_core::types::ceremonies::TallyRunReason;
 use sequent_core::types::ceremonies::TallyTrusteeStatus;
 use sequent_core::types::ceremonies::TallyType;
-use sequent_core::types::ceremonies::{CeremoniesPolicy, TallyCeremonyStatus};
+use sequent_core::types::ceremonies::{
+    CeremoniesPolicy, KeysCeremonyExecutionStatus, TallyCeremonyStatus,
+};
 use sequent_core::types::ceremonies::{
     TallySessionResolution, TallySessionResolutionData, TallySessionResolutionStatus,
     TallySessionResolutionType, TieBreakingMethod,
@@ -471,9 +483,13 @@ fn get_execution_status(execution_status: Option<String>) -> Option<TallyExecuti
     Some(execution_status)
 }
 
+/// Each election's census and cast votes. The census is the electorate the
+/// session recorded, or, for a session that recorded none, the sum of its
+/// contest areas' censuses.
 #[instrument(skip_all, err)]
 pub async fn count_cast_votes_election_with_census(
     tally_session_area_contest: &[TallySessionContest],
+    electorates: Option<&ElectionElectorates>,
 ) -> Result<Vec<ElectionCastVotes>> {
     let mut cast_votes_map: HashMap<String, ElectionCastVotes> = HashMap::new();
 
@@ -507,6 +523,17 @@ pub async fn count_cast_votes_election_with_census(
         entry.cast_votes += annotations.casted_ballots as i64;
 
         areas_set.insert(area_contest.area_id.clone());
+    }
+
+    for (election_id, electorate) in electorates.into_iter().flatten() {
+        cast_votes_map
+            .entry(election_id.clone())
+            .or_insert_with(|| ElectionCastVotes {
+                election_id: election_id.clone(),
+                census: 0,
+                cast_votes: 0,
+            })
+            .census = i64::try_from(*electorate)?;
     }
 
     Ok(cast_votes_map.into_values().collect())
@@ -580,10 +607,133 @@ fn is_decrypted(view: &TallyView) -> bool {
     }
 }
 
+fn is_automated_hsm_report(
+    dedicated: bool,
+    tally_type: Option<&str>,
+    policy: CeremoniesPolicy,
+) -> bool {
+    dedicated
+        && tally_type.and_then(|kind| TallyType::try_from(kind).ok())
+            == Some(TallyType::INITIALIZATION_REPORT)
+        && policy == CeremoniesPolicy::AUTOMATED_CEREMONIES
+}
+
+fn check_automated_report_has_no_ballots<'a, B: 'a>(
+    automatic_hsm_report: bool,
+    mut areas: impl Iterator<Item = &'a [(i64, Vec<B>)]>,
+) -> AnyhowResult<()> {
+    // Extraction deliberately returns an empty batch for an area
+    // even when no ballot exists. Keep that normal board protocol.
+    anyhow::ensure!(
+        !automatic_hsm_report
+            || !areas.any(|batches| batches.iter().any(|(_, ballots)| !ballots.is_empty())),
+        "Automated HSM initialization requires zero ballots"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod automatic_hsm_report_tests {
+    use super::*;
+
+    #[test]
+    fn dedicated_automatic_zero_report_does_not_replace_any_other_custody_path() {
+        let automatic = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        assert!(is_automated_hsm_report(
+            true,
+            Some("INITIALIZATION_REPORT"),
+            automatic.clone()
+        ));
+        assert!(!is_automated_hsm_report(
+            true,
+            Some("INITIALIZATION_REPORT"),
+            CeremoniesPolicy::MANUAL_CEREMONIES,
+        ));
+        assert!(!is_automated_hsm_report(
+            true,
+            Some("ELECTORAL_RESULTS"),
+            automatic.clone()
+        ));
+        assert!(!is_automated_hsm_report(
+            true,
+            Some("unrecognized"),
+            automatic.clone()
+        ));
+        assert!(!is_automated_hsm_report(
+            false,
+            Some("INITIALIZATION_REPORT"),
+            automatic
+        ));
+        let empty_batch: &[(i64, Vec<u8>)] = &[(1, vec![])];
+        let another_empty_batch: &[(i64, Vec<u8>)] = &[(2, vec![])];
+        let one_ciphertext: &[(i64, Vec<u8>)] = &[(3, vec![1])];
+        assert!(check_automated_report_has_no_ballots(
+            true,
+            [empty_batch, another_empty_batch].into_iter(),
+        )
+        .is_ok());
+        assert!(check_automated_report_has_no_ballots(
+            true,
+            [empty_batch, one_ciphertext].into_iter()
+        )
+        .is_err());
+        assert!(check_automated_report_has_no_ballots(
+            false,
+            [empty_batch, one_ciphertext].into_iter()
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn zero_report_keeps_the_dkg_threshold_and_manual_signed_custody() {
+        use crate::domain::tally_execution::{eligible_trustees, select_trustees};
+        use sequent_core::types::ceremonies::TallyTrustee;
+
+        let trustees = ["alice", "bob"].map(|name| TallyTrustee {
+            name: name.to_owned(),
+            status: TallyTrusteeStatus::CUSTODY_CONFIRMED,
+        });
+        let auto = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        let available = eligible_trustees(
+            trustees.to_vec(),
+            auto.clone(),
+            &TrusteeSignatures::NotNeeded,
+        );
+        assert_eq!(
+            select_trustees(available, 2),
+            TrusteeSelection::Ready(vec!["alice".to_owned(), "bob".to_owned()])
+        );
+        let only_one =
+            eligible_trustees(trustees[..1].to_vec(), auto, &TrusteeSignatures::NotNeeded);
+        assert_eq!(
+            select_trustees(only_one, 2),
+            TrusteeSelection::Insufficient {
+                available: 1,
+                threshold: 2
+            }
+        );
+        let only_one = eligible_trustees(
+            trustees.to_vec(),
+            CeremoniesPolicy::MANUAL_CEREMONIES,
+            &TrusteeSignatures::Needed {
+                signed: ["alice".to_owned()].into_iter().collect(),
+                signing: None,
+            },
+        );
+        assert_eq!(
+            select_trustees(only_one, 2),
+            TrusteeSelection::Insufficient {
+                available: 1,
+                threshold: 2
+            }
+        );
+    }
+}
+
 /// Choose the session's quorum, extract its ballots into one signed `Ballots`
 /// message per batch, and record the boards together with the contest areas'
-/// annotations. Nothing is published here: a board is posted once its row is
-/// committed.
+/// annotations and each election's electorate. Nothing is published here: a
+/// board is posted once its row is committed.
 ///
 /// `None` when fewer trustees than the threshold are available.
 #[instrument(skip_all, err)]
@@ -595,17 +745,52 @@ async fn create_tally_boards(
     tally_session_contests: &[TallySessionContest],
     dkg_row: &ProtocolBoard,
     dkg: &DkgBoard,
-) -> AnyhowResult<Option<TallySessionState>> {
+) -> AnyhowResult<Option<(TallySessionState, ElectionElectorates)>> {
     let tenant_id = &tally_session.tenant_id;
     let election_event_id = &tally_session.election_event_id;
 
-    let signatures = tally_trustee_signatures(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        &tally_session.id,
-    )
-    .await?;
+    let automatic_hsm_report = is_automated_hsm_report(
+        direct_hsm_approval_build(),
+        tally_session.tally_type.as_deref(),
+        keys_ceremony.policy(),
+    );
+    let signatures = if automatic_hsm_report {
+        // The worker uses the stored linked ceremony, not a requester's
+        // asserted policy. The normal automated DKG threshold still applies.
+        anyhow::ensure!(
+            keys_ceremony.id == tally_session.keys_ceremony_id
+                && keys_ceremony.tenant_id == *tenant_id
+                && keys_ceremony.election_event_id == *election_event_id
+                && keys_ceremony.threshold > 0
+                && keys_ceremony.execution_status()? == KeysCeremonyExecutionStatus::SUCCESS,
+            "Automated initialization needs its exact successful keys ceremony"
+        );
+        let Some([post]) = tally_session.election_ids.as_deref() else {
+            anyhow::bail!("Automated initialization needs exactly one authorized Post");
+        };
+        if !verified_automated_zero_report(
+            hasura_transaction,
+            Uuid::parse_str(tenant_id)?,
+            Uuid::parse_str(election_event_id)?,
+            Uuid::parse_str(post)?,
+            Uuid::parse_str(&tally_session.id)?,
+        )
+        .await?
+        {
+            return Ok(None);
+        }
+        TrusteeSignatures::NotNeeded
+    } else {
+        // Manual and non-initialization tally custody use the original
+        // strict guard (including required human proof in this build).
+        tally_trustee_signatures(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &tally_session.id,
+        )
+        .await?
+    };
     let trustee_names = match select_execution_trustees_with(
         &PgTallyExecution {
             transaction: hasura_transaction,
@@ -661,6 +846,10 @@ async fn create_tally_boards(
     )
     .await?;
 
+    check_automated_report_has_no_ballots(
+        automatic_hsm_report,
+        extracted.iter().map(|area| area.batches.as_slice()),
+    )?;
     let mut boards: Vec<TallyBoardRef> = vec![];
     let mut annotated_contests: Vec<TallySessionContest> = Vec::with_capacity(extracted.len());
     for area in extracted {
@@ -696,6 +885,8 @@ async fn create_tally_boards(
         annotated_contests.push(area.contest);
     }
     update_tally_session_contests_annotations(hasura_transaction, &annotated_contests).await?;
+    let electorates =
+        record_election_electorates(hasura_transaction, tally_session, &annotated_contests).await?;
     event!(
         Level::INFO,
         "Recorded {} tally boards for tally session {}",
@@ -719,7 +910,7 @@ async fn create_tally_boards(
         TallyEvent::QuorumObserved(trustee_names),
     )
     .await?;
-    Ok(Some(state))
+    Ok(Some((state, electorates)))
 }
 
 /// Read every board of the session, post the stored `Ballots` message of each
@@ -1131,8 +1322,8 @@ async fn map_plaintext_data(
 
     // The boards are created once, by the first run, which commits them before
     // anything is published; every later run reads them.
-    let (state, views) = if ceremony_status.boards.is_none() {
-        let Some(state) = create_tally_boards(
+    let (state, views, electorates) = if ceremony_status.boards.is_none() {
+        let Some((state, electorates)) = create_tally_boards(
             hasura_transaction,
             &ceremony_status,
             keys_ceremony,
@@ -1150,7 +1341,7 @@ async fn map_plaintext_data(
         }
         // A session with nothing to decrypt completes on this run.
         match state.status.boards.as_deref() {
-            Some([]) => (state, vec![]),
+            Some([]) => (state, vec![], Some(electorates)),
             Some(_) => {
                 event!(Level::INFO, "Tally boards recorded, skipping iteration");
                 return Ok(None);
@@ -1173,7 +1364,7 @@ async fn map_plaintext_data(
             );
             return Ok(None);
         }
-        (state, views)
+        (state, views, recorded_election_electorates(&tally_session)?)
     };
 
     // Completion is decided by what this run read, not by the recorded
@@ -1242,7 +1433,8 @@ async fn map_plaintext_data(
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
     let tally_sheets = clean_tally_sheets(&tally_sheet_rows, &ballot_styles)?;
 
-    let cast_votes_count = count_cast_votes_election_with_census(&tally_session_contest).await?;
+    let cast_votes_count =
+        count_cast_votes_election_with_census(&tally_session_contest, electorates.as_ref()).await?;
     Ok(Some((
         plaintexts_data,
         is_execution_completed,
@@ -1261,7 +1453,15 @@ async fn build_reports_template_data(
     election_event_id: String,
     election_id: &str,
     hasura_transaction: &Transaction<'_>,
-) -> Result<(Option<String>, String, Option<PrintToPdfOptionsLocal>)> {
+) -> Result<(
+    Option<String>,
+    String,
+    Option<PrintToPdfOptionsLocal>,
+    Option<String>,
+)> {
+    // The results report's `report_options.report_title` (e.g. "Election
+    // Return"); unset for the initialization report.
+    let mut report_title: Option<String> = None;
     let (report_content_template, pdf_options): (Option<String>, Option<PrintToPdfOptionsLocal>) =
         match tally_type_enum {
             TallyType::INITIALIZATION_REPORT => {
@@ -1322,7 +1522,13 @@ async fn build_reports_template_data(
                     })?;
 
                 match template_data_opt {
-                    Some(template) => (template.document, template.pdf_options),
+                    Some(template) => {
+                        report_title = template
+                            .report_options
+                            .as_ref()
+                            .and_then(|options| options.report_title.clone());
+                        (template.document, template.pdf_options)
+                    }
                     None => {
                         let default_doc: String = renderer.get_default_user_template()
                     .await
@@ -1333,6 +1539,8 @@ async fn build_reports_template_data(
                             if let Ok(default_extra_config) =
                                 renderer.get_default_extra_config().await
                             {
+                                report_title =
+                                    default_extra_config.report_options.report_title.clone();
                                 Some(default_extra_config.pdf_options)
                             } else {
                                 None
@@ -1349,7 +1557,17 @@ async fn build_reports_template_data(
         }
         _ => get_public_asset_template(PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM).await?,
     };
-    Ok((report_content_template, report_system_template, pdf_options))
+    let mut pdf_options = pdf_options.unwrap_or_else(|| PrintToPdfOptionsLocal {
+        print_background: Some(true),
+        ..Default::default()
+    });
+    crate::services::reports::template_renderer::apply_page_header_footer(&mut pdf_options, true);
+    Ok((
+        report_content_template,
+        report_system_template,
+        Some(pdf_options),
+        report_title,
+    ))
 }
 
 fn should_force_initial_results(
@@ -1399,7 +1617,7 @@ pub async fn execute_tally_session_wrapped(
     let election_id = election_ids_default.get(0).map_or("", |v| v.as_str());
 
     // Check the report type and create renderer according the report type
-    let (report_content_template, report_system_template, pdf_options) =
+    let (report_content_template, report_system_template, pdf_options, report_title) =
         build_reports_template_data(
             tally_type_enum.clone(),
             tenant_id.clone(),
@@ -1480,6 +1698,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
+            report_title.as_deref(),
         )
         .await
         {
@@ -1518,6 +1737,9 @@ pub async fn execute_tally_session_wrapped(
                 is_execution_completed,
                 tally_session_execution.results_event_id.as_deref(),
             ),
+        // Derived initialization artifacts may only use a completed board read,
+        // never a forced or partial tally pass.
+        is_execution_completed,
     )
     .await?;
 
@@ -1561,6 +1783,133 @@ pub async fn execute_tally_session_wrapped(
     .await
 }
 
+/// Whether the server's creation-time coverage receipt vouches for this
+/// session: one entry for each of the session's Posts and nothing else, all
+/// canonical UUIDs. A Post without countries is an explicit empty list.
+fn initialization_coverage_vouches(
+    tally_session: &TallySession,
+    coverage: &std::collections::BTreeMap<String, Vec<String>>,
+) -> bool {
+    let posts: std::collections::BTreeSet<&str> = tally_session
+        .election_ids
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let canonical = |id: &str| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id);
+    !coverage.is_empty()
+        && coverage
+            .keys()
+            .map(String::as_str)
+            .eq(posts.iter().copied())
+        && coverage
+            .iter()
+            .all(|(post, countries)| canonical(post) && countries.iter().all(|c| canonical(c)))
+}
+
+/// Before an unfinished initialization report reads ballots, finish the
+/// event's legitimately staged verified cast vote key (the opening path's
+/// checks, HSM self-test, signed pin and completion) in `transaction`.
+/// Only a genuine report the tally would execute qualifies: a stored
+/// `INITIALIZATION_REPORT` session, not completed, whose execution status is
+/// exactly `IN_PROGRESS` (as [`map_plaintext_data`] requires), and which
+/// has the server-written immutable coverage receipt from its creation
+/// transaction. The session row alone is administrator-editable and is not
+/// trusted. Anything else, or an event without a verified job, is
+/// untouched, and no voting status changes. [`transactions_wrapper`]
+/// commits it before the tally's own transaction and its per-area reads
+/// start, so they see the published key. On error the database transaction
+/// rolls back; the immutable signed pin is reusable on retry.
+#[instrument(err, skip(transaction))]
+pub async fn complete_cast_vote_key_before_initialization(
+    transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    use crate::postgres::election_initialization::initialization_report_coverage;
+    use crate::postgres::tally_session::get_tally_session_by_id_for_update_if_exist;
+    use crate::services::cast_vote_seal::verified_publication::complete_before_initialization_report;
+    use crate::services::signing::actions::initialize::is_initialization;
+
+    // Read and lock just this session so a concurrent cancellation cannot
+    // slip between the active-state check and the key publication.
+    let Some(tally_session) = get_tally_session_by_id_for_update_if_exist(
+        transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let initialization = tally_session
+        .tally_type
+        .as_deref()
+        .is_some_and(is_initialization);
+    let in_progress = get_execution_status(tally_session.execution_status.clone())
+        == Some(TallyExecutionStatus::IN_PROGRESS);
+    if !initialization || tally_session.is_execution_completed || !in_progress {
+        return Ok(());
+    }
+    let (Ok(tenant), Ok(event), Ok(session)) = (
+        parse_uuid_v4(tenant_id),
+        parse_uuid_v4(election_event_id),
+        parse_uuid_v4(tally_session_id),
+    ) else {
+        return Ok(());
+    };
+    // Only the server's creation transaction can write this receipt.
+    let Some(coverage) =
+        initialization_report_coverage(transaction, tenant, event, session).await?
+    else {
+        info!("Initialization report {tally_session_id} has no coverage receipt; the cast vote key is not published by it");
+        return Ok(());
+    };
+    if !initialization_coverage_vouches(&tally_session, &coverage) {
+        warn!("Initialization report {tally_session_id} does not match its coverage receipt; the cast vote key is not published by it");
+        return Ok(());
+    }
+    let election_event =
+        get_election_event_by_id(transaction, tenant_id, election_event_id).await?;
+    if election_event.is_archived {
+        return Ok(());
+    }
+    complete_before_initialization_report(transaction, &election_event).await
+}
+
+/// [`complete_cast_vote_key_before_initialization`] in a transaction of its
+/// own, committed only when it succeeds.
+async fn commit_cast_vote_key_before_initialization(
+    hasura_db_client: &mut DbClient,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    let transaction = hasura_db_client
+        .transaction()
+        .await
+        .with_context(|| "Error acquiring hasura transaction")?;
+    // On an error the transaction is dropped, rolling back any completion.
+    complete_cast_vote_key_before_initialization(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?;
+    transaction
+        .commit()
+        .await
+        .with_context(|| "Error committing the cast vote key publication")
+}
+
+/// Runs one execution of the tally session in a transaction of its own.
+/// On success it commits, then starts the held tally reports and stages the
+/// initialization log entries. On an error it rolls back and logs the error
+/// in the session, with any PostgreSQL error in full, or fails the session
+/// if sealed ballots refused the tally.
 #[instrument(err)]
 pub async fn transactions_wrapper(
     tenant_id: String,
@@ -1575,6 +1924,28 @@ pub async fn transactions_wrapper(
         .get()
         .await
         .with_context(|| "Error acquiring hasura connection pool")?;
+    // The queue type is only a fast path; the preflight checks the
+    // persisted session and the independent server receipt before writing.
+    if tally_type
+        .as_deref()
+        .is_some_and(crate::services::signing::actions::initialize::is_initialization)
+    {
+        if let Err(error) = commit_cast_vote_key_before_initialization(
+            &mut hasura_db_client,
+            &tenant_id,
+            &election_event_id,
+            &tally_session_id,
+        )
+        .await
+        {
+            drop(hasura_db_client);
+            let message = format!("{error:#}");
+            tracing::error!("Cast vote key not ready for the initialization report: {message}");
+            handle_tally_session_error(&message, &tenant_id, &election_event_id, &tally_session_id)
+                .await?;
+            return Err(error.into());
+        }
+    }
     let hasura_transaction = hasura_db_client
         .transaction()
         .await
@@ -1617,15 +1988,33 @@ pub async fn transactions_wrapper(
             Ok(res)
         }
         Err(err) => {
-            tracing::error!("Error in transactions_wrapper: {:?}", err);
+            let message = err.full_message();
+            tracing::error!("Error in transactions_wrapper: {message}");
             let hasura_rollback = hasura_transaction.rollback().await;
-            handle_tally_session_error(
-                &err.to_string(),
-                &tenant_id,
-                &election_event_id,
-                &tally_session_id,
-            )
-            .await?;
+            let refused = match &err {
+                Error::Anyhow(error) => SealedBallotsRefused::of(error),
+                _ => None,
+            };
+            match refused {
+                Some(refused) => {
+                    fail_tally_session_over_sealed_ballots(
+                        &refused.to_string(),
+                        &tenant_id,
+                        &election_event_id,
+                        &tally_session_id,
+                    )
+                    .await?
+                }
+                None => {
+                    handle_tally_session_error(
+                        &message,
+                        &tenant_id,
+                        &election_event_id,
+                        &tally_session_id,
+                    )
+                    .await?
+                }
+            }
             hasura_rollback?;
             Err(err)
         }
@@ -1695,6 +2084,8 @@ pub async fn execute_tally_session(
 #[cfg(test)]
 mod tests {
 
+    use crate::services::cast_votes::ElectionCastVotes;
+    use crate::services::ceremonies::tally_boards::ElectionElectorates;
     use crate::tasks::execute_tally_session::{
         count_cast_votes_election_with_census, generate_acclaimed_area_contests,
         should_force_initial_results,
@@ -1703,6 +2094,69 @@ mod tests {
     use anyhow::Result;
     use sequent_core::ballot::{BallotStyle, Contest};
     use sequent_core::types::hasura::core::{Area, TallySessionContest};
+
+    #[test]
+    fn only_a_matching_coverage_receipt_vouches_for_a_report() {
+        use super::initialization_coverage_vouches;
+        use sequent_core::types::hasura::core::TallySession;
+        use std::collections::BTreeMap;
+        let post = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let country = uuid::Uuid::new_v4().to_string();
+        let session_of = |election_ids: Option<Vec<String>>| TallySession {
+            id: String::new(),
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            election_ids,
+            area_ids: None,
+            is_execution_completed: false,
+            keys_ceremony_id: String::new(),
+            execution_status: None,
+            threshold: 1,
+            configuration: None,
+            tally_type: None,
+            permission_label: None,
+        };
+        let session = session_of(Some(vec![post.clone()]));
+        let receipt = |entries: &[(&str, Vec<String>)]| -> BTreeMap<String, Vec<String>> {
+            entries
+                .iter()
+                .map(|(post, countries)| (post.to_string(), countries.clone()))
+                .collect()
+        };
+        // Post with countries, and a Post without any (explicit empty list).
+        assert!(initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![country.clone()])])
+        ));
+        assert!(initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![])])
+        ));
+        // Empty, another Post's, extra Posts, or non-canonical IDs.
+        assert!(!initialization_coverage_vouches(&session, &receipt(&[])));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&other, vec![])])
+        ));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![]), (&other, vec![])])
+        ));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![country.to_uppercase()])])
+        ));
+        let no_posts = session_of(None);
+        assert!(!initialization_coverage_vouches(
+            &no_posts,
+            &receipt(&[(&post, vec![])])
+        ));
+    }
 
     #[test]
     fn initial_results_are_forced_only_after_execution_completes() {
@@ -1731,6 +2185,7 @@ mod tests {
             description: None,
             public_key: None,
             ballot_box_key: None,
+            voter_credential_issuer: None,
             area_id: "area".to_string(),
             area_presentation: None,
             contests: vec![contest],
@@ -1900,7 +2355,7 @@ mod tests {
         ];
 
         let cast_votes_count =
-            count_cast_votes_election_with_census(&tally_session_contest).await?;
+            count_cast_votes_election_with_census(&tally_session_contest, None).await?;
         let election_ee1e1 = cast_votes_count
             .get(0)
             .ok_or(anyhow!("Election1 not found"))?;
@@ -1913,6 +2368,79 @@ mod tests {
         assert_eq!(election_ee1e2.census, 3);
         assert_eq!(election_ee1e2.cast_votes, 3);
 
+        Ok(())
+    }
+
+    fn counted_area(
+        election_id: &str,
+        area_id: &str,
+        voters: u64,
+        cast: u64,
+    ) -> TallySessionContest {
+        TallySessionContest {
+            id: format!("{election_id}-{area_id}"),
+            tenant_id: "90505c8a-23a9-4cdf-a26b-4e19f6a097d5".into(),
+            election_event_id: "53c8a9ee-4cce-477b-a3a1-afc193f6a503".into(),
+            area_id: area_id.into(),
+            contest_id: None,
+            session_id: 1,
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: Some(serde_json::json!({
+                "casted_ballots": cast,
+                "elegible_voters": voters,
+                "ballots_without_voter": 0
+            })),
+            tally_session_id: "93d39ddd-f868-4873-86fe-08948ae9e23f".into(),
+            election_id: election_id.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_census_is_the_recorded_electorate_and_the_cast_votes_stay() -> Result<()> {
+        // Election `post` spans north and south, which are tallied, and an
+        // area whose contests are all acclaimed, which has no contest area in
+        // the session. Election `acclaimed` is acclaimed everywhere, so the
+        // session has nothing of it at all.
+        let contests = vec![
+            counted_area("post", "north", 3, 2),
+            counted_area("post", "south", 2, 1),
+        ];
+        let electorates =
+            ElectionElectorates::from([("post".to_string(), 7), ("acclaimed".to_string(), 4)]);
+
+        let mut counts =
+            count_cast_votes_election_with_census(&contests, Some(&electorates)).await?;
+        counts.sort_by(|a, b| a.election_id.cmp(&b.election_id));
+        assert_eq!(
+            counts,
+            vec![
+                ElectionCastVotes {
+                    election_id: "acclaimed".into(),
+                    census: 4,
+                    cast_votes: 0,
+                },
+                ElectionCastVotes {
+                    election_id: "post".into(),
+                    census: 7,
+                    cast_votes: 3,
+                },
+            ]
+        );
+
+        // Without a recorded electorate, as for a session extracted before
+        // they were recorded, the census stays the contest areas' sum.
+        let mut counts = count_cast_votes_election_with_census(&contests, None).await?;
+        counts.sort_by(|a, b| a.election_id.cmp(&b.election_id));
+        assert_eq!(
+            counts,
+            vec![ElectionCastVotes {
+                election_id: "post".into(),
+                census: 5,
+                cast_votes: 3,
+            }]
+        );
         Ok(())
     }
 }

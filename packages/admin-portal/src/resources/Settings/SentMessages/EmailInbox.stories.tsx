@@ -62,7 +62,7 @@ export const Inbox: Story = {
         const other = within(canvas.getByRole("article", {name: "Selected email"}))
         await expect(other.getByText(/We received your enrollment/)).toBeVisible()
         await expect(
-            other.getByText("Cut: the demo provider keeps only the first 64 KiB of each field.")
+            other.getByText("Cut: the local provider keeps only the first 64 KiB of each field.")
         ).toBeVisible()
         expect(other.queryByTitle("Email content")).toBeNull()
     },

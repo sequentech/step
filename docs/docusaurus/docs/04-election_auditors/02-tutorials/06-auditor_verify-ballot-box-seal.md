@@ -51,24 +51,24 @@ lets you detect a later change.
 
 ## What the seal record contains
 
-| Field | Content |
-| --- | --- |
-| `format` | `step/ballot-box-seal/v1` |
-| `tenant_id` | The tenant ID. |
-| `election_event`, `election`, `area` | Each an `id` and a `name`. The IDs are signed. The election and area names are those stored when the box was sealed (for seals made before the upgrade, see [below](#seals-made-before-the-upgrade)); the command checks them against the signed statement. The event name is not signed. |
-| `closed_at` | When voting closed (the latest close of the election's channels that ran), UTC, in the form `2026-10-06T19:22:16Z`. |
-| `grace_deadline` | When the grace period ended (equal to `closed_at` without one). |
-| `sealed_at` | When the box was sealed. |
-| `eligible_voters` | The number of voters eligible in this area for this election at the seal. |
-| `ballots` | `in_the_box` (every ballot, in any status) and `counted` (the number of counted ballots). |
-| `close_request` | The signed Close voting request, if there was one: its `id`, `signing_code`, and each signer's `name` and `certificate_sha256`. `null` for Stop Voting without signatures and for the scheduled close. Only the request ID is signed. |
-| `seal_hash` | SHA-512 of the manifest, hex. |
-| `log_entry` | Where the `BallotBoxSealed` entry is on the event's electoral log: its `delivery_id` (`ballot-box-seal:<event>:<election>:<area>`), the log it is in (`log_uid`) and its position there (`leaf_index`), which a copy of the log keeps, and its `id` in the database that stored the log, which a copy can change; and its `statement_kind`. Records made before the log's leaves were recorded have only the `id`. **Not signed.** |
-| `system_public_key` | The public key that signed the entry (base64 SPKI DER), taken from the signed message. |
-| `message` | The signed log message, as readable JSON. |
-| `message_b64` | The same message as the exact bytes the log stores (base64). |
-| `entries` | One entry per ballot, sorted: `ballot_hash` (SHA-512 of the stored encrypted ballot, hex), `ballot_id`, `disposition` (`counted`, `replaced`, `not-eligible` or `discarded`), `weight` and `channel`. |
-| `manifest` | The exact manifest bytes (base64). The seal hash is computed over these bytes. |
+| Field                                | Content                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`                             | `step/ballot-box-seal/v2`                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `tenant_id`                          | The tenant ID.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `election_event`, `election`, `area` | Each an `id` and a `name`. The IDs are signed. The election and area names are those stored when the box was sealed; the command checks them against the signed statement. The event name is not signed.                                                                                                                                          |
+| `closed_at`                          | When voting closed (the latest close of the election's channels that ran), UTC, in the form `2026-10-06T19:22:16Z`.                                                                                                                                                                                                                                                                                                                |
+| `grace_deadline`                     | When the grace period ended (equal to `closed_at` without one).                                                                                                                                                                                                                                                                                                                                                                    |
+| `sealed_at`                          | When the box was sealed.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `eligible_voters`                    | The number of voters eligible in this area for this election at the seal.                                                                                                                                                                                                                                                                                                                                                          |
+| `ballots`                            | `in_the_box` (every ballot, in any status) and `counted` (the number of counted ballots).                                                                                                                                                                                                                                                                                                                                          |
+| `close_request`                      | The signed Close voting request, if there was one: its `id`, `signing_code`, and each signer's `name` and `certificate_sha256`. `null` for Stop Voting without signatures and for the scheduled close. Only the request ID is signed.                                                                                                                                                                                              |
+| `seal_hash`                          | SHA-512 of the manifest, hex.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `log_entry`                          | Where the `BallotBoxSealed` entry is on the event's electoral log: its `delivery_id` (`ballot-box-seal:<event>:<election>:<area>`), the log it is in (`log_uid`) and its position there (`leaf_index`), which a copy of the log keeps, and its `id` in the database that stored the log, which a copy can change; and its `statement_kind`. Records made before the log's leaves were recorded have only the `id`. **Not signed.** |
+| `system_public_key`                  | The public key that signed the entry (base64 SPKI DER), taken from the signed message.                                                                                                                                                                                                                                                                                                                                             |
+| `message`                            | The signed log message, as readable JSON.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `message_b64`                        | The same message as the exact bytes the log stores (base64).                                                                                                                                                                                                                                                                                                                                                                       |
+| `entries`                            | One entry per ballot, sorted: `ballot_hash` (SHA-512 of the stored encrypted ballot, hex), `ballot_id`, `disposition` (`counted`, `replaced`, `not-eligible` or `discarded`), `weight` and `channel`.                                                                                                                                                                                                                              |
+| `manifest`                           | The exact manifest bytes (base64). The seal hash is computed over these bytes.                                                                                                                                                                                                                                                                                                                                                     |
 
 The record holds **no** voter IDs, pseudonyms, times of individual ballots or
 network data. Each entry carries the hash of the encrypted ballot, not the
@@ -86,13 +86,13 @@ step-cli step verify-ballot-box-seal <record.json> \
   [--cast-votes <export.csv>]
 ```
 
-| Option | Effect |
-| --- | --- |
-| `<record.json>` | The seal record to check. Required. |
-| `--expected-key` | The key you trust: the base64 public key, or its 128-bit fingerprint (32 hex digits; spaces, colons and dashes are ignored). A different key makes the check fail. |
-| `--election-id`, `--area-id` | The ballot box you expect. A record signed for another election or area fails. Use them so that a genuine record of another box can't be passed off as this one. |
-| `--ballot-id` | Reports whether this Ballot ID is in the ballot box and how it counts. |
-| `--cast-votes` | Compares the box's Ballot IDs with the `CastVote` entries of an `export-cast-votes` CSV (see [below](#what---cast-votes-proves)). |
+| Option                       | Effect                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<record.json>`              | The seal record to check. Required.                                                                                                                                |
+| `--expected-key`             | The key you trust: the base64 public key, or its 128-bit fingerprint (32 hex digits; spaces, colons and dashes are ignored). A different key makes the check fail. |
+| `--election-id`, `--area-id` | The ballot box you expect. A record signed for another election or area fails. Use them so that a genuine record of another box can't be passed off as this one.   |
+| `--ballot-id`                | Reports whether this Ballot ID is in the ballot box and how it counts.                                                                                             |
+| `--cast-votes`               | Compares the box's Ballot IDs with the `CastVote` entries of an `export-cast-votes` CSV (see [below](#what---cast-votes-proves)).                                  |
 
 The examples below are real output from a test event: one election with no
 grace period, an area with four ballots (one of them replaced by the voter's
@@ -167,7 +167,7 @@ Other failures look the same, with their own line:
 
 - another key: `✗ Expected key       signed by key …, not the expected key`;
 - another box: `✗ Expected box       the seal is for election …, area …, not the
-  expected area …`;
+expected area …`;
 - names that are not those of the signed statement: `✗ Names` with both;
 - a time not in the canonical form (UTC, whole seconds, ending in `Z`), times
   out of order, more counted ballots than eligible voters, or a counted ballot
@@ -178,47 +178,31 @@ the box, or the CastVote comparison differs), the verdict ends with ", but a
 requested check failed (marked ✗ above)". In every failure case the command
 exits with a non-zero status, so you can use it in scripts.
 
-### Seals made before the upgrade
+### Seals in an older format
 
-Seals made before the platform's migration `1791000001700` didn't store the
-election and area names. Their records carry the names as they were when the
-record was published. If an election or area was renamed between the seal and
-the publication, the command reports a genuine seal as **Seal NOT valid**,
-with a failed Names line:
-
-```text
-✗ Names              the record says <new election name>, <new area name>; the signed statement says "Ballot box of <old election name>, <old area name> sealed: …"
-```
-
-To tell such a record from a tampered one:
-
-1. Check that every other line is ✓: the names check runs after all the
-   cryptographic checks, so they are all printed.
-2. Run it with `--election-id` and `--area-id`: the IDs are signed, so the
-   Expected box line confirms the ballot box.
-3. Read the signed description in the Names line: it holds the names at the
-   time of the seal. Confirm with the organization that the election or area
-   was renamed from those names.
-
-If all three hold, the seal is genuine and only its readable names are newer.
+The command checks records of format `step/ballot-box-seal/v2`, whose
+signatures follow the log's signature scheme v3: Ed25519 over
+`sequent-electoral-log/statement-signature/v3`, a zero byte and the SHA-256 of
+the statement's bytes. Records of an older format are refused: their
+signatures don't verify under v3.
 
 ## What each line proves
 
-| Line | Check | A failure means |
-| --- | --- | --- |
-| Entries | The entries are well formed and sorted; only counted entries have a weight, of at least 1; no more counted ballots than eligible voters. | The record was edited or truncated. |
-| Manifest | The manifest rebuilt from the record's header (IDs, times, close request ID, eligible voters) and entries is byte-for-byte the record's manifest. Times must be in the canonical form. | The readable fields and the hashed bytes disagree: an entry, a time or an ID was changed, added or removed. |
-| Message | The readable `message` is the same as `message_b64`, and it is a `BallotBoxSealed` statement. | The readable message was edited. (Shown only on failure.) |
-| Seal hash | SHA-512 of the manifest equals the hash in the signed statement. The full hash is printed. | The manifest is not the one that was sealed. |
-| Statement | The signed statement names the same election, area, counts and close request as the manifest. | The record mixes data from different boxes. |
-| Names | The record's election and area names give back the signed statement's description. | The names were changed. |
-| System signature | The signature over the statement verifies with the record's system key. The command prints the key's fingerprint: the first 16 bytes of the SHA-256 of the key, in eight groups of four hex digits. | The statement was changed, or it was signed by another key. |
-| Expected key | The record's key is the one you gave with `--expected-key`. | The record was not signed by the key you trust. |
-| Sender signature | The statement is a system entry: its sender is the system key itself. | The entry did not come from the system. A record signed by any other sender is "Seal NOT valid". |
-| Time | The seal time in the signed statement equals the manifest's, and close time ≤ grace deadline ≤ seal time. | The statement and the manifest disagree on the seal time, or the times are out of order. |
-| Close request | The statement's Close voting request is the manifest's. The signing code and signers are shown, but they are not signed. | The statement and the manifest disagree on the close request. |
-| Log entry | Not checked: where the entry is on the log is not signed. The command shows its leaf and log, or, for an older record, its entry ID. | |
-| Expected box | With `--election-id` or `--area-id`, the signed IDs are the ones you gave. | The record is for another ballot box. |
+| Line             | Check                                                                                                                                                                                               | A failure means                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Entries          | The entries are well formed and sorted; only counted entries have a weight, of at least 1; no more counted ballots than eligible voters.                                                            | The record was edited or truncated.                                                                         |
+| Manifest         | The manifest rebuilt from the record's header (IDs, times, close request ID, eligible voters) and entries is byte-for-byte the record's manifest. Times must be in the canonical form.              | The readable fields and the hashed bytes disagree: an entry, a time or an ID was changed, added or removed. |
+| Message          | The readable `message` is the same as `message_b64`, and it is a `BallotBoxSealed` statement.                                                                                                       | The readable message was edited. (Shown only on failure.)                                                   |
+| Seal hash        | SHA-512 of the manifest equals the hash in the signed statement. The full hash is printed.                                                                                                          | The manifest is not the one that was sealed.                                                                |
+| Statement        | The signed statement names the same election, area, counts and close request as the manifest.                                                                                                       | The record mixes data from different boxes.                                                                 |
+| Names            | The record's election and area names give back the signed statement's description.                                                                                                                  | The names were changed.                                                                                     |
+| System signature | The signature over the statement verifies with the record's system key. The command prints the key's fingerprint: the first 16 bytes of the SHA-256 of the key, in eight groups of four hex digits. | The statement was changed, or it was signed by another key.                                                 |
+| Expected key     | The record's key is the one you gave with `--expected-key`.                                                                                                                                         | The record was not signed by the key you trust.                                                             |
+| Sender signature | The statement is a system entry: its sender is the system key itself.                                                                                                                               | The entry did not come from the system. A record signed by any other sender is "Seal NOT valid".            |
+| Time             | The seal time in the signed statement equals the manifest's, and close time ≤ grace deadline ≤ seal time.                                                                                           | The statement and the manifest disagree on the seal time, or the times are out of order.                    |
+| Close request    | The statement's Close voting request is the manifest's. The signing code and signers are shown, but they are not signed.                                                                            | The statement and the manifest disagree on the close request.                                               |
+| Log entry        | Not checked: where the entry is on the log is not signed. The command shows its leaf and log.                                                                |                                                                                                             |
+| Expected box     | With `--election-id` or `--area-id`, the signed IDs are the ones you gave.                                                                                                                          | The record is for another ballot box.                                                                       |
 
 What a valid seal does **not** prove on its own:
 
@@ -278,13 +262,13 @@ The Ballot ID on a voter's receipt, in the `export-cast-votes` CSV and in the
 seal record are the same 64 hex characters. Pass it in full; case does not
 matter. The command says how it counts:
 
-| Result | Meaning |
-| --- | --- |
-| `in the ballot box: counted` | The voter's latest valid ballot, counted. A weight other than 1 (delegated or weighted voting) is shown: `counted (weight 3)`. |
-| `in the ballot box: replaced by a later ballot, not counted` | The voter cast a later ballot, which counts instead. |
-| `in the ballot box: not eligible, not counted` | The voter was not enabled for this area and election at the seal. |
-| `in the ballot box: discarded, not counted` | The ballot was discarded before the close (for example, by Datafix). |
-| `not in the ballot box` (✗) | The Ballot ID is not in this box. Check that you have the right election and area. |
+| Result                                                       | Meaning                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `in the ballot box: counted`                                 | The voter's latest valid ballot, counted. A weight other than 1 (delegated or weighted voting) is shown: `counted (weight 3)`. |
+| `in the ballot box: replaced by a later ballot, not counted` | The voter cast a later ballot, which counts instead.                                                                           |
+| `in the ballot box: not eligible, not counted`               | The voter was not enabled for this area and election at the seal.                                                              |
+| `in the ballot box: discarded, not counted`                  | The ballot was discarded before the close (for example, by Datafix).                                                           |
+| `not in the ballot box` (✗)                                  | The Ballot ID is not in this box. Check that you have the right election and area.                                             |
 
 ## What `--cast-votes` proves
 
@@ -322,25 +306,54 @@ Know where the CSV comes from:
 
 Investigate any non-zero count before drawing a conclusion.
 
+## Check the ballot database seal
+
+Once every ballot box of the event is published, the event also has one record
+for its whole ballot database, `ballot-box-seals/ballot-database.json`, next to
+the box records (under the Public policy, at
+`tenant-<tenant id>/event-<event id>/ballot-box-seals/ballot-database.json`).
+Check it, with every box record of the event:
+
+```bash
+step-cli step verify-ballot-database-seal <ballot-database.json> \
+  [<box record.json>...] \
+  [--expected-key <base64-key|fingerprint>]
+```
+
+The check rebuilds the manifest from the record and compares it with the
+signed bytes; checks that its boxes are in order, none twice, and that their
+ballots add up to the database's; checks that the hash and the counts are the
+ones the signed `BallotDatabaseSealed` entry states, that both signatures hold
+and that the key is the one you trust. With box records, it checks each one as
+`verify-ballot-box-seal` does, and that they are exactly the boxes of the
+database record, with the same hashes and counts. A box whose ballots changed
+after the close, or a box record left out or added, makes the check fail.
+
 ## Privacy: what the record reveals
 
 The record pairs each Ballot ID with how it counts, its weight and its channel.
 Compare it with what other sources already show.
 
-**What the electoral log already shows.** Each `CastVote` entry of the
-electoral log carries the voter's pseudonym, the ballot's **channel** (Online,
-Kiosk, Early Voting or Telephone), and the voter's **IP address** and
-**country**. The pseudonym is an unsalted hash of the voter's ID
-(`hash_voter_id`), the same for every ballot of that voter, so anyone who knows
-a voter's ID can find that voter's entries. Anyone who can read the log can
-link a voter's ballots, see that the voter voted again, and, with a Ballot ID
-from a receipt, find that voter's other ballots. Revoting and channels are
-visible there, with or without the seal record.
+**What the electoral log already shows depends on the event's identity mode.**
+New pseudonym-mode events use a random code for each voter within that event.
+Their signed Received/Cast entries contain the Ballot ID, pseudonym binding and
+channel, without the real voter ID, IP address or country. Knowing a voter ID
+does not reveal that code. Entries with the same pseudonym remain linkable, so
+revoting and channels remain visible, with or without the seal record.
+
+Historical voter-ID-mode entries retain their original format and signatures.
+Those `CastVote` entries may contain IP address and country, and their pseudonym
+is the unsalted `hash_voter_id` of the voter ID. Someone who knows that voter ID
+can derive the legacy pseudonym and link those historical entries. The privacy
+change does not rewrite or erase this signed evidence.
 
 **What the ballot locator shows.** When the event's `show_cast_vote_logs`
-setting is **ShowLogsTab**, the voting portal's ballot locator lists every
-`CastVote` entry of the election, with its log message, to any voter signed in
-to that election, for example during voting.
+setting is **ShowLogsTab** and ballot checks are open, the new pseudonym-mode
+Logs tab lists cast ballots within the signed-in voter's authorized election
+and area. It shows Ballot ID, pseudonym, cast time and channel, with a separate
+view of that voter's own ballots. Historical events retain their legacy viewer.
+See [Ballot privacy](../../02-election_managers/02-reference/21-ballot-privacy.md)
+for identity modes and forensic policy limits.
 
 **What the seal record adds**, for each Ballot ID:
 

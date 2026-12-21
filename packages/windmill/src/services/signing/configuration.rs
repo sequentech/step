@@ -21,8 +21,8 @@ use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::election_config::ImportElectionEventSchema;
 use sequent_core::signing::{
-    RequesterSigning, SigningAction, SigningChecks, SigningRequirement, SigningRule,
-    MAX_EXPIRES_MINUTES, MAX_SIGNATURES,
+    check_gate_floor, RequesterSigning, SigningAction, SigningChecks, SigningRequirement,
+    SigningRule, MAX_EXPIRES_MINUTES, MAX_SIGNATURES,
 };
 use sequent_core::types::hasura::core::Area;
 use serde_json::{json, Value};
@@ -262,6 +262,9 @@ fn check_rules(rules: &[SigningRule]) -> Result<()> {
         }
         rule.validate()
             .map_err(|err| anyhow!("the signing rule of {}: {err}", rule.action))?;
+        // A bundle can make the settings gate stronger, never switch it off.
+        check_gate_floor(SigningAction::ChangeSigningRules, rule)
+            .map_err(|err| anyhow!("the signing rule of {}: {err}", rule.action))?;
         // The bundle validation refuses these first; kept for other callers.
         if rule.signatures > MAX_SIGNATURES
             || rule
@@ -471,4 +474,21 @@ pub async fn import_bundle_signing(
         &importer_actor(importer),
     )
     .await
+}
+
+#[cfg(test)]
+mod settings_gate_import_tests {
+    use super::*;
+
+    #[test]
+    fn a_bundle_cannot_switch_the_settings_gate_off() {
+        let mut gate = SigningRule::default_for(SigningAction::ChangeSigningRules);
+        assert!(check_rules(&[gate.clone()]).is_ok());
+        gate.signatures = 2;
+        assert!(check_rules(&[gate.clone()]).is_ok());
+        gate.requirement = SigningRequirement::NotRequired;
+        assert!(check_rules(&[gate]).is_err());
+        // Other actions may still be imported off.
+        assert!(check_rules(&[SigningRule::default_for(SigningAction::OpenVoting)]).is_ok());
+    }
 }

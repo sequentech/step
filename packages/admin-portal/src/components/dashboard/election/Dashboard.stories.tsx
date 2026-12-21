@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {atViewport} from "../../../../../test-support/storybook/viewport"
+import {expectDashboardChartLayout} from "../__stories__/chartLayout"
 import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
@@ -10,6 +12,7 @@ import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS, electionRecord} from "@/__stories__/fixtures"
 import {
+    EStoryLocale,
     EStoryPermissions,
     readStoryGlobals,
     useStoryGlobals,
@@ -26,16 +29,34 @@ import {
 interface Scenario {
     /** What the statistics query does. */
     stats: "records" | "loading" | "error"
+    /** The Post's external_id; omitted keeps the shared fixture (no external_id). */
+    externalId?: string | null
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
 let data: ReturnType<typeof resourceBoundary>
 
-function Fixture() {
+/** Display aliases differ per language so the count filter can't depend on the UI language. */
+const translatedPresentation = (): ReturnType<typeof electionRecord>["presentation"] => ({
+    ...electionRecord().presentation,
+    i18n: {
+        en: {name: "Canberra Post", alias: "Canberra"},
+        es: {name: "Puesto de Canberra", alias: "Camberra"},
+    },
+})
+
+function Fixture({externalId}: Pick<Scenario, "externalId">) {
     const {permissions, workflow} = useStoryGlobals()
+    const record =
+        externalId === undefined
+            ? electionRecord(workflow)
+            : electionRecord(workflow, {
+                  external_id: externalId,
+                  presentation: translatedPresentation(),
+              })
     return (
         <AdminStoryProvider boundary={graphql} dataProvider={data.provider} role={permissions}>
-            <RecordContextProvider value={electionRecord(workflow)}>
+            <RecordContextProvider value={record}>
                 <DashboardElection />
             </RecordContextProvider>
         </AdminStoryProvider>
@@ -54,12 +75,6 @@ const meta = {
     component: DashboardElection,
     args: {stats: "records"},
     argTypes: {stats: {control: "inline-radio", options: ["records", "loading", "error"]}},
-    parameters: {
-        expectedFailure: {
-            reason: "React-admin row selection of the IP address list labels a MUI 7 span instead of its checkbox.",
-            a11y: ["aria-prohibited-attr", "label"],
-        },
-    },
     beforeEach: async ({args}) => {
         data = resourceBoundary({ip_address: ipAddressRows()})
         graphql = graphqlBoundary(
@@ -93,7 +108,9 @@ const meta = {
         )
         await graphql.ready
     },
-    render: (_args, {globals}) => <Fixture key={JSON.stringify(globals)} />,
+    render: (args, {globals}) => (
+        <Fixture key={JSON.stringify(globals)} externalId={args.externalId} />
+    ),
 } satisfies WidgetMeta<Scenario>
 export default meta
 type Story = StoryObj<Scenario>
@@ -121,7 +138,8 @@ export const Populated: Story = {
                     tenantId: TENANT_ID,
                     electionEventId: STORY_IDS.event,
                     electionId: STORY_IDS.election,
-                    electionAlias: "Council",
+                    // No external_id: the voter attribute falls back to the election id.
+                    electionAlias: STORY_IDS.election,
                     ...statsDateRange(),
                     timeResolution: "day",
                     bucketCount: 7,
@@ -129,18 +147,58 @@ export const Populated: Story = {
                 headers: {},
             },
         ])
-        if (permissions === EStoryPermissions.ADMIN) {
-            await expect(await canvas.findByRole("row", {name: /192\.0\.2\.10/})).toBeVisible()
-            expect(data.calls[0]?.args[1]).toMatchObject({
-                filter: {
-                    tenant_id: TENANT_ID,
-                    election_event_id: STORY_IDS.event,
-                    election_id: STORY_IDS.election,
-                },
-            })
-        } else {
-            expect(canvas.queryByText("IP Addresses")).not.toBeInTheDocument()
-        }
+        // Preset roles do not grant forensic access; default events do not retain networks.
+        expect(canvas.queryByText("IP Addresses")).not.toBeInTheDocument()
+        expect(data.calls.map(({args}) => args[0])).not.toContain("ip_address")
+    },
+}
+
+const POST_EXTERNAL_ID = "center:1:context:POST:test"
+
+const expectCountAlias = async (alias: string, display: string[]) => {
+    await waitFor(() => expect(statsCalls()).toHaveLength(1))
+    const sent = statsCalls()[0].variables.electionAlias
+    expect(sent).toBe(alias)
+    display.forEach((name) => expect(sent).not.toBe(name))
+}
+
+/** Voters carry the Post's external_id in `authorized-election-ids`; count by that. */
+export const EligibleVotersByExternalId: Story = {
+    args: {externalId: POST_EXTERNAL_ID},
+    globals: {permissions: EStoryPermissions.ADMIN_LIGHT},
+    parameters: {expectedFailure: null},
+    play: async ({canvasElement}) => {
+        const eligible = await within(canvasElement).findByText("Eligible Voters")
+        await expect(within(eligible.parentElement as HTMLElement).getByText("1,204")).toBeVisible()
+        await expectCountAlias(POST_EXTERNAL_ID, ["Canberra", "Camberra"])
+    },
+}
+
+/** The filter is the same whatever language the admin portal is shown in. */
+export const EligibleVotersByExternalIdInSpanish: Story = {
+    ...EligibleVotersByExternalId,
+    globals: {permissions: EStoryPermissions.ADMIN_LIGHT, locale: EStoryLocale.SPANISH},
+    play: async () => {
+        await expectCountAlias(POST_EXTERNAL_ID, ["Canberra", "Camberra"])
+    },
+}
+
+/** A blank external_id falls back to the election id, like the backend does. */
+export const EligibleVotersBlankExternalId: Story = {
+    args: {externalId: "   "},
+    globals: {permissions: EStoryPermissions.ADMIN_LIGHT},
+    parameters: {expectedFailure: null},
+    play: async () => {
+        await expectCountAlias(STORY_IDS.election, ["Canberra", "Camberra", "   ", ""])
+    },
+}
+
+/** A null external_id falls back to the election id. */
+export const EligibleVotersNullExternalId: Story = {
+    ...EligibleVotersBlankExternalId,
+    args: {externalId: null},
+    play: async () => {
+        await expectCountAlias(STORY_IDS.election, ["Canberra", "Camberra"])
     },
 }
 
@@ -194,3 +252,12 @@ export const ChangeTheTimeRange: Story = {
         )
     },
 }
+
+export const ResponsiveCharts: Story = {
+    ...atViewport(1440),
+    play: async ({canvasElement}) => {
+        await expectDashboardChartLayout(canvasElement)
+    },
+}
+export const ResponsiveChartsTablet: Story = {...ResponsiveCharts, ...atViewport(820)}
+export const ResponsiveChartsPhone: Story = {...ResponsiveCharts, ...atViewport(390)}

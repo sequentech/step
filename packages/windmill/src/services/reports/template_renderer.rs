@@ -2,14 +2,16 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::document_visibility::DocumentVisibility;
+use super::document_visibility::{
+    report_document_name, report_document_purpose, DocumentVisibility,
+};
 use super::generation::{
     attach_report_manifest, bundle, copy_template_data, delivered_manifest, manifest_log,
     report_copies, task_with_log, write_report_manifest, Delivery, GeneratedFile, ReportCopy,
     ReportRequester,
 };
 use super::pdf_copies::merge_pdfs;
-use super::report_variables::{configuration_stamp, stamp_template_data};
+use super::report_variables::{configuration_stamp, platform_template_data, stamp_template_data};
 use super::template_time::{
     insert_template_time_variables, load_i18n_defaults, load_template_time_variables,
 };
@@ -34,8 +36,9 @@ use crate::services::tasks_execution::{update as update_task, update_complete, u
 use crate::services::temp_path::PUBLIC_ASSETS_QRCODE_LIB;
 use crate::services::vault;
 use crate::services::voter_secret_attributes::{
-    decrypt_user_attributes, get_secret_attribute_config, strip_undeclared_secret_attributes,
+    decrypt_user_attributes, get_secret_attribute_config,
 };
+use crate::services::voter_template_variables::voter_template_variables;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
@@ -93,6 +96,19 @@ static GLOBAL_RT: Lazy<Runtime> = Lazy::new(|| {
         .expect("Failed to build global Tokio runtime")
 });
 
+/// Runs `op` on the rayon `pool` from a task on the multi-thread runtime
+/// (meta#15652).
+fn install_off_runtime<OP, R>(pool: &rayon::ThreadPool, op: OP) -> R
+where
+    OP: FnOnce() -> R + Send,
+    R: Send,
+{
+    // `install` blocks this thread until every batch is done, and the batches use
+    // connections driven by this runtime: hand this worker's queue to another
+    // thread first, or the runtime stalls.
+    tokio::task::block_in_place(|| pool.install(op))
+}
+
 /// Return the encrypted voter attributes explicitly declared by the template
 /// currently assigned to a report type. Callers use this before enqueueing a
 /// report so permission checks happen in the authenticated request, while the
@@ -134,7 +150,7 @@ pub enum GenerateReportMode {
     REAL,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ReportOrigins {
     pub tenant_id: String,
     pub election_event_id: String,
@@ -178,10 +194,41 @@ pub fn generation_formats_in(
     }
 }
 
+/// Items per batch of a PDF printed in batches: the template's setting, at
+/// least one, so that a setting of 0 cannot divide by zero.
+pub fn items_per_report(configured: Option<usize>) -> i64 {
+    i64::try_from(configured.unwrap_or(DEFAULT_ITEMS_PER_REPORT_LIMIT))
+        .unwrap_or(i64::MAX)
+        .max(1)
+}
+
 /// The copies a generation prints: those of its report, and one for a
 /// generation that has no report, such as an export.
 pub fn generation_copies(report: Option<&Report>) -> u32 {
     report.map(Report::copy_count).unwrap_or(1)
+}
+
+/// Default page header: the document title, inside the 0.6in side margins.
+pub const DEFAULT_PDF_HEADER_TEMPLATE: &str =
+    r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in"><span class="title"></span></div>"#;
+/// Default page footer: "Page X of Y". Never Chrome's date/url fields.
+pub const DEFAULT_PDF_FOOTER_TEMPLATE: &str = r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in;text-align:right">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#;
+
+/// Turns the page header/footer on when the template leaves it unset and the
+/// renderer opts in, and fills any missing header/footer template whenever
+/// it is on, so Chrome never prints its own date and file URL.
+pub fn apply_page_header_footer(pdf_options: &mut PrintToPdfOptionsLocal, opt_in: bool) {
+    if pdf_options.display_header_footer.is_none() && opt_in {
+        pdf_options.display_header_footer = Some(true);
+    }
+    if pdf_options.display_header_footer == Some(true) {
+        pdf_options
+            .header_template
+            .get_or_insert_with(|| DEFAULT_PDF_HEADER_TEMPLATE.to_string());
+        pdf_options
+            .footer_template
+            .get_or_insert_with(|| DEFAULT_PDF_FOOTER_TEMPLATE.to_string());
+    }
 }
 
 /// Trait that defines the behavior for rendering templates
@@ -201,11 +248,30 @@ pub trait TemplateRenderer: Debug {
         false
     }
 
+    /// Whether the PDF gets the default page header (title) and footer
+    /// ("Page X of Y") in the margin. Full-page layouts opt out.
+    fn page_header_footer(&self) -> bool {
+        true
+    }
+
     /// The protected action whose signatures this report needs when the
     /// event's rule asks for them; the report then gets a signature page.
     /// Who asked for the report, when its task does not say.
     fn requested_by(&self) -> Option<String> {
         None
+    }
+
+    /// A quorum-authorized credential is private to its original requester.
+    fn is_signed_manual_verification(&self) -> bool {
+        false
+    }
+
+    /// The purpose a real or preview document of this report is stored with.
+    fn document_purpose(
+        &self,
+        is_real: bool,
+    ) -> Option<sequent_core::types::hasura::core::DocumentPurpose> {
+        report_document_purpose(&self.get_report_type(), is_real)
     }
 
     fn signing_action(&self) -> Option<SigningAction> {
@@ -216,8 +282,21 @@ pub trait TemplateRenderer: Debug {
     /// or from other place than the reports TAB.
     fn get_initial_template_alias(&self) -> Option<String>;
 
-    async fn count_items(&self, hasura_transaction: &Transaction<'_>) -> Result<Option<i64>> {
+    /// How many items a real generation lists, when it renders its PDF in
+    /// batches ([`Self::renders_pdf_in_batches`]).
+    async fn count_items(
+        &self,
+        _hasura_transaction: &Transaction<'_>,
+        _keycloak_transaction: &Transaction<'_>,
+    ) -> Result<Option<i64>> {
         Ok(None)
+    }
+
+    /// Whether a real generation of `items_count` items renders its PDF in
+    /// batches of `per_report_limit` items, one PDF each, delivered in a
+    /// ZIP, instead of as one PDF.
+    fn renders_pdf_in_batches(&self, _items_count: i64, _per_report_limit: i64) -> bool {
+        false
     }
     async fn prepare_user_data_batch(
         &self,
@@ -273,36 +352,40 @@ pub trait TemplateRenderer: Debug {
     }
 
     /// Add the canonical `user` variable object for a true per-voter report.
-    /// Stored ciphertext is never added to the rendering map: undeclared
-    /// fields are absent and declared fields are decrypted only here.
+    /// Non-secret attributes are always included. Stored ciphertext is never
+    /// added to the rendering map: undeclared secret attributes are absent and
+    /// declared ones are decrypted only here.
     #[instrument(err, skip_all)]
-    async fn inject_voter_secret_variables(
+    async fn inject_voter_variables(
         &self,
         user_data_map: &mut Map<String, Value>,
         declared_names: &HashSet<String>,
         may_read_secret_attributes: bool,
     ) -> Result<()> {
-        if declared_names.is_empty() {
-            return Ok(());
-        }
-        if !may_read_secret_attributes {
+        if !declared_names.is_empty() && !may_read_secret_attributes {
             return Err(anyhow!(
                 "Generating this voter report requires voter-secret-attribute-read"
             ));
         }
-        let voter_id = self.get_voter_id().ok_or_else(|| {
-            anyhow!("Encrypted voter attributes are only supported by per-voter reports")
-        })?;
+        let Some(voter_id) = self.get_voter_id() else {
+            if declared_names.is_empty() {
+                return Ok(());
+            }
+            return Err(anyhow!(
+                "Encrypted voter attributes are only supported by per-voter reports"
+            ));
+        };
         let tenant_id = self.get_tenant_id();
         let election_event_id = self.get_election_event_id();
         let realm = get_event_realm(&tenant_id, &election_event_id);
-        let configured_names = get_secret_attribute_config(&tenant_id, &election_event_id)
+        let secret_config = get_secret_attribute_config(&tenant_id, &election_event_id)
             .await
-            .context("Error reading the secret-attribute configuration for voter report")?
-            .validated_names()?;
-        let client = KeycloakAdminClient::new()
-            .await
-            .context("Error initializing Keycloak client for voter report")?;
+            .context("Error reading the secret-attribute configuration for voter report")?;
+        let configured_names = if declared_names.is_empty() {
+            secret_config.redacted_names().clone()
+        } else {
+            secret_config.validated_names()?
+        };
         if let Some(name) = declared_names
             .iter()
             .find(|name| !configured_names.contains(*name))
@@ -311,28 +394,22 @@ pub trait TemplateRenderer: Debug {
                 "Report declares `{name}`, which is not configured as an encrypted voter attribute"
             ));
         }
+        let client = KeycloakAdminClient::new()
+            .await
+            .context("Error initializing Keycloak client for voter report")?;
 
         let mut voter = client
             .get_user(&realm, &voter_id)
             .await
             .context("Error reading voter for voter report")?;
-        decrypt_user_attributes(&mut voter, &tenant_id, &election_event_id, declared_names).await?;
-        strip_undeclared_secret_attributes(&mut voter, &configured_names, declared_names);
-        let attributes = voter.attributes.unwrap_or_default();
-        let mut user_variables = Map::new();
-        user_variables.insert("first_name".to_string(), json!(voter.first_name));
-        user_variables.insert("last_name".to_string(), json!(voter.last_name));
-        user_variables.insert("username".to_string(), json!(voter.username));
-        user_variables.insert("email".to_string(), json!(voter.email));
-        for (name, values) in &attributes {
-            if let Some(value) = values.first() {
-                user_variables
-                    .entry(name.clone())
-                    .or_insert_with(|| json!(value));
-            }
+        if !declared_names.is_empty() {
+            decrypt_user_attributes(&mut voter, &tenant_id, &election_event_id, declared_names)
+                .await?;
         }
-        user_variables.insert("attributes".to_string(), json!(attributes));
-        user_data_map.insert("user".to_string(), Value::Object(user_variables));
+        user_data_map.insert(
+            "user".to_string(),
+            voter_template_variables(&voter, &configured_names, declared_names),
+        );
         Ok(())
     }
 
@@ -536,13 +613,14 @@ pub trait TemplateRenderer: Debug {
         self.inject_time_variables(hasura_transaction, &mut user_data_map)
             .await?;
         if generate_mode == GenerateReportMode::REAL {
-            self.inject_voter_secret_variables(
+            self.inject_voter_variables(
                 &mut user_data_map,
                 declared_secret_names,
                 may_read_secret_attributes,
             )
             .await?;
         }
+        platform_template_data(&mut user_data_map);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut user_data_map, stamp);
         }
@@ -557,6 +635,7 @@ pub trait TemplateRenderer: Debug {
             .map_err(|e| anyhow!("Error preparing system data: {e:?}"))?
             .to_map()
             .map_err(|e| anyhow!("Error converting system data to map: {e:?}"))?;
+        platform_template_data(&mut system_data);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut system_data, stamp);
         }
@@ -614,13 +693,14 @@ pub trait TemplateRenderer: Debug {
         self.inject_time_variables(hasura_transaction, &mut user_data_map)
             .await?;
         if generate_mode == GenerateReportMode::REAL {
-            self.inject_voter_secret_variables(
+            self.inject_voter_variables(
                 &mut user_data_map,
                 declared_secret_names,
                 may_read_secret_attributes,
             )
             .await?;
         }
+        platform_template_data(&mut user_data_map);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut user_data_map, stamp);
         }
@@ -652,6 +732,7 @@ pub trait TemplateRenderer: Debug {
             .map_err(|e| anyhow!("Error preparing system data: {e:?}"))?
             .to_map()
             .map_err(|e| anyhow!("Error converting system data to map: {e:?}"))?;
+        platform_template_data(&mut system_data);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut system_data, stamp);
         }
@@ -742,10 +823,11 @@ pub trait TemplateRenderer: Debug {
     /// `None`: this report is not written in that format.
     async fn write_format(
         &self,
-        format: ReportFormat,
-        hasura_transaction: &Transaction<'_>,
-        stamp: Option<&ConfigurationStamp>,
-        directory: &Path,
+        _format: ReportFormat,
+        _hasura_transaction: &Transaction<'_>,
+        _keycloak_transaction: &Transaction<'_>,
+        _stamp: Option<&ConfigurationStamp>,
+        _directory: &Path,
     ) -> Result<Option<GeneratedFile>> {
         Ok(None)
     }
@@ -786,6 +868,8 @@ pub trait TemplateRenderer: Debug {
             .fill_extra_config_with_default(tpl_pdf_options, tpl_report_options, tpl_email, tpl_sms)
             .await
             .map_err(|e| anyhow!("Error getting the extra config: {e:?}"))?;
+        let mut ext_cfg = ext_cfg;
+        apply_page_header_footer(&mut ext_cfg.pdf_options, self.page_header_footer());
         debug!("Extra config read: {ext_cfg:?}");
 
         // Get the default user template document if needed
@@ -874,6 +958,7 @@ pub trait TemplateRenderer: Debug {
             hasura_transaction,
             tenant_id,
             election_event_id,
+            self.get_election_id().as_deref(),
             &self.get_report_type(),
             &user_tpl_document,
         )
@@ -903,11 +988,16 @@ pub trait TemplateRenderer: Debug {
             generate_mode == GenerateReportMode::REAL,
         );
         let is_real = generate_mode == GenerateReportMode::REAL;
-        let items_count = self.count_items(&hasura_transaction).await?.unwrap_or(0);
+        // A preview draws sample data: it counts nothing.
+        let items_count = if is_real {
+            self.count_items(hasura_transaction, keycloak_transaction)
+                .await?
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let report_options = ext_cfg.report_options.clone();
-        let per_report_limit = report_options
-            .max_items_per_report
-            .unwrap_or(DEFAULT_ITEMS_PER_REPORT_LIMIT) as i64;
+        let per_report_limit = items_per_report(report_options.max_items_per_report);
 
         info!("Items count: {items_count}, per report limit: {per_report_limit}");
         let zip_temp_dir = tempdir()?;
@@ -917,11 +1007,11 @@ pub trait TemplateRenderer: Debug {
         // execute_report_inner() separated from execute_report()
         let rendered_pdf = if !formats.contains(&ReportFormat::Pdf) {
             None
-        } else if self.get_report_type() == ReportType::ACTIVITY_LOGS
-            && generate_mode == GenerateReportMode::REAL
+        } else if generate_mode == GenerateReportMode::REAL
+            && self.renders_pdf_in_batches(items_count, per_report_limit)
         {
             info!(
-                "Using batched processing because it's activity log: items_count ({}) > per_report_limit ({})",
+                "Rendering the PDF in batches: items_count ({}), per_report_limit ({})",
                 items_count, per_report_limit
             );
 
@@ -941,7 +1031,7 @@ pub trait TemplateRenderer: Debug {
                 .with_context(|| "Failed to build thread pool")?;
 
             // Process batches concurrently.
-            let batch_file_paths: Vec<PathBuf> = batch_pool.install(|| {
+            let batch_file_paths: Vec<PathBuf> = install_off_runtime(&batch_pool, || {
                 (0..num_batches)
                     .into_par_iter()
                     .map(|batch_index| -> Result<PathBuf, anyhow::Error> {
@@ -1044,6 +1134,7 @@ pub trait TemplateRenderer: Debug {
                 self.write_format(
                     *format,
                     hasura_transaction,
+                    keycloak_transaction,
                     stamp.as_ref(),
                     zip_temp_dir_path,
                 )
@@ -1057,6 +1148,9 @@ pub trait TemplateRenderer: Debug {
             );
         }
 
+        for file in &mut generated {
+            file.name = report_document_name(&self.get_report_type(), is_real, &file.name);
+        }
         // For an event imported from a signed configuration, the hash
         // manifest of what was just written.
         let report_manifest = stamp
@@ -1071,7 +1165,7 @@ pub trait TemplateRenderer: Debug {
         )?;
         let (final_file_path, final_report_name, mimetype) = (
             delivered.path.clone(),
-            delivered.name.clone(),
+            report_document_name(&self.get_report_type(), is_real, &delivered.name),
             delivered.media_type.clone(),
         );
         let requester = ReportRequester::named(
@@ -1085,6 +1179,12 @@ pub trait TemplateRenderer: Debug {
             DocumentAnnotations::voter_secret_export()
         } else {
             DocumentAnnotations::default()
+        };
+
+        annotations.purpose = if is_real && self.is_signed_manual_verification() {
+            Some(sequent_core::types::hasura::core::DocumentPurpose::SignedManualVerification)
+        } else {
+            self.document_purpose(is_real)
         };
 
         // A report whose action needs signatures gets its signature page,
@@ -1646,6 +1746,16 @@ mod copies_and_formats_tests {
     }
 
     #[test]
+    fn a_batch_holds_at_least_one_item() {
+        assert_eq!(
+            items_per_report(None),
+            DEFAULT_ITEMS_PER_REPORT_LIMIT as i64
+        );
+        assert_eq!(items_per_report(Some(0)), 1);
+        assert_eq!(items_per_report(Some(250)), 250);
+    }
+
+    #[test]
     fn a_generation_prints_the_copies_of_its_report_and_one_without_a_report() {
         let mut seven = report(&ReportType::ELECTORAL_RESULTS, None);
         seven.copies = Some(7);
@@ -1798,6 +1908,165 @@ mod copies_and_formats_tests {
         assert_eq!(
             refused.to_string(),
             "the PARTICIPATION_REPORT report cannot be generated in csv: it supports pdf"
+        );
+    }
+}
+
+#[cfg(test)]
+mod batch_pool_runtime_tests {
+    use super::install_off_runtime;
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// meta#15652: the batched-PDF branch runs its batches on a rayon pool,
+    /// each on its own runtime, while they use connections driven by the
+    /// worker's runtime. With one runtime worker, the batches can finish only
+    /// if that worker is free to run the tasks they talk to.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn batches_finish_while_they_need_the_outer_runtime() {
+        // `tokio::time::timeout` would stall along with the runtime: watch
+        // from an OS thread instead.
+        let done = Arc::new(AtomicBool::new(false));
+        let watchdog_done = done.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(10));
+            if !watchdog_done.load(Ordering::SeqCst) {
+                eprintln!("batches_finish_while_they_need_the_outer_runtime: runtime stalled");
+                std::process::exit(101);
+            }
+        });
+
+        // Stands in for a connection driven by the outer runtime.
+        let (requests, mut incoming) = mpsc::unbounded_channel::<(usize, oneshot::Sender<usize>)>();
+        tokio::spawn(async move {
+            while let Some((batch, answer)) = incoming.recv().await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let _ = answer.send(batch * 10);
+            }
+        });
+
+        // A windmill task runs on a runtime worker (the test body itself
+        // would run on the test thread, outside the worker pool).
+        let results = tokio::spawn(async move {
+            // Like GLOBAL_RT: a separate runtime each rayon thread blocks on.
+            let batch_rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+
+            let results: Vec<usize> = install_off_runtime(&pool, || {
+                (0..8usize)
+                    .into_par_iter()
+                    .map(|batch| {
+                        batch_rt.block_on(async {
+                            let (answer, answered) = oneshot::channel();
+                            requests.send((batch, answer)).unwrap();
+                            answered.await.unwrap()
+                        })
+                    })
+                    .collect()
+            });
+            tokio::task::spawn_blocking(move || drop(batch_rt))
+                .await
+                .unwrap();
+            results
+        })
+        .await
+        .unwrap();
+
+        // The outer runtime keeps running after the batches.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod page_header_footer_tests {
+    use super::*;
+    use crate::services::reports::{
+        ballot_images::BallotImagesTemplate, initialization::InitializationTemplate,
+        voter_information_letter::VoterInformationLetterTemplate, vvpat::VvpatTemplate,
+    };
+
+    fn ids() -> ReportOrigins {
+        ReportOrigins {
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            election_id: None,
+            template_alias: None,
+            voter_id: None,
+            report_origin: ReportOriginatedFrom::ReportsTab,
+            executer_username: None,
+            tally_session_id: None,
+        }
+    }
+
+    fn defaulted(opt_in: bool) -> PrintToPdfOptionsLocal {
+        let mut options = PrintToPdfOptionsLocal::default();
+        apply_page_header_footer(&mut options, opt_in);
+        options
+    }
+
+    #[test]
+    fn reports_get_the_default_header_and_footer() {
+        let options = defaulted(InitializationTemplate::new(ids()).page_header_footer());
+        assert_eq!(options.display_header_footer, Some(true));
+        let header = options.header_template.unwrap();
+        let footer = options.footer_template.unwrap();
+        assert!(header.contains(r#"class="title""#));
+        assert!(footer.contains(r#"class="pageNumber""#));
+        assert!(footer.contains(r#"class="totalPages""#));
+        for template in [&header, &footer] {
+            assert!(!template.contains(r#"class="date""#));
+            assert!(!template.contains(r#"class="url""#));
+        }
+    }
+
+    #[test]
+    fn full_page_layouts_get_no_header_or_footer() {
+        for opt_in in [
+            BallotImagesTemplate::new(ids()).page_header_footer(),
+            VvpatTemplate::new(ids()).page_header_footer(),
+            VoterInformationLetterTemplate::new_preview(ids()).page_header_footer(),
+        ] {
+            assert!(!opt_in);
+            let options = defaulted(opt_in);
+            assert_eq!(options.display_header_footer, None);
+            assert_eq!(options.header_template, None);
+            assert_eq!(options.footer_template, None);
+        }
+    }
+
+    #[test]
+    fn explicit_settings_are_kept() {
+        let mut off = PrintToPdfOptionsLocal {
+            display_header_footer: Some(false),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut off, true);
+        assert_eq!(off.display_header_footer, Some(false));
+        assert_eq!(off.footer_template, None);
+
+        // On without templates (electoral_results): never Chrome's date/url.
+        let mut on = PrintToPdfOptionsLocal {
+            display_header_footer: Some(true),
+            header_template: Some("<span></span>".to_string()),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut on, false);
+        assert_eq!(on.header_template.as_deref(), Some("<span></span>"));
+        assert_eq!(
+            on.footer_template.as_deref(),
+            Some(DEFAULT_PDF_FOOTER_TEMPLATE)
         );
     }
 }

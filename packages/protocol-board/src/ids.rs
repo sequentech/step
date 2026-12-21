@@ -76,6 +76,24 @@ impl BoardName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether this board and `other` are tally boards of the same tally
+    /// session, whatever their batches. A DKG board is of no tally session.
+    pub fn same_tally_session(&self, other: &BoardName) -> bool {
+        match (self.tally_session(), other.tally_session()) {
+            (Some(session), Some(other)) => session == other,
+            _ => false,
+        }
+    }
+
+    /// The dashless session UUID a tally board's name carries; none for a
+    /// DKG board.
+    fn tally_session(&self) -> Option<&str> {
+        self.0
+            .strip_prefix(TALLY_BOARD_PREFIX)?
+            .split_once(TALLY_BATCH_SEPARATOR)
+            .map(|(session, _)| session)
+    }
 }
 
 impl fmt::Display for BoardName {
@@ -174,6 +192,25 @@ mod tests {
             BoardName::for_tally(&id, 1).as_str(),
             BoardName::for_dkg(&id).as_str()
         );
+    }
+
+    #[test]
+    fn tally_boards_of_one_session_share_it_whatever_their_batch() {
+        let session = Uuid::new_v4();
+        let first = BoardName::for_tally(&session, 0);
+        for batch in [0, 1, 16, -1, i64::MAX] {
+            let other = BoardName::for_tally(&session, batch);
+            assert!(first.same_tally_session(&other), "{other}");
+            assert!(other.same_tally_session(&first), "{other}");
+        }
+        let another = BoardName::for_tally(&Uuid::new_v4(), 0);
+        assert!(!first.same_tally_session(&another));
+        assert!(!another.same_tally_session(&first));
+        // A DKG board is of no tally session, not even one with its UUID.
+        let dkg = BoardName::for_dkg(&session);
+        assert!(!first.same_tally_session(&dkg));
+        assert!(!dkg.same_tally_session(&first));
+        assert!(!dkg.same_tally_session(&dkg));
     }
 
     #[test]

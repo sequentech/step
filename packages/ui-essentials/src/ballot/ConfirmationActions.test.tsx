@@ -11,10 +11,13 @@
  * voter sees.
  */
 
+import {ThemeProvider} from "@mui/material/styles"
 import {screen} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import React from "react"
+import {I18nextProvider} from "react-i18next"
 
+import {theme} from "../services/theme"
 import {ConfirmationActions} from "./ConfirmationActions"
 import {catalogue, inAHost, OTHER_WORDS, PORTAL_WORDS} from "./testCatalogue"
 
@@ -43,11 +46,51 @@ describe("the buttons under a cast ballot", () => {
         expect(document.querySelector(".finish-button")).not.toBeNull()
     })
 
-    it("waits with a spinner while the receipt is being made", () => {
-        render(<ConfirmationActions printing onPrint={() => undefined} />)
+    it("waits with a spinner while the receipt is being made", async () => {
+        const print = jest.fn()
+        render(<ConfirmationActions printing onPrint={print} />)
 
         expect(document.querySelector(".MuiCircularProgress-root")).not.toBeNull()
-        expect(screen.getByText(WORDS.printButton).closest("button")).toBeDisabled()
+        const button = screen.getByRole("button", {name: WORDS.printButton})
+        expect(button).toHaveAttribute("aria-busy", "true")
+        expect(button).toHaveAttribute("aria-disabled", "true")
+
+        await userEvent.click(button)
+        expect(print).not.toHaveBeenCalled()
+    })
+
+    it("keeps its label and normal look while the receipt is made", () => {
+        // A stylesheet's rule for disabled buttons (white text on Print's white face)
+        // blanked the button, so a busy Print is not a disabled one.
+        render(<ConfirmationActions printing onPrint={() => undefined} />)
+
+        const button = screen.getByRole("button", {name: WORDS.printButton})
+        expect(button).not.toBeDisabled()
+        expect(button).not.toHaveClass("Mui-disabled")
+        expect(button).toHaveClass("print-receipt-button-busy")
+        expect(screen.getByText(WORDS.printButton)).toBeVisible()
+    })
+
+    it("comes back pressable once the receipt is done or has failed", async () => {
+        const print = jest.fn()
+        const i18n = catalogue()
+        const {rerender} = render(<ConfirmationActions printing onPrint={print} />, i18n)
+
+        // The same host, now with the receipt done: the catalogue and theme stay.
+        rerender(
+            <I18nextProvider i18n={i18n}>
+                <ThemeProvider theme={theme}>
+                    <ConfirmationActions onPrint={print} />
+                </ThemeProvider>
+            </I18nextProvider>
+        )
+        const button = screen.getByRole("button", {name: WORDS.printButton})
+        expect(button).not.toHaveAttribute("aria-busy")
+        expect(button).not.toHaveClass("print-receipt-button-busy")
+        expect(document.querySelector(".print-receipt-icon")).not.toBeNull()
+
+        await userEvent.click(button)
+        expect(print).toHaveBeenCalledTimes(1)
     })
 
     it("draws Print dead where there is no receipt to print", () => {

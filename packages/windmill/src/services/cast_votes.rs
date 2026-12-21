@@ -12,7 +12,7 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::ballot_box_reads::{
-    tally_ballots_query, BucketRange, IpBallotsFilter,
+    tally_ballots_query, tally_ballots_with_ids_query, BucketRange, IpBallotsFilter,
 };
 use electoral_log::adapters::postgres::PostgresStore;
 use futures::TryStreamExt;
@@ -97,12 +97,158 @@ pub async fn find_area_ballots(
              {unrecorded} ballot(s) have no cast-vote record in the electoral log"
         ));
     }
+    // An event that requires sealed cast votes has each opened through the
+    // installation's HSM opener and checked against its Ballot ID; the tally
+    // then reads the voters' ballots exactly as it does for any other event.
+    let sealing =
+        crate::services::cast_vote_seal::sealing(hasura_transaction, tenant_id, election_event_id)
+            .await?;
+    if let Some(key) = sealing.key()? {
+        return write_opened_ballots(
+            store,
+            &SealedArea {
+                tenant_id,
+                election_event_id,
+                election_id,
+                area_id,
+                key,
+            },
+            output_file,
+        )
+        .await;
+    }
     let query = tally_ballots_query(election_event_id, election_id, area_id)?;
     let client = store.client().await?;
     let reader = client
         .copy_out(&format!("COPY ({query}) TO STDOUT WITH (FORMAT CSV)"))
         .await?;
     write_copy_out(reader, output_file).await
+}
+
+/// The area of a sealed event whose ballots a tally extracts.
+struct SealedArea<'a> {
+    tenant_id: &'a str,
+    election_event_id: &'a str,
+    election_id: &'a str,
+    area_id: &'a str,
+    key: &'a crate::services::cast_vote_seal::SealKey,
+}
+
+/// A stored sealed ballot of the tally input, with its voter and channel.
+struct SealedInput {
+    voter_id: String,
+    voting_channel: String,
+    row: crate::services::cast_vote_seal::SealedRow,
+}
+
+/// The tally input of a sealed event's area, as the CSV rows `(voter_id,
+/// content, voting_channel)` the unsealed input has, `content` being the
+/// voter's opened ballot. Opened in batches as the rows stream; a plaintext
+/// row, or a ballot that doesn't open or match its hashes, refuses the whole
+/// extraction once every row was tried, naming each ballot that failed.
+async fn write_opened_ballots(
+    store: &PostgresStore,
+    area: &SealedArea<'_>,
+    output_file: &PathBuf,
+) -> Result<()> {
+    use crate::services::cast_vote_seal::{
+        check_row_format, OpenFailures, SealedBallotsRefused, Sealing, MAX_OPEN_BATCH,
+    };
+    let sealing = Sealing::Required(Some(area.key.clone()));
+    let query =
+        tally_ballots_with_ids_query(area.election_event_id, area.election_id, area.area_id)?;
+    let client = store.client().await?;
+    let rows = client
+        .query_raw(query.as_str(), std::iter::empty::<&str>())
+        .await
+        .context("Error reading the area's sealed ballots")?;
+    futures::pin_mut!(rows);
+    let file = File::create(output_file)
+        .await
+        .with_context(|| format!("Error creating {output_file:?}"))?;
+    let mut writer = BufWriter::new(file);
+    let mut batch = Vec::with_capacity(MAX_OPEN_BATCH);
+    let mut failures = OpenFailures::default();
+    let mut written = 0usize;
+    while let Some(row) = rows.try_next().await? {
+        let input = SealedInput {
+            voter_id: row.try_get(0)?,
+            voting_channel: row.try_get(2)?,
+            row: crate::services::cast_vote_seal::SealedRow {
+                election_id: area.election_id.to_string(),
+                area_id: area.area_id.to_string(),
+                content: row.try_get(1)?,
+                ballot_id: row.try_get(3)?,
+                format: row.try_get(4)?,
+            },
+        };
+        if let Err(error) = check_row_format(&sealing, &input.row.format, &input.row.ballot_id) {
+            failures.push(&input.row.ballot_id, format!("{error:#}"));
+            continue;
+        }
+        batch.push(input);
+        if batch.len() == MAX_OPEN_BATCH {
+            written += write_opened_batch(&mut writer, area, &batch, &mut failures).await?;
+            batch.clear();
+        }
+    }
+    if !batch.is_empty() {
+        written += write_opened_batch(&mut writer, area, &batch, &mut failures).await?;
+    }
+    if !failures.is_empty() {
+        return Err(SealedBallotsRefused(format!(
+            "Refusing to extract ballots for election {} area {}: {failures}",
+            area.election_id, area.area_id
+        ))
+        .into());
+    }
+    writer.flush().await?;
+    info!("opened and wrote {written} sealed ballots");
+    Ok(())
+}
+
+/// Opens a batch and writes its ballots while no ballot of the area has
+/// failed; records the batch's failures. Returns how many it wrote.
+async fn write_opened_batch(
+    writer: &mut BufWriter<File>,
+    area: &SealedArea<'_>,
+    batch: &[SealedInput],
+    failures: &mut crate::services::cast_vote_seal::OpenFailures,
+) -> Result<usize> {
+    let rows: Vec<_> = batch.iter().map(|input| input.row.clone()).collect();
+    let outcomes = crate::services::cast_vote_seal::open_each(
+        area.tenant_id,
+        area.election_event_id,
+        area.key,
+        &rows,
+    )
+    .await
+    .map_err(|error| {
+        anyhow!(
+            "Refusing to extract ballots for election {} area {}: {error}",
+            area.election_id,
+            area.area_id
+        )
+    })?;
+    let mut csv = csv::WriterBuilder::new()
+        .has_headers(false)
+        .from_writer(Vec::new());
+    let mut opened = 0usize;
+    for (input, outcome) in batch.iter().zip(outcomes) {
+        match outcome {
+            Ok(content) if failures.is_empty() => {
+                csv.write_record([&input.voter_id, &content, &input.voting_channel])?;
+                opened += 1;
+            }
+            Ok(_) => {}
+            Err(reason) => failures.push(&input.row.ballot_id, reason),
+        }
+    }
+    let bytes = csv
+        .into_inner()
+        .map_err(|error| anyhow!("Error writing the opened ballots: {error}"))?;
+    writer.write_all(&bytes).await?;
+    Ok(opened)
 }
 
 async fn write_copy_out(
@@ -332,8 +478,33 @@ pub async fn get_users_with_vote_info(
     tenant_id: &str,
     election_event_id: &str,
     election_id: Option<String>,
-    mut users: Vec<User>,
+    users: Vec<User>,
     filter_by_has_voted: Option<bool>,
+) -> Result<Vec<User>> {
+    get_users_with_vote_info_in_elections(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+        users,
+        filter_by_has_voted,
+        None,
+    )
+    .await
+}
+
+/// Permission labels constrain participation before selection/counting, not
+/// only the rows eventually serialized in an administrative response.
+#[allow(clippy::too_many_arguments)]
+#[instrument(skip_all)]
+pub async fn get_users_with_vote_info_in_elections(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_id: Option<String>,
+    mut users: Vec<User>,
+    _filter_by_has_voted: Option<bool>,
+    permitted_election_ids: Option<&[String]>,
 ) -> Result<Vec<User>> {
     let election_uuid = match election_id {
         Some(ref election_id_s) => Some(
@@ -363,31 +534,64 @@ pub async fn get_users_with_vote_info(
     if user_ids.is_empty() {
         return Ok(vec![]);
     }
-    let votes = get_event_ballot_box(hasura_transaction, tenant_id, election_event_id)
+    let store = get_event_ballot_box(hasura_transaction, tenant_id, election_event_id)
         .await?
-        .store
-        .votes_of_voters(
-            election_event_id,
-            &user_ids,
-            election_uuid.map(|id| id.to_string()).as_deref(),
-        )
-        .await?
-        .into_iter()
-        .map(|votes| {
-            Ok((
-                votes.voter_id,
-                VotesInfo {
-                    election_id: votes.election_id,
-                    num_votes: usize::try_from(votes.votes)?,
-                    last_voted_at: ballot_box_time(votes.last_voted_at)?.to_string(),
-                },
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .store;
+    let votes: Vec<(String, VotesInfo)> = if store.ballot_identity(election_event_id).await?
+        == electoral_log::adapters::privacy::BallotIdentity::Pseudonym
+    {
+        store
+            .participation_for_voters(
+                election_event_id,
+                &user_ids,
+                election_uuid.map(|id| id.to_string()).as_deref(),
+            )
+            .await?
+            .into_iter()
+            .map(|participation| {
+                (
+                    participation.voter_id,
+                    VotesInfo {
+                        election_id: participation.election_id,
+                        num_votes: 1,
+                        last_voted_at: String::new(),
+                    },
+                )
+            })
+            .collect()
+    } else {
+        store
+            .votes_of_voters(
+                election_event_id,
+                &user_ids,
+                election_uuid.map(|id| id.to_string()).as_deref(),
+            )
+            .await?
+            .into_iter()
+            .map(|votes| {
+                Ok((
+                    votes.voter_id,
+                    VotesInfo {
+                        election_id: votes.election_id,
+                        num_votes: usize::try_from(votes.votes)?,
+                        last_voted_at: String::new(),
+                    },
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
     let mut user_votes_map = HashMap::<String, Vec<VotesInfo>>::new();
     for (voter_id, votes_info) in votes {
-        user_votes_map.entry(voter_id).or_default().push(votes_info);
+        if permitted_election_ids.is_none_or(|ids| ids.contains(&votes_info.election_id)) {
+            user_votes_map.entry(voter_id).or_default().push(votes_info);
+        }
     }
+    // Datafix's external channel applies to the selected visible election(s).
+    let external_channel_visible = permitted_election_ids.is_none_or(|ids| {
+        election_id
+            .as_ref()
+            .map_or(!ids.is_empty(), |id| ids.contains(id))
+    });
 
     // Attach votes_info to each user in-place. Then do datafix logic if needed.
     // keep the same user order by iterating in place.
@@ -401,7 +605,7 @@ pub async fn get_users_with_vote_info(
         let mut votes_info = user_votes_map.remove(user_id).unwrap_or_default();
 
         // If this is a "datafix" event, adjust the votes_info by checking the user's attributes
-        if is_datafix_event {
+        if is_datafix_event && external_channel_visible {
             if let Some(attributes) = &user.attributes {
                 if voted_via_not_internet_channel(&attributes) {
                     votes_info = vec![VotesInfo {

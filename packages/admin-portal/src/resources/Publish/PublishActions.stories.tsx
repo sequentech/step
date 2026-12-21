@@ -364,6 +364,21 @@ export const StopANeverOpenedKiosk: Story = {
     },
 }
 
+/** meta#15523: once the only enabled channel is closed, no channel holds the seal and Stop isn't offered. */
+export const StopIsNotOfferedOnceNoChannelHoldsTheSeal: Story = {
+    args: {
+        sealAtClose: true,
+        publishType: EPublishType.Election,
+        electionName: "Madrid Post",
+        onlineModeEnabled: {is_channel_enabled: true, status: EVotingStatus.CLOSED},
+    },
+    play: async ({canvasElement}) => {
+        await expect(
+            within(canvasElement).getByRole("button", {name: "Stop Voting"})
+        ).toBeDisabled()
+    },
+}
+
 /** S4: an event-wide Stop says when each election is sealed, with their grace periods. */
 export const StopTheEventWithGracePeriods: Story = {
     args: {

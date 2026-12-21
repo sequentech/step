@@ -1,0 +1,99 @@
+[
+  {
+    "service": "keycloak",
+    "context": "packages",
+    "file": "packages/Dockerfile.keycloak",
+    "build_contexts": "beyond=./beyond\nscripts=./scripts\n",
+    "root_ecr": true
+  },
+  {
+    "service": "voting-portal",
+    "context": "packages",
+    "file": "packages/Dockerfile.prod",
+    "spa_name": "voting-portal",
+    "root_ecr": true
+  },
+  {
+    "service": "admin-portal",
+    "context": "packages",
+    "file": "packages/Dockerfile.prod",
+    "spa_name": "admin-portal",
+    "root_ecr": true
+  },
+  {
+    "service": "ballot-verifier",
+    "context": "packages",
+    "file": "packages/Dockerfile.prod",
+    "spa_name": "ballot-verifier",
+    "root_ecr": true
+  },
+  {
+    "service": "results-portal",
+    "context": "packages",
+    "file": "packages/Dockerfile.prod",
+    "spa_name": "results-portal",
+    "root_ecr": true
+  },
+  {
+    "service": "harvest",
+    "context": "packages",
+    "file": "packages/harvest/Dockerfile.prod",
+    "root_ecr": true
+  },
+  {
+    "service": "monitoring-renderer",
+    "context": "packages/monitoring-renderer",
+    "file": "packages/monitoring-renderer/Dockerfile",
+    "root_ecr": true
+  },
+  {
+    "service": "messaging-webhooks",
+    "context": "packages",
+    "file": "packages/messaging-webhooks/Dockerfile.prod",
+    "root_ecr": true
+  },
+  {
+    "service": "b4v6",
+    "context": "packages/wbraid",
+    "file": "packages/wbraid/crates/b4/Dockerfile",
+    "root_ecr": true
+  },
+  {
+    "service": "trustee",
+    "context": "packages",
+    "file": "packages/trustee/Dockerfile.prod",
+    "root_ecr": true
+  },
+  {
+    "service": "windmill",
+    "context": "packages",
+    "file": "packages/windmill/Dockerfile.prod",
+    "root_ecr": true
+  },
+  {
+    "service": "hasura",
+    "context": "hasura",
+    "file": "packages/Dockerfile.hasura",
+    "root_ecr": true
+  },
+  {
+    "service": "loadtesting",
+    "context": ".",
+    "file": "packages/loadtesting/Dockerfile",
+    "root_ecr": true
+  },
+  {
+    "service": "election-architect",
+    "context": "beyond/packages",
+    "file": "beyond/airgap/docker/election-architect.Dockerfile",
+    "build_contexts": "step_packages=./packages\nelection_config_wasm=./packages/sequent-core/pkg-election-config\n",
+    "root_ecr": true
+  },
+  {
+    "service": "delivery-orchestrator",
+    "context": "beyond/packages/delivery-orchestrator",
+    "file": "beyond/packages/delivery-orchestrator/Dockerfile",
+    "build_contexts": "guide_source=./beyond/docs/docusaurus\n",
+    "root_ecr": true
+  }
+]

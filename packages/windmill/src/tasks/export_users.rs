@@ -5,6 +5,7 @@ use crate::postgres::document::insert_document_with_annotations;
 use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditActor};
 use crate::services::database::get_hasura_pool;
 use crate::services::export::export_users::{export_users_file, ExportBody};
+use crate::services::participation_authorization::{export_authorization, ParticipationCommand};
 use crate::services::task_audit;
 use crate::services::tasks_execution::{
     is_matching_completed_export_task, update_export_complete, update_export_fail,
@@ -16,7 +17,9 @@ use anyhow::Context;
 use celery::error::TaskError;
 use deadpool_postgres::{Client as DbClient, Transaction as _};
 use sequent_core::services::s3;
-use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
+use sequent_core::types::hasura::core::{
+    DocumentAnnotations, DocumentParticipationScope, TasksExecution,
+};
 use sequent_core::util;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -109,6 +112,7 @@ async fn export_users_impl(
     };
 
     let mut coordination_transaction = Some(hasura_transaction);
+    let mut participation = None;
 
     // Reload the task by its id while holding a crash-released advisory lock.
     // The serialized task and body are untrusted; all scope and authorization
@@ -150,6 +154,34 @@ async fn export_users_impl(
                     .await
                     .context("Failed to release completed voter export task lock")?;
                 return Ok(());
+            }
+
+            let authorization = async {
+                let grant =
+                    export_authorization(coordination, &tenant_id, &persisted_task.id).await?;
+                grant.validate(
+                    &tenant_id,
+                    &election_event_id,
+                    audit_actor
+                        .as_ref()
+                        .and_then(|actor| actor.user_id.as_deref())
+                        .context("Export is missing its authorized actor")?,
+                    ParticipationCommand::VoterExport,
+                    &document_id,
+                )?;
+                if let ExportBody::Users { election_id, .. } = &body {
+                    grant.validate_election(election_id.as_deref())?;
+                }
+                Ok::<_, anyhow::Error>(grant)
+            }
+            .await;
+            match authorization {
+                Ok(grant) => participation = Some(grant),
+                Err(error) => {
+                    drop(coordination_transaction.take());
+                    update_export_fail(&persisted_task, &error.to_string()).await?;
+                    return Err(Error::String(error.to_string()));
+                }
             }
 
             let authorization_result = validate_secret_export_task_for_recovery(
@@ -267,9 +299,18 @@ async fn export_users_impl(
     };
 
     let export_result: Result<()> = async {
-        let temp_path = export_users_file(&hasura_transaction, body.clone())
-            .await
-            .map_err(|err| Error::String(format!("Error listing users: {err:?}")))?;
+        let temp_path = export_users_file(
+            &hasura_transaction,
+            body.clone(),
+            participation
+                .as_ref()
+                .map(|grant| grant.election_ids.as_slice()),
+            participation
+                .as_ref()
+                .and_then(|grant| grant.election_areas.as_deref()),
+        )
+        .await
+        .map_err(|err| Error::String(format!("Error listing users: {err:?}")))?;
         let size = temp_path.metadata()?.len();
 
         let (tenant_id, election_event_id) = match &body {
@@ -286,7 +327,7 @@ async fn export_users_impl(
         let timestamp = util::date::timestamp()
             .map_err(|err| Error::String(format!("Error obtaining timestamp: {err}")))?;
         let name = format!("users-export-{timestamp}.csv");
-        let key = s3::get_document_key(&tenant_id, Some(&election_event_id), &document_id, &name);
+        let key = export_document_key(&tenant_id, &election_event_id, &document_id, &name);
         let media_type = "text/csv".to_string();
 
         s3::upload_file_to_s3(
@@ -301,7 +342,7 @@ async fn export_users_impl(
         .await
         .map_err(|err| Error::String(format!("Error uploading file to s3: {err}")))?;
 
-        let document_annotations = matches!(
+        let mut document_annotations = matches!(
             &body,
             ExportBody::Users {
                 include_secret_attributes: true,
@@ -309,6 +350,14 @@ async fn export_users_impl(
             }
         )
         .then(DocumentAnnotations::voter_secret_export);
+        if let Some(grant) = &participation {
+            document_annotations
+                .get_or_insert_with(Default::default)
+                .participation_scope = Some(DocumentParticipationScope {
+                election_event_id: grant.election_event_id.clone(),
+                election_ids: grant.election_ids.clone(),
+            });
+        }
         insert_document_with_annotations(
             &hasura_transaction,
             &tenant_id,
@@ -424,10 +473,33 @@ pub async fn export_users(
     export_users_impl(body, document_id, task_execution, audit_actor).await
 }
 
+// Tenant-level exports have no event. Keep their upload key aligned with the
+// document row (election_event_id = NULL) and the download URL builder.
+fn export_document_key(tenant_id: &str, event_id: &str, document_id: &str, name: &str) -> String {
+    s3::get_document_key(
+        tenant_id,
+        (!event_id.is_empty()).then_some(event_id),
+        document_id,
+        name,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use celery::task::Task;
+
+    #[test]
+    fn export_upload_keys_match_document_download_scope() {
+        assert_eq!(
+            export_document_key("tenant", "", "document", "users.csv"),
+            "tenant-tenant/document-document/users.csv"
+        );
+        assert_eq!(
+            export_document_key("tenant", "event", "document", "users.csv"),
+            "tenant-tenant/event-event/document-document/users.csv"
+        );
+    }
 
     fn voters_export(include_secret_attributes: bool) -> ExportBody {
         ExportBody::Users {

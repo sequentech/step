@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useContext, useEffect, useState} from "react"
-import {Box} from "@mui/material"
+import {Alert, Box, CircularProgress} from "@mui/material"
 import {useTranslation, Trans} from "react-i18next"
 import {
     Icon,
@@ -22,6 +22,9 @@ import {
     IAuditableSingleBallot,
     IAuditableMultiBallot,
     EElectionEventContestEncryptionPolicy,
+    EReceiptsPolicy,
+    isSignedReceiptsStyle,
+    sampleBallotId,
 } from "@sequentech/ui-core"
 import {styled} from "@mui/material/styles"
 import Button from "@mui/material/Button"
@@ -34,7 +37,11 @@ import {
 import {Link as RouterLink, useLocation, useNavigate, useParams} from "react-router-dom"
 import {Typography} from "@mui/material"
 import {useAppSelector} from "../store/hooks"
-import {selectAuditableBallot} from "../store/auditableBallots/auditableBallotsSlice"
+import {
+    selectAuditedReceivedBallot,
+    selectBallotForAudit,
+} from "../store/auditableBallots/auditableBallotsSlice"
+import {useAuditBallot} from "../hooks/useAuditBallot"
 import {provideBallotService} from "../services/BallotService"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import {useRootBackLink} from "../hooks/root-back-link"
@@ -112,7 +119,14 @@ const AuditScreen: React.FC = () => {
         electionId?: string
     }>()
     const {globalSettings} = useContext(SettingsContext)
-    const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
+    const auditableBallot = useAppSelector(selectBallotForAudit(String(electionId)))
+    const audit = useAuditBallot(
+        String(electionId),
+        !globalSettings.DISABLE_AUTH &&
+            !auditableBallot?.config.public_key?.is_demo &&
+            auditableBallot?.config.election_event_presentation?.receipts?.policy ===
+                EReceiptsPolicy.SIGNED_BY_BALLOT_BOX
+    )
     const {t, i18n} = useTranslation()
     const [openBallotIdHelp, setOpenBallotIdHelp] = useState(false)
     const [openStep1Help, setOpenStep1Help] = useState(false)
@@ -129,6 +143,19 @@ const AuditScreen: React.FC = () => {
           ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
           : hashBallot(auditableBallot as IAuditableSingleBallot)
     const ballotHash = auditableBallot && hashedBallot
+    const auditedReceivedBallot = useAppSelector(selectAuditedReceivedBallot(String(electionId)))
+    const receivedBallot =
+        ballotHash && auditedReceivedBallot?.ballot_hash === ballotHash
+            ? auditedReceivedBallot
+            : undefined
+    // The same Ballot ID the review screen showed: the one the ballot box signed, or, for a
+    // ballot that never reached the ballot box (a preview, a demo vote), a sample in its
+    // format. Without receipts it is the ballot hash.
+    const ballotId =
+        receivedBallot?.ballot_id ??
+        (ballotHash && isSignedReceiptsStyle(auditableBallot?.config)
+            ? (sampleBallotId(ballotHash) ?? ballotHash)
+            : ballotHash)
     const backLink = useRootBackLink()
     const navigate = useNavigate()
     const location = useLocation()
@@ -151,17 +178,49 @@ const AuditScreen: React.FC = () => {
     const verifierHref = `${globalSettings.BALLOT_VERIFIER_URL}tenant/${tenantId}/event/${eventId}/start?${verifierSearchParams.toString()}`
 
     const downloadAuditableBallot = () => {
-        if (!auditableBallot) {
+        if (!auditableBallot || !audit.ready) {
             return
         }
         let fileName = `${electionId}-ballot.txt`
-        let file = new File([JSON.stringify(auditableBallot)], fileName, {type: "text/plain"})
+        // The receipt lets the ballot verifier show and check the short Ballot ID.
+        const downloaded = receivedBallot
+            ? {...auditableBallot, received_ballot: receivedBallot}
+            : auditableBallot
+        let file = new File([JSON.stringify(downloaded)], fileName, {type: "text/plain"})
         downloadBlob(file, fileName)
     }
 
+    if (!audit.ready)
+        return (
+            <PageLimit maxWidth="lg" className="audit-screen screen">
+                {audit.error ? (
+                    <Alert
+                        className="audit-confirmation-error"
+                        severity="error"
+                        action={
+                            <Button
+                                className="audit-confirmation-retry-button"
+                                onClick={() => void audit.retry()}
+                                disabled={audit.loading}
+                            >
+                                {t("ballotPrivacy.retry")}
+                            </Button>
+                        }
+                    >
+                        {t("auditScreen.auditUnavailable")}
+                    </Alert>
+                ) : (
+                    <CircularProgress
+                        className="audit-confirmation-loading"
+                        aria-label={t("auditScreen.confirmingAudit")}
+                    />
+                )}
+            </PageLimit>
+        )
+
     return (
         <PageLimit maxWidth="lg" className="audit-screen screen">
-            <BallotHash hash={ballotHash || ""} onHelpClick={() => setOpenBallotIdHelp(true)} />
+            <BallotHash hash={ballotId || ""} onHelpClick={() => setOpenBallotIdHelp(true)} />
             <Box className="stepper-box" marginTop="24px">
                 <Dialog
                     className="audit-ballot-id-help-dialog"

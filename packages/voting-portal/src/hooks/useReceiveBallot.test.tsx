@@ -260,3 +260,28 @@ it("waits for the ballot before sending anything", () => {
     expect(result.current).toEqual({status: EReceiveBallotStatus.PENDING})
     expect(mockReceiveBallot).not.toHaveBeenCalled()
 })
+
+it("waits for the browser's signature, then sends the signed ballot", async () => {
+    const {result, rerender} = renderHook(
+        ({awaitingSignature, ballot}: {awaitingSignature: boolean; ballot: IAuditableBallot}) =>
+            useReceiveBallot({
+                ballotStyle: ballotStyle(EReceiptsPolicy.SIGNED_BY_BALLOT_BOX),
+                auditableBallot: ballot,
+                ballotHash: BALLOT_HASH,
+                isMultiContest: false,
+                skip: false,
+                awaitingSignature,
+            }),
+        {initialProps: {awaitingSignature: true, ballot: auditableBallot(false)}}
+    )
+
+    expect(result.current).toEqual({status: EReceiveBallotStatus.PENDING})
+    expect(mockReceiveBallot).not.toHaveBeenCalled()
+    rerender({awaitingSignature: false, ballot: auditableBallot()})
+    await waitFor(() =>
+        expect(mockDispatch).toHaveBeenCalledWith(
+            setReceivedBallot({electionId: "election-1", receivedBallot: RECEIVED})
+        )
+    )
+    expect(mockReceiveBallot).toHaveBeenCalledTimes(1)
+})

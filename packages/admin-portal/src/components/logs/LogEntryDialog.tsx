@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useId} from "react"
-import {Box, Chip, Divider, Typography} from "@mui/material"
+import {Box, Chip, Divider, Typography, styled} from "@mui/material"
+import {FontAwesomeIcon} from "@fortawesome/react-fontawesome"
+import {faUserSecret} from "@fortawesome/free-solid-svg-icons"
 import {useTranslation} from "react-i18next"
 import type {TFunction} from "i18next"
 import {Dialog} from "@sequentech/ui-essentials"
@@ -18,6 +20,9 @@ import {
     type LogValue,
 } from "./logEntryDetails"
 import {logFieldLabelKey, logObjectTypeKey} from "./logFieldLabels"
+import {EProviderEndpoint} from "@/types/messaging"
+import {ballotLogDetails, pseudonymResolution} from "./ballotLogDetails"
+import {BallotEntryProof} from "./BallotEntryProof"
 import {logMessage} from "./logMessage"
 import {ELogScope, type ILogTarget} from "./logScope"
 import {readinessDescription, readinessDetailRows} from "./readinessLog"
@@ -35,6 +40,7 @@ export interface ILogRow {
     statement_kind?: string | null
     message?: string | null
     user_id?: string | null
+    username?: string | null
 }
 
 export interface LogEntryDialogProps {
@@ -50,6 +56,40 @@ export interface LogEntryDialogProps {
 const LOG_TYPE_ERROR = "ERROR"
 const STATUS_RETIRED = "RETIRED"
 const MONO = {fontFamily: "monospace", fontSize: "0.8125rem", overflowWrap: "anywhere"} as const
+
+const EntryDialog = styled(Dialog)(({theme}) => ({
+    [theme.breakpoints.down("sm")]: {
+        "&.log-entry-ballot-dialog .dialog-paper": {
+            margin: 0,
+            width: "100%",
+            maxWidth: "100%",
+            height: "100%",
+            maxHeight: "100%",
+            borderRadius: 0,
+        },
+        "&.log-entry-ballot-dialog .dialog-content": {padding: "16px 16px 0 !important"},
+        "&.log-entry-ballot-dialog .MuiDialogActions-root": {paddingLeft: 16, paddingRight: 16},
+    },
+}))
+
+const PseudonymChip: React.FC<{code: string}> = ({code}) => (
+    <Chip
+        size="small"
+        variant="outlined"
+        icon={<FontAwesomeIcon icon={faUserSecret} />}
+        label={code}
+        sx={{
+            height: 24,
+            borderRadius: "4px",
+            bgcolor: "#F7F9FC",
+            borderColor: "#DFE6EF",
+            color: "#405269",
+            fontFamily: "monospace",
+            fontWeight: 600,
+            fontSize: 12,
+        }}
+    />
+)
 
 const Fact: React.FC<
     React.PropsWithChildren<{label: string; detail?: React.ReactNode; wide?: boolean}>
@@ -86,6 +126,7 @@ const Fact: React.FC<
 
 const Facts: React.FC<React.PropsWithChildren> = ({children}) => (
     <Box
+        className="log-entry-facts"
         component="dl"
         sx={{
             display: "grid",
@@ -122,7 +163,13 @@ const Mono: React.FC<React.PropsWithChildren> = ({children}) => (
     </Box>
 )
 
-const valueText = (t: TFunction, value: LogValue): string => {
+const valueText = (t: TFunction, value: LogValue, messagingEndpoint: boolean): string => {
+    if (messagingEndpoint && value === EProviderEndpoint.FAKE_PROVIDER) {
+        return String(t("messaging.providerChoice.local"))
+    }
+    if (messagingEndpoint && value === EProviderEndpoint.PROVIDER) {
+        return String(t("messaging.providerChoice.real"))
+    }
     if (value === null) return String(t("logsScreen.entry.values.none"))
     if (typeof value === "boolean") {
         return String(t(value ? "logsScreen.entry.values.yes" : "logsScreen.entry.values.no"))
@@ -180,6 +227,9 @@ const ChangesTable: React.FC<{objectType: string | null; changes: ILogChange[]}>
             <tbody>
                 {changes.map((change) => {
                     const labelKey = logFieldLabelKey(objectType, change.path)
+                    const messagingEndpoint =
+                        objectType === "messaging_account" &&
+                        change.path.endsWith(".provider_endpoint")
                     return (
                         <tr key={change.path}>
                             <Box component="th" scope="row" sx={{...CELL, fontWeight: 400}}>
@@ -211,10 +261,10 @@ const ChangesTable: React.FC<{objectType: string | null; changes: ILogChange[]}>
                             ) : (
                                 <>
                                     <Box component="td" sx={CELL}>
-                                        {valueText(t, change.old)}
+                                        {valueText(t, change.old, messagingEndpoint)}
                                     </Box>
                                     <Box component="td" sx={CELL}>
-                                        {valueText(t, change.new)}
+                                        {valueText(t, change.new, messagingEndpoint)}
                                     </Box>
                                 </>
                             )}
@@ -262,6 +312,8 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
     const descriptionId = useId()
     const view = logEntryView(entry)
     const message = logMessage(entry)
+    const ballot = ballotLogDetails(message)
+    const resolution = pseudonymResolution(message)
     const extra = readinessDetailRows(t, entry.statement_kind, message) ?? view.extra
     const seconds = entry.statement_timestamp ?? entry.created
     const explained = !!explanationLines(t, entry.statement_kind, message)?.length
@@ -291,7 +343,16 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
             role="group"
             tabIndex={0}
             aria-labelledby={descriptionId}
-            sx={{display: "flex", flexDirection: "column", gap: 2, pt: 1, minWidth: 0}}
+            sx={{
+                "display": "flex",
+                "flexDirection": "column",
+                "gap": 2,
+                "pt": 1,
+                "minWidth": 0,
+                "& .log-entry-facts": ballot
+                    ? {gridTemplateColumns: {xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))"}}
+                    : undefined,
+            }}
         >
             <Typography
                 component="p"
@@ -302,7 +363,12 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
             >
                 {readinessDescription(t, entry.statement_kind) ??
                     configurationPackageDescription(t, view.statementKind, message) ??
-                    (view.description || "-")}
+                    (ballot
+                        ? t(
+                              `ballotPrivacy.admin.${entry.statement_kind === "BallotReceived" ? "received" : "cast"}Title`,
+                              {ballotId: ballot.ballotId}
+                          )
+                        : view.description || "-")}
             </Typography>
             <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
                 {chips.map(({title, label, error}) =>
@@ -349,7 +415,9 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                     <Fact
                         label={String(t("logsScreen.entry.who"))}
                         detail={
-                            who.userId || who.role ? (
+                            ballot ? (
+                                t("ballotPrivacy.admin.pseudonymHelp")
+                            ) : who.userId || who.role ? (
                                 <>
                                     {who.userId ? (
                                         <Box component="span" sx={{display: "block"}}>
@@ -365,7 +433,7 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                             ) : undefined
                         }
                     >
-                        {whoName}
+                        {ballot ? <PseudonymChip code={ballot.pseudonym} /> : whoName}
                     </Fact>
                     {view.origin && !keycloak ? (
                         <Fact label={String(t("logsScreen.entry.madeIn"))}>
@@ -391,6 +459,39 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                     ) : null}
                 </Facts>
             )}
+            {ballot && log.kind === ELogScope.EVENT ? (
+                <Section title={String(t("ballotPrivacy.ballotSection"))}>
+                    <Facts>
+                        <Fact label={String(t("ballotPrivacy.pseudonym"))}>
+                            <PseudonymChip code={ballot.pseudonym} />
+                        </Fact>
+                        <Fact label={String(t("ballotPrivacy.ballotId"))}>
+                            <Box component="span" sx={{fontFamily: "monospace", fontWeight: 600}}>
+                                {ballot.ballotId}
+                            </Box>
+                        </Fact>
+                    </Facts>
+                    <BallotEntryProof
+                        electionEventId={log.electionEventId}
+                        electionId={ballot.electionId}
+                        ballotId={ballot.ballotId}
+                        pseudonym={ballot.pseudonym}
+                        selectedEntry={entry}
+                        zone={zone}
+                    />
+                </Section>
+            ) : null}
+            {resolution ? (
+                <Section title={String(t("ballotPrivacy.resolution"))}>
+                    <Facts>
+                        <Fact label={String(t("ballotPrivacy.pseudonym"))}>
+                            <Chip size="small" label={resolution.pseudonym} />
+                        </Fact>
+                        <Fact label={String(t("ballotPrivacy.reason"))}>{resolution.reason}</Fact>
+                    </Facts>
+                    <Typography variant="body2">{t("ballotPrivacy.resolutionHelp")}</Typography>
+                </Section>
+            ) : null}
             {explained ? (
                 <StatementExplanation kind={entry.statement_kind} message={message} />
             ) : null}
@@ -712,20 +813,41 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                         <Fact
                             label={String(t("logsScreen.entry.signatures.signedBy"))}
                             detail={
-                                signatures.signedBy && signatures.senderKey ? (
+                                !ballot && signatures.signedBy && signatures.senderKey ? (
                                     <Shortened value={signatures.senderKey} />
                                 ) : undefined
                             }
                         >
-                            {signatures.signedBy
-                                ? t("logsScreen.entry.signatures.adminKey", {
-                                      name: signatures.signedBy,
-                                  })
-                                : t("logsScreen.entry.signatures.systemOnly")}
+                            {ballot
+                                ? t("ballotPrivacy.admin.signedBy")
+                                : signatures.signedBy
+                                  ? t("logsScreen.entry.signatures.adminKey", {
+                                        name: signatures.signedBy,
+                                    })
+                                  : t("logsScreen.entry.signatures.systemOnly")}
                         </Fact>
-                        {signatures.systemSignature ? (
+                        {ballot && signatures.senderKey ? (
+                            <Fact label={String(t("ballotPrivacy.systemKey"))}>
+                                <Shortened value={signatures.senderKey} />
+                            </Fact>
+                        ) : !ballot && signatures.systemSignature ? (
                             <Fact label={String(t("logsScreen.entry.signatures.systemSignature"))}>
                                 <Shortened value={signatures.systemSignature} />
+                            </Fact>
+                        ) : null}
+                        {log.kind === ELogScope.EVENT && view.approverKeyFingerprint ? (
+                            <Fact
+                                label={String(
+                                    t("logsScreen.entry.signatures.approverKeyFingerprint")
+                                )}
+                                detail={t(
+                                    "logsScreen.entry.signatures.approverKeyFingerprintDetail"
+                                )}
+                                wide
+                            >
+                                <Box component="code" sx={{...MONO, userSelect: "all"}}>
+                                    {view.approverKeyFingerprint}
+                                </Box>
                             </Fact>
                         ) : null}
                         {view.publicKey ? (
@@ -748,12 +870,16 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
 export const LogEntryDialog: React.FC<LogEntryDialogProps> = ({entry, log, zone, onClose}) => {
     const {t, i18n} = useTranslation()
     return (
-        <Dialog
+        <EntryDialog
             variant="info"
             open={!!entry}
             fullWidth
             maxWidth="md"
-            className="log-entry-dialog"
+            className={
+                ballotLogDetails(logMessage(entry))
+                    ? "log-entry-dialog log-entry-ballot-dialog"
+                    : "log-entry-dialog"
+            }
             title={String(
                 t("logsScreen.entry.title", {
                     id: entry ? entryNumber(entry.id, i18n.language) : "",
@@ -763,6 +889,6 @@ export const LogEntryDialog: React.FC<LogEntryDialogProps> = ({entry, log, zone,
             handleClose={onClose}
         >
             {entry ? <EntryContent entry={entry} log={log} zone={zone} /> : null}
-        </Dialog>
+        </EntryDialog>
     )
 }

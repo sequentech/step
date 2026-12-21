@@ -12,6 +12,7 @@
 //! uploads the seal record: a private event document, or a public one, by
 //! the event's Seal Record Publication policy.
 
+pub mod database;
 pub mod deadline;
 pub mod publish;
 pub mod record;
@@ -26,10 +27,11 @@ use crate::services::documents::{
     upload_and_return_document, upload_and_return_public_event_document,
 };
 use crate::services::electoral_log_board::{
-    get_board_signing_key, get_event_databases, get_event_store,
+    get_board_signer, get_event_databases, get_event_store,
 };
 use crate::services::users::{
-    list_keycloak_enabled_users_by_area_id_and_authorized_elections, VoterMultiplicityColumn,
+    census_voters_from_ballot_identities, list_keycloak_enabled_users_with_identity,
+    CensusIdentity, VoterMultiplicityColumn,
 };
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -37,6 +39,7 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::adapters::ballot_box_seal::is_sealed_refusal;
 use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::signer::SharedSigner;
 use sequent_core::ballot::{
     BallotBoxSealPolicy, BallotBoxSealRecordPolicy, BallotStyle as SequentBallotStyle,
     DelegatedVotingPolicy, ElectionEventPresentation, WeightedVotingPolicy,
@@ -96,8 +99,8 @@ impl From<CloseProvenance> for ClosedBy {
 }
 
 /// The event's Ballot Box Seal Policy, read from its presentation like the
-/// SQL `ballot_box_seal_policy()`: only `seal-at-close` seals; a missing or
-/// unknown value, or a presentation that doesn't parse, doesn't.
+/// SQL `ballot_box_seal_policy()`: only `do-not-seal` doesn't seal; a missing
+/// or unknown value, or a presentation that doesn't parse, seals.
 pub fn seal_policy(election_event: &ElectionEvent) -> BallotBoxSealPolicy {
     election_event
         .presentation
@@ -267,9 +270,10 @@ pub trait SealEnvironment: Send + Sync {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey>;
+    ) -> Result<SharedSigner>;
 
-    /// The census of the area for the election (alias `election_alias`).
+    /// The census of the area for the election (alias `election_alias`), keyed
+    /// by the event's ballot identity: pseudonym for privacy events, otherwise voter ID.
     async fn census(
         &self,
         election_event: &ElectionEvent,
@@ -318,8 +322,8 @@ impl SealEnvironment for ProductionSealEnvironment {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey> {
-        get_board_signing_key(
+    ) -> Result<SharedSigner> {
+        get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
@@ -336,6 +340,55 @@ impl SealEnvironment for ProductionSealEnvironment {
     ) -> Result<Census> {
         let multiplicity_column = multiplicity_column(&strict_presentation(election_event)?);
         let realm = get_event_realm(&election_event.tenant_id, &election_event.id);
+        let store = get_event_store(&election_event.id).await?;
+        let identity = match crate::services::vote_privacy::identity_mode(election_event)? {
+            sequent_core::types::vote_privacy::BallotIdentity::Pseudonym => {
+                CensusIdentity::Pseudonym {
+                    store: &store,
+                    event: &election_event.id,
+                }
+            }
+            sequent_core::types::vote_privacy::BallotIdentity::VoterId => CensusIdentity::VoterId,
+        };
+        // As in the unsealed tally, casting one's own valid ballot replaces a
+        // delegation. These IDs stay only in Keycloak's transaction-local lookup.
+        let voters_with_valid_ballot = if multiplicity_column
+            == VoterMultiplicityColumn::DelegateCount
+        {
+            let hasura = crate::services::database::get_hasura_pool()
+                .await
+                .get()
+                .await?;
+            let election = hasura
+                .query_one(
+                    "SELECT id::text FROM sequent_backend.election
+                 WHERE tenant_id = $1::text::uuid AND election_event_id = $2::text::uuid
+                   AND COALESCE(NULLIF(external_id, ''), id::text) = $3",
+                    &[
+                        &election_event.tenant_id,
+                        &election_event.id,
+                        &election_alias,
+                    ],
+                )
+                .await?
+                .try_get::<_, String>(0)?;
+            let identities = store
+                .client()
+                .await?
+                .query(
+                    "SELECT DISTINCT voter_id FROM ballot_box_ballot
+                 WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid
+                   AND area_id = $3::text::uuid AND status = 'valid'",
+                    &[&election_event.id, &election, &area_id],
+                )
+                .await?
+                .into_iter()
+                .map(|row| row.try_get(0))
+                .collect::<std::result::Result<Vec<String>, _>>()?;
+            census_voters_from_ballot_identities(&store, &election_event.id, &identities).await?
+        } else {
+            Vec::new()
+        };
         let users_file = NamedTempFile::new().context("Error creating the census file")?;
         {
             let mut keycloak_client: DbClient = crate::services::database::get_keycloak_pool()
@@ -347,14 +400,15 @@ impl SealEnvironment for ProductionSealEnvironment {
                 .transaction()
                 .await
                 .context("Error starting a keycloak transaction")?;
-            list_keycloak_enabled_users_by_area_id_and_authorized_elections(
+            list_keycloak_enabled_users_with_identity(
                 &keycloak_transaction,
                 &realm,
                 area_id,
                 election_alias,
                 &users_file.path().to_path_buf(),
                 multiplicity_column,
-                &[],
+                &voters_with_valid_ballot,
+                identity,
             )
             .await?;
         }
@@ -485,7 +539,7 @@ pub fn census_from_csv(
 }
 
 /// The event's published ballot styles of the given elections: the styles
-/// of a generated or published ballot publication (what the tally reads).
+/// of a generated and published ballot publication (what the tally reads).
 pub async fn published_ballot_styles(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -523,31 +577,13 @@ async fn published_style_rows(
     election_event_id: &str,
     election_ids: &[String],
 ) -> Result<Vec<sequent_core::types::hasura::core::BallotStyle>> {
-    let styles = get_ballot_styles_by_elections(
+    get_ballot_styles_by_elections(
         hasura_transaction,
         tenant_id,
         election_event_id,
         &election_ids.to_vec(),
     )
-    .await?;
-    let published: std::collections::HashSet<String> = hasura_transaction
-        .query(
-            "SELECT id::text FROM sequent_backend.ballot_publication
-             WHERE tenant_id = $1 AND election_event_id = $2
-             AND (COALESCE(is_generated, false) OR published_at IS NOT NULL)",
-            &[
-                &Uuid::parse_str(tenant_id)?,
-                &Uuid::parse_str(election_event_id)?,
-            ],
-        )
-        .await?
-        .into_iter()
-        .map(|row| row.get(0))
-        .collect();
-    Ok(styles
-        .into_iter()
-        .filter(|style| published.contains(&style.ballot_publication_id))
-        .collect())
+    .await
 }
 
 /// The ballot boxes the published ballot styles define: one (election id,

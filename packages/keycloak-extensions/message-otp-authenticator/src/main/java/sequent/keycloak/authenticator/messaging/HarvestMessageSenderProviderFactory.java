@@ -18,12 +18,13 @@ import org.keycloak.models.KeycloakSessionFactory;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
 
 /**
- * Configuration ({@code --spi-message-sender-harvest-<key>=...}):
+ * Configuration ({@code --spi-message-sender--harvest--<key>=...}):
  *
  * <ul>
  *   <li>{@code url}: harvest's base URL; defaults to {@code http://$HARVEST_DOMAIN}.
  *   <li>{@code channels}: comma-separated channels sent through harvest; defaults to
- *       WHATSAPP,VIBER,MESSENGER, so email and SMS keep Keycloak's providers.
+ *       WHATSAPP,VIBER,MESSENGER, so email and SMS keep Keycloak's providers. With EMAIL, harvest
+ *       gets each email as the realm's email theme renders it: subject, text and HTML.
  *   <li>{@code timeout-seconds}: per request; defaults to 10.
  * </ul>
  */

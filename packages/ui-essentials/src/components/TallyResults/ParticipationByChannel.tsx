@@ -14,14 +14,8 @@ import {
     TableRow,
     Typography,
 } from "@mui/material"
-import type {Props as ApexChartProps} from "react-apexcharts"
-import {
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
-} from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {TALLY_RESULTS_PIE_PANEL_WIDTH} from "./constants"
+import {ChartPanel, PieChart} from "./ChartPanel"
 import {
     PARTICIPATION_CHANNEL_ORDER,
     isKnownParticipationChannel,
@@ -119,17 +113,8 @@ export const ParticipationByChannel: React.FC<ParticipationByChannelProps> = ({
             })),
         [rows, mergedLabels]
     )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {position: "right"},
-                responsive: RESPONSIVE_PIE_OPTIONS,
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData]
-    )
+    const chartLabels = useMemo(() => chartData.map((item) => item.label), [chartData])
+    const chartSeries = useMemo(() => chartData.map((item) => item.value), [chartData])
 
     if (rows.length === 0) return null
 
@@ -159,13 +144,10 @@ export const ParticipationByChannel: React.FC<ParticipationByChannelProps> = ({
                         title={chartName ?? mergedLabels.participationByChannel}
                         className="seq-tally-results-participation-by-channel-chart"
                     >
-                        <Chart
+                        <PieChart
                             className="seq-tally-results-participation-by-channel-chart__chart"
-                            options={chartOptions.options}
-                            series={chartOptions.series}
-                            type="pie"
-                            width="100%"
-                            height={TALLY_RESULTS_PIE_HEIGHT}
+                            labels={chartLabels}
+                            series={chartSeries}
                         />
                     </ChartPanel>
                 </Box>

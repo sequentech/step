@@ -133,3 +133,94 @@ fn publication_failures_are_signed_errors_with_task_and_publication_context() ->
     }
     Ok(())
 }
+
+#[test]
+fn audit_evidence_signs_persisted_occurrence_time() -> Result<()> {
+    use crate::messages::privacy::{pseudonym_hash, PrivateBallotEvent, PrivateBallotOutcome};
+    let key = SigningKey::generate()?;
+    let evidence = PrivateBallotEvent {
+        election_id: "election".into(),
+        pseudonym_hash: pseudonym_hash("7QKM-2HXD").unwrap(),
+        ballot_id: Some("ABCD-1234".into()),
+        outcome: PrivateBallotOutcome::Audited,
+    };
+    let build = || {
+        Message::private_ballot_event_message_at(
+            "event",
+            "7QKM-2HXD",
+            evidence.clone(),
+            1_700_000_000,
+            &key,
+        )
+    };
+    let mut message = build()?;
+    assert_eq!(message.statement.head.timestamp, 1_700_000_000);
+    assert_eq!(message.statement.head.kind.to_string(), "BallotAudited");
+    assert_eq!(borsh::to_vec(&message)?, borsh::to_vec(&build()?)?);
+    let pk = VerificationKey::from_sk(&key)?;
+    message.verify(&pk)?;
+    message.statement.head.timestamp += 1;
+    assert!(
+        message.verify(&pk).is_err(),
+        "occurrence time must be signed"
+    );
+    Ok(())
+}
+
+/// A signer whose key is "held elsewhere": here a key behind a counter.
+struct Elsewhere {
+    key: SigningKey,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::signer::MessageSigner for Elsewhere {
+    fn public_key(&self) -> Result<VerificationKey> {
+        VerificationKey::from_sk(&self.key)
+    }
+    fn sign(&self, bytes: &[u8]) -> Result<Signature> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.key.sign(bytes)
+    }
+}
+
+#[test]
+fn a_signer_held_elsewhere_signs_the_same_bytes_the_same_way() -> Result<()> {
+    let system_key = SigningKey::generate()?;
+    let system = std::sync::Arc::new(Elsewhere {
+        key: system_key.clone(),
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let signing_data = SigningData::with_signers(system.clone(), "", system.clone());
+    let details = ResultsPublicationDetails {
+        publication_id: ResultsPublicationIdString("publication-id".to_string()),
+        action: ResultsPublicationAction::Revoke,
+        route_scope: ResultsPublicationRouteScopeString("event".to_string()),
+        route_election_id: ElectionIdString(None),
+        access: ResultsPublicationAccessString("public".to_string()),
+        visibility_scope: ResultsPublicationVisibilityScopeString("full_event".to_string()),
+        contest_ids: vec![ContestIdString("contest-id".to_string())],
+    };
+    let message = Message::results_publication_action_message(
+        EventIdString("event-id".to_string()),
+        details,
+        &signing_data,
+        None,
+        None,
+    )?;
+    // One call: sender and system are the same signer here...
+    assert_eq!(system.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // ...are exactly what the key itself gives over the statement's v3
+    // signed message (Ed25519 is deterministic), and verify as before.
+    let bytes = crate::signature::signed_message(
+        crate::signature::Domain::Statement,
+        &message.statement.record_serialize()?,
+    );
+    assert_eq!(message.system_signature, system_key.sign(&bytes)?);
+    assert_eq!(message.sender_signature, system_key.sign(&bytes)?);
+    message.verify(&VerificationKey::from_sk(&system_key)?)?;
+    assert_eq!(
+        signing_data.system_public_key()?,
+        VerificationKey::from_sk(&system_key)?
+    );
+    Ok(())
+}

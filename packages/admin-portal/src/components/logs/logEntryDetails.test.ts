@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import scanovateContract from "../../../../keycloak-extensions/custom-event-listener/src/test/resources/scanovate-failure-contract.json"
+
 import {
     EImportChecksum,
     ELogChangeKind,
@@ -64,7 +66,185 @@ const audit = (kind: string, details: unknown, options: IOptions = {}) =>
         options
     )
 
+describe("the recorded HSM approver key fingerprint", () => {
+    const signed = "SigningRequestSigned"
+    const initializeProof = "initialize-voting-demo-pkcs11"
+    const actionProof = "direct-action-demo-pkcs11-v2"
+    const fingerprint = "0123456789abcdef".repeat(4)
+    const proof = {proof_kind: actionProof, spki_sha256: fingerprint}
+    const entry = (details: unknown, kind = signed, signingKind = kind, options?: IOptions) =>
+        row(
+            kind,
+            {
+                Signing: {
+                    kind: signingKind,
+                    details_json: typeof details === "string" ? details : JSON.stringify(details),
+                },
+            },
+            options
+        )
+
+    it.each([initializeProof, actionProof])("reads the recorded key for %s", (proofKind) => {
+        const view = logEntryView(entry({...proof, proof_kind: proofKind}))
+        expect(view.approverKeyFingerprint).toBe(fingerprint)
+        expect(view.signatures.systemSignature).toBe("c3lzdGVt")
+    })
+
+    it.each<[string, unknown]>([
+        ["missing", undefined],
+        ["null", null],
+        ["numeric", 42],
+        ["list-shaped", [fingerprint]],
+        ["short", fingerprint.slice(1)],
+        ["newline-terminated", `${fingerprint}\n`],
+        ["non-hex", "g".repeat(64)],
+    ])("omits a %s fingerprint", (_, value) => {
+        expect(
+            logEntryView(entry({...proof, spki_sha256: value})).approverKeyFingerprint
+        ).toBeNull()
+    })
+
+    it("rejects legacy or unknown proofs and never uses a certificate, other hash or log key", () => {
+        for (const details of [
+            {...proof, proof_kind: "unknown-pkcs11"},
+            {spki_sha256: fingerprint},
+            {certificate: {spki_sha256: fingerprint}},
+            {proof_kind: actionProof, payload_sha256: fingerprint, signature_sha256: fingerprint},
+            "{invalid JSON",
+            [proof],
+        ]) {
+            expect(logEntryView(entry(details)).approverKeyFingerprint).toBeNull()
+        }
+    })
+
+    it("requires a matching signed statement and Signing body", () => {
+        for (const record of [
+            entry(proof, "SigningRequestCompleted"),
+            entry(proof, signed, "SigningRequestCompleted"),
+            entry(proof, signed, signed, {head: {kind: "SigningSignatureRefused"}}),
+            audit(signed, proof),
+        ]) {
+            expect(logEntryView(record).approverKeyFingerprint).toBeNull()
+        }
+    })
+
+    describe("of a standard HSM or SoftHSM server-held approval", () => {
+        const certificate = "fedcba9876543210".repeat(4)
+        // As approve.rs records a server-held signature (signing/log.rs sorts its keys).
+        const serverHeld = {
+            algorithm: "ECDSA_P256_SHA256",
+            auth_time: 1833186000,
+            count: 1,
+            document_signature: null,
+            required: 2,
+            server_held_key: {
+                certificate_fingerprint_sha256: certificate,
+                spki_sha256: fingerprint,
+            },
+            signature: "MEUCIQDsignature",
+        }
+
+        it("reads the recorded signer key, never the certificate or the signature", () => {
+            const view = logEntryView(entry(serverHeld))
+            expect(view.approverKeyFingerprint).toBe(fingerprint)
+            expect(view.signatures.systemSignature).toBe("c3lzdGVt")
+        })
+
+        it("reads it without a certificate fingerprint, as a key without one records it", () => {
+            const details = {...serverHeld, server_held_key: {spki_sha256: fingerprint}}
+            expect(logEntryView(entry(details)).approverKeyFingerprint).toBe(fingerprint)
+        })
+
+        it.each<[string, unknown]>([
+            ["missing", {certificate_fingerprint_sha256: certificate}],
+            ["null", {spki_sha256: null}],
+            ["numeric", {spki_sha256: 42}],
+            ["short", {spki_sha256: fingerprint.slice(1)}],
+            ["long", {spki_sha256: `${fingerprint}0`}],
+            ["non-hex", {spki_sha256: "g".repeat(64)}],
+            ["newline-terminated", {spki_sha256: `${fingerprint}\n`}],
+            ["nested", {spki_sha256: {sha256: fingerprint}}],
+            ["string-shaped", fingerprint],
+            ["list-shaped", [{spki_sha256: fingerprint}]],
+            ["null-keyed", null],
+        ])("omits a %s key", (_, key) => {
+            expect(
+                logEntryView(entry({...serverHeld, server_held_key: key})).approverKeyFingerprint
+            ).toBeNull()
+        })
+
+        it("refuses a record that mixes it with another proof or a certificate", () => {
+            for (const details of [
+                {...serverHeld, proof_kind: actionProof},
+                {...serverHeld, proof_kind: "initialize-voting-demo-pkcs11"},
+                {...serverHeld, proof_kind: "unknown-pkcs11"},
+                {...serverHeld, spki_sha256: fingerprint},
+                {...serverHeld, spki_sha256: certificate},
+                {...serverHeld, certificate: {fingerprint_sha256: certificate}},
+            ]) {
+                expect(logEntryView(entry(details)).approverKeyFingerprint).toBeNull()
+            }
+        })
+
+        it("is only read from a signed statement with a matching head and Signing body", () => {
+            for (const record of [
+                entry(serverHeld, "SigningRequestCancelled"),
+                entry(serverHeld, "SigningRequestCompleted"),
+                entry(serverHeld, signed, "SigningRequestCancelled"),
+                entry(serverHeld, signed, signed, {head: {kind: "SigningSignatureRefused"}}),
+                audit(signed, serverHeld),
+                row(signed, {Signing: {details_json: JSON.stringify(serverHeld)}}),
+                row(signed, {Audit: {kind: signed, details_json: JSON.stringify(serverHeld)}}),
+            ]) {
+                expect(logEntryView(record).approverKeyFingerprint).toBeNull()
+            }
+        })
+
+        it("is not read from a cancelled request's voided approvals", () => {
+            const voidedKey = {approval_id: 7, server_held_key: {spki_sha256: fingerprint}}
+            const voided = {voided_approvals: [voidedKey]}
+            expect(
+                logEntryView(entry(voided, "SigningRequestCancelled")).approverKeyFingerprint
+            ).toBeNull()
+            expect(logEntryView(entry(voided)).approverKeyFingerprint).toBeNull()
+        })
+    })
+
+    it("reads nothing from entries that are not signing approvals", () => {
+        for (const record of [
+            audit("AdminChange", {server_held_key: {spki_sha256: fingerprint}}),
+            row("AdminPublicKey", {AdminPublicKey: ["", "", fingerprint]}),
+            row("SigningRequestCreated", {
+                Signing: {
+                    kind: "SigningRequestCreated",
+                    details_json: JSON.stringify({server_held_key: {spki_sha256: fingerprint}}),
+                },
+            }),
+            {statement_kind: signed, message: "not JSON"},
+            {statement_kind: signed, message: null},
+        ]) {
+            expect(logEntryView(record).approverKeyFingerprint).toBeNull()
+        }
+    })
+})
+
 describe("the head and who of any entry", () => {
+    it.each(["ForensicRead", "PseudonymResolved"])(
+        "uses a backfilled display name for historical %s without changing its message",
+        (kind) => {
+            const original = row(kind, {}, {username: null})
+            const record = {...original, username: "election-reviewer"}
+            expect(logEntryView(record).who.username).toBe("election-reviewer")
+            expect(record.message).toBe(original.message)
+            expect(JSON.parse(record.message).username).toBeNull()
+        }
+    )
+
+    it("prefers the recorded username over a later display-name projection", () => {
+        const record = {...row("PseudonymResolved", {}), username: "renamed-reviewer"}
+        expect(logEntryView(record).who.username).toBe("rosa.marin")
+    })
+
     it("reads the description, the types and who from the message", () => {
         const view = logEntryView(row("CastVote", {CastVote: []}, {sender: "Rosa Marin"}))
         expect(view).toMatchObject({
@@ -776,5 +956,34 @@ describe("configuration package import evidence", () => {
         )
         expect(view.extra).toContainEqual({name: "manifest_sha256", value: "ab".repeat(32)})
         expect(view.extra.some(({name}) => name === "content_hash")).toBe(false)
+    })
+})
+
+// This exact body is asserted against the signed Rust election-board message and the Java queue producer.
+describe("Scanovate failure contract", () => {
+    it("shows every bounded field from the shared durable body", () => {
+        const view = logEntryView(
+            row("KeycloakUserEvent", scanovateContract.statement_body, {
+                userId: scanovateContract.queue_input.user_id,
+                username: scanovateContract.queue_input.username,
+                head: {event: scanovateContract.queue_input.election_event_id, log_type: "ERROR"},
+            })
+        )
+        const expected = JSON.parse(scanovateContract.queue_input.body)
+        expect(view.signIn?.error).toBe("scanovate_verification_failed")
+        expect(
+            Object.fromEntries(view.signIn!.details.map(({name, value}) => [name, value]))
+        ).toEqual(expected.details)
+        expect(view.who.userId).toBe(scanovateContract.queue_input.user_id)
+        expect(view.signIn?.text).toBeNull()
+    })
+    it("continues to display older unstructured failures", () => {
+        const view = logEntryView(
+            row("KeycloakUserEvent", {
+                KeycloakUserEvent: ["scanovate_verification_failed", "REGISTER_ERROR"],
+            })
+        )
+        expect(view.signIn?.text).toBe("scanovate_verification_failed")
+        expect(view.signIn?.details).toEqual([])
     })
 })

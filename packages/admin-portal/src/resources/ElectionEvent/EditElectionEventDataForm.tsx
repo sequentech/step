@@ -70,6 +70,7 @@ import {
     isValidChecksAvailableUntil,
     EVoterAccessibilitySettingsPolicy,
     EAudioInstructionsPolicy,
+    EScreenCapturePolicy,
     EElectionEventDecodedBallots,
     EElectionEventCeremoniesPolicy,
     EElectionEventAutomaticRecountPolicy,
@@ -137,7 +138,9 @@ import {
     PasswordPolicyAccordionHandle,
 } from "@/components/election-event/PasswordPolicyAccordion"
 import {SettingsLanguageSelector} from "../../components/SettingsLanguageSelector"
+import {PrivacySettings} from "@/components/election-event/PrivacySettings"
 import {BallotReceiptsInput} from "./BallotReceiptsInput"
+import {keepUnsubmittedValues} from "@/services/keepUnsubmittedValues"
 import {
     VOTER_SIGNING_POLICY_SOURCE,
     areReceiptsSignedByBallotBox,
@@ -153,7 +156,7 @@ import {SAVE_LIFECYCLE_POLICIES, type SaveLifecyclePoliciesData} from "@/queries
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ballotBoxSealPolicyLock, ESealPolicyLock} from "@/services/ElectionStatus"
-import {effectiveSealRecordPolicy} from "@/services/ballotBoxSealPolicy"
+import {effectiveSealRecordPolicy, isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
 import {policyOptions} from "@/services/policyOptions"
 import {timeZoneContextOf} from "@/components/timezones/useTimeZoneContext"
@@ -162,6 +165,7 @@ import {
     ConfigureResultsWebsitePolicyData,
     ConfigureResultsWebsitePolicyVariables,
 } from "@/queries/ResultsWebsitePublication"
+import {externalIdToSave} from "@/services/ExternalId"
 
 export type Sequent_Backend_Election_Event_Extended = RaRecord<Identifier> & {
     enabled_languages?: {[key: string]: boolean}
@@ -189,12 +193,24 @@ const EventSaveButton: React.FC<
     const context = useSaveContext()
     const notify = useNotify()
     const {t} = useTranslation()
+    const {getValues} = useFormContext()
     return (
         <SaveContextProvider
             value={{
                 ...context,
                 save: async (...args: Parameters<NonNullable<typeof context.save>>) => {
-                    const [data, callbacks] = args
+                    const [submitted, callbacks] = args
+                    // The update writes the whole presentation, but react-hook-form leaves
+                    // disabled inputs out of the submit: the receipts policy once voting
+                    // started, the voter signing policy with signed receipts. Their values,
+                    // still in the form, are kept (meta#15035).
+                    const data = {
+                        ...submitted,
+                        presentation: keepUnsubmittedValues(
+                            submitted.presentation ?? {},
+                            getValues("presentation")
+                        ),
+                    }
                     let failed = false
                     try {
                         const errors = await context.save?.(data, {
@@ -484,9 +500,7 @@ export const EditElectionEventDataForm: React.FC<{
     const isBallotBoxSealPolicyLocked = sealPolicyLock.state !== ESealPolicyLock.OPEN
     // With Seal at close, once voting has opened, the settings the seal relies
     // on are locked too (the database refuses their change); they say why.
-    const recordSealsAtClose =
-        (record?.presentation as IElectionEventPresentation | undefined)?.ballot_box_seal_policy ===
-        EBallotBoxSealPolicy.SEAL_AT_CLOSE
+    const recordSealsAtClose = isSealAtClose(record?.presentation)
     const sealSettingsLocked = recordSealsAtClose && isBallotBoxSealPolicyLocked
     /**
      * The props of a select the seal relies on. When locked it is read-only,
@@ -879,6 +893,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EAudioInstructionsPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.audioInstructionsPolicy.options.${value}`),
+        }))
+    }
+
+    const screenCapturePolicyChoices = (): Array<EnumChoice<EScreenCapturePolicy>> => {
+        return Object.values(EScreenCapturePolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.screenCapturePolicy.options.${value}`),
         }))
     }
 
@@ -1423,6 +1444,7 @@ export const EditElectionEventDataForm: React.FC<{
 
         return {
             ...values,
+            external_id: externalIdToSave(record?.external_id, values.external_id),
             presentation: {
                 ...values.presentation,
                 lifecycle_policies: savedPolicies(),
@@ -1505,6 +1527,12 @@ export const EditElectionEventDataForm: React.FC<{
                         </ElectionHeaderStyles.Wrapper>
                     </AccordionSummary>
                     <AccordionDetails>
+                        <TextInput
+                            disabled={!canEdit}
+                            source="external_id"
+                            label={String(t("electionEventScreen.field.externalId"))}
+                            readOnly={!!record?.external_id}
+                        />
                         <Tabs value={value} onChange={handleChange}>
                             {renderTabs(parsedValue)}
                         </Tabs>
@@ -1731,6 +1759,16 @@ export const EditElectionEventDataForm: React.FC<{
                                 t("electionEventScreen.field.audioInstructionsPolicy.policyLabel")
                             )}
                         />
+                        <SelectInput
+                            disabled={!canEdit}
+                            source="presentation.screen_capture_policy"
+                            choices={screenCapturePolicyChoices()}
+                            validate={required()}
+                            defaultValue={EScreenCapturePolicy.DISABLED}
+                            label={String(
+                                t("electionEventScreen.field.screenCapturePolicy.policyLabel")
+                            )}
+                        />
                         <FormDataConsumer>
                             {({formData, ...rest}) => {
                                 return (
@@ -1776,6 +1814,31 @@ export const EditElectionEventDataForm: React.FC<{
                             source={"presentation.css"}
                             label={String(t("electionEventScreen.field.css"))}
                         />
+                    </AccordionDetails>
+                </Accordion>
+
+                <Accordion
+                    sx={{width: "100%"}}
+                    expanded={expanded === "election-event-data-privacy"}
+                    onChange={() =>
+                        setExpanded((previous) =>
+                            previous === "election-event-data-privacy"
+                                ? ""
+                                : "election-event-data-privacy"
+                        )
+                    }
+                >
+                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                        <ElectionHeaderStyles.Wrapper>
+                            <ElectionHeaderStyles.Title>
+                                {t("ballotPrivacy.settings.title")}
+                            </ElectionHeaderStyles.Title>
+                        </ElectionHeaderStyles.Wrapper>
+                    </AccordionSummary>
+                    <AccordionDetails>
+                        {expanded === "election-event-data-privacy" ? (
+                            <PrivacySettings canEdit={canEdit} />
+                        ) : null}
                     </AccordionDetails>
                 </Accordion>
 
@@ -2214,19 +2277,17 @@ export const EditElectionEventDataForm: React.FC<{
                             label={String(
                                 t("electionEventScreen.field.ballotBoxSealPolicy.policyLabel")
                             )}
-                            // An event without the key shows "Do not seal" (its effective
-                            // value) but the save doesn't add the key: an event that
-                            // doesn't seal is saved exactly as before.
-                            format={(value: unknown) => value ?? EBallotBoxSealPolicy.DO_NOT_SEAL}
+                            // An event without the key shows "Seal at close" (its effective
+                            // value) but the save doesn't add the key: the event is saved
+                            // exactly as before.
+                            format={(value: unknown) => value ?? EBallotBoxSealPolicy.SEAL_AT_CLOSE}
                             emptyText={undefined}
                         />
                         {/* Who can download the seal records: only with Seal at close, and
                             locked like the seal policy once voting has opened. */}
                         <FormDataConsumer>
                             {({formData}) =>
-                                (formData?.presentation as IElectionEventPresentation | undefined)
-                                    ?.ballot_box_seal_policy ===
-                                EBallotBoxSealPolicy.SEAL_AT_CLOSE ? (
+                                isSealAtClose(formData?.presentation) ? (
                                     <SelectInput
                                         source={"presentation.ballot_box_seal_record_policy"}
                                         SelectProps={{

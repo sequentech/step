@@ -46,6 +46,14 @@ const startedExport = (type: string, electionEventId: string = EVENT_ID) => ({
 const meta = {
     title: "Admin/Logs/ExportLogsDialog",
     component: ExportLogsDialog,
+    parameters: {
+        viewport: {
+            options: {
+                privacyPhone: {name: "Privacy phone", styles: {width: "390px", height: "1000px"}},
+                privacyTablet: {name: "Privacy tablet", styles: {width: "820px", height: "1000px"}},
+            },
+        },
+    },
     args: {
         log: {kind: ELogScope.EVENT, electionEventId: EVENT_ID},
         zones: ["Asia/Manila", "Asia/Dubai", "America/New_York"],
@@ -85,7 +93,18 @@ type Story = StoryObj<Scenario>
 
 const options = {t: i18n.t.bind(i18n), lang: i18n.language}
 const dialog = async () => within(await within(document.body).findByRole("dialog"))
-const WHOLE_EVENT = {scope: "ALL", electionId: null, areaId: null, username: null}
+/** The whole event as CSV or PDF is the activity logs report: its filters, none chosen. */
+const WHOLE_EVENT = {
+    scope: "ALL",
+    electionId: null,
+    areaId: null,
+    username: null,
+    areaIds: null,
+    accountKind: null,
+    tallyAuthorization: false,
+}
+/** Any other export takes no report filters. */
+const NO_REPORT_FILTERS = {areaIds: null, accountKind: null, tallyAuthorization: null}
 
 const choose = async (view: Awaited<ReturnType<typeof dialog>>, label: string, option: string) => {
     await userEvent.click(view.getByRole("combobox", {name: new RegExp(`^${label}`)}))
@@ -211,6 +230,7 @@ export const OneElectionAsSql: Story = {
                     electionId: STORY_IDS.election,
                     areaId: null,
                     username: null,
+                    ...NO_REPORT_FILTERS,
                     createdFrom: null,
                     createdTo: null,
                     timeZone: "Asia/Manila",
@@ -311,4 +331,42 @@ export const OneAccountWithItsElectionEvents: Story = {
             ])
         )
     },
+}
+
+/** The account export carries only the requested account scope, never a pseudonym lookup. */
+export const OneAccountInElectionEvent: Story = {
+    globals: {viewport: {value: "privacyPhone", isRotated: false}},
+    play: async ({globals}) => {
+        expect(window.innerWidth).toBe(globals.viewport.value === "privacyPhone" ? 390 : 820)
+        const view = await dialog()
+        await choose(view, "Scope", "One account")
+        await userEvent.type(view.getByRole("textbox", {name: /Username/}), "alice")
+        await userEvent.click(view.getByRole("button", {name: "Export"}))
+        await waitFor(() =>
+            expect(graphql.calls).toEqual([
+                {
+                    name: "ExportElectionEventLogs",
+                    variables: {
+                        electionEventId: EVENT_ID,
+                        format: "CSV",
+                        scope: "ACCOUNT",
+                        electionId: null,
+                        areaId: null,
+                        username: "alice",
+                        ...NO_REPORT_FILTERS,
+                        createdFrom: null,
+                        createdTo: null,
+                        timeZone: "Asia/Manila",
+                    },
+                    headers: {"x-hasura-role": "logs-export"},
+                },
+            ])
+        )
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+    },
+}
+
+export const TabletAccountInElectionEvent: Story = {
+    ...OneAccountInElectionEvent,
+    globals: {viewport: {value: "privacyTablet", isRotated: false}},
 }

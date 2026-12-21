@@ -37,17 +37,19 @@ module.exports = function (env, argv) {
                 },
             ],
         },
-        externals: {
-            "react": "react",
-            "react-dom": "react-dom",
-            "@mui/material": "@mui/material",
-            "@emotion/react": "@emotion/react",
-            "@emotion/styled": "@emotion/styled",
-            "mui-image": "mui-image",
-            "react-i18next": "react-i18next",
-            "react-router-dom": "react-router-dom",
-            "sequent-core": "sequent-core",
-        },
+        // Keep MUI/emotion subpaths external too (see ui-essentials, BUG-CODE-006).
+        externals: [
+            {
+                "react": "react",
+                "react-dom": "react-dom",
+                "mui-image": "mui-image",
+                "react-i18next": "react-i18next",
+                "react-router-dom": "react-router-dom",
+                "sequent-core": "sequent-core",
+            },
+            /^@mui\/material(\/.*)?$/,
+            /^@emotion\/(react|styled)(\/.*)?$/,
+        ],
         resolve: {
             alias: {
                 "@root": path.resolve(__dirname, "src"),

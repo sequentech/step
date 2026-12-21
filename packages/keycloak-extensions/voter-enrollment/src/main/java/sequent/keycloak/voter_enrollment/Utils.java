@@ -44,6 +44,7 @@ import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
+import sequent.keycloak.authenticator.diagnostics.ScanovateDiagnostics;
 import sequent.keycloak.authenticator.messaging.ContactDetails;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessagingAttributes;
@@ -68,16 +69,22 @@ public class Utils {
   public static final String SESSION_ID = "session_id";
   public static final String ERROR_GENERATING_APPROVAL = "approvalGenerationError";
 
+  /** Windmill refused to record a late EMAIL_IN_USE rejection: the voter must start again. */
+  public static final String ERROR_EMAIL_IN_USE_NOT_RECORDED = "emailInUseRejectionNotRecorded";
+
   private static final String KEYS_USERDATA = "keyUserdata";
   private static final String KEYS_USERDATA_SEPARATOR = ";";
   private static final List<String> DEFAULT_KEYS_USERDATA =
       List.of(UserModel.FIRST_NAME, UserModel.LAST_NAME, UserModel.EMAIL, UserModel.USERNAME);
-  private static final String USER_ID = "userId";
+
+  /** Server-resolved roster match, protected from registration form fields. */
+  public static final String USER_ID = "userId";
 
   /**
    * Notes that only Keycloak sets: the code and its state, what a code verified, the verification
-   * outcome, the stored field list and the matched user. A submitted form field with one of these
-   * names must not become a note, or it could plant a code, a verified contact or another voter.
+   * outcome, the identity method, the stored field list and the matched user. A submitted form
+   * field with one of these names must not become a note, or it could plant a code, a verified
+   * contact, a verified identity or another voter.
    */
   private static final Set<String> RESERVED_NOTES =
       Stream.concat(
@@ -87,19 +94,24 @@ public class Utils {
                   sequent.keycloak.authenticator.Utils.CODE_TTL,
                   sequent.keycloak.authenticator.Utils.CODE_ATTEMPTS,
                   sequent.keycloak.authenticator.Utils.OTL_VISITED,
+                  sequent.keycloak.authenticator.Utils.CODE_PACED,
                   sequent.keycloak.authenticator.Utils.EMAIL_VERIFIED,
                   LookupAndUpdateUser.VERIFICATION_COMPLETED,
                   LookupAndUpdateUser.VERIFICATION_STATUS,
                   LookupAndUpdateUser.VERIFICATION_REJECTION_REASON,
                   LookupAndUpdateUser.VERIFICATION_MISMATCHED_FIELDS,
+                  LookupAndUpdateUser.EMAIL_IN_USE_REJECTION_NOTE,
                   LookupAndUpdateUser.FIELDS_MATCH,
+                  LookupAndUpdateUser.IDENTITY_METHOD,
+                  EnrollmentAuthenticatorApp.NOTE_SECRET,
+                  EnrollmentAuthenticatorApp.NOTE_CONFIRMED,
                   KEYS_USERDATA,
                   USER_ID))
           .collect(Collectors.toUnmodifiableSet());
 
   /**
    * Form fields that become notes besides the user profile's attributes: the account fields, the
-   * password, the terms box, the identity method and the messaging channel choice.
+   * password, the terms box and the messaging channel choice.
    */
   static final Set<String> FORM_FIELDS =
       Set.of(
@@ -110,11 +122,11 @@ public class Utils {
           "password",
           "password-confirm",
           "termsAccepted",
-          "identity-method",
           MessagingAttributes.FORM_OTP_CHANNEL,
           MessagingAttributes.FORM_WHATSAPP_NUMBER,
           MessagingAttributes.FORM_VIBER_NUMBER,
-          MessagingAttributes.FORM_MESSAGE_CONSENT);
+          MessagingAttributes.FORM_MESSAGE_CONSENT,
+          SecondFactor.FORM_FIELD);
 
   /**
    * Whether a submitted field may become an authentication note: an allowlist of the profile's
@@ -124,6 +136,7 @@ public class Utils {
   static boolean isFormNote(String key, Set<String> profileAttributes) {
     if (key == null
         || key.contains(KEYS_USERDATA_SEPARATOR)
+        || key.startsWith("scanovate-diagnostic-")
         || RESERVED_NOTES.contains(key)
         || MessagingAttributes.CONTACT_ATTRIBUTES.contains(key)) {
       return false;
@@ -131,13 +144,17 @@ public class Utils {
     return FORM_FIELDS.contains(key) || profileAttributes.contains(key);
   }
 
-  /** The form's messaging channel fields: the channel, its numbers and the consent. */
+  /**
+   * The form's messaging channel fields: the channel, its numbers, the consent and the second
+   * factor.
+   */
   static final Set<String> CHANNEL_FIELDS =
       Set.of(
           MessagingAttributes.FORM_OTP_CHANNEL,
           MessagingAttributes.FORM_WHATSAPP_NUMBER,
           MessagingAttributes.FORM_VIBER_NUMBER,
-          MessagingAttributes.FORM_MESSAGE_CONSENT);
+          MessagingAttributes.FORM_MESSAGE_CONSENT,
+          SecondFactor.FORM_FIELD);
 
   /**
    * {@link #isFormNote(String, Set)} for a form whose channel choice is {@code choice}: the channel
@@ -145,8 +162,7 @@ public class Utils {
    */
   static boolean isFormNote(
       String key, Set<String> profileAttributes, EnrollmentChannels.ChannelChoicePolicy choice) {
-    if (CHANNEL_FIELDS.contains(key)
-        && choice != EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (CHANNEL_FIELDS.contains(key) && !choice.asksForChannel()) {
       return false;
     }
     return isFormNote(key, profileAttributes);
@@ -203,11 +219,15 @@ public class Utils {
         getRealmUserProfileAttributes(context.getSession()).stream()
             .map(UPAttribute::getName)
             .collect(Collectors.toSet());
-    if (channelChoice != EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (!channelChoice.asksForChannel()) {
       // A form that doesn't ask for a channel can't set one, nor keep one set earlier (R7-09).
       CHANNEL_FIELDS.forEach(sessionModel::removeAuthNote);
       sessionModel.removeAuthNote(MessagingAttributes.NOTE_OFFERED_CHANNELS);
     }
+    // Only this form chooses the second factor: one it leaves out is a code, and an authenticator
+    // app set up for an earlier form is set up again.
+    sessionModel.removeAuthNote(SecondFactor.FORM_FIELD);
+    EnrollmentAuthenticatorApp.forget(sessionModel);
 
     Map<Boolean, List<String>> fieldsByStored =
         formData.keySet().stream()
@@ -239,6 +259,15 @@ public class Utils {
     } else {
       sessionModel.removeAuthNote(USER_ID);
     }
+    sessionModel.removeAuthNote(ScanovateDiagnostics.ENTERED_NOTE);
+    sessionModel.removeAuthNote(ScanovateDiagnostics.ATTEMPT_NOTE);
+    for (String field : ScanovateDiagnostics.ENTERED_FIELDS) {
+      sessionModel.removeAuthNote(ScanovateDiagnostics.ENTERED_NOTE + "." + field);
+    }
+    // The data was typed again: what an earlier verification established no longer holds, nor
+    // what an earlier code verified (the contact or channel may have changed).
+    sessionModel.removeAuthNote(LookupAndUpdateUser.IDENTITY_METHOD);
+    sequent.keycloak.authenticator.Utils.forgetCodeAndVerification(sessionModel);
   }
 
   /** We retrieve the user data stored in the session notes and create a new user in this realm. */
@@ -336,6 +365,23 @@ public class Utils {
     }
     return users.get(0);
   }
+
+  /**
+   * What the voter entered on the registration form, from the session notes, for when they come
+   * back to it from a later step. Never the passwords: those are typed again.
+   */
+  static MultivaluedMap<String, String> enteredFormData(AuthenticationSessionModel authSession) {
+    MultivaluedMap<String, String> entered = new MultivaluedHashMap<>();
+    for (String key : deserializeUserdataKeys(authSession.getAuthNote(KEYS_USERDATA))) {
+      String values = authSession.getAuthNote(key);
+      if (values != null && !PASSWORD_FIELDS.contains(key)) {
+        entered.put(key, deserializeUserdataKeys(values));
+      }
+    }
+    return entered;
+  }
+
+  private static final Set<String> PASSWORD_FIELDS = Set.of("password", "password-confirm");
 
   private static String serializeUserdataKeys(Collection<String> keys, String separator) {
     return String.join(separator, keys);

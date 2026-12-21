@@ -132,6 +132,8 @@ pub async fn update_results_election_documents(
     }
 }
 
+/// Inserts the results of each election into the results event
+/// `results_event_id`, returning the rows inserted.
 #[instrument(err, skip(hasura_transaction, elections))]
 pub async fn insert_results_elections(
     hasura_transaction: &Transaction<'_>,
@@ -210,7 +212,7 @@ pub async fn insert_results_elections(
     let rows: Vec<Row> = hasura_transaction
         .query(&statement, &[&json_data])
         .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
+        .context("Error inserting the results_election rows")?;
 
     // Convert rows to ResultsElection instances
     let values: Vec<ResultsElection> = rows

@@ -29,7 +29,16 @@ export enum EMatrixReason {
     ALREADY_APPROVED = "ALREADY_APPROVED",
     INSUFFICIENT_INFORMATION = "INSUFFICIENT_INFORMATION",
     IDENTITY_NOT_VERIFIED = "IDENTITY_NOT_VERIFIED",
+    DETAILS_DIFFER = "DETAILS_DIFFER",
     OTHER = "OTHER",
+}
+
+/** A rule the evaluator applies whatever the matrix says. */
+export enum EMatrixInvariant {
+    MANUAL_ENTRY_NOT_ACCEPTED = "MANUAL_ENTRY_NOT_ACCEPTED",
+    ALREADY_ENROLLED_NOT_ACCEPTED = "ALREADY_ENROLLED_NOT_ACCEPTED",
+    NO_VOTER_NOT_ACCEPTED = "NO_VOTER_NOT_ACCEPTED",
+    OTHERWISE_NOT_ACCEPTED = "OTHERWISE_NOT_ACCEPTED",
 }
 
 export enum EMatrixSource {
@@ -47,6 +56,7 @@ export enum EMatrixError {
     OTHERWISE_ACCEPTS = "OTHERWISE_ACCEPTS",
     MISSING_REASON = "MISSING_REASON",
     UNEXPECTED_REASON = "UNEXPECTED_REASON",
+    REASON_NEEDS_REVIEW = "REASON_NEEDS_REVIEW",
     /** Only the editor refuses it: a rule without conditions hides the rules below it. */
     NO_CONDITIONS = "NO_CONDITIONS",
 }
@@ -239,6 +249,11 @@ export function validateRule(rule: IApprovalRule, isOtherwise = false): EMatrixE
         }
     } else if (!rule.then.reason) {
         errors.push(EMatrixError.MISSING_REASON)
+    } else if (
+        rule.then.decision === IApplicationsStatus.REJECTED &&
+        rule.then.reason === EMatrixReason.DETAILS_DIFFER
+    ) {
+        errors.push(EMatrixError.REASON_NEEDS_REVIEW)
     }
     return errors
 }
@@ -451,26 +466,6 @@ export function matrixChanges(
     }
     return changes
 }
-
-/** The enrollment the test panel starts from: a verified voter whose fields all match. */
-export const defaultEnrollment = (comparedFields: string[]): ITestEnrollment => ({
-    identity: EIdentityMethod.VERIFIED,
-    voter_found: true,
-    already_enrolled: false,
-    valid_id: null,
-    fields: Object.fromEntries(comparedFields.map((field) => [field, EFieldMatch.MATCHES])),
-})
-
-/** The enrollment restricted to the fields the matrix compares now. */
-export const enrollmentFor = (
-    enrollment: ITestEnrollment,
-    comparedFields: string[]
-): ITestEnrollment => ({
-    ...enrollment,
-    fields: Object.fromEntries(
-        comparedFields.map((field) => [field, enrollment.fields[field] ?? EFieldMatch.MATCHES])
-    ),
-})
 
 interface IProfileAttribute {
     name?: string | null

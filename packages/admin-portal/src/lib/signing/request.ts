@@ -10,6 +10,7 @@ import {
     DocumentKind,
     RequesterSigning,
     SIGNING_ACTIONS,
+    SignerEligibility,
     SigningRequestStatus,
     type ISigningRequest,
     type ISigningRequestPanel,
@@ -62,6 +63,9 @@ export const signBlock = (
         panel.rule.requester_signing === RequesterSigning.NotAllowed
     ) {
         return SignBlock.Requester
+    }
+    if (panel.viewer_eligibility && panel.viewer_eligibility !== SignerEligibility.Eligible) {
+        return SignBlock.NotASigner
     }
     return me ? SignBlock.None : SignBlock.NotASigner
 }

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod apply_configuration_package;
 pub mod audit_electoral_log;
 pub mod authorize_tally_custody;
 pub mod build_election_event;
@@ -25,6 +26,7 @@ pub mod delete_tenant;
 pub mod download_document;
 pub mod download_tally_results;
 pub mod duplicate_votes;
+pub mod embed_image;
 pub mod export_cast_votes;
 pub mod export_election_event;
 pub mod export_tenant_config;
@@ -42,6 +44,7 @@ pub mod publish_changes;
 pub mod readiness_check;
 pub mod refresh_token;
 pub mod render_template;
+pub mod resolve_voter_pseudonym;
 pub mod results_publication;
 pub mod start_key_ceremony;
 pub mod start_tally;
@@ -53,5 +56,6 @@ pub mod update_tally_status;
 pub mod update_voter;
 pub mod upload_document;
 pub mod verify_ballot_box_seal;
+pub mod verify_ballot_database_seal;
 pub mod verify_package;
 pub mod verify_transmission_package;

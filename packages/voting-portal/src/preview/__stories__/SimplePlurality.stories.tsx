@@ -73,7 +73,7 @@ export const ReviewLoading = screenStory(scenario, PreviewScreen.REVIEW, {
     prepared: PreviewScreen.VOTE,
     play: async ({canvasElement}) => {
         await expect(
-            await within(canvasElement).findByRole("progressbar", {name: "Loading"})
+            await within(canvasElement).findByRole("progressbar", {name: "Loading…"})
         ).toBeVisible()
     },
 })

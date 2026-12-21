@@ -8,6 +8,8 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
+use sequent_core::election_config::ReportType;
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use tokio_postgres::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -139,6 +141,10 @@ pub async fn list_election_initializations(
 
 /// Locks a Post's row until the transaction ends, so that two reports of
 /// the Post completing at once record its countries one after the other.
+/// `FOR NO KEY UPDATE`, which the foreign-key checks of a tally's results
+/// (`FOR KEY SHARE`) don't block: the other report's tally holds those
+/// until it commits, and may be waiting for this transaction's lock on the
+/// event.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn lock_post_for_initialization(
     hasura_transaction: &Transaction<'_>,
@@ -150,7 +156,7 @@ pub async fn lock_post_for_initialization(
         .query_opt(
             "SELECT id FROM sequent_backend.election
              WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3
-             FOR UPDATE",
+             FOR NO KEY UPDATE",
             &[&tenant_id, &election_event_id, &election_id],
         )
         .await
@@ -266,6 +272,81 @@ pub async fn find_post_report(
         .await
         .context("Error reading the Post's initialization report")?
         .map(|row| (row.get(0), row.get(1))))
+}
+
+/// Whether the tally held the Post's report in a results event for its
+/// signatures: it stays without a document until its signed PDF is
+/// released.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn post_report_is_held(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    election_id: Uuid,
+    results_event_id: Uuid,
+) -> Result<bool> {
+    Ok(hasura_transaction
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.signing_tally_hold
+             WHERE tenant_id = $1 AND election_event_id = $2 AND election_id = $3
+                 AND results_event_id = $4 AND area_id IS NULL AND report_type = $5
+                 AND error IS NULL
+             LIMIT 1",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &election_id,
+                &results_event_id,
+                &ReportType::INITIALIZATION_REPORT.to_string(),
+            ],
+        )
+        .await
+        .context("Error reading whether the Post's initialization report is held")?
+        .is_some())
+}
+
+/// The completed initialization report tally whose newest results are
+/// `results_event_id`, if there is one. Results of a tally that is still
+/// running or being recounted, or that a later run superseded, prove no
+/// initialization.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn find_completed_initialization_report_session(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    results_event_id: Uuid,
+) -> Result<Option<Uuid>> {
+    hasura_transaction
+        .query_opt(
+            "SELECT session.id
+             FROM sequent_backend.tally_session session
+             WHERE session.tenant_id = $1 AND session.election_event_id = $2
+                 AND session.tally_type = $4 AND session.execution_status = $5
+                 AND session.is_execution_completed
+                 AND $3 = (
+                     SELECT newest.results_event_id
+                     FROM sequent_backend.tally_session_execution newest
+                     WHERE newest.tenant_id = session.tenant_id
+                         AND newest.election_event_id = session.election_event_id
+                         AND newest.tally_session_id = session.id
+                         AND newest.results_event_id IS NOT NULL
+                     ORDER BY newest.created_at DESC NULLS LAST
+                     LIMIT 1
+                 )
+             LIMIT 1",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &results_event_id,
+                &TallyType::INITIALIZATION_REPORT.to_string(),
+                &TallyExecutionStatus::SUCCESS.to_string(),
+            ],
+        )
+        .await
+        .context("Error finding the initialization report tally of the results")?
+        .map(|row| row.try_get(0))
+        .transpose()
+        .context("Error reading the initialization report tally")
 }
 
 /// Sets one key of a scheduled event's annotations.

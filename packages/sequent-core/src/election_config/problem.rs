@@ -85,6 +85,12 @@ pub enum Code {
     NotApproved,
     /// A configuration package is not newer than the last one imported.
     Rollback,
+    /// The file is encrypted with a password and none was given.
+    PasswordRequired,
+    /// The password given does not open the file.
+    WrongPassword,
+    /// The file is encrypted in a way that cannot be opened here.
+    UnsupportedEncryption,
 }
 
 /// One thing wrong with a bundle.
@@ -320,6 +326,12 @@ impl fmt::Debug for Rejected {
 
 impl std::error::Error for Rejected {}
 
+impl From<Problem> for Report {
+    fn from(problem: Problem) -> Self {
+        Report::from_problem(problem)
+    }
+}
+
 impl Report {
     pub fn from_problem(problem: Problem) -> Self {
         Report {
@@ -512,6 +524,9 @@ mod tests {
             (Code::Unreadable, "unreadable"),
             (Code::IncompatibleVersion, "incompatible_version"),
             (Code::IntegrityMismatch, "integrity_mismatch"),
+            (Code::PasswordRequired, "password_required"),
+            (Code::WrongPassword, "wrong_password"),
+            (Code::UnsupportedEncryption, "unsupported_encryption"),
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), name);
         }

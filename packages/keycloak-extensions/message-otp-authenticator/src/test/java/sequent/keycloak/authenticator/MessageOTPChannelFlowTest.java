@@ -33,6 +33,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.SubjectCredentialManager;
 import org.keycloak.models.ThemeManager;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
 import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.sessions.RootAuthenticationSessionModel;
@@ -82,6 +83,11 @@ class MessageOTPChannelFlowTest {
   private final Response response = mock(Response.class);
   private final SmsSenderProvider sms = mock(SmsSenderProvider.class);
   private final MessageSenderProvider sender = mock(MessageSenderProvider.class);
+  private final UserProvider users = mock(UserProvider.class);
+
+  /** The voters of the realm that hold a contact: attribute (or "email") and value. */
+  private final Map<String, List<UserModel>> holders = new HashMap<>();
+
   private final Map<String, String> notes = new HashMap<>();
   private final Map<String, String> configMap = new HashMap<>();
   private final MultivaluedMap<String, String> parameters = new MultivaluedHashMap<>();
@@ -133,6 +139,22 @@ class MessageOTPChannelFlowTest {
     messages.setProperty(
         Utils.SEND_CODE_MESSAGE_I18N_KEY, "Your {0} verification code is {1}, valid {2} minutes.");
     when(theme.getEnhancedMessages(any(), any())).thenReturn(messages);
+
+    when(session.users()).thenReturn(users);
+    when(users.searchForUserByUserAttributeStream(any(), anyString(), anyString()))
+        .thenAnswer(
+            i ->
+                holders
+                    .getOrDefault(i.getArgument(1) + "=" + i.getArgument(2), List.of())
+                    .stream());
+    when(users.searchForUserStream(any(), anyMap(), any(), any()))
+        .thenAnswer(
+            i ->
+                holders
+                    .getOrDefault(
+                        "email=" + i.<Map<String, String>>getArgument(1).get(UserModel.SEARCH),
+                        List.of())
+                    .stream());
 
     when(user.getId()).thenReturn("voter-1");
     when(user.getAttributes()).thenReturn(Map.of());
@@ -290,6 +312,40 @@ class MessageOTPChannelFlowTest {
         .send(
             eq("+639171234567"), eq(Utils.SEND_CODE_SMS_I18N_KEY), anyList(), any(), any(), any());
     verify(sms, never()).send(eq(PHONE), anyString(), anyList(), any(), any(), any());
+  }
+
+  /**
+   * An email code harvest carries is the realm's code email: the subject, text and HTML Keycloak's
+   * own email would have, with the realm's display name.
+   */
+  @Test
+  void anEmailCodeHandedToHarvestIsTheRealmsCodeEmail() throws Exception {
+    when(sender.getChannels()).thenReturn(Set.of(MessageChannel.EMAIL, MessageChannel.SMS));
+    FakeEmailTheme.install(
+        session,
+        Map.of(Utils.SEND_CODE_EMAIL_SUBJECT, "{0}: your code"),
+        "realmName",
+        "code",
+        "ttl");
+    recorded(MessageChannel.EMAIL, null);
+    authenticator.authenticate(context);
+
+    String code = notes.get(Utils.CODE);
+    String minutes = String.valueOf(Long.parseLong(configMap.get(Utils.CODE_TTL)) / 60);
+    SendMessageRequest request = sentRequest();
+    assertEquals(MessageChannel.EMAIL, request.channel());
+    assertEquals(EMAIL, request.destination());
+    assertEquals("Synthetic Commission: your code", request.content().subject());
+    assertEquals(
+        String.join(" ", "text/send-code-email.ftl", "Synthetic Commission", code, minutes),
+        request.content().text());
+    assertEquals(
+        String.join(" ", "html/send-code-email.ftl", "Synthetic Commission", code, minutes),
+        request.content().html());
+    assertEquals(code, request.content().code());
+    assertEquals(List.of(code, minutes), request.content().templateParameters());
+    verify(session, never()).getProvider(org.keycloak.email.EmailTemplateProvider.class);
+    verify(session, never()).getProvider(org.keycloak.email.EmailSenderProvider.class);
   }
 
   @Test
@@ -1270,5 +1326,277 @@ class MessageOTPChannelFlowTest {
     verify(sms, never()).send(anyString(), anyString());
     verify(session, never()).getProvider(org.keycloak.email.EmailTemplateProvider.class);
     verify(session, never()).getProvider(org.keycloak.email.EmailSenderProvider.class);
+  }
+
+  // Back to an earlier step (meta#13611).
+
+  private static final String EMAIL_B = "other@example.test";
+  private static final String PHONE_B = "+15550177777";
+
+  private void back() {
+    parameters.clear();
+    parameters.putSingle(StepBack.PARAM, "true");
+    authenticator.action(context);
+    parameters.clear();
+  }
+
+  /** What the details form stores when it is submitted with another contact and channel. */
+  private void detailsFormSubmitted(
+      java.util.Map<String, org.keycloak.sessions.CommonClientSessionModel.ExecutionStatus>
+          statuses,
+      String newEmail,
+      MessageChannel channel) {
+    notes.put("email", newEmail);
+    notes.put(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE_B);
+    notes.put(MessagingAttributes.FORM_OTP_CHANNEL, channel.name());
+    notes.put(MessagingAttributes.NOTE_OFFERED_CHANNELS, "EMAIL,SMS");
+    statuses.put("details", org.keycloak.sessions.CommonClientSessionModel.ExecutionStatus.SUCCESS);
+  }
+
+  /**
+   * Email A is verified; the voter goes Back twice (identity check, then code page) to the details
+   * form, changes the email to B and the channel to SMS, and verifies the SMS code. Email B was
+   * never verified, so nothing may say it was.
+   */
+  @Test
+  void anEmailVerifiedBeforeGoingBackDoesNotVerifyTheNewEmail() throws Exception {
+    enrolling(MessageChannel.EMAIL);
+    notes.put(MessagingAttributes.NOTE_OFFERED_CHANNELS, "EMAIL,SMS");
+    var statuses = StepBackFlow.afterTheDetailsForm(context, realm, authSession);
+    liveCode(MessageChannel.EMAIL, "482619");
+    notes.put(MessagingAttributes.NOTE_CODE_DESTINATION, EMAIL);
+    parameters.putSingle(Utils.CODE, "482619");
+    authenticator.action(context);
+    verify(context).success();
+    assertEquals("true", notes.get(Utils.EMAIL_VERIFIED));
+    assertEquals(EMAIL, notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+
+    // Back from the identity check runs the code step again; Back there reaches the form.
+    statuses.put("code", org.keycloak.sessions.CommonClientSessionModel.ExecutionStatus.CHALLENGED);
+    back();
+    verify(context).forceChallenge(any());
+    detailsFormSubmitted(statuses, EMAIL_B, MessageChannel.SMS);
+
+    codeIssuedSecondsAgo(61);
+    authenticator.authenticate(context);
+    verify(sms).send(eq(PHONE_B), anyString(), anyList(), any(), any(), any());
+    parameters.clear();
+    parameters.putSingle(Utils.CODE, notes.get(Utils.CODE));
+    authenticator.action(context);
+    verify(context, times(2)).success();
+
+    assertNull(notes.get(Utils.EMAIL_VERIFIED));
+    assertEquals("SMS", notes.get(MessagingAttributes.NOTE_VERIFIED_CHANNEL));
+    assertEquals(PHONE_B, notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+  }
+
+  /**
+   * Back, a changed contact and forward again within the resend timer sends nothing, to the new
+   * contact either: Back can't be used to send one message after another. The page names the new
+   * contact, not the old one, and the old code doesn't verify it.
+   */
+  @Test
+  void aChangedContactWaitsForTheResendTimerAndTheOldCodeDoesNotVerifyIt() throws Exception {
+    enrolling(MessageChannel.SMS);
+    notes.put(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE);
+    var statuses = StepBackFlow.afterTheDetailsForm(context, realm, authSession);
+    liveCode(MessageChannel.SMS, "482619");
+    notes.put(MessagingAttributes.NOTE_CODE_DESTINATION, PHONE);
+
+    back();
+    detailsFormSubmitted(statuses, EMAIL, MessageChannel.SMS);
+    clearInvocations(form);
+    authenticator.authenticate(context);
+    verifyNoInteractions(sms);
+    verify(form, never()).setAttribute("address", "+1 ••• ••• 456");
+
+    parameters.putSingle(Utils.CODE, "482619");
+    authenticator.action(context);
+    verify(context, never()).success();
+    assertNull(notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+
+    parameters.clear();
+    parameters.putSingle("resend", "true");
+    authenticator.action(context);
+    verifyNoInteractions(sms);
+
+    codeIssuedSecondsAgo(61);
+    authenticator.action(context);
+    verify(sms).send(eq(PHONE_B), anyString(), anyList(), any(), any(), any());
+    verify(sms, never()).send(eq(PHONE), anyString(), anyList(), any(), any(), any());
+  }
+
+  /** A reset's code page after the identifier step: known when the identifier has an account. */
+  private void resetCodePage(boolean known) {
+    configMap.put(Utils.CODE_PAGE_DISCLOSURE, "NEUTRAL");
+    recorded(MessageChannel.WHATSAPP, WHATSAPP);
+    StepBackFlow.afterTheIdentifier(context, realm, authSession);
+    when(context.getUser()).thenReturn(known ? user : null);
+    when(authSession.getAuthenticatedUser()).thenReturn(known ? user : null);
+  }
+
+  /**
+   * R3-04: a neutral page never offers Back. A reset's identifier step sets the user only for an
+   * identifier with an account, so offering Back while no user is set would tell the two apart. A
+   * forged Back answers the same for both, and goes nowhere.
+   */
+  @Test
+  void aNeutralPageOffersNoBackWithOrWithoutAnAccount() throws Exception {
+    Map<Boolean, List<java.util.Set<String>>> pages = new HashMap<>();
+    for (boolean known : List.of(true, false)) {
+      clearInvocations(form, context);
+      notes.clear();
+      resetCodePage(known);
+      authenticator.authenticate(context);
+      verify(form).setAttribute(StepBack.ATTRIBUTE, false);
+      java.util.Set<String> first = pageAttributes();
+
+      clearInvocations(form);
+      back();
+      verify(context, never()).forceChallenge(any());
+      verify(form).setAttribute(StepBack.ATTRIBUTE, false);
+      verify(form, never()).setAttribute(StepBack.ATTRIBUTE, true);
+      pages.put(known, List.of(first, pageAttributes()));
+    }
+    // The first page, and the page a forged Back shows, are the same for both.
+    assertEquals(pages.get(true), pages.get(false));
+  }
+
+  // One contact, one voter, while enrolling (meta#15452).
+
+  /** Another voter of the realm who already holds the contact. */
+  private void heldByAnotherVoter(String attribute, String contact, String... voterIds) {
+    List<UserModel> voters = new java.util.ArrayList<>();
+    for (String id : voterIds) {
+      UserModel other = mock(UserModel.class);
+      when(other.getId()).thenReturn(id);
+      when(other.getEmail()).thenReturn("email".equals(attribute) ? contact : null);
+      voters.add(other);
+    }
+    holders.put(attribute + "=" + contact, voters);
+  }
+
+  /** The enrolling voter types the code that was sent to the contact. */
+  private void verifiesTheCodeSentTo(MessageChannel channel, String contact) {
+    liveCode(channel, "482619");
+    notes.put(MessagingAttributes.NOTE_CODE_DESTINATION, contact);
+    parameters.putSingle(Utils.CODE, "482619");
+    authenticator.action(context);
+  }
+
+  private void assertRefusedAsInUse() {
+    verify(context, never()).success();
+    verify(context).failureChallenge(eq(AuthenticationFlowError.INVALID_CREDENTIALS), any());
+    verify(event).error(MessageOTPAuthenticator.CONTACT_IN_USE);
+    verify(form).getMessage(MessageOTPAuthenticator.ACCOUNT_IN_USE_KEY);
+    assertNull(notes.get(MessagingAttributes.NOTE_VERIFIED_CHANNEL));
+    assertNull(notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+    assertNull(notes.get(Utils.EMAIL_VERIFIED));
+  }
+
+  @Test
+  void anEnrollmentWithAPhoneNumberAnotherVoterHasIsRefused() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  /** WhatsApp, Viber and SMS share the voter's number: one voter holds it, whatever the app. */
+  @Test
+  void aNumberAnotherVoterUsesOnAMessagingAppIsRefusedForSmsToo() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessagingAttributes.MESSAGE_NUMBER, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void anEnrollmentWithAWhatsAppNumberAnotherVoterHasIsRefused() throws Exception {
+    enrolling(MessageChannel.WHATSAPP);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, WHATSAPP, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.WHATSAPP, WHATSAPP);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void anEnrollmentWithAnEmailAnotherVoterHasIsRefusedBeforeTheIdentityCheck() throws Exception {
+    enrolling(MessageChannel.EMAIL);
+    heldByAnotherVoter("email", EMAIL, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.EMAIL, EMAIL);
+    assertRefusedAsInUse();
+  }
+
+  /**
+   * A search for an address also returns the addresses that contain it: only the same one counts.
+   */
+  @Test
+  void anEmailThatOnlyContainsTheAddressIsNotTheSameEmail() throws Exception {
+    enrolling(MessageChannel.EMAIL);
+    UserModel other = mock(UserModel.class);
+    when(other.getId()).thenReturn("voter-2");
+    when(other.getEmail()).thenReturn("another." + EMAIL);
+    holders.put("email=" + EMAIL, List.of(other));
+    verifiesTheCodeSentTo(MessageChannel.EMAIL, EMAIL);
+    verify(context).success();
+  }
+
+  @Test
+  void aContactNoOtherVoterHasEnrolls() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE_B, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+    assertEquals(PHONE, notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+  }
+
+  /** The same voter under both of their number attributes is one voter, not two. */
+  @Test
+  void theEventsLimitIsHowManyVotersShareAContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "2");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    heldByAnotherVoter(MessagingAttributes.MESSAGE_NUMBER, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+  }
+
+  @Test
+  void aContactAtTheEventsLimitIsRefused() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "2");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2", "voter-3");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void aLimitOfZeroLetsAnyNumberOfVotersShareAContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "0");
+    heldByAnotherVoter(
+        MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2", "voter-3", "voter-4");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+  }
+
+  /** A realm saved before the setting existed, or with a value that is no number: one voter. */
+  @Test
+  void aMissingOrUnreadableLimitIsOneVoterPerContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "many");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  /** At sign-in the contact is the voter's own: its holders are not counted. */
+  @Test
+  void signingInIsNotAnEnrollment() throws Exception {
+    recorded(MessageChannel.SMS, PHONE);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-1", "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+    verify(users, never()).searchForUserByUserAttributeStream(any(), anyString(), anyString());
   }
 }

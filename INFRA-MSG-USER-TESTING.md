@@ -32,7 +32,7 @@ Use the admin portal tenant selector for Staff Association before opening its ev
 | Backend              | Keycloak, Hasura, Harvest and relay healthy; Windmill and beat running                                                                                                       |
 | Keycloak             | Current image rebuilt before activation; deployed message-OTP bytecode matches local source                                                                                  |
 | Migration / metadata | All migrations present, including `1791200000000_messaging_second_pass`; all nine new viewer/insight actions present                                                         |
-| Demo provider        | Enabled; Meta, Infobip and AWS endpoint overrides point to Harvest's fake routes                                                                                             |
+| Demo provider        | Enabled with a single `MESSAGING_FAKE_PROVIDER_URL` and `MESSAGING_PROVIDERS=FAKE_ONLY`                                                                                     |
 | Service activation   | Beat and messaging-webhooks recreated by name; other backend services were already refreshed                                                                                 |
 | GraphQL              | All four portals regenerated successfully; shared and CLI schemas refreshed separately                                                                                       |
 | Portals              | Existing admin server preserved; missing voting server started; both return HTTP 200                                                                                         |

@@ -8,6 +8,7 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_statistics::update_election_event_statistics;
 use crate::services::election_statistics::update_election_statistics;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::participation_authorization::ParticipationAuthorization;
 use crate::services::reports::template_time::{
     insert_template_time_variables, NotificationTimeContext,
 };
@@ -15,6 +16,7 @@ use crate::services::users::{list_users, list_users_with_vote_info, ListUsersFil
 use crate::services::voter_secret_attributes::{
     decrypt_user_attributes, get_secret_attribute_config, strip_undeclared_secret_attributes,
 };
+use crate::services::voter_template_variables::user_template_variables;
 use crate::types::error::Result;
 
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
@@ -25,8 +27,8 @@ use crate::postgres::messaging::{mark_logged, MessageRecord};
 use crate::services::application::application_retry;
 use crate::services::messaging::audit::{AttemptOutcome, MessageKind};
 use crate::services::messaging::dispatch::{
-    bulk_send_body, deliver, record_without_channel, retry_refusal, Delivery, DeliveryResult,
-    Dispatcher, ProviderTemplate, Recipient,
+    deliver, record_without_channel, retry_refusal, Delivery, DeliveryResult, Dispatcher,
+    ProviderTemplate, Recipient,
 };
 use crate::services::messaging::reconcile::{RetryContent, RetryRenderer};
 use anyhow::{anyhow, Context};
@@ -71,22 +73,7 @@ pub(crate) fn get_variables(
     auth_action: AuthAction,
 ) -> Result<Map<String, Value>> {
     let mut variables: Map<String, Value> = Default::default();
-    let mut user_variables = Map::new();
-    user_variables.insert("first_name".to_string(), json!(user.first_name));
-    user_variables.insert("last_name".to_string(), json!(user.last_name));
-    user_variables.insert("username".to_string(), json!(user.username));
-    user_variables.insert("email".to_string(), json!(user.email));
-
-    let attributes = user.attributes.clone().unwrap_or_default();
-    for (attribute_name, values) in &attributes {
-        if let Some(first_value) = values.first() {
-            user_variables
-                .entry(attribute_name.clone())
-                .or_insert_with(|| json!(first_value));
-        }
-    }
-    user_variables.insert("attributes".to_string(), json!(attributes));
-    variables.insert("user".to_string(), Value::Object(user_variables));
+    variables.insert("user".to_string(), user_template_variables(user));
     variables.insert("tenant_id".to_string(), json!(tenant_id.clone()));
     if let Some(ref election_event) = election_event {
         let default_language = election_event.get_default_language();
@@ -244,6 +231,21 @@ fn audience_user_ids(
     }
 }
 
+/// Membership is evaluated only after vote info has been scoped to the stored grant.
+pub fn retain_participation_audience(users: &mut Vec<User>, audience: &AudienceSelection) {
+    match audience {
+        AudienceSelection::NOT_VOTED => {
+            users.retain(|user| user.votes_info.as_ref().is_some_and(Vec::is_empty))
+        }
+        AudienceSelection::VOTED => users.retain(|user| {
+            user.votes_info
+                .as_ref()
+                .is_some_and(|votes| !votes.is_empty())
+        }),
+        _ => {}
+    }
+}
+
 pub(crate) fn first_attribute<'a>(user: &'a User, name: &str) -> Option<&'a String> {
     user.attributes
         .as_ref()
@@ -301,6 +303,7 @@ fn provider_templates(body: &SendTemplateBody) -> BTreeMap<MessageChannel, Provi
             ProviderTemplate {
                 name,
                 language: config.provider_language.clone().filter(|l| !l.is_empty()),
+                buttons: config.buttons.clone(),
             },
         ))
     })
@@ -571,6 +574,29 @@ pub trait RetryDirectory: Send + Sync {
     ) -> anyhow::Result<HashSet<String>>;
 }
 
+/// The voters a bulk send lists, a batch at a time: the event's (or the
+/// tenant's), only `user_ids` when the audience names them, and kept to the
+/// voters the send's grant lets its sender reach.
+pub fn bulk_send_filter(
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+    realm: &str,
+    user_ids: Option<Vec<String>>,
+    participation: Option<&ParticipationAuthorization>,
+    limit: i32,
+    offset: i32,
+) -> ListUsersFilter {
+    ListUsersFilter {
+        election_event_id: election_event_id.map(str::to_string),
+        limit: Some(limit),
+        offset: Some(offset),
+        user_ids,
+        permitted_election_ids: participation.map(|grant| grant.election_ids.clone()),
+        election_areas: participation.and_then(|grant| grant.election_areas.clone()),
+        ..ListUsersFilter::new(tenant_id, realm)
+    }
+}
+
 /// A voter's current record, from Keycloak's database.
 pub async fn find_voter(
     hasura_transaction: &Transaction<'_>,
@@ -605,7 +631,9 @@ pub async fn find_voter(
             email_verified: None,
             sort: None,
             has_voted: None,
+            permitted_election_ids: None,
             authorized_to_election_alias: None,
+            election_areas: None,
         },
     )
     .await?;
@@ -678,10 +706,22 @@ impl<D: RetryDirectory> RetryByOrigin<D> {
         logical_key: &str,
     ) -> anyhow::Result<RetryContent> {
         let refused = |reason| Ok(RetryContent::Refused(reason));
-        let Some(body) = bulk_send_body(hasura_transaction, &record.tenant_id, logical_key).await?
+        let Some(send_id) = crate::services::messaging::dispatch::bulk_send_id(logical_key) else {
+            return refused(MessageReason::NO_STORED_TEMPLATE);
+        };
+        let Some(command) = crate::services::participation_authorization::authorized_bulk_send(
+            hasura_transaction,
+            &record.tenant_id,
+            &send_id,
+        )
+        .await?
         else {
             return refused(MessageReason::NO_STORED_TEMPLATE);
         };
+        if command.election_event_id != record.election_event_id {
+            return refused(MessageReason::PARTICIPATION_REAUTHORIZATION_REQUIRED);
+        }
+        let body = command.body;
         let Some(voter_id) = record.voter_id.as_deref() else {
             return refused(MessageReason::NO_CONTACT_CHANNEL);
         };
@@ -833,6 +873,7 @@ pub async fn send_template(
     admin_id: String,
     election_event_id: Option<String>,
 ) -> Result<()> {
+    let mut body = body;
     let send_id = body
         .send_id
         .clone()
@@ -864,6 +905,39 @@ pub async fn send_template(
         .transaction()
         .await
         .map_err(|err| format!("Error starting hasura transaction: {err}"))?;
+
+    let mut participation = None;
+    if let Some(recorded_id) = body.send_id.as_deref() {
+        let recorded_id = Uuid::parse_str(recorded_id).map_err(anyhow::Error::from)?;
+        if let Some(command) = crate::services::participation_authorization::authorized_bulk_send(
+            &hasura_transaction,
+            &tenant_uuid,
+            &recorded_id,
+        )
+        .await?
+        {
+            if command.election_event_id != event_uuid
+                || command.actor_id.as_deref() != Some(admin_id.as_str())
+            {
+                return Err(Error::String(
+                    "Stored send scope does not match the queued command".into(),
+                ));
+            }
+            participation = command.participation;
+            body = command.body;
+        } else if crate::services::participation_authorization::needs_participation(&body) {
+            return Err(Error::String(
+                crate::services::participation_authorization::REAUTHORIZE_PARTICIPATION.into(),
+            ));
+        }
+    }
+    if crate::services::participation_authorization::needs_participation(&body)
+        && participation.is_none()
+    {
+        return Err(Error::String(
+            crate::services::participation_authorization::REAUTHORIZE_PARTICIPATION.into(),
+        ));
+    }
 
     let election_event = match election_event_id.clone() {
         None => None,
@@ -966,27 +1040,15 @@ pub async fn send_template(
             .await
             .with_context(|| "Error creating a transaction")?;
 
-        let filter = ListUsersFilter {
-            tenant_id: tenant_id.clone(),
-            election_event_id: election_event_id.clone(),
-            election_id: None,
-            area_id: None,
-            realm: realm.clone(),
-            search: None,
-            first_name: None,
-            last_name: None,
-            username: None,
-            email: None,
-            limit: Some(batch_size),
-            offset: Some(processed),
-            user_ids: user_ids.clone(),
-            attributes: None,
-            enabled: None,
-            email_verified: None,
-            sort: None,
-            has_voted: None,
-            authorized_to_election_alias: None,
-        };
+        let filter = bulk_send_filter(
+            &tenant_id,
+            election_event_id.as_deref(),
+            &realm,
+            user_ids.clone(),
+            participation.as_ref(),
+            batch_size,
+            processed,
+        );
 
         let (users, total_count) = match audience_selection {
             AudienceSelection::NOT_VOTED | AudienceSelection::VOTED => {
@@ -1001,19 +1063,7 @@ pub async fn send_template(
 
         let mut filtered_users = users.clone();
 
-        match audience_selection {
-            AudienceSelection::NOT_VOTED => filtered_users.retain(|user| {
-                user.votes_info
-                    .as_ref()
-                    .map_or(false, |vote_info| vote_info.is_empty())
-            }),
-            AudienceSelection::VOTED => filtered_users.retain(|user| {
-                user.votes_info
-                    .as_ref()
-                    .map_or(false, |vote_info| !vote_info.is_empty())
-            }),
-            _ => {}
-        };
+        retain_participation_audience(&mut filtered_users, &audience_selection);
 
         let mut metrics = Metrics::default();
 

@@ -14,6 +14,11 @@
 //!   deadline and the `sealed` ones still to publish, and enqueues one
 //!   [`seal_ballot_box`] per box.
 //!
+//! - **The ballot database:** once every box of an event is published,
+//!   [`seal_ballot_box`] also seals the event's whole ballot database
+//!   ([`seal_database_of`]); the dispatcher enqueues one box of each event
+//!   whose database record isn't published yet, so a failed run is retried.
+//!
 //! [`seal_ballot_box`] runs on the short queue, which every worker
 //! configuration consumes and long tallies don't hold. Every message
 //! expires [`SEAL_MESSAGE_EXPIRES_SECONDS`] after it is due (beat sends a
@@ -21,7 +26,10 @@
 //! taken without waiting, a box has at most one seal in the event's
 //! electoral-log database, and the status recheck makes a second run a no-op.
 
-use crate::postgres::ballot_box_seal::{list_new_pending, list_open_work_ids};
+use crate::postgres::ballot_box_seal::{
+    list_database_seal_work_ids, list_new_pending, list_open_work_ids, BallotBoxSealStatus,
+};
+use crate::services::ballot_box_seal::database::{seal_database_of, DATABASE_RECORD_NAME};
 use crate::services::ballot_box_seal::publish::{publish_box, PublishOutcome};
 use crate::services::ballot_box_seal::seal::{seal_box, SealOutcome};
 use crate::services::ballot_box_seal::ProductionSealEnvironment;
@@ -74,7 +82,12 @@ pub async fn seal_ballot_boxes() -> Result<()> {
         .await
         .map_err(|error| anyhow!("Error getting the hasura client: {error:?}"))?;
     let transaction = client.transaction().await.map_err(anyhow::Error::from)?;
-    let ids = list_open_work_ids(&transaction, Utc::now(), SEALS_PER_RUN).await?;
+    let mut ids = list_open_work_ids(&transaction, Utc::now(), SEALS_PER_RUN).await?;
+    ids.extend(
+        list_database_seal_work_ids(&transaction, DATABASE_RECORD_NAME, SEALS_PER_RUN).await?,
+    );
+    ids.sort();
+    ids.dedup();
     transaction.commit().await.map_err(anyhow::Error::from)?;
     if ids.is_empty() {
         return Ok(());
@@ -90,7 +103,8 @@ pub async fn seal_ballot_boxes() -> Result<()> {
 }
 
 /// Seals one ballot box if it is pending and due, then publishes it if it
-/// is sealed.
+/// is sealed. Once it is published, seals the event's ballot database if
+/// every box of the event is.
 #[instrument(err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
 // No `expires` here: each send sets it (see `seal_message`), since an
@@ -112,6 +126,13 @@ pub async fn seal_ballot_box(seal_id: String) -> Result<()> {
     let published = publish_box(&mut client, &environment, &seal_id).await?;
     if published == PublishOutcome::Published {
         info!(%seal_id, "Ballot box seal published");
+    }
+    if matches!(
+        published,
+        PublishOutcome::Published | PublishOutcome::NotSealed(BallotBoxSealStatus::Published)
+    ) {
+        let database = seal_database_of(&mut client, &environment, &seal_id).await?;
+        info!(%seal_id, ?database, "Ballot database seal");
     }
     Ok(())
 }

@@ -52,6 +52,7 @@ import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.ModelDuplicateException;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RequiredActionProviderModel;
 import org.keycloak.models.UserCredentialModel;
@@ -64,6 +65,7 @@ import org.keycloak.representations.userprofile.config.UPAttribute;
 import org.keycloak.services.resources.LoginActionsService;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.theme.Theme;
+import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
 import sequent.keycloak.authenticator.MessageOTPAuthenticator;
 import sequent.keycloak.authenticator.Utils.MessageCourier;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
@@ -85,7 +87,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
   /**
    * Auth note an identity verification step sets to say how the applicant's identity was
-   * established: VERIFIED or MANUAL_ENTRY. The approval matrix decides with it.
+   * established, see {@link IdentityMethod}. The approval matrix decides with it. A form can't set
+   * it, see {@link Utils#isFormNote(String, java.util.Set)}.
    */
   public static final String IDENTITY_METHOD = "identity-method";
 
@@ -114,12 +117,48 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
   static final String SUPPORT_REFERENCE_ATTRIBUTE = "supportReference";
 
+  /**
+   * An enrollment windmill accepted but Keycloak rejects as EMAIL_IN_USE, until windmill records
+   * the rejection: its {@link LateRejection}. While set, a reload asks windmill again instead of
+   * showing a result.
+   */
+  static final String EMAIL_IN_USE_REJECTION_NOTE = "emailInUseRejection";
+
+  /** The path of harvest's late EMAIL_IN_USE rejection. */
+  static final String REJECT_EMAIL_IN_USE_PATH = "/reject-application-email-in-use";
+
+  /** The application rejected late as EMAIL_IN_USE, and the voter it matched. */
+  record LateRejection(String applicationId, String userId) {
+    String toNote() {
+      return (applicationId == null ? "" : applicationId) + " " + userId;
+    }
+
+    static LateRejection fromNote(String note) {
+      String[] parts = note.split(" ", 2);
+      return new LateRejection(parts[0], parts.length > 1 ? parts[1] : "");
+    }
+  }
+
+  /** How windmill answered a late EMAIL_IN_USE rejection. */
+  enum LateRejectionOutcome {
+    /** Windmill's application is rejected, now or by an earlier request. */
+    RECORDED,
+    /** Windmill's own checks refused it. */
+    REFUSED,
+    /** Windmill couldn't be asked, or didn't answer. */
+    FAILED
+  }
+
   // Enumerate the rejection reasons
   private enum VerificationRejectionReason {
     INSUFFICIENT_INFORMATION,
     NO_VOTER,
     ALREADY_APPROVED,
     IDENTITY_NOT_VERIFIED,
+    DETAILS_DIFFER,
+    EMAIL_IN_USE,
+    PHONE_IN_USE,
+    PASSPORT_IN_USE,
     OTHER,
     NO_REASON_GIVEN;
 
@@ -135,10 +174,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       return NO_REASON_GIVEN;
     }
 
-    // Java self method.
-    // Self Method to check if the rejection reason is ALREADY_APPROVED
-    public boolean isAlreadyApproved() {
-      return this == ALREADY_APPROVED;
+    // Rejections that aren't about the applicant's data, so there are no mismatches to show
+    public boolean hidesMismatches() {
+      return this == ALREADY_APPROVED
+          || this == EMAIL_IN_USE
+          || this == PHONE_IN_USE
+          || this == PASSPORT_IN_USE;
     }
   }
 
@@ -165,6 +206,13 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
     // Prevent multiple submissions
     if (completedVerification) {
+      String lateRejection =
+          context.getAuthenticationSession().getAuthNote(EMAIL_IN_USE_REJECTION_NOTE);
+      if (lateRejection != null) {
+        // Windmill hasn't recorded the rejection yet: ask again rather than show a result
+        rejectEmailInUse(context, LateRejection.fromNote(lateRejection));
+        return;
+      }
       String template = null;
       String verificationStatus =
           context.getAuthenticationSession().getAuthNote(VERIFICATION_STATUS);
@@ -219,8 +267,14 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                   EnrollmentWindows.dateTimeZoneMessageKey(
                       context.getRealm(), context.getSession().getContext().resolveLocale(null)))
               .createForm(template);
-      context.challenge(form);
+      context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
 
+      return;
+    }
+
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      // The voter chose an authenticator app: it is set up before the application is sent.
+      EnrollmentAuthenticatorApp.challenge(context);
       return;
     }
 
@@ -250,7 +304,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.getAuthenticationSession().getAuthNote(RegistrationPage.FIELD_PASSWORD);
 
     CredentialModel passwordModel = Utils.buildPassword(context.getSession(), password);
-    CredentialModel otpCredential = MessageOTPCredentialModel.create(/* isSetup= */ true);
+    Optional<CredentialModel> appCredential =
+        EnrollmentAuthenticatorApp.confirmedCredential(realm, context.getAuthenticationSession());
+    CredentialModel otpCredential =
+        appCredential.orElseGet(() -> MessageOTPCredentialModel.create(/* isSetup= */ true));
     List<CredentialModel> credentials = Arrays.asList(passwordModel, otpCredential);
 
     Map<String, Object> annotationsMap = new HashMap<>();
@@ -259,10 +316,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     annotationsMap.put(UNSET_ATTRIBUTES, unsetAttributes);
     annotationsMap.put("credentials", credentials);
     annotationsMap.put("sessionId", sessionId);
-    String identityMethod = context.getAuthenticationSession().getAuthNote(IDENTITY_METHOD);
-    if (identityMethod != null) {
-      annotationsMap.put(IDENTITY_METHOD, identityMethod);
-    }
+    putIdentityMethod(annotationsMap, context.getAuthenticationSession());
     annotationsMap.put(
         NO_MATCHING_VOTER_POLICY,
         NoMatchingVoterPolicy.fromConfig(config.getConfig().get(NO_MATCHING_VOTER_POLICY)).name());
@@ -287,6 +341,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     String rejectionReason = null;
     JsonNode fieldsMatchNode = null;
     Map<String, String> applicantDataMap = null;
+    String applicationId = null;
 
     try {
       applicantDataMap =
@@ -315,10 +370,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.attempted();
         context.failureChallenge(
             AuthenticationFlowError.INTERNAL_ERROR,
-            context
-                .form()
-                .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
-                .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+            EnrollmentDocumentPolicy.forRegistrationRoute(
+                context,
+                context
+                    .form()
+                    .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
+                    .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
         return;
       }
 
@@ -361,10 +418,11 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       // The application record's id gives the reference the voter quotes to support. Older harvest
       // versions don't return it; the page then shows no reference.
       JsonNode applicationIdNode = verificationResult.get("application_id");
-      SupportReference.of(
-              applicationIdNode == null || applicationIdNode.isNull()
-                  ? null
-                  : applicationIdNode.asText())
+      applicationId =
+          applicationIdNode == null || applicationIdNode.isNull()
+              ? null
+              : applicationIdNode.asText();
+      SupportReference.of(applicationId)
           .ifPresentOrElse(
               reference ->
                   context.getAuthenticationSession().setAuthNote(SUPPORT_REFERENCE_NOTE, reference),
@@ -445,7 +503,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                           context.getRealm(),
                           context.getSession().getContext().resolveLocale(null)))
                   .createForm("registration-manual-finish.ftl");
-          context.challenge(form);
+          context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
           context.getEvent().success();
 
           sendManualCommunication(
@@ -463,13 +521,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
         if ("REJECTED".equals(verificationStatus)) {
 
-          // Do not show the mismatches details if the rejection reason is that it was alrady
-          // approved
-          if (!VerificationRejectionReason.fromString(rejectionReason).isAlreadyApproved()) {
-            log.infov("Application was not already approved.");
+          if (!VerificationRejectionReason.fromString(rejectionReason).hidesMismatches()) {
             context.form().setAttribute("mismatchedFields", mismatchedFields);
           } else {
-            log.infov("Application was already approved, not showing mismatches.");
+            log.infov("Rejected as {0}, not showing mismatches.", rejectionReason);
           }
 
           Response form =
@@ -478,7 +533,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                   .setAttribute("rejectReason", rejectionReason)
                   .createForm("registration-rejected-finish.ftl");
 
-          context.challenge(form);
+          context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
           context
               .getEvent()
               .error(
@@ -501,10 +556,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         error.printStackTrace();
         context.failureChallenge(
             AuthenticationFlowError.INTERNAL_ERROR,
-            context
-                .form()
-                .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-                .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+            EnrollmentDocumentPolicy.forRegistrationRoute(
+                context,
+                context
+                    .form()
+                    .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                    .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
         return;
       }
     }
@@ -529,10 +586,26 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.attempted();
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(Utils.ERROR_USER_ATTRIBUTES_NOT_UNSET_ERROR, sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_USER_ATTRIBUTES_NOT_UNSET_ERROR, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
+      return;
+    }
+
+    // Keycloak keeps emails unique: setting another voter's email would fail
+    // and roll back the whole update
+    List<String> newEmail = Utils.getAttributeValuesFromAuthNote(context, "email");
+    if (emailInUse(
+        context.getSession(),
+        context.getRealm(),
+        user,
+        updateAttributesList,
+        newEmail == null || newEmail.isEmpty() ? null : newEmail.get(0))) {
+      log.error("authenticate(): the email belongs to another user");
+      rejectEmailInUse(context, new LateRejection(applicationId, user.getId()));
       return;
     }
 
@@ -608,7 +681,9 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.getEvent().detail(Details.AUTH_TYPE, authType);
     }
 
-    if (auto2FA) {
+    if (appCredential.isPresent()) {
+      user.credentialManager().createCredentialThroughProvider(appCredential.get());
+    } else if (auto2FA) {
       // Generate a MessageOTP credential for the user and remove the required
       // action
       MessageOTPCredentialProvider credentialProvider = getCredentialProvider(context.getSession());
@@ -647,10 +722,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
           log.errorv("there was an error {0}", error);
           context.failureChallenge(
               AuthenticationFlowError.INTERNAL_ERROR,
-              context
-                  .form()
-                  .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+              EnrollmentDocumentPolicy.forRegistrationRoute(
+                  context,
+                  context
+                      .form()
+                      .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                      .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
           return;
         }
       }
@@ -664,8 +741,28 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       // Clear the user and show the finish form.
       context.clearUser();
       Response form = context.form().createForm("registration-finish.ftl");
-      context.challenge(form);
+      context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
     }
+  }
+
+  /** The identity method a verification step established, empty when none did. */
+  public static Optional<IdentityMethod> identityMethod(AuthenticationSessionModel authSession) {
+    String note = authSession.getAuthNote(IDENTITY_METHOD);
+    Optional<IdentityMethod> method = IdentityMethod.fromNote(note);
+    if (note != null && method.isEmpty()) {
+      log.warnv("identityMethod(): ignoring the unknown identity method {0}", note);
+    }
+    return method;
+  }
+
+  /**
+   * Adds the identity method to the application's annotations, only when a verification step
+   * established a known one.
+   */
+  static void putIdentityMethod(
+      Map<String, Object> annotations, AuthenticationSessionModel authSession) {
+    identityMethod(authSession)
+        .ifPresent(method -> annotations.put(IDENTITY_METHOD, method.name()));
   }
 
   private static String telUserAttribute(AuthenticationFlowContext context) {
@@ -740,16 +837,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.info("getMismatchedFields(): field=" + field.getKey() + "..");
       if (!field.getValue().asBoolean()) {
         String key = field.getKey();
-        String value = null;
-        // Special case for first and middle name (for DL and SB)
-        if (key.equals("firstName.middleName")) {
-          String firstName = applicantDataMap.get("firstName");
-          String middleName = applicantDataMap.get("middleName");
-          value = firstName != null ? firstName : "" + ", " + middleName != null ? middleName : "";
-          key = "First name, Middle name";
-        } else {
-          value = applicantDataMap.get(key);
-        }
+        String value = applicantDataMap.get(key);
         log.info("getMismatchedFields(): field=" + key + ", value = " + value);
 
         if (value == null) {
@@ -842,6 +930,182 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     return Optional.empty();
   }
 
+  /**
+   * Whether the enrollment would set an email another user of the realm has, in a realm that keeps
+   * emails unique. A realm that allows duplicate emails accepts it.
+   */
+  static boolean emailInUse(
+      KeycloakSession session,
+      RealmModel realm,
+      UserModel user,
+      List<String> updateAttributes,
+      String email) {
+    if (email == null
+        || email.isBlank()
+        || !updateAttributes.contains("email")
+        || realm.isDuplicateEmailsAllowed()) {
+      return false;
+    }
+    UserModel holder;
+    try {
+      holder = session.users().getUserByEmail(realm, email.trim());
+    } catch (ModelDuplicateException several) {
+      // Several users have it, so at least one is not this voter
+      return true;
+    }
+    return holder != null && !holder.getId().equals(user.getId());
+  }
+
+  /**
+   * Rejects, after windmill accepted it, an enrollment whose email another voter has. Windmill
+   * rejects these itself, so this only happens when another voter takes the email in between, or
+   * with a windmill that doesn't check.
+   *
+   * <p>Windmill must record the rejection first: until it does, the session keeps {@link
+   * #EMAIL_IN_USE_REJECTION_NOTE}, the voter sees an error, and a reload asks windmill again. Only
+   * once recorded do the session notes say REJECTED, so a reload shows the rejection again (never
+   * the success page), and the voter is told as for any rejection.
+   */
+  void rejectEmailInUse(AuthenticationFlowContext context, LateRejection rejection) {
+    String reason = VerificationRejectionReason.EMAIL_IN_USE.name();
+    AuthenticationSessionModel authSession = context.getAuthenticationSession();
+    String sessionId = authSession.getParentSession().getId();
+    authSession.setAuthNote(EMAIL_IN_USE_REJECTION_NOTE, rejection.toNote());
+
+    LateRejectionOutcome outcome = recordEmailInUseRejection(context, rejection);
+    if (outcome != LateRejectionOutcome.RECORDED) {
+      log.errorv(
+          "rejectEmailInUse(): windmill didn't record the rejection of application {0}: {1}",
+          rejection.applicationId(), outcome);
+      context.getEvent().detail("email_in_use_rejection", outcome.name()).error(reason);
+      // Refused for good: asking again won't help, so the voter is told to start again. A reload
+      // still asks again, and never shows a result windmill hasn't recorded.
+      context.failureChallenge(
+          AuthenticationFlowError.INTERNAL_ERROR,
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(
+                      outcome == LateRejectionOutcome.REFUSED
+                          ? Utils.ERROR_EMAIL_IN_USE_NOT_RECORDED
+                          : Utils.ERROR_GENERATING_APPROVAL,
+                      sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
+      return;
+    }
+
+    authSession.setAuthNote(VERIFICATION_STATUS, "REJECTED");
+    authSession.setAuthNote(VERIFICATION_REJECTION_REASON, reason);
+    authSession.removeAuthNote(VERIFICATION_MISMATCHED_FIELDS);
+    authSession.setAuthNote(VERIFICATION_COMPLETED, Boolean.toString(Boolean.TRUE));
+    authSession.removeAuthNote(EMAIL_IN_USE_REJECTION_NOTE);
+
+    context.challenge(
+        EnrollmentDocumentPolicy.forRegistrationRoute(
+            context,
+            context
+                .form()
+                .setAttribute("rejectReason", reason)
+                .createForm("registration-rejected-finish.ftl")));
+    context.getEvent().error(reason);
+
+    try {
+      sendRejectCommunication(
+          context.getSession(),
+          context.getRealm(),
+          MessageCourier.fromString(
+              context.getAuthenticatorConfig().getConfig().get(MESSAGE_COURIER_ATTRIBUTE)),
+          authSession.getAuthNote("email"),
+          authSession.getAuthNote(PHONE_NUMBER_ATTRIBUTE),
+          reason,
+          new HashMap<>(),
+          enrollmentRecipient(context),
+          context);
+    } catch (Exception error) {
+      log.errorv("rejectEmailInUse(): the rejection was not sent: {0}", error);
+      context.failureChallenge(
+          AuthenticationFlowError.INTERNAL_ERROR,
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
+    }
+  }
+
+  /** Asks windmill to record the late rejection, and how it answered. */
+  LateRejectionOutcome recordEmailInUseRejection(
+      AuthenticationFlowContext context, LateRejection rejection) {
+    if (rejection.applicationId() == null
+        || rejection.applicationId().isBlank()
+        || rejection.userId().isBlank()) {
+      // An older harvest that doesn't name the application
+      return LateRejectionOutcome.FAILED;
+    }
+    int status;
+    try {
+      status = postEmailInUseRejection(context, rejection);
+    } catch (IOException error) {
+      log.errorv("recordEmailInUseRejection(): {0}", error);
+      return LateRejectionOutcome.FAILED;
+    } catch (InterruptedException error) {
+      Thread.currentThread().interrupt();
+      return LateRejectionOutcome.FAILED;
+    }
+    log.infov("recordEmailInUseRejection(): status {0}", status);
+    if (status == Response.Status.OK.getStatusCode()) {
+      return LateRejectionOutcome.RECORDED;
+    }
+    return status == Response.Status.CONFLICT.getStatusCode()
+        ? LateRejectionOutcome.REFUSED
+        : LateRejectionOutcome.FAILED;
+  }
+
+  /** Posts the late rejection to harvest, as the tenant's service account; its HTTP status. */
+  int postEmailInUseRejection(AuthenticationFlowContext context, LateRejection rejection)
+      throws IOException, InterruptedException {
+    String realmId = context.getRealm().getId();
+    String tenantId = getTenantId(context.getSession(), realmId);
+    return sendEmailInUseRejection(
+        this.harvestUrl,
+        tokenClient.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenantId)),
+        tenantId,
+        getElectionEventId(context.getSession(), realmId),
+        context.getAuthenticationSession().getParentSession().getId(),
+        rejection);
+  }
+
+  /**
+   * Sends harvest's {@link #REJECT_EMAIL_IN_USE_PATH} request: the body names the application, the
+   * enrollment session and the matched voter, as harvest's {@code EmailInUseRejectionBody}.
+   */
+  static int sendEmailInUseRejection(
+      String harvestDomain,
+      String token,
+      String tenantId,
+      String electionEventId,
+      String sessionId,
+      LateRejection rejection)
+      throws IOException, InterruptedException {
+    Map<String, String> body = new HashMap<>();
+    body.put("tenant_id", tenantId);
+    body.put("election_event_id", electionEventId);
+    body.put("application_id", rejection.applicationId());
+    body.put("session_id", sessionId);
+    body.put("user_id", rejection.userId());
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create("http://" + harvestDomain + REJECT_EMAIL_IN_USE_PATH))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token)
+            .timeout(REQUEST_TIMEOUT)
+            .POST(HttpRequest.BodyPublishers.ofString(new ObjectMapper().writeValueAsString(body)))
+            .build();
+    return HARVEST_CLIENT.send(request, HttpResponse.BodyHandlers.ofString()).statusCode();
+  }
+
   private void updateUserAttributes(
       UserModel user, AuthenticationFlowContext context, List<String> attributes) {
     // Get the fields_match from auth session
@@ -880,6 +1144,14 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         continue;
       }
 
+      List<String> documentTypes = Utils.getAttributeValuesFromAuthNote(context, ID_CARD_TYPE);
+      if (keepsRegistryName(
+          attribute,
+          documentTypes == null || documentTypes.isEmpty() ? null : documentTypes.get(0))) {
+        log.infov("Keeping the registry voter's {0}: the passport doesn't give it", attribute);
+        continue;
+      }
+
       List<String> values = Utils.getAttributeValuesFromAuthNote(context, attribute);
       log.infov("Values for attribute {0}: {1}", attribute, values);
 
@@ -899,6 +1171,21 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     }
   }
 
+  /** The identity document type the voter enrolled with. */
+  static final String ID_CARD_TYPE = "sequent.read-only.id-card-type";
+
+  /**
+   * Whether enrolling keeps the registry voter's value of an attribute, whatever the update
+   * attributes say: a passport's given names never replace the voter's first and middle names. The
+   * passport reader returns the given names of the machine-readable zone in the first name, and a
+   * Philippine passport prints the middle name only in the visual zone, so the voter keeps the
+   * registry's middle name and the first name it goes with.
+   */
+  static boolean keepsRegistryName(String attribute, String documentType) {
+    return "philippinePassport".equals(documentType)
+        && ("firstName".equals(attribute) || "middleName".equals(attribute));
+  }
+
   private List<String> parseAttributesList(String attributes) {
     if (attributes == null || attributes.trim().isEmpty()) {
       return Collections.emptyList();
@@ -909,6 +1196,13 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   @Override
   public void action(AuthenticationFlowContext context) {
     log.info("action(): start");
+
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      if (EnrollmentAuthenticatorApp.confirm(context)) {
+        authenticate(context);
+      }
+      return;
+    }
 
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();
@@ -1014,8 +1308,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
             NO_MATCHING_VOTER_POLICY,
             "No matching voter",
             "What an enrollment whose identity matches no voter of the census becomes: REJECT"
-                + " rejects it, PENDING_APPROVAL leaves it pending in the election event's"
-                + " Approvals, for an election manager to review.",
+                + " (the default) rejects it, with notice; PENDING_APPROVAL leaves it pending in"
+                + " the election event's Approvals, for an election manager to review.",
             ProviderConfigProperty.LIST_TYPE,
             NoMatchingVoterPolicy.REJECT.name());
     noMatchingVoterPolicy.setOptions(

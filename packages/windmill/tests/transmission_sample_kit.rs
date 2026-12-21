@@ -33,6 +33,9 @@ use windmill::services::consolidation::eml_types::{ACMJson, ACMTrustee};
 use windmill::services::consolidation::results_csv::{results_csv, ResultsCsvRow};
 use windmill::services::consolidation::sealing::{ecies_encrypt, openssl_enc_encrypt};
 use windmill::services::consolidation::transmission_package::{compress_hash_eml, render_eml};
+use windmill::services::consolidation::transmission_readiness::{
+    package_problems, readiness_error, Issue, Level,
+};
 use windmill::services::consolidation::verify_transmission_package::{
     verify_transmission_package, Refusal, VerifyOptions,
 };
@@ -562,4 +565,86 @@ fn t7_altered_copies_are_refused() {
     assert!(refused(&package, &kit("other-destination-private-key.pem"))
         .iter()
         .any(|refusal| matches!(refusal, Refusal::SealedForAnotherKey { .. })));
+}
+
+/// The sample configuration's records as Step keeps them.
+fn records() -> (ElectionEvent, Election, Area) {
+    let config = config();
+    let event = serde_json::from_value(row(
+        json!({"is_archived": false, "encryption_protocol": "RSA256"}),
+        &config["election_event"]["annotations"],
+    ))
+    .unwrap();
+    let post = serde_json::from_value(row(
+        json!({"election_event_id": "e"}),
+        &config["post"]["annotations"],
+    ))
+    .unwrap();
+    let country = serde_json::from_value(row(
+        json!({"election_event_id": "e", "name": "Spain"}),
+        &config["country"]["annotations"],
+    ))
+    .unwrap();
+    (event, post, country)
+}
+
+/// T8 (meta#15538): the sample, with its manual-receipt destination, is
+/// ready: nothing the package reads is missing.
+#[test]
+fn t8_the_sample_configuration_is_ready_for_a_package() {
+    let (event, post, country) = records();
+    let reports = reports(&read_sample());
+    let problems = package_problems(&event, &post, &country, &reports);
+    assert_eq!(problems, vec![]);
+    assert_eq!(readiness_error(&problems), None);
+}
+
+/// T9 (meta#15538): what the rc.42 demo had, an election with no
+/// annotations, a contest without its MIRU id and a candidate without its
+/// affiliation, is reported all at once, each at its own level, without
+/// any value and without inventing the affiliation.
+#[test]
+fn t9_every_missing_field_is_reported_at_its_level_without_values() {
+    let (event, mut post, country) = records();
+    post.annotations = None;
+    let mut sample = read_sample();
+    let contest = &mut sample.contests[0];
+    let annotations = contest.annotations.as_mut().unwrap();
+    annotations.remove("miru:contest-id");
+    let candidate = &mut contest.candidates[0];
+    let affiliation = "miru:candidate-affiliation-party";
+    candidate.annotations.as_mut().unwrap().remove(affiliation);
+    let reports = reports(&sample);
+
+    let problems = package_problems(&event, &post, &country, &reports);
+    let found: Vec<(Level, Option<&str>, &Issue)> = problems
+        .iter()
+        .map(|p| (p.level, p.field.as_deref(), &p.issue))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (Level::Election, None, &Issue::NoAnnotations),
+            (Level::Contest, Some("miru:contest-id"), &Issue::Missing),
+            (Level::Candidate, Some(affiliation), &Issue::Missing),
+        ]
+    );
+    let message = readiness_error(&problems).unwrap();
+    assert!(message.contains("election (00000000-"), "{message}");
+    assert!(!message.contains("election event"), "{message}");
+    // No value of any record: not an SBEI user, a certificate or the
+    // destination.
+    let config = config();
+    let event_annotations = config["election_event"]["annotations"].as_object().unwrap();
+    for key in ["miru:sbei-users", "miru:root-ca", "miru:intermediate-cas"] {
+        let value = &event_annotations[key];
+        let text = match value.as_str() {
+            Some(text) => text.to_string(),
+            None => value.to_string(),
+        };
+        assert!(!message.contains(&text), "{key} leaked");
+    }
+    // The generator still refuses the same records, at the right level.
+    let error = post.get_annotations().unwrap_err().to_string();
+    assert_eq!(error, "Missing election annotations");
 }

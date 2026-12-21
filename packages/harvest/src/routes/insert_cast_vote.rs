@@ -88,6 +88,7 @@ pub async fn insert_cast_vote(
                             .clone()
                             .map(|country_code| country_code.to_string()),
                         username: &claims.preferred_username,
+                        user_agent: &user_info.user_agent,
                     },
                 )
                 .await
@@ -116,16 +117,16 @@ pub async fn insert_cast_vote(
         Err(e) => Err(e),
     };
 
-    let (inserted_cast_vote, pending_cast_vote_id) = insert_result
-    .map_err(|cast_vote_err| {
-        let duration = start.elapsed();
-        info!(
-            "insert-cast-vote took {} ms to complete but failed with error={cast_vote_err:?}",
-            duration.as_millis()
-        );
+    let (inserted_cast_vote, pending_cast_vote_id) =
+        insert_result.map_err(|cast_vote_err| {
+            let duration = start.elapsed();
+            info!(
+                "insert-cast-vote took {} ms to complete but was refused",
+                duration.as_millis()
+            );
 
-        cast_vote_error_response(cast_vote_err)
-    })?;
+            cast_vote_error_response(cast_vote_err)
+        })?;
 
     // If there is no error:
     let duration = start.elapsed();
@@ -318,6 +319,7 @@ pub(crate) fn cast_vote_error_response(
         ),
         CastVoteError::BallotVoterSignatureFailed(_)
         | CastVoteError::BallotVoterSignatureRequired
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotStyleMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureRequired
@@ -343,7 +345,19 @@ pub(crate) fn cast_vote_error_response(
             &msg,
             ErrorCode::BallotIdMismatch,
         ),
+        CastVoteError::DemoPublication => ErrorResponse::new(
+            Status::Conflict,
+            ErrorCode::DemoPublication.to_string().as_str(),
+            ErrorCode::DemoPublication,
+        ),
         CastVoteError::GetBallotStyleFailed(_) => ErrorResponse::new(
+            Status::InternalServerError,
+            ErrorCode::InternalServerError.to_string().as_str(),
+            ErrorCode::InternalServerError,
+        ),
+        // The event's sealing (its key, its pin) is not the voter's to fix:
+        // nothing about it is answered.
+        CastVoteError::BallotSealFailed(_) => ErrorResponse::new(
             Status::InternalServerError,
             ErrorCode::InternalServerError.to_string().as_str(),
             ErrorCode::InternalServerError,

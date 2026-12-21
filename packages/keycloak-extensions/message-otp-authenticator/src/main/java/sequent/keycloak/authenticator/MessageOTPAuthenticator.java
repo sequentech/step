@@ -25,6 +25,7 @@ import org.keycloak.sessions.AuthenticationSessionModel;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialProvider;
 import sequent.keycloak.authenticator.messaging.CodeChannels;
+import sequent.keycloak.authenticator.messaging.ContactHolders;
 import sequent.keycloak.authenticator.messaging.MessageAttemptState;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessageReason;
@@ -48,7 +49,9 @@ public class MessageOTPAuthenticator
   public static final String TOO_MANY_ATTEMPTS_KEY = "messageOtp.auth.tooManyAttempts";
 
   public static final String MESSENGER_NOT_CONFIRMED = "Messenger link not confirmed";
+  public static final String CONTACT_IN_USE = "Contact used by another voter";
   public static final String NO_CHANNEL = "No channel to send the code";
+  public static final String CODE_NOT_SENT = "Code not sent";
   public static final String INTERNAL_ERROR = "InternalError";
   private static final String CODE_SEND_FAILED = "Code send failed";
 
@@ -122,6 +125,16 @@ public class MessageOTPAuthenticator
           exhaustedForm(context, configMap, messageCourier, deferredUser));
       return;
     }
+    if (StepBack.requested(parameters)) {
+      if (offersBack(context, configMap, deferredUser) && StepBack.toPreviousStep(context)) {
+        // Neither the code nor what an earlier code verified may stand for a contact the voter may
+        // change on an earlier step.
+        Utils.forgetCodeAndVerification(authSession);
+      } else {
+        intiateForm(context, FormRequest.SHOW);
+      }
+      return;
+    }
     if (resend != null && resend.equals("true")) {
       intiateForm(context, FormRequest.RESEND);
       return;
@@ -186,13 +199,15 @@ public class MessageOTPAuthenticator
         if (execution.isRequired()) {
           context.failureChallenge(
               AuthenticationFlowError.ACCESS_DENIED,
-              context
-                  .form()
-                  .setError(
-                      context.form().getMessage("messageOtp.auth.codeWithOtl")
-                          + "<br><br>code_id: "
-                          + sessionId)
-                  .createErrorPage(Response.Status.BAD_REQUEST));
+              EnrollmentDocumentPolicy.forRegistrationRoute(
+                  context,
+                  context
+                      .form()
+                      .setError(
+                          context.form().getMessage("messageOtp.auth.codeWithOtl")
+                              + "<br><br>code_id: "
+                              + sessionId)
+                      .createErrorPage(Response.Status.BAD_REQUEST)));
 
           return;
         } else if (execution.isConditional() || execution.isAlternative()) {
@@ -261,6 +276,25 @@ public class MessageOTPAuthenticator
             return;
           }
 
+          // An enrollment brings a new voter: the contact it proved may already be another
+          // voter's (meta#15452). Asked only now, so only who controls a contact learns it is
+          // taken, and before the identity check, so nobody goes through it for nothing.
+          if (deferredUser && isValid && contactInUse(context, configMap, verifiedChannel)) {
+            log.warn("action(): the enrollment's contact is another voter's; not verified");
+            context.getEvent().error(CONTACT_IN_USE);
+            LoginFormsProvider form =
+                context
+                    .form()
+                    .setError(
+                        context.form().getMessage(ACCOUNT_IN_USE_KEY)
+                            + "<br><br>code_id: "
+                            + sessionId);
+            context.failureChallenge(
+                AuthenticationFlowError.INVALID_CREDENTIALS,
+                codeForm(context, form, configMap, messageCourier, deferredUser, false, false));
+            return;
+          }
+
           // Set email as verified in the auth note only if we actually verified
           // the email or email and/or sms
           if (messageCourier == Utils.MessageCourier.BOTH
@@ -305,50 +339,48 @@ public class MessageOTPAuthenticator
               isOtl);
         }
       } else {
-        // invalid
+        // invalid: the code page again, also where this step is one of the alternatives, as
+        // Keycloak's own code form does. Handing over to the next alternative would end the sign-in
+        // in an error page for a voter who has no other way.
         boolean attemptsExhausted = Utils.registerFailedAttempt(authSession, configMap, challenge);
         context.getEvent().error(attemptsExhausted ? TOO_MANY_ATTEMPTS : INVALID_CODE);
 
-        AuthenticationExecutionModel execution = context.getExecution();
-        if (execution.isRequired()) {
-          Response page;
-          if (attemptsExhausted) {
-            page = exhaustedForm(context, configMap, messageCourier, deferredUser);
-          } else {
-            LoginFormsProvider form =
-                context
-                    .form()
-                    .setError(
-                        context.form().getMessage("messageOtp.auth.codeInvalid")
-                            + "<br><br>code_id: "
-                            + sessionId);
-            page = codeForm(context, form, configMap, messageCourier, deferredUser, false, false);
-          }
-          context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
-
-          Utils.sendFeedback(
-              config,
-              session,
-              user,
-              authSession,
-              messageCourier,
-              /* success */ false,
-              deferredUser,
-              isOtl);
-
-        } else if (execution.isConditional() || execution.isAlternative()) {
-          context.attempted();
+        Response page;
+        if (attemptsExhausted) {
+          page = exhaustedForm(context, configMap, messageCourier, deferredUser);
+        } else {
+          LoginFormsProvider form =
+              context
+                  .form()
+                  .setError(
+                      context.form().getMessage("messageOtp.auth.codeInvalid")
+                          + "<br><br>code_id: "
+                          + sessionId);
+          page = codeForm(context, form, configMap, messageCourier, deferredUser, false, false);
         }
+        context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
+
+        Utils.sendFeedback(
+            config,
+            session,
+            user,
+            authSession,
+            messageCourier,
+            /* success */ false,
+            deferredUser,
+            isOtl);
       }
 
     } catch (IOException error) {
       log.error("Error verifying OTP");
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
     }
   }
 
@@ -365,6 +397,34 @@ public class MessageOTPAuthenticator
           MessageChannel.parse(authSession.getAuthNote(MessagingAttributes.NOTE_CODE_CHANNEL));
       case BOTH, NONE -> Optional.empty();
     };
+  }
+
+  /**
+   * Whether the contact an enrolling voter just proved is already held by as many voters as the
+   * realm allows ({@code max-receiver-reuse}). Messenger's account is the one {@link
+   * #confirmMessenger} confirmed; the other channels' contact is where the code was sent.
+   */
+  private static boolean contactInUse(
+      AuthenticationFlowContext context,
+      Map<String, String> configMap,
+      Optional<MessageChannel> verifiedChannel) {
+    if (verifiedChannel.isEmpty()) {
+      return false;
+    }
+    AuthenticationSessionModel authSession = context.getAuthenticationSession();
+    MessageChannel channel = verifiedChannel.get();
+    String contact =
+        authSession.getAuthNote(
+            channel == MessageChannel.MESSENGER
+                ? MessagingAttributes.NOTE_VERIFIED_MESSENGER_ID
+                : MessagingAttributes.NOTE_CODE_DESTINATION);
+    return ContactHolders.atLimit(
+        context.getSession(),
+        context.getRealm(),
+        channel,
+        contact,
+        configMap.get(Utils.TEL_USER_ATTRIBUTE),
+        configMap.get(Utils.MAX_RECEIVER_REUSE));
   }
 
   /**
@@ -616,10 +676,12 @@ public class MessageOTPAuthenticator
               voterChannelLabel(context, session, user, deferredUser, authSession);
           context.failureChallenge(
               AuthenticationFlowError.INVALID_USER,
-              context
-                  .form()
-                  .setError(refusal.messageKey(), channelLabel)
-                  .createErrorPage(Response.Status.BAD_REQUEST));
+              EnrollmentDocumentPolicy.forRegistrationRoute(
+                  context,
+                  context
+                      .form()
+                      .setError(refusal.messageKey(), channelLabel)
+                      .createErrorPage(Response.Status.BAD_REQUEST)));
           return;
         }
         Optional<String> newPage =
@@ -649,10 +711,12 @@ public class MessageOTPAuthenticator
                 .error(NO_CHANNEL);
             context.failureChallenge(
                 AuthenticationFlowError.INVALID_USER,
-                context
-                    .form()
-                    .setError(RECONNECT_NEEDS_PASSWORD_KEY)
-                    .createErrorPage(Response.Status.BAD_REQUEST));
+                EnrollmentDocumentPolicy.forRegistrationRoute(
+                    context,
+                    context
+                        .form()
+                        .setError(RECONNECT_NEEDS_PASSWORD_KEY)
+                        .createErrorPage(Response.Status.BAD_REQUEST)));
             return;
           }
           log.info("intiateForm(): the voter's Messenger Page changed; reconnecting at sign-in");
@@ -664,8 +728,14 @@ public class MessageOTPAuthenticator
         }
       }
 
+      // After Back (StepBack) the step's first code waits for the resend timer of the last one,
+      // whatever contact it goes to now. Otherwise a step without a live code sends one at once.
+      boolean paced = authSession.getAuthNote(Utils.CODE_PACED) != null;
+      boolean noCode = isOtl ? paced && !"false".equals(otlVisited) : code == null;
       boolean firstSend =
-          request == FormRequest.SHOW && !failedSend && ((code == null && !isOtl) || ttl == null);
+          request == FormRequest.SHOW
+              && !failedSend
+              && (ttl == null || (noCode && (!paced || allowResend)));
       boolean send = firstSend || (resend && allowResend);
       boolean codeJustSent = false;
       if (send) {
@@ -699,32 +769,32 @@ public class MessageOTPAuthenticator
         log.info("OTP not resent because we had another one already");
       }
 
+      // Back left no live code: the page says so, and its countdown shows the wait left.
+      LoginFormsProvider form =
+          paced && noCode && !send ? context.form().setInfo(NO_CODE_KEY) : context.form();
       context.challenge(
-          codeForm(
-              context,
-              context.form(),
-              configMap,
-              messageCourier,
-              deferredUser,
-              codeJustSent,
-              send));
+          codeForm(context, form, configMap, messageCourier, deferredUser, codeJustSent, send));
     } catch (Exception error) {
       log.error("Error resending OTP");
-      if (neutral && !deferredUser) {
-        // A failed provider call must not reveal that the identifier has an account.
-        authSession.removeAuthNote(Utils.CODE);
-        Utils.clearMessengerLink(authSession);
+      // A code that could not be sent leaves the step open: no live code, the resend timer of a
+      // send, and the code page saying so. What the voter did in earlier steps stays in the
+      // session, and the resend sends a new code.
+      authSession.removeAuthNote(Utils.CODE);
+      Utils.clearMessengerLink(authSession);
+      authSession.setAuthNote(
+          MessagingAttributes.NOTE_DELIVERY_STATE, MessageAttemptState.FAILED.name());
+      if (authSession.getAuthNote(Utils.CODE_TTL) == null) {
+        long lifetime = Long.parseLong(configMap.get(Utils.CODE_TTL)) * 1000L;
         authSession.setAuthNote(
-            MessagingAttributes.NOTE_DELIVERY_STATE, MessageAttemptState.FAILED.name());
-        if (authSession.getAuthNote(Utils.CODE_TTL) == null) {
-          long lifetime = Long.parseLong(configMap.get(Utils.CODE_TTL)) * 1000L;
-          authSession.setAuthNote(
-              Utils.CODE_TTL, Long.toString(System.currentTimeMillis() + lifetime));
-        }
-        String reason =
-            MessageReason.SMS_PROVIDER_SENDS_ONLY_CODES.reason().equals(error.getMessage())
-                ? MessageReason.SMS_PROVIDER_SENDS_ONLY_CODES.reason()
-                : CODE_SEND_FAILED;
+            Utils.CODE_TTL, Long.toString(System.currentTimeMillis() + lifetime));
+      }
+      String reason =
+          MessageReason.SMS_PROVIDER_SENDS_ONLY_CODES.reason().equals(error.getMessage())
+              ? MessageReason.SMS_PROVIDER_SENDS_ONLY_CODES.reason()
+              : CODE_SEND_FAILED;
+      if (neutral && !deferredUser) {
+        // A failed provider call must not reveal that the identifier has an account: the page
+        // reads as it does after a send.
         context.getEvent().detail("reason", reason).error(NO_CHANNEL);
         context.challenge(
             codeForm(
@@ -737,12 +807,16 @@ public class MessageOTPAuthenticator
                 send(request)));
         return;
       }
-      context.failureChallenge(
-          AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+      context.getEvent().detail("reason", reason).error(CODE_NOT_SENT);
+      context.challenge(
+          codeForm(
+              context,
+              context.form(),
+              configMap,
+              messageCourier,
+              deferredUser,
+              false,
+              send(request)));
     }
   }
 
@@ -804,6 +878,19 @@ public class MessageOTPAuthenticator
     return channel.map(c -> context.form().getMessage(c.labelKey())).orElse("");
   }
 
+  /**
+   * Whether the code page offers Back, and so accepts it. Not once the attempts are used up: only a
+   * restart is left. Never on a neutral page: whether the previous step set a user tells whether
+   * the identifier has an account (R3-04).
+   */
+  private static boolean offersBack(
+      AuthenticationFlowContext context, Map<String, String> configMap, boolean deferredUser) {
+    return Utils.CodePageDisclosure.of(configMap, deferredUser) != Utils.CodePageDisclosure.NEUTRAL
+        && !Utils.attemptsExhausted(
+            context.getAuthenticationSession(), configMap, challenge(context))
+        && StepBack.available(context);
+  }
+
   /** The code page saying the session's attempts are used up, with a link to start again. */
   private Response exhaustedForm(
       AuthenticationFlowContext context,
@@ -837,7 +924,17 @@ public class MessageOTPAuthenticator
         .setAttribute("courier", messageCourier)
         .setAttribute("isOtl", "true".equals(configMap.get(Utils.ONE_TIME_LINK)))
         .setAttribute("ttl", configMap.get(Utils.CODE_TTL))
-        .setAttribute("codeDisclosure", disclosure.name());
+        .setAttribute("codeDisclosure", disclosure.name())
+        .setAttribute(StepBack.ATTRIBUTE, offersBack(context, configMap, deferredUser));
+    if (!resendTimerStarted) {
+      // A page shown again without a send continues the last send's countdown.
+      Utils.resendSecondsLeft(
+              authSession.getAuthNote(Utils.CODE_TTL),
+              configMap.get(Utils.CODE_TTL),
+              configMap.get(Utils.RESEND_ACTIVATION_TIMER),
+              System.currentTimeMillis())
+          .ifPresent(left -> form.setAttribute("resendSecondsLeft", left));
+    }
     if (disclosure == Utils.CodePageDisclosure.NEUTRAL) {
       // Nothing about the account: no channel, destination, sender or Messenger link.
       setNeutralMessengerAttributes(form, authSession, context.getRealm());
@@ -847,7 +944,7 @@ public class MessageOTPAuthenticator
           .setAttribute("codeLength", configMap.get(Utils.CODE_LENGTH))
           .setAttribute("codeRequest", codeProgress.map(CodeProgress::request).orElse(null))
           .setAttribute("codeRequests", codeProgress.map(CodeProgress::requests).orElse(null));
-      return form.createForm(TPL_CODE);
+      return EnrollmentDocumentPolicy.forRegistrationRoute(context, form.createForm(TPL_CODE));
     }
     form.setAttribute(
             "address",
@@ -861,8 +958,11 @@ public class MessageOTPAuthenticator
         .setAttribute("codeRequests", codeProgress.map(CodeProgress::requests).orElse(null));
     if (messageCourier == Utils.MessageCourier.CHOSEN) {
       setChannelAttributes(context, form, authSession);
+    } else if (Utils.sendFailed(authSession)) {
+      // A step that names no channel says a failed send too, never "We sent a code".
+      form.setAttribute("deliveryState", MessageAttemptState.FAILED.name());
     }
-    return form.createForm(TPL_CODE);
+    return EnrollmentDocumentPolicy.forRegistrationRoute(context, form.createForm(TPL_CODE));
   }
 
   /**

@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from "node:fs"
 import {resolve} from "node:path"
-import {print, type DocumentNode, type OperationDefinitionNode} from "graphql"
+import {
+    buildClientSchema,
+    print,
+    validate,
+    type DocumentNode,
+    type OperationDefinitionNode,
+} from "graphql"
 import {introspectSchema} from "ra-data-graphql/dist/cjs/introspection"
 import {customBuildQuery} from "./customBuildQuery"
 import {electionSearchFilter} from "../services/ElectionSearch"
@@ -403,7 +409,6 @@ describe("action-backed lists", () => {
         ["user", "getUsers", "get_users"],
         ["role", "getRoles", "get_roles"],
         ["permission", "getPermissions", "get_permissions"],
-        ["ip_address", "GetCastVotesByIp", "get_top_votes_by_ip"],
         ["electoral_log", "listElectoralLog", "listElectoralLog"],
     ])("%s reads its page from the %s action", (resource, operation, field) => {
         const built = list(resource, {filter: {election_event_id: EVENT, tenant_id: EVENT}})
@@ -412,6 +417,59 @@ describe("action-backed lists", () => {
             data: page.items,
             total: 7,
         })
+    })
+
+    it("narrows a Post's voters to those eligible for it, like count_users", () => {
+        const schemaJson = JSON.parse(
+            readFileSync(resolve(__dirname, "../../graphql.schema.json"), "utf8")
+        )
+        const schema = buildClientSchema(schemaJson.__schema ? schemaJson : schemaJson.data)
+        const post = list("user", {
+            filter: {
+                tenant_id: EVENT,
+                election_event_id: EVENT,
+                election_id: ELECTION,
+                authorized_to_election_alias: "center:1:context:POST:test",
+                enabled: true,
+            },
+        })
+        expect(validate(schema, post.query)).toEqual([])
+        expect(print(post.query)).toContain(
+            "authorized_to_election_alias: $authorized_to_election_alias"
+        )
+        expect(post.variables).toMatchObject({
+            election_id: ELECTION,
+            authorized_to_election_alias: "center:1:context:POST:test",
+            enabled: true,
+        })
+        const event = list("user", {filter: {tenant_id: EVENT, election_event_id: EVENT}})
+        expect(event.variables).toMatchObject({
+            authorized_to_election_alias: null,
+            enabled: null,
+        })
+    })
+
+    it("reads only the forensic summary for IP addresses", () => {
+        const built = list("ip_address", {
+            filter: {election_event_id: EVENT, ip: "192.0.2.10"},
+            pagination: {page: 2, perPage: 10},
+        })
+        expect(operationName(built.query)).toBe("ForensicNetworkSummary")
+        expect(built.variables).toMatchObject({
+            electionEventId: EVENT,
+            ip: "192.0.2.10",
+            offset: 10,
+            limit: 10,
+        })
+        expect(
+            built.parseResponse({
+                data: {
+                    forensic_network_summary: {
+                        payload: {items: [{id: "address", pseudonyms: ["7QKM-2HXD"]}], total: 1},
+                    },
+                },
+            })
+        ).toEqual({data: [{id: "address", pseudonyms: ["7QKM-2HXD"]}], total: 1})
     })
 
     it("keeps only the electoral log's searchable filters", () => {

@@ -100,6 +100,29 @@ def set_password(keycloak, username, password):
     )
 
 
+def configure_runner_clients(keycloak):
+    """Give the sealed runners' clients this stack's synthetic secrets.
+
+    Only a stack with the sealed overlay sets them. As for api-key-client,
+    tenant creation rotates the template's secrets.
+    """
+    for name in TRUSTEES:
+        secret = ENV.get(f"{name.upper()}_RUNNER_CLIENT_SECRET")
+        if not secret:
+            continue
+        clients = keycloak.admin(
+            "GET", f"{TENANT_REALM}/clients?clientId={name}-runner"
+        )
+        if len(clients) != 1:
+            raise AssertionError(f"Expected one {name}-runner client in {TENANT_REALM}")
+        keycloak.admin(
+            "PUT",
+            f"{TENANT_REALM}/clients/{clients[0]['id']}",
+            {"enabled": True, "secret": secret},
+            expect=(204,),
+        )
+
+
 def set_admin_password(keycloak):
     set_password(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
 
@@ -181,6 +204,24 @@ def enroll_trustees(keycloak):
             password,
             ENV.get("TRUSTEE_KEYCLOAK_CLIENT_SECRET") or None,
         )
+
+
+def configure_api_client(keycloak):
+    """Give this isolated stack's generated client the synthetic fixture secret.
+
+    Tenant creation rotates client secrets, so the template secret is not the
+    credential of the new realm. Both step-cli and the trustee fixtures use
+    this configured value for their authenticated requests.
+    """
+    clients = keycloak.admin("GET", f"{TENANT_REALM}/clients?clientId=api-key-client")
+    if len(clients) != 1:
+        raise AssertionError(f"Expected one api-key-client in {TENANT_REALM}")
+    keycloak.admin(
+        "PUT",
+        f"{TENANT_REALM}/clients/{clients[0]['id']}",
+        {"enabled": True, "secret": ENV["API_KEY_CLIENT_SECRET"]},
+        expect=(204,),
+    )
 
 
 def admin_token(keycloak):
@@ -269,6 +310,8 @@ def main():
         timeout=300,
     )
     mark("JWKS published")
+    configure_api_client(keycloak)
+    configure_runner_clients(keycloak)
     set_admin_password(keycloak)
     enrolled = enroll_admin_mfa(keycloak)
     mark("administrator enrolled" if enrolled else "administrator already enrolled")

@@ -388,6 +388,8 @@ async fn a_new_results_event_is_stored_unnamed_and_without_documents() {
     transaction.rollback().await.unwrap();
 }
 
+/// The insert's own message, with PostgreSQL's unique violation kept as its
+/// cause rather than flattened to "db error".
 #[tokio::test]
 async fn a_results_event_already_in_the_event_fails_with_a_generic_insert_error() {
     let mut client = schema::pool().await.get().await.unwrap();
@@ -397,7 +399,12 @@ async fn a_results_event_already_in_the_event_fails_with_a_generic_insert_error(
     let error = insert_results_event(&transaction, TENANT, EVENT, RESULTS)
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), "Error inserting row: db error");
+    assert_eq!(error.to_string(), "Error inserting the results_event row");
+    assert_eq!(
+        db_state(&error),
+        Some(&SqlState::UNIQUE_VIOLATION),
+        "{error:?}"
+    );
     transaction.rollback().await.unwrap();
 }
 

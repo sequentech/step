@@ -53,6 +53,7 @@ enum StepCommands {
     CreateVoter(commands::create_voter::CreateVoter),
     DeleteElectionEvent(commands::delete_election_event::DeleteElectionEventCLI),
     DeleteTenant(commands::delete_tenant::DeleteTenantCLI),
+    EmbedImage(commands::embed_image::EmbedImage),
     ExportCastVotes(commands::export_cast_votes::ExportCastVotes),
     ExportElectionEvent(commands::export_election_event::ExportElectionEventCommand),
     UpdateVoter(commands::update_voter::UpdateVoter),
@@ -85,6 +86,7 @@ enum StepCommands {
     RevokeResultsPublication(commands::results_publication::RevokeResultsPublication),
     ExportTenantConfig(commands::export_tenant_config::ExportTenantConfig),
     ImportTenantConfig(commands::import_tenant_config::ImportTenantConfig),
+    ApplyConfigurationPackage(commands::apply_configuration_package::ApplyConfigurationPackage),
     ListTrustees(commands::get_trustees::ListTrustees),
     CreateTrustee(commands::create_trustee::CreateTrustee),
     DownloadDocument(commands::download_document::DownloadDocument),
@@ -92,8 +94,10 @@ enum StepCommands {
     MigrateRealmPermissions(commands::migrate_realm_permissions::MigrateRealmPermissions),
     MigrateRegistrationFlows(commands::migrate_registration_flows::MigrateRegistrationFlows),
     VerifyBallotBoxSeal(commands::verify_ballot_box_seal::VerifyBallotBoxSeal),
+    VerifyBallotDatabaseSeal(commands::verify_ballot_database_seal::VerifyBallotDatabaseSeal),
     VerifyPackage(commands::verify_package::VerifyPackage),
     ReadinessCheck(commands::readiness_check::ReadinessCheck),
+    ResolveVoterPseudonym(commands::resolve_voter_pseudonym::ResolveVoterPseudonym),
     VerifyTransmissionPackage(commands::verify_transmission_package::VerifyTransmissionPackage),
 }
 
@@ -115,6 +119,7 @@ fn main() {
         }
         MainCommand::Step(step_cmd) => match step_cmd {
             StepCommands::BuildElectionEvent(cmd) => cmd.run(),
+            StepCommands::EmbedImage(cmd) => cmd.run(),
             StepCommands::CompilePlan(cmd) => cmd.run(),
             StepCommands::Config(cmd) => cmd.run(),
             StepCommands::AuditElectoralLog(audit) => exit_on_error(audit.run()),
@@ -173,6 +178,7 @@ fn main() {
             }
             StepCommands::ExportTenantConfig(export) => exit_on_error(export.run()),
             StepCommands::ImportTenantConfig(import) => exit_on_error(import.run()),
+            StepCommands::ApplyConfigurationPackage(apply) => exit_on_error(apply.run()),
             StepCommands::ListTrustees(list) => exit_on_error(list.run()),
             StepCommands::CreateTrustee(create) => exit_on_error(create.run()),
             StepCommands::DownloadDocument(download) => exit_on_error(download.run()),
@@ -186,8 +192,12 @@ fn main() {
             StepCommands::VerifyBallotBoxSeal(verify) => {
                 exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
             }
+            StepCommands::VerifyBallotDatabaseSeal(verify) => {
+                exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
+            }
             StepCommands::VerifyPackage(cmd) => cmd.run(),
             StepCommands::ReadinessCheck(cmd) => exit_on_error(cmd.run()),
+            StepCommands::ResolveVoterPseudonym(cmd) => exit_on_error(cmd.run()),
             StepCommands::VerifyTransmissionPackage(cmd) => cmd.run(),
         },
     }

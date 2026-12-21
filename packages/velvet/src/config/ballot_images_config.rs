@@ -30,6 +30,30 @@ pub struct PipeConfigBallotImages {
 }
 
 pub const DEFAULT_MCBALLOT_TITLE: &str = "Ballot images";
+pub const DEFAULT_VVPAT_TITLE: &str = "VVPAT";
+/// The default Voter Verified Paper Audit Trail template: the second type of
+/// ballot images (sequentech/meta#15669), one paper trail record per ballot,
+/// rendered by the same ballot-images pipe and data.
+pub const DEFAULT_VVPAT_TEMPLATE: &str = include_str!("../resources/vvpat_user.hbs");
+
+/// The VVPAT's default PDF: A4 like the other reports, several slips a
+/// page: six slips in a 2 x 3 grid, laid out by the template.
+pub fn default_vvpat_pdf_options() -> PrintToPdfOptionsLocal {
+    PrintToPdfOptionsLocal {
+        landscape: Some(false),
+        print_background: Some(true),
+        scale: Some(1.0),
+        display_header_footer: Some(true),
+        paper_width: Some(8.27),
+        paper_height: Some(11.69),
+        margin_top: Some(0.6),
+        margin_bottom: Some(0.6),
+        margin_left: Some(0.5),
+        margin_right: Some(0.5),
+        prefer_css_page_size: Some(false),
+        ..Default::default()
+    }
+}
 
 impl PipeConfigBallotImages {
     #[instrument(skip_all, name = "PipeConfigBallotImages::new")]
@@ -57,6 +81,20 @@ impl PipeConfigBallotImages {
             acm_key: None,
             configuration: None,
         }
+    }
+}
+
+impl PipeConfigBallotImages {
+    /// The ballot-images pipe with the default VVPAT template.
+    #[instrument(skip_all, name = "PipeConfigBallotImages::vvpat")]
+    pub fn vvpat() -> Self {
+        let mut config = Self::mcballot();
+        config.template = DEFAULT_VVPAT_TEMPLATE.to_string();
+        config.pdf_options = Some(default_vvpat_pdf_options());
+        if let Value::Object(ref mut extra) = config.extra_data {
+            extra.insert("title".to_string(), json!(DEFAULT_VVPAT_TITLE));
+        }
+        config
     }
 }
 

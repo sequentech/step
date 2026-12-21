@@ -106,10 +106,18 @@ export const SOURCES: Record<string, IMonitoringSourceInfo> = {
     attack_detections: {
         counting_unit: "DETECTIONS",
         measures: ["detections"],
-        templates: ["summary", "timeseries"],
+        templates: ["summary", "by_group", "timeseries", "by_measure"],
+        dimensions: ["category"],
+        producer: "CONNECTED",
+    },
+    // A producer no event has, for the stories of a source that is not connected.
+    story_feed: {
+        counting_unit: "EVENTS",
+        measures: ["events"],
+        templates: ["summary"],
         dimensions: [],
         producer: "NOT_CONNECTED",
-        reason: "VOTE-SECOPS does not report detections yet.",
+        reason: "STORY_FEED",
     },
 }
 

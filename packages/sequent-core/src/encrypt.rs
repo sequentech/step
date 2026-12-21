@@ -516,6 +516,7 @@ pub fn encrypt_decoded_contest(
         config: config.clone(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     };
 
     let signed_hashable_ballot =
@@ -662,6 +663,7 @@ pub fn encrypt_multi_ballot(
         config: config.clone(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     };
 
     let hashable_ballot = HashableMultiBallot::try_from(&auditable_ballot)?;
@@ -859,6 +861,32 @@ mod tests {
             ContestEncryptionPolicy::MULTIPLE_CONTESTS
         )
         .is_err());
+    }
+
+    #[test]
+    fn replication_choice_debug_hides_the_plaintext_and_randomness() {
+        let ctx = RistrettoCtx;
+        let (_, pk_element) =
+            encrypt::default_public_key_ristretto().expect("public key");
+        let choice = encrypt::encrypt_plaintext_candidate(
+            &ctx, pk_element, [0x5a; 30], 0,
+        )
+        .expect("encrypted choice");
+
+        let debug = format!("{choice:?}");
+
+        assert!(
+            debug.contains(&format!("{:?}", choice.ciphertext)),
+            "{debug}"
+        );
+        assert!(
+            !debug.contains(&format!("{:?}", choice.plaintext)),
+            "{debug}"
+        );
+        assert!(
+            !debug.contains(&format!("{:?}", choice.randomness)),
+            "{debug}"
+        );
     }
 
     #[test]

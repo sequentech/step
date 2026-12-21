@@ -2,11 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
+import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
-import {RecordContextProvider, ResourceContextProvider, ShowBase} from "react-admin"
+import {
+    RecordContextProvider,
+    ResourceContextProvider,
+    ShowBase,
+    type GetListParams,
+} from "react-admin"
 import {
     EElectionEventLockedDown,
+    ENetworkDataPolicy,
     EVoterCertificatePolicy,
     i18n,
     initCore,
@@ -18,7 +25,12 @@ import {
     TENANT_ID,
     graphqlBoundary,
 } from "@/__stories__/AdminStoryProvider"
-import {eventPresentation, eventRecord} from "@/__stories__/fixtures"
+import {areaRecords, eventPresentation, eventRecord} from "@/__stories__/fixtures"
+import {APPROVAL_ATTRIBUTES, applications} from "@/resources/Approvals/__stories__/ApprovalsFixture"
+import {
+    ADMIN_ID,
+    withServiceFilters,
+} from "@/resources/Approvals/__stories__/ApprovalsScreenFixture"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {ElectionEventTabs} from "./ElectionEventTabs"
 import {
@@ -28,10 +40,15 @@ import {
     recordsOrPending,
 } from "./__stories__/ElectionEventFixture"
 import {logsFilterSearch} from "@/components/logs/messagingLogFilters"
+import {voterLinkSearch} from "@/resources/User/voterLink"
 import {EMessageChannel} from "@/types/messaging"
 import {IPermissions} from "@/types/keycloak"
 import {jsonEditorDefects} from "./__stories__/IvrFixture"
-import {legacyMonitoring} from "@/components/monitoring/__stories__/MonitoringFixture"
+import {
+    legacyMonitoring,
+    monitoringHandlers,
+    EMonitoringListScenario,
+} from "@/components/monitoring/__stories__/MonitoringFixture"
 import {EStoryPermissions, useStoryGlobals} from "../../../../ui-essentials/.storybook/globals"
 import {SigningProvider} from "@/components/signing/SigningProvider"
 import {idleSigningApi} from "./Signatures/__stories__/SignaturesFixture"
@@ -57,6 +74,9 @@ import "./EditElectionEventApprovals"
 import "../Reports/EditReportsTab"
 
 interface Scenario {
+    dashboard?: "records"
+    networkPolicy?: ENetworkDataPolicy
+    monitoring?: EMonitoringListScenario
     /** Whether the event is locked down, which hides its editing tabs. */
     lockedDown: boolean
     /** Whether the event has no record yet. */
@@ -70,6 +90,8 @@ interface Scenario {
     roles?: string[]
     lockdownTiming?: "scheduled" | "unscheduled"
     readinessResult?: "pass" | "fail"
+    /** Whether the event has enrollments to approve. */
+    approvals?: boolean
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
@@ -77,9 +99,10 @@ const signingApi = idleSigningApi()
 let data: ReturnType<typeof recordsOrPending>
 
 /** An event with telephone voting and voter certificates, which show the IVR and CA tabs. */
-const tabsEvent = (lockedDown: boolean) => {
+const tabsEvent = (lockedDown: boolean, networkPolicy?: ENetworkDataPolicy) => {
     const presentation: IElectionEventPresentation = {
         ...eventPresentation,
+        network_data_policy: networkPolicy,
         timezones: {primary: "Asia/Manila", configured: ["Asia/Manila"]},
         voter_certificate_policy: EVoterCertificatePolicy.ENABLED,
         locked_down: lockedDown
@@ -92,15 +115,16 @@ const tabsEvent = (lockedDown: boolean) => {
     })
 }
 
-function Fixture({uncached, roles}: Pick<Scenario, "uncached" | "roles">) {
+function Fixture({uncached, roles, approvals}: Pick<Scenario, "uncached" | "roles" | "approvals">) {
     const {permissions, tenant} = useStoryGlobals()
     return (
         <AdminStoryProvider
             boundary={graphql}
-            dataProvider={data.provider}
+            dataProvider={approvals ? withServiceFilters(data.provider) : data.provider}
             role={permissions}
             roles={roles}
             tenant={tenant}
+            auth={approvals ? {userId: ADMIN_ID} : undefined}
         >
             {/* The portal mounts the signing widget around every screen. */}
             <SigningProvider api={signingApi}>
@@ -133,14 +157,23 @@ const meta = {
             path: "/sequent_backend_election_event/:id/*",
             initialEntries: [`/sequent_backend_election_event/${EVENT_ID}`],
         },
-        widgets: ["DashboardTab"],
     },
     beforeEach: async ({args}) => {
         data = recordsOrPending(
             args.loading || args.uncached
                 ? {}
                 : {
-                      sequent_backend_election_event: [tabsEvent(args.lockedDown)],
+                      sequent_backend_election_event: [
+                          tabsEvent(args.lockedDown, args.networkPolicy),
+                      ],
+                      ip_address: [],
+                      ...(args.approvals
+                          ? {
+                                sequent_backend_applications: applications(),
+                                sequent_backend_area: areaRecords(),
+                            }
+                          : {}),
+                      ...(args.dashboard ? {sequent_backend_tally_session: []} : {}),
                       ...(args.lockdownTiming
                           ? {
                                 electoral_log: [
@@ -220,7 +253,38 @@ const meta = {
         )
         graphql = graphqlBoundary(
             answerOrPending({
-                ...legacyMonitoring(),
+                ...monitoringHandlers({list: args.monitoring ?? EMonitoringListScenario.LEGACY}),
+                ...(args.approvals
+                    ? {
+                          getUserProfileAttributes: () => ({
+                              data: {get_user_profile_attributes: APPROVAL_ATTRIBUTES},
+                          }),
+                      }
+                    : {}),
+                ...(args.dashboard
+                    ? {
+                          GetElectionEventStats: () => ({
+                              data: {
+                                  stats: {
+                                      total_eligible_voters: 1204,
+                                      total_distinct_voters: 38,
+                                      total_areas: 2,
+                                      total_elections: 1,
+                                      voters_by_channel: [],
+                                      votes_per_day: [],
+                                  },
+                                  election_event: [
+                                      {statistics: {num_emails_sent: 12, num_sms_sent: 3}},
+                                  ],
+                              },
+                          }),
+                          ListKeysCeremony: () => ({
+                              data: {
+                                  list_keys_ceremony: {items: [], total: {aggregate: {count: 0}}},
+                              },
+                          }),
+                      }
+                    : {}),
                 ...(args.readinessResult
                     ? {
                           GetReadinessEvents: () => ({
@@ -234,6 +298,16 @@ const meta = {
                                   ],
                               },
                           }),
+                          // Every election is within the admin's permission labels.
+                          ReadinessPreflight: () => ({
+                              data: {
+                                  readiness_check: {
+                                      preflight: true,
+                                      roles: {official: null, tested: null},
+                                      unreachable: [],
+                                  },
+                              },
+                          }),
                           ReadinessCheck: () => ({
                               data: {
                                   readiness_check: {
@@ -243,7 +317,6 @@ const meta = {
                                           "configuration",
                                           "certified_voters",
                                           "official_zero",
-                                          "publication",
                                           "tested_finished",
                                       ].map((kind) => ({
                                           kind,
@@ -272,7 +345,7 @@ const meta = {
                 schema: true,
                 // The header's list for signers: the schema has no signing types yet.
                 unvalidated: [
-                    "GetWaitingSigningRequests",
+                    "SigningWaitingRequests",
                     "SigningEventInfo",
                     "GetMessagingCallbackStatus",
                     "GetEventMessagingConfigAuthor",
@@ -283,7 +356,12 @@ const meta = {
         await Promise.all([graphql.ready, initCore()])
     },
     render: (args, {globals}) => (
-        <Fixture key={JSON.stringify(globals)} uncached={args.uncached} roles={args.roles} />
+        <Fixture
+            key={JSON.stringify(globals)}
+            uncached={args.uncached}
+            roles={args.roles}
+            approvals={args.approvals}
+        />
     ),
 } satisfies WidgetMeta<Scenario>
 export default meta
@@ -349,8 +427,12 @@ async function openTab(canvasElement: HTMLElement, name: string) {
 }
 
 interface TabContent {
-    /** Text the tab's widget shows while its reads are pending. */
-    text?: string | RegExp
+    /**
+     * Text the tab's widget shows while its reads are pending. A translation is a function, so it
+     * is read in the story's language when the story plays, not in whichever language the browser
+     * had when this file was imported.
+     */
+    text?: string | RegExp | (() => string)
     /** Data provider reads ("method resource") the widget starts. */
     reads?: string[]
     /** GraphQL operations the widget starts. */
@@ -362,7 +444,8 @@ const tabPlay =
     async ({canvasElement}) => {
         await openTab(canvasElement, name)
         if (text) {
-            await expect(await within(canvasElement).findByText(text)).toBeVisible()
+            const shown = typeof text === "function" ? text() : text
+            await expect(await within(canvasElement).findByText(shown)).toBeVisible()
         }
         await waitFor(() => {
             expect(readsOf(data)).toEqual(expect.arrayContaining(reads))
@@ -373,7 +456,7 @@ const tabPlay =
     }
 
 export const Populated: Story = {
-    parameters: {...spinnerDefects("The election event dashboard"), widgets: ["DashboardTab"]},
+    parameters: spinnerDefects("The election event dashboard"),
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Council")).toBeVisible()
@@ -402,21 +485,32 @@ export const LockedDownEvent: Story = {
     args: {lockedDown: true},
     parameters: spinnerDefects("The election event dashboard"),
     play: async ({canvasElement}) => {
+        // Lockdown freezes the setup only (meta#15671): texts, areas, messaging and Publish go.
         expect(await tabNames(canvasElement)).toEqual([
             "Dashboard",
             "Data",
             "IVR",
             "Voters",
+            "Keys",
             "Signatures",
             "Certificates",
+            "Tally",
+            "Tally sheet imports",
+            "Tasks",
             "Logs",
+            "Scheduled Events",
             "Reports",
+            "Approvals",
         ])
         await dashboardLoads(canvasElement)
         const canvas = within(canvasElement)
         const banner = canvas.getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
-        expect(banner).not.toHaveTextContent("No end of lockdown is scheduled.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).toHaveTextContent(
+            "Hidden during lockdown: areas, texts, messaging and the Publish tab."
+        )
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(banner).toBeVisible()
         await openTab(canvasElement, "Logs")
         expect(banner).toBeVisible()
@@ -431,10 +525,9 @@ export const LockdownWithScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("Locked down since"))
+        await waitFor(() => expect(banner).toHaveTextContent("Setup locked since"))
         expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
-        expect(banner).toHaveTextContent("End of lockdown scheduled for")
-        expect(banner).toHaveTextContent("May 08, 2028, 08:00")
+        expect(banner).toHaveTextContent("Ends May 08, 2028, 08:00")
         expect(banner).toHaveTextContent("PhST")
     },
 }
@@ -445,8 +538,8 @@ export const LockdownWithoutScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("No end of lockdown is scheduled."))
-        expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
+        await waitFor(() => expect(banner).toHaveTextContent("No end scheduled."))
+        expect(banner).toHaveTextContent("Setup locked since Apr 22, 2028, 08:00")
     },
 }
 
@@ -456,7 +549,9 @@ export const LockdownWithoutTimingPermissions: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(readsOf(data)).not.toContain("getList electoral_log")
         expect(readsOf(data)).not.toContain("getList sequent_backend_scheduled_event")
     },
@@ -507,7 +602,7 @@ export const PublishLinkedById: Story = {
             path: "/sequent_backend_election_event/:id/*",
             initialEntries: [`/sequent_backend_election_event/${EVENT_ID}?tabId=publish`],
         },
-        widgets: ["PublishTab"],
+        widgets: ["ElectionEventTabsContent"],
     },
     play: async ({canvasElement}) => {
         const names = await tabNames(canvasElement)
@@ -530,13 +625,13 @@ const withoutSchema: Pick<Story, "beforeEach"> = {
 export const Data: Story = {
     // The Voting lifecycle section's snapshot query isn't in the generated schema yet.
     ...withoutSchema,
-    parameters: {widgets: ["ElectionEventDataTab"]},
+    parameters: {widgets: []},
     play: tabPlay("Data", {reads: ["getList sequent_backend_election"]}),
 }
 
 export const DataWhileTheEventLoads: Story = {
     args: {uncached: true},
-    parameters: {widgets: ["ElectionEventDataTab"]},
+    parameters: {widgets: []},
     play: async ({canvasElement}) => {
         await openTab(canvasElement, "Data")
         await expect(
@@ -569,6 +664,33 @@ export const Voters: Story = {
         reads: ["getList user"],
         operations: ["GetUserProfileConfiguration"],
     }),
+}
+
+/** The filter of the Voters list's latest read. */
+const latestVotersFilter = () => {
+    const reads = data.calls.filter((call) => call.method === "getList" && call.args[0] === "user")
+    return (reads[reads.length - 1]?.args[1] as GetListParams | undefined)?.filter
+}
+
+/** An approved enrollment links to its voter: the Voters tab opens filtered to them. */
+export const VoterLinkedByUsername: Story = {
+    parameters: {
+        router: {
+            path: "/sequent_backend_election_event/:id/*",
+            initialEntries: [
+                `/sequent_backend_election_event/${EVENT_ID}${voterLinkSearch("alice.example")}`,
+            ],
+        },
+        widgets: ["VotersTab"],
+    },
+    play: async ({canvasElement}) => {
+        const tab = await within(canvasElement).findByRole("tab", {name: "Voters"})
+        await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"))
+        await waitFor(
+            () => expect(latestVotersFilter()).toMatchObject({username: {IsLike: "alice.example"}}),
+            {timeout: LAZY_LOAD_MS}
+        )
+    },
 }
 
 export const Messaging: Story = {
@@ -604,7 +726,7 @@ export const Signatures: Story = {
     ...withoutSchema,
     parameters: {widgets: ["SignaturesTab"]},
     play: tabPlay("Signatures", {
-        text: i18n.t("signing.tab.intro"),
+        text: () => i18n.t("signing.tab.intro"),
         operations: ["GetSigningRules", "GetSigningRuleCapacities"],
     }),
 }
@@ -657,7 +779,7 @@ export const SignerWithoutTheSignaturesTab: Story = {
                 name: i18n.t("signing.waiting.buttonCount", {count: 0}),
             })
         ).toBeNull()
-        expect(graphql.calls.filter(({name}) => name === "GetWaitingSigningRequests")).toEqual([])
+        expect(graphql.calls.filter(({name}) => name === "SigningWaitingRequests")).toEqual([])
     },
 }
 
@@ -685,12 +807,46 @@ export const TallySheetImports: Story = {
     }),
 }
 
+/** "Lock down now", which the event's Publish tab holds (meta#15804). */
+const lockdownNow = () => String(i18n.t("electionEventScreen.field.lockdownState.now.start"))
+
+/** Lock down now sits on the Publish toolbar, no longer above the tabs (meta#15804). */
 export const Publish: Story = {
-    parameters: {widgets: ["PublishTab"]},
-    play: tabPlay("Publish", {
-        text: "Publish History",
-        reads: ["getList sequent_backend_ballot_publication"],
-    }),
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async (context) => {
+        const canvas = within(context.canvasElement)
+        await expect(await canvas.findByRole("tab", {name: "Publish"})).toBeVisible()
+        expect(canvas.queryByRole("button", {name: lockdownNow()})).toBeNull()
+        await tabPlay("Publish", {
+            text: "Publish History",
+            reads: ["getList sequent_backend_ballot_publication"],
+        })?.(context)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        expect(button.closest(".list-actions")).not.toBeNull()
+    },
+}
+
+/**
+ * A user who may schedule the event but has no Publish tab keeps Lock down now
+ * there, alone: no publication is read (meta#15804).
+ */
+export const LockdownOnlyForASchedulerWithoutPublishTab: Story = {
+    args: {roles: [IPermissions.SCHEDULED_EVENT_WRITE, IPermissions.ELECTION_EVENT_LOGS_TAB]},
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async ({canvasElement}) => {
+        expect(await tabNames(canvasElement)).toEqual(["Publish", "Logs"])
+        await openTab(canvasElement, "Publish")
+        const canvas = within(canvasElement)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        const actions = button.closest<HTMLElement>(".publish-event-actions")
+        expect(actions).not.toBeNull()
+        expect(within(actions as HTMLElement).getAllByRole("button")).toEqual([button])
+        expect(canvas.queryByText("Publish History")).toBeNull()
+        expect(readsOf(data)).not.toContain("getList sequent_backend_ballot_publication")
+        expect(graphql.calls.filter(({name}) => name === "ManageElectionDates")).toEqual([])
+    },
 }
 
 export const Tasks: Story = {
@@ -775,6 +931,37 @@ export const Approvals: Story = {
     }),
 }
 
+export const ApprovalsKeepTheirFilters: Story = {
+    args: {approvals: true},
+    parameters: {widgets: ["ApprovalsTab"]},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const lastApplicationsRead = () =>
+            data.calls
+                .filter(
+                    ({method, args}) =>
+                        method === "getList" && args[0] === "sequent_backend_applications"
+                )
+                .at(-1)?.args[1] as {filter: unknown} | undefined
+        await openTab(canvasElement, "Approvals")
+        await canvas.findByRole("row", {name: /Alice Example/}, {timeout: LAZY_LOAD_MS})
+        await userEvent.click(canvas.getByRole("combobox", {name: "Status"}))
+        await userEvent.click(await within(document.body).findByRole("option", {name: "Approved"}))
+        await canvas.findByRole("row", {name: /Bob Example/})
+
+        await openTab(canvasElement, "Data")
+        await openTab(canvasElement, "Approvals")
+        // Coming back to the tab keeps the status chosen, not Needs review.
+        await expect(await canvas.findByRole("row", {name: /Bob Example/})).toBeVisible()
+        expect(canvas.getByRole("combobox", {name: "Status"})).toHaveTextContent("Approved")
+        expect(lastApplicationsRead()?.filter).toMatchObject({
+            "election_event_id": EVENT_ID,
+            "status@_ilike": "accepted",
+        })
+        expect(canvas.queryByRole("row", {name: /Alice Example/})).toBeNull()
+    },
+}
+
 export const ReadinessRequiresDataTab: Story = {
     args: {
         lockedDown: true,
@@ -800,7 +987,7 @@ export const LockedDownData: Story = {
             IPermissions.ELECTION_EVENT_READ,
         ],
     },
-    parameters: {widgets: ["ElectionEventDataTab", "LockedDownDataTab"]},
+    parameters: {widgets: []},
     play: async ({canvasElement}) => {
         expect(await tabNames(canvasElement)).toEqual(["Data"])
         const canvas = within(canvasElement)
@@ -839,7 +1026,7 @@ export const LockedDownDataNeedsReadinessPermission: Story = {
 export const LockedDownDataLink: Story = {
     ...LockedDownData,
     parameters: {
-        widgets: ["ElectionEventDataTab", "LockedDownDataTab"],
+        widgets: [],
         router: {
             path: "/sequent_backend_election_event/:id/*",
             initialEntries: [`/sequent_backend_election_event/${EVENT_ID}?tabId=data&tabIndex=-1`],
@@ -854,7 +1041,9 @@ const runLockedDownReadiness =
         await userEvent.click(await canvas.findByRole("button", {name: i18n.t("readiness.action")}))
         const dialog = within(await within(document.body).findByRole("dialog"))
         expect(dialog.getByRole("button", {name: i18n.t("readiness.run")})).toBeDisabled()
-        await userEvent.click(dialog.getByRole("combobox"))
+        const testedEvent = dialog.getByRole("combobox", {name: i18n.t("readiness.testedEvent")})
+        await waitFor(() => expect(testedEvent).toBeEnabled())
+        await userEvent.click(testedEvent)
         await userEvent.click(
             await within(document.body).findByRole("option", {name: /Archived FTL/})
         )
@@ -866,11 +1055,22 @@ const runLockedDownReadiness =
             "configuration",
             "certified_voters",
             "official_zero",
-            "publication",
             "tested_finished",
         ]) {
             expect(dialog.getByText(i18n.t(`logsScreen.readiness.checks.${kind}`))).toBeVisible()
         }
+        expect(dialog.queryByText(i18n.t("logsScreen.readiness.checks.publication"))).toBeNull()
+        expect(graphql.calls.filter(({name}) => name === "ReadinessPreflight")).toEqual([
+            {
+                name: "ReadinessPreflight",
+                variables: {
+                    official_event_id: EVENT_ID,
+                    tested_event_id: "33333333-3333-4333-8333-333333333333",
+                    preflight: true,
+                },
+                headers: {"x-hasura-role": IPermissions.READINESS_CHECK},
+            },
+        ])
         expect(graphql.calls.filter(({name}) => name === "ReadinessCheck")).toEqual([
             {
                 name: "ReadinessCheck",
@@ -895,4 +1095,79 @@ export const LockedDownReadinessFailure: Story = {
     ...LockedDownData,
     args: {...LockedDownData.args, readinessResult: "fail"},
     play: runLockedDownReadiness(false),
+}
+
+const expectForensicDashboardWidth = async (canvasElement: HTMLElement) => {
+    const panel = await within(canvasElement).findByRole("region", {name: "IP Addresses"})
+    await expect(panel).toBeVisible()
+    const parent = panel.parentElement
+    if (!parent) throw new Error("The forensic panel must have a dashboard parent")
+    expect(panel.getBoundingClientRect().width).toBeCloseTo(parent.clientWidth, 0)
+}
+
+export const ForensicReviewWithCustomDashboard: Story = {
+    args: {
+        networkPolicy: ENetworkDataPolicy.FORENSIC_STORE,
+        monitoring: EMonitoringListScenario.CONFIGURED,
+        roles: [
+            IPermissions.ADMIN_DASHBOARD_VIEW,
+            IPermissions.MONITORING_VIEW,
+            IPermissions.FORENSIC_READ,
+        ],
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await waitFor(
+            () => expect(graphql.calls.map(({name}) => name)).toContain("MonitoringGetDashboard"),
+            {timeout: 10000}
+        )
+        await expectForensicDashboardWidth(canvasElement)
+        expect(canvas.getAllByRole("region", {name: "IP Addresses"})).toHaveLength(1)
+    },
+}
+
+export const ForensicReviewWhileDashboardLoads: Story = {
+    ...ForensicReviewWithCustomDashboard,
+    args: {...ForensicReviewWithCustomDashboard.args, monitoring: EMonitoringListScenario.LOADING},
+    play: async ({canvasElement}) => {
+        await waitFor(
+            () => expect(graphql.calls.map(({name}) => name)).toContain("MonitoringListDashboards"),
+            {timeout: 10000}
+        )
+        await expectForensicDashboardWidth(canvasElement)
+    },
+}
+
+export const ForensicReviewOnStandardDashboard: Story = {
+    ...ForensicReviewWhileDashboardLoads,
+    args: {
+        ...ForensicReviewWhileDashboardLoads.args,
+        monitoring: EMonitoringListScenario.LEGACY,
+        dashboard: "records",
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("Eligible Voters")).toBeVisible()
+        const dashboard = canvasElement.querySelector<HTMLElement>(".dashboard")
+        if (!dashboard) throw new Error("The normal dashboard must be loaded")
+        const panel = await canvas.findByRole("region", {name: "IP Addresses"})
+        expect(panel.getBoundingClientRect().width).toBeCloseTo(
+            dashboard.getBoundingClientRect().width,
+            0
+        )
+        expect(panel.getBoundingClientRect().left).toBeCloseTo(
+            dashboard.getBoundingClientRect().left,
+            0
+        )
+    },
+}
+
+export const ForensicReviewOnStandardDashboardWide: Story = {
+    ...ForensicReviewOnStandardDashboard,
+    ...atViewport(1440),
+}
+
+export const ForensicReviewOnStandardDashboardTablet: Story = {
+    ...ForensicReviewOnStandardDashboard,
+    ...atViewport(820),
 }

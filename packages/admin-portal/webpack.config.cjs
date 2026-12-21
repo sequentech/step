@@ -16,6 +16,7 @@ const HtmlWebpackPlugin = require("html-webpack-plugin")
 const CopyWebpackPlugin = require("copy-webpack-plugin")
 const {withPortalDevelopment} = require("../ui-essentials/webpack.portal.cjs")
 const {sequentCoreWebpackAlias} = require("../ui-core/sequent-core-dev.cjs")
+const {devProxy} = require("./dev-proxy.cjs")
 
 class InterpolateHtmlPlugin {
     // Replaces %VARIABLE% with the corresponding variable from the replacements object
@@ -49,6 +50,10 @@ module.exports = function (env, argv) {
             "historical-import-worker": path.resolve(
                 __dirname,
                 "src/services/HistoricalImportWorker.ts"
+            ),
+            "signed-delivery-worker": path.resolve(
+                __dirname,
+                "src/services/SignedDeliveryWorker.ts"
             ),
         },
         output: {
@@ -176,6 +181,9 @@ module.exports = function (env, argv) {
             port: 3002,
             open: true, // Automatically open the browser
             historyApiFallback: true,
+            // Same-origin forwards to Harvest, as the deployed web servers do:
+            // /b4/ for browser trustees, and the exact package intake path.
+            proxy: devProxy(process.env.HARVEST_DOMAIN),
             headers: {
                 // Required together for SharedArrayBuffer/Atomics support,
                 // used by browser worker builds.

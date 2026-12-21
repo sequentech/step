@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::adapters::memory::user_tasks::{InMemoryUserTasks, UserTaskCall};
+use crate::adapters::memory::user_tasks::{
+    InMemoryUserTasks, UserTaskCall, UserTasksState,
+};
 use crate::test_claims::Claims;
 use sequent_core::types::permissions::Permissions::*;
 use serde_json::json;
@@ -59,6 +61,116 @@ async fn export(
     input: ExportUsersBody,
 ) -> UserTaskResult<ExportUsersOutput> {
     export_users_with(tasks, tasks, tasks, tasks, claims, input).await
+}
+
+#[tokio::test]
+async fn privacy_export_persists_a_bounded_participation_grant() {
+    let tasks = InMemoryUserTasks::default();
+    export(
+        &tasks,
+        claims(&[VOTER_READ]),
+        export_input(Some("event-a"), false),
+    )
+    .await
+    .unwrap();
+    let state = tasks.snapshot();
+    let grant = &state.tasks[0].annotations.as_ref().unwrap()
+        ["participation_authorization"];
+    assert_eq!(grant["tenant_id"], "tenant-a");
+    assert_eq!(grant["election_event_id"], "event-a");
+    assert_eq!(grant["actor_id"], "user-a");
+    assert_eq!(grant["command_id"], "document-1");
+    assert_eq!(grant["election_ids"], json!(["election-a"]));
+}
+
+fn labelled_claims(labels: &[&str]) -> JwtClaims {
+    Claims::new("tenant-a", "user-a")
+        .username("operator-a")
+        .roles([VOTER_READ.to_string()])
+        .permission_labels(labels)
+        .build()
+}
+
+fn event_export_input() -> ExportUsersBody {
+    ExportUsersBody {
+        election_id: None,
+        ..export_input(Some("event-a"), false)
+    }
+}
+
+fn export_grant(state: &UserTasksState, task: usize) -> serde_json::Value {
+    state.tasks[task].annotations.as_ref().unwrap()
+        ["participation_authorization"]
+        .clone()
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_missing_a_post_is_refused_before_its_task(
+) {
+    let tasks = InMemoryUserTasks::default();
+    let error =
+        export(&tasks, labelled_claims(&["post-a"]), event_export_input())
+            .await
+            .unwrap_err();
+    assert_eq!(error.0, Status::Forbidden);
+    let state = tasks.snapshot();
+    assert!(state.tasks.is_empty());
+    assert_eq!(state.document_count, 0);
+    assert!(state.export_attempts.is_empty());
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_reaching_every_post_keeps_to_the_event_level_list(
+) {
+    let tasks = InMemoryUserTasks::default();
+    export(
+        &tasks,
+        labelled_claims(&["post-a", "post-b"]),
+        event_export_input(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        export_grant(&tasks.snapshot(), 0)["election_areas"],
+        json!([
+            {"area_id": "area-a", "election_alias": "election-a"},
+            {"area_id": "area-b", "election_alias": "election-b"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn unlabelled_and_per_election_exports_carry_no_voter_scope() {
+    let tasks = InMemoryUserTasks::default();
+    export(&tasks, claims(&[VOTER_READ]), event_export_input())
+        .await
+        .unwrap();
+    export(
+        &tasks,
+        labelled_claims(&["post-a"]),
+        export_input(Some("event-a"), false),
+    )
+    .await
+    .unwrap();
+    let state = tasks.snapshot();
+    for task in 0..2 {
+        assert!(export_grant(&state, task).get("election_areas").is_none());
+    }
+    assert_eq!(state.election_area_link_reads, 0);
+}
+
+#[tokio::test]
+async fn privacy_export_refuses_an_election_outside_the_authorized_snapshot() {
+    let tasks = InMemoryUserTasks::default();
+    let mut body = export_input(Some("event-a"), false);
+    body.election_id = Some("election-b".into());
+    let result = export(&tasks, claims(&[VOTER_READ]), body).await;
+    assert!(
+        result.is_err(),
+        "an inaccessible election must be refused before queueing"
+    );
+    assert_eq!(result.unwrap_err().0, Status::Forbidden);
+    assert!(tasks.snapshot().tasks.is_empty());
 }
 
 #[tokio::test]
@@ -293,10 +405,30 @@ async fn an_import_that_fails_to_enqueue_is_marked_failed_and_cannot_block_readi
         tasks.snapshot().failed_tasks,
         vec![(
             "task-1".into(),
-            "Failed to enqueue user import: BrokerFailure(broker offline)"
+            "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again."
                 .into()
         )]
     );
+}
+
+#[tokio::test]
+async fn an_uncertain_dispatch_does_not_overwrite_a_worker_success() {
+    let tasks = InMemoryUserTasks::default();
+    tasks.fail_on(UserTaskCall::SendImport, "unconfirmed delivery");
+    tasks.complete_import_before_send_error();
+    let output = import(
+        &tasks,
+        claims(&[VOTER_CREATE]),
+        import_input(Some("event-a")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output.task_execution.id, "task-1");
+    assert_ne!(output.task_execution.execution_status, "FAILED");
+    let state = tasks.snapshot();
+    assert_eq!(state.tasks[0].execution_status, "SUCCESS");
+    assert!(state.failed_tasks.is_empty());
+    assert_eq!(state.import_attempts.len(), 1);
 }
 
 #[tokio::test]
@@ -315,7 +447,7 @@ async fn an_import_with_no_broker_connection_is_marked_failed() {
     assert_eq!(state.connection_count, 1);
     assert!(state.import_attempts.is_empty());
     assert_eq!(state.tasks[0].execution_status, "FAILED");
-    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Failed to enqueue user import: BrokerFailure(task queues unreachable)".into())]);
+    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again.".into())]);
 }
 
 #[tokio::test]
@@ -332,9 +464,7 @@ async fn an_import_enqueue_failure_that_cannot_be_recorded_returns_an_internal_e
     .await
     .unwrap_err();
     assert_eq!(error.0, Status::InternalServerError);
-    assert!(error.1.contains(
-        "Failed to mark unqueued user import failed: ledger offline"
-    ));
+    assert_eq!(error.1, "Could not record the Import Voters task failure.");
 }
 
 #[tokio::test]
@@ -420,10 +550,9 @@ async fn decrypted_exports_bind_the_audit_grant_and_message_to_the_same_document
     );
     assert_eq!(state.tasks[0].task_type, "EXPORT_VOTERS");
     assert_eq!(
-        state.tasks[0].annotations,
-        Some(
-            json!({"secret_export_authorization": {"document_id":"document-1", "voter_secret_attributes":true, "expires_at":"2026-01-02T00:00:00Z"}})
-        )
+        state.tasks[0].annotations.as_ref().unwrap()
+            ["secret_export_authorization"],
+        json!({"document_id":"document-1", "voter_secret_attributes":true, "expires_at":"2026-01-02T00:00:00Z"})
     );
     let sent = &state.export_attempts[0];
     assert_eq!(
@@ -455,10 +584,9 @@ async fn ordinary_voter_exports_bind_a_grant_without_secret_read_access() {
     let state = tasks.snapshot();
     assert!(state.audits.is_empty());
     assert_eq!(
-        state.tasks[0].annotations,
-        Some(
-            json!({"secret_export_authorization": {"document_id":"document-1", "voter_secret_attributes":false, "expires_at":"2026-01-02T00:00:00Z"}})
-        )
+        state.tasks[0].annotations.as_ref().unwrap()
+            ["secret_export_authorization"],
+        json!({"document_id":"document-1", "voter_secret_attributes":false, "expires_at":"2026-01-02T00:00:00Z"})
     );
 }
 

@@ -55,6 +55,8 @@ pub async fn export_tasks_execution_route(
             tenant_id,
             election_event_id,
             document_id.clone(),
+            // Only the tasks Hasura shows the requester (meta#15628).
+            Some(jwt::decode_permission_labels(&claims)),
         ))
         .await
         .map_err(|err| {

@@ -1,10 +1,121 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {TranslationType} from "./en"
+import englishTranslation, {TranslationType} from "./en"
 
 const dutchTranslation: TranslationType = {
     translations: {
+        ballotPrivacy: {
+            title: "Stembuslogboek",
+            subtitle:
+                "Alle stembiljetten die in deze verkiezing zijn uitgebracht, vermeld onder een pseudoniem in plaats van de naam van de kiezer.",
+            private: "Kiezers verschijnen alleen als pseudoniem",
+            signed: "Ondertekend door de verkiezingsautoriteit en de stembus",
+            device: "Gecontroleerd op uw apparaat",
+            own: "Uw stembiljet zit in de stembus",
+            listedAs: "Vermeld als",
+            check: "Mijn stembiljet controleren",
+            copy: "Stembiljet ID kopiëren",
+            ballotIdHelp: "Over uw Stembiljet ID",
+            castTime: "Uitgebracht op {{time}}",
+            timesIn: "Tijdzone: {{zone}}",
+            signedEntries: "Ondertekende logboekregels ({{count}})",
+            noMatchHelp:
+                "Controleer op typefouten. De codes gebruiken de cijfers 0 tot en met 9 en hoofdletters, zonder I, L, O en U.",
+            helpSections: {
+                pseudonyms: {
+                    title: "Pseudoniemen",
+                    text: "Elke kiezer staat vermeld onder een pseudoniem, een code zoals 7QKM-2HXD. Het logboek zegt nooit wie de kiezer is.",
+                },
+                signatures: {
+                    title: "Handtekeningen",
+                    text: "De verkiezingsautoriteit ondertekent welke kiezerssleutel elk pseudoniem gebruikt. De stembus ondertekent elk ontvangen stembiljet en elke uitgebrachte stem.",
+                },
+                checks: {
+                    title: "Controles op uw apparaat",
+                    text: "Open een stembiljet om de handtekeningen ervan in deze browser te controleren. Iedereen kan de ondertekende regels downloaden en opnieuw controleren.",
+                },
+            },
+            copied: "Stembiljet ID gekopieerd",
+            copyFailed:
+                "Het Stembiljet ID kon niet worden gekopieerd. Selecteer de code om deze te kopiëren.",
+            search: "Zoek een Stembiljet ID of pseudoniem",
+            placeholder: "Stembiljet ID of pseudoniem",
+            clear: "Zoekopdracht wissen",
+            ballots_one: "{{count}} stembiljet",
+            ballots_other: "{{count}} stembiljetten",
+            matches: "{{count}} van {{total}} stembiljetten komen overeen",
+            capped: "Meer dan {{count}} van {{total}} stembiljetten komen overeen; typ meer van de code",
+            ballotId: "Stembiljet ID",
+            pseudonym: "Pseudoniem",
+            castAt: "Uitgebracht",
+            channel: "Kanaal",
+            yours: "Van u",
+            channels: {
+                online: "Online",
+                kiosk: "Kiosk",
+                telephone: "Telefoon",
+            },
+            previous: "Vorige",
+            next: "Volgende",
+            rows: "Rijen per pagina",
+            noMatch: "Geen Stembiljet ID of pseudoniem begint met {{prefix}}",
+            noBallots: "Er zijn nog geen stembiljetten uitgebracht.",
+            invalidPrefix:
+                "De codes gebruiken de cijfers 0 tot en met 9 en hoofdletters, zonder I, L, O en U. Voer maximaal acht tekens in.",
+            loadError: "Het stembuslogboek kon niet worden geladen. Probeer het opnieuw.",
+            retry: "Opnieuw proberen",
+            help: "Over het stembuslogboek",
+            helpText:
+                "Elke kiezer staat vermeld onder een pseudoniem, een code zoals 7QKM-2HXD. Het logboek zegt nooit wie de kiezer is. De verkiezingsautoriteit ondertekent welke kiezerssleutel elk pseudoniem gebruikt. Open een stembiljet om de handtekeningen ervan in deze browser te controleren.",
+            detailTitle: "Stembiljet {{ballotId}}",
+            checking: "Handtekeningen controleren…",
+            passed: "Alle vier de controles zijn geslaagd",
+            verified: "Op dit apparaat gecontroleerd met de gepubliceerde sleutels.",
+            failed: "Een controle is mislukt",
+            failedHelp: "Vertrouw niet op deze regel.",
+            pending: "Wordt nog aan het logboek toegevoegd",
+            pendingHelp:
+                "De ondertekende regels kunnen verschijnen nadat een stembiljet is uitgebracht. Controleer het later opnieuw.",
+            proofError:
+                "De ondertekende regels of gepubliceerde sleutels konden niet worden geladen. Probeer het opnieuw.",
+            checkLabels: {
+                binding: "Kiezerssleutel geregistreerd",
+                received: "Stembiljet ontvangen",
+                ballotId: "Stembiljet ID",
+                cast: "Stembiljet uitgebracht",
+            },
+            checkDescriptions: {
+                binding:
+                    "De verkiezingsautoriteit heeft ondertekend welke kiezerssleutel dit pseudoniem gebruikt.",
+                received:
+                    "De stembus heeft een stembiljet ontvangen dat met die kiezerssleutel is ondertekend.",
+                ballotId: "Het Stembiljet ID wordt berekend uit dat ondertekende stembiljet.",
+                cast: "Dezelfde sleutel heeft het stembiljet uitgebracht en de stembus heeft dat bevestigd.",
+            },
+            states: {
+                passed: "Geslaagd",
+                failed: "Komt niet overeen.",
+                pending: "Nog niet in het logboek.",
+            },
+            neverPublished:
+                "Nooit gepubliceerd: de naam, gebruikersnaam, het IP-adres, het land of het apparaat van de kiezer.",
+            download: "Ondertekende logboekregels downloaden",
+            downloadAction: "Downloaden",
+            close: "Sluiten",
+            systemKey: "Logboeksleutel van het verkiezingsevenement",
+            boxKey: "Stembussleutel",
+            userLogs:
+                "De eigen regels van een kiezer: aanmeldingen en berichten. De stembiljetten van de kiezer staan onder een pseudoniem in het logboek en verschijnen hier dus nooit; alleen een vastgelegde herleiding koppelt de twee.",
+            ballotSection: "Stembiljet en pseudoniem",
+            resolution: "Herleiding van het pseudoniem",
+            resolutionHelp:
+                "Het antwoord ging alleen naar degene die erom vroeg. De kiezer wordt in dit logboek nooit genoemd.",
+            reason: "Opgegeven reden",
+            // Admin portal strings; the voting portal never renders them.
+            settings: englishTranslation.translations.ballotPrivacy.settings,
+            forensic: englishTranslation.translations.ballotPrivacy.forensic,
+        },
         startup: {
             error: "Het stemportaal kon niet worden gestart. Probeer het opnieuw.",
             retry: "Opnieuw proberen",
@@ -41,7 +152,27 @@ const dutchTranslation: TranslationType = {
                     "Deze pagina toont documenten die u helpen bij het stemmen. Gebruik de Tab-toets om ertussen te bewegen en druk op Enter op de knop van een document om het te openen. Gebruik de knop om terug te gaan naar de lijst met verkiezingen.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Uw stembiljet is geheim",
+                text: "Maak geen schermafbeeldingen, schermopnames, foto's of afdrukken van uw stembiljet en laat het aan niemand zien.",
+            },
+            reminders: {
+                screenshot:
+                    "Maak alstublieft geen schermafbeeldingen van uw stembiljet. Het is geheim: leg het niet vast en laat het aan niemand zien.",
+                print: "Het afdrukken van uw stembiljet is niet toegestaan. Het is geheim: leg het niet vast en laat het aan niemand zien.",
+                return: "Welkom terug. Onthoud dat uw stembiljet geheim is: leg het niet vast, fotografeer het niet en laat het aan niemand zien.",
+            },
+            close: "Sluiten",
+            watermark: "Geheime stemming · niet vastleggen",
+            cover: {
+                title: "Uw stembiljet is verborgen",
+                text: "Het blijft verborgen zolang dit venster niet in gebruik is, en verschijnt weer wanneer u terugkomt.",
+            },
+            printBlocked: "Het afdrukken van het stembiljet is niet toegestaan.",
+        },
         a11y: {
+            loading: "Laden…",
             skipToContent: "Ga naar hoofdinhoud",
             helpAbout: "Hulp over {{topic}}",
             previewMaterial: "Voorbeeld van {{title}}",
@@ -82,6 +213,11 @@ const dutchTranslation: TranslationType = {
             acclamation: {
                 description:
                     "Deze stemming is bij acclamatie beslist. De kandidaten worden zonder stemming gekozen, dus er kan niets worden geselecteerd en er wordt geen stem geregistreerd.",
+            },
+            paperBallot: {
+                voteForNoMoreThan_one: "Stem op niet meer dan {{count}}",
+                voteForNoMoreThan_many: "Stem op niet meer dan {{count}}",
+                voteForNoMoreThan_other: "Stem op niet meer dan {{count}}",
             },
         },
         votingScreen: {
@@ -141,6 +277,11 @@ const dutchTranslation: TranslationType = {
                 "Breng uw stem uit zodat deze correct wordt geregistreerd, of kies voor audit om te bevestigen dat het stembiljet correct is versleuteld.",
         },
         reviewScreen: {
+            castRecovery: {
+                uncertain:
+                    "Het resultaat van het uitbrengen is niet bevestigd. U kunt hetzelfde verzoek opnieuw proberen of uw stembiljet-ID controleren voordat u opnieuw begint.",
+                checkBallot: "Stembiljet controleren",
+            },
             acclamation: {
                 title: "Bij acclamatie beslist",
                 helpDialog: {
@@ -164,6 +305,8 @@ const dutchTranslation: TranslationType = {
             copyBallotId: "Stembiljet-ID kopiëren",
             ballotIdCopied: "Stembiljet-ID gekopieerd",
             ballotIdCopyError: "Stembiljet-ID kon niet worden gekopieerd",
+            copyBallotIdShort: "Kopiëren",
+            ballotIdCopiedShort: "Gekopieerd",
             reviewScreenHelpDialog: {
                 title: "Over het controlescherm",
                 content:
@@ -363,6 +506,9 @@ const dutchTranslation: TranslationType = {
             demoQRText: "Stembiljet tracker is uitgeschakeld in demo-modus",
         },
         auditScreen: {
+            confirmingAudit: "Bevestigen dat dit stembiljet niet meer kan worden uitgebracht…",
+            auditUnavailable:
+                "Het stembiljet kon niet worden gecontroleerd. De inhoud is niet onthuld. Probeer het opnieuw.",
             printButton: "Afdrukken",
             restartButton: "Begin met stemmen",
             title: "Controleer uw Stembiljet",
@@ -422,7 +568,7 @@ const dutchTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Er zijn geen verkiezingen waarvoor u kunt stemmen. Dit kan zijn omdat het gebied geen bijbehorende stemmingen heeft. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
+                    "Er zijn nog geen verkiezingen waarvoor u kunt stemmen. Uw verkiezingen hebben nog geen gepubliceerd stembiljet. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
                 electionEventNotPublished:
                     "De kiesgebeurtenis is nog niet gepubliceerd. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
             },
@@ -432,6 +578,7 @@ const dutchTranslation: TranslationType = {
             },
             votingClosedAt: "De stemming is gesloten op {{close}} ({{localClose}}).",
             votingClosedOn: "De stemming is gesloten op {{close}}.",
+            votingNotOpen: "Stemmen is op dit moment niet geopend voor dit stembiljet.",
         },
         errors: {
             encoding: {
@@ -545,6 +692,8 @@ const dutchTranslation: TranslationType = {
             ambiguous:
                 "Meer dan één van uw stembiljetten komt overeen met {{ballotId}}. Gebruik de volledige stembiljet-ID.",
             contentDesc: "Dit is de inhoud van uw stembiljet: ",
+            contentSealed:
+                "Uw stembiljet is verzegeld opgeslagen, daarom wordt de inhoud hier niet getoond.",
             wrongFormatBallotId: "Verkeerd formaat voor Stembiljet ID",
             ballotIdNotFoundAtFilter:
                 "Niet gevonden, controleer dat uw Stembiljet ID correct is en behoort tot deze gebruiker.",
@@ -564,7 +713,7 @@ const dutchTranslation: TranslationType = {
                 ok: "OK",
             },
             tabs: {
-                logs: "Logs",
+                logs: "Logboeken",
                 ballotLocator: "Stembiljet zoeken",
             },
             column: {

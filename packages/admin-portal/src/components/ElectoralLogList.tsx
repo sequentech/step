@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {ReactElement, useState} from "react"
+import React, {ReactElement, useMemo, useState} from "react"
 import {
     DatagridConfigurable,
     List,
@@ -15,7 +15,7 @@ import {
     SelectInput,
     useInput,
 } from "react-admin"
-import {Box, ButtonBase, Typography} from "@mui/material"
+import {Box, ButtonBase, Chip, Typography} from "@mui/material"
 import {LogRangeDateTimeInput} from "./logs/LogRangeDateTimeInput"
 import {ListActions} from "@/components/ListActions"
 import {useTranslation} from "react-i18next"
@@ -41,6 +41,8 @@ import {
 import type {TFunction} from "i18next"
 import {readinessDescription} from "./logs/readinessLog"
 import {configurationPackageDescription} from "./logs/configurationPackageLog"
+import {signingActivityDescription} from "./logs/signingActivityDescription"
+import {ballotLogDetails} from "./logs/ballotLogDetails"
 import {logMessage} from "./logs/logMessage"
 import {LogTime} from "./logs/LogTime"
 import {ExportLogsDialog} from "./logs/ExportLogsDialog"
@@ -54,10 +56,13 @@ import {
     ELogScope,
     LOG_EVENT_TYPES,
     LOG_FILTER_EVENT_TYPE,
+    LOG_FILTER_REFERENCE,
     LOG_FILTER_LOG_TYPE,
     LOG_SCOPE_META,
     LOG_TYPES,
+    EVENT_LOG_STATEMENT_KINDS,
     TENANT_LOG_STATEMENT_KINDS,
+    statementKindOptionName,
     logListLayout,
     type ILogTarget,
 } from "./logs/logScope"
@@ -180,13 +185,53 @@ const headField = (record: ILogRow, field: "event_type" | "log_type"): string | 
 
 const messageUser = (record: ILogRow, field: "user_id" | "username"): string | null => {
     const value = logMessage(record)?.[field]
-    return !value || value === "null" ? null : value
+    if (value && value !== "null") return value
+    const projected = field === "username" ? record.username : null
+    return !projected || projected === "null" ? null : projected
 }
 
-const description = (t: TFunction, record: ILogRow): string =>
-    readinessDescription(t, record.statement_kind) ??
-    configurationPackageDescription(t, record.statement_kind, logMessage(record)) ??
-    (logMessage(record)?.statement?.head?.description || "-")
+const description = (t: TFunction, record: ILogRow): string => {
+    const message = logMessage(record)
+    return (
+        signingActivityDescription(t, record.statement_kind, message) ??
+        readinessDescription(t, record.statement_kind) ??
+        configurationPackageDescription(t, record.statement_kind, message) ??
+        (message?.statement?.head?.description || "-")
+    )
+}
+
+/** Use the timestamp's existing height; the description never adds another line to the row. */
+const LogRowDescription: React.FC<{
+    record: ILogRow
+    zones: ILogZones
+    format: IZonedFormat
+}> = ({record, zones, format}) => {
+    const {t} = useTranslation()
+    const zoneOf = useLogRowZone(zones)
+    const seconds = record.statement_timestamp ?? record.created
+    const hasMyTime =
+        seconds !== null &&
+        seconds !== undefined &&
+        format.mine(seconds * 1000, zoneOf(logMessage(record)?.election_id)) !== null
+    const text = description(t, record)
+    return (
+        <Box
+            component="span"
+            className="log-description"
+            title={text}
+            sx={{
+                display: "-webkit-box",
+                WebkitBoxOrient: "vertical",
+                WebkitLineClamp: hasMyTime ? 2 : 1,
+                overflow: "hidden",
+                overflowWrap: "anywhere",
+                whiteSpace: "normal",
+            }}
+        >
+            {text}
+        </Box>
+    )
+}
 
 /** A narrow list's entry: two lines that open the same popup as a row. */
 const CompactLogEntry: React.FC<{
@@ -331,6 +376,16 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
     const [listRef, width] = useContainerWidth<HTMLDivElement>()
     const layout = logListLayout(width)
 
+    // Every kind the backend writes, by its name in the admin's language.
+    const eventStatementKinds = useMemo(
+        () =>
+            EVENT_LOG_STATEMENT_KINDS.map((kind) => ({
+                id: kind,
+                name: statementKindOptionName(kind, String(t(`logsScreen.statementKind.${kind}`))),
+            })).sort((a, b) => a.name.localeCompare(b.name)),
+        [t]
+    )
+
     // Without a chosen zone, the range is read in the primary (also after a filter reset).
     const filterObject: {[key: string]: any} = {
         ...(tenantLog ? {} : {election_event_id: eventId}),
@@ -376,6 +431,11 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
             source={"username"}
             label={String(t("logsScreen.column.username"))}
         />,
+        <TextInput
+            key={LOG_FILTER_REFERENCE}
+            source={LOG_FILTER_REFERENCE}
+            label={String(t("logsScreen.filter.reference"))}
+        />,
         <LogRangeDateTimeInput
             defaultZone={zones.primary}
             key="statement_timestamp_from"
@@ -397,10 +457,11 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                 translateChoice={false}
             />
         ) : (
-            <TextInput
+            <SelectInput
                 key={"statement_kind"}
                 source={"statement_kind"}
                 label={String(t("logsScreen.column.statement_kind"))}
+                choices={eventStatementKinds}
             />
         ),
         <SelectInput
@@ -471,6 +532,7 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                 sx={{
                     "& .RaDatagrid-headerCell": {whiteSpace: "nowrap"},
                     "& .RaDatagrid-rowCell": {verticalAlign: "top"},
+                    "& .column-description": {width: "100%", maxWidth: 0},
                 }}
             >
                 <NumberField source="id" label={String(t("logsScreen.column.id"))} />
@@ -482,7 +544,13 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                 <FunctionField
                     source="username"
                     label={String(t("logsScreen.column.username"))}
-                    render={(row: ILogRow) => <span>{messageUser(row, "username") ?? "-"}</span>}
+                    render={(row: ILogRow) =>
+                        ballotLogDetails(logMessage(row)) ? (
+                            <Chip size="small" label={messageUser(row, "username")} />
+                        ) : (
+                            <span>{messageUser(row, "username") ?? "-"}</span>
+                        )
+                    }
                 />
                 <FunctionField
                     source="created"
@@ -540,14 +608,7 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                     source="description"
                     label={String(t("logsScreen.column.description"))}
                     render={(row: ILogRow) => (
-                        <Box
-                            component="span"
-                            className="log-description"
-                            title={description(t, row)}
-                            sx={{...ONE_LINE, maxWidth: "min(40vw, 34rem)"}}
-                        >
-                            {description(t, row)}
-                        </Box>
+                        <LogRowDescription record={row} zones={zones} format={format} />
                     )}
                 />
                 <FunctionField
@@ -570,6 +631,13 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
             className={`electoral-log-list electoral-log-list-${layout}`}
             sx={{
                 "minWidth": 0,
+                "& .RaList-main": {minWidth: 0},
+                "& .RaFilterForm-filterFormInput": {maxWidth: "100%", minWidth: 0},
+                "& .RaFilterForm-filterFormInput .MuiFormControl-root": {
+                    minWidth: 0,
+                    flexShrink: 1,
+                },
+                "& .RaFilterForm-filterFormInput input": {minWidth: 0},
                 // The filters and the buttons share one line while both fit;
                 // the buttons move below when the list is narrower than both.
                 "& .RaList-actions": {flexWrap: "wrap", alignItems: "flex-end", rowGap: 1},
@@ -591,8 +659,8 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                             doExport={() => setOpenExport(true)}
                             withExport={tenantLog ? canExportTenantLogs : canExportLogs}
                             withFilter={true}
-                            extraActions={
-                                canAuditLogs && eventId
+                            extraActions={[
+                                ...(canAuditLogs && eventId
                                     ? [
                                           <Button
                                               key="audit"
@@ -603,8 +671,8 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
                                               <FactCheckIcon />
                                           </Button>,
                                       ]
-                                    : []
-                            }
+                                    : []),
+                            ]}
                         />
                     )
                 }

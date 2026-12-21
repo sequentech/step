@@ -38,25 +38,21 @@ import {
     selectFirstBallotStyle,
 } from "../store/ballotStyles/ballotStylesSlice"
 import {AuthContext} from "../providers/AuthContextProvider"
-import {useMutation, useQuery} from "@apollo/client/react"
+import {useMutation} from "@apollo/client/react"
 import {CREATE_BALLOT_RECEIPT} from "../queries/CreateBallotReceipt"
-import {useGetPublicDocumentUrl} from "../hooks/public-document-url"
+import {useReceiptDocument} from "../hooks/useReceiptDocument"
 import Stepper from "../components/Stepper"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import {provideBallotService} from "../services/BallotService"
 import {VotingPortalError, VotingPortalErrorType} from "../services/VotingPortalError"
-import {
-    CreateBallotReceiptMutation,
-    CreateBallotReceiptMutationVariables,
-    GetDocumentQuery,
-} from "../gql/graphql"
+import {CreateBallotReceiptMutation, CreateBallotReceiptMutationVariables} from "../gql/graphql"
 import {downloadUrl} from "@sequentech/ui-core"
 import {
     ConfirmationScreenData,
     selectConfirmationScreenData,
 } from "../store/castVotes/confirmationScreenDataSlice"
 import {selectReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
-import {GET_DOCUMENT} from "../queries/GetDocument"
+import {offBallotBoxBallotId} from "../services/sampleBallotId"
 
 /*
  * The spinner and the printer were here, with the row they belonged to.
@@ -95,7 +91,6 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
         CreateBallotReceiptMutationVariables
     >(CREATE_BALLOT_RECEIPT)
     const [documentId, setDocumentId] = useState<string | null>(null)
-    const {getDocumentUrl} = useGetPublicDocumentUrl()
     const {globalSettings} = useContext(SettingsContext)
     const [errorDialog, setErrorDialog] = useState<boolean>(false)
     const [openPrintDemoModal, setOpenPrintDemoModal] = useState<boolean>(false)
@@ -113,15 +108,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
         error: receiptError,
         startPolling,
         stopPolling,
-    } = useQuery<GetDocumentQuery>(GET_DOCUMENT, {
-        variables: {
-            ids: documentId ? [documentId] : [],
-            electionEventId: eventId,
-            tenantId: tenantId || "",
-        },
-        fetchPolicy: "network-only",
-        skip: !documentId, // Skip query if no documentId
-    })
+    } = useReceiptDocument(eventId, documentId)
 
     const canVote = voterContext.data?.sequent_backend_election.some((election) => {
         // Bootstrap includes earlier votes, while Redux also has the cast that
@@ -185,11 +172,15 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     const retryInterval = globalSettings.QUERY_POLL_INTERVAL_MS
 
     async function printBallotReceiptReport() {
-        setIsHitPrint(true)
+        // One receipt at a time: a second press while it is made does nothing.
+        if (isHitPrint) return
         if (isDemo) {
+            // A demo vote has no receipt, only the dialog that says so; Print must not
+            // stay busy behind it.
             setOpenPrintDemoModal(true)
             return
         }
+        setIsHitPrint(true)
         try {
             setErrorDialog(false)
             if (!documentId) {
@@ -254,10 +245,10 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
         if (
             documentId &&
             !receiptError &&
-            ballotReceiptDocuments?.sequent_backend_document?.[0]?.id === documentId
+            ballotReceiptDocuments?.receipt_document.payload.document?.id === documentId
         ) {
             const fileName = `ballot_receipt_${eventId}.pdf`
-            const documentUrl = getDocumentUrl(documentId!, fileName)
+            const documentUrl = ballotReceiptDocuments.receipt_document.payload.document.url
             downloadFileWithRetry(documentUrl, fileName)
             setIsDownloadingReport(false)
             setIsHitPrint(false)
@@ -265,7 +256,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
             setDocumentId(null)
             stopPolling()
         }
-    }, [ballotReceiptDocuments?.sequent_backend_document?.[0]?.id, documentId, receiptError])
+    }, [ballotReceiptDocuments?.receipt_document.payload.document?.id, documentId, receiptError])
 
     useEffect(() => {
         if (!isPolling && documentId && !receiptError) {
@@ -340,6 +331,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 const ConfirmationScreen: React.FC = () => {
     const {isKiosk} = useContext(AuthContext)
+    const {globalSettings} = useContext(SettingsContext)
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {electionId} = useParams<{electionId?: string}>()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
@@ -390,13 +382,17 @@ const ConfirmationScreen: React.FC = () => {
                 ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : hashBallot(auditableBallot as IAuditableSingleBallot)
             const ballotHashStored = (auditableBallot && hashableBallot) || undefined
+            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
             // A ballot the ballot box received at review is known by the
-            // Ballot ID the ballot box signed for it.
+            // Ballot ID the ballot box signed for it. One that never reaches
+            // the ballot box (a preview, a demo vote) shows a sample in the
+            // same format.
             const ballotIdStored =
                 receivedBallot && receivedBallot.ballot_hash === ballotHashStored
                     ? receivedBallot.ballot_id
-                    : ballotHashStored
-            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
+                    : ballotHashStored && (isDemoStored || globalSettings.DISABLE_AUTH)
+                      ? offBallotBoxBallotId(electionBallotStyle, ballotHashStored)
+                      : ballotHashStored
             return {ballotIdStored, ballotHashStored, isDemoStored}
         }
     }
@@ -463,7 +459,6 @@ const ConfirmationScreen: React.FC = () => {
             isFullyAcclaimed={isFullyAcclaimed}
             isBlankBallot={isBlankBallot}
             ballotId={ballotId.current ?? ""}
-            ballotIdOnPhone={t("ballotHash", {ballotId: ballotId.current})}
             ballotIdHref={isDemo ? undefined : ballotTrackerUrl}
             ballotIdTarget={isKiosk() ? null : "_blank"}
             onBallotIdClick={handleBallotIdLinkClick}
@@ -474,6 +469,10 @@ const ConfirmationScreen: React.FC = () => {
                           copy: t("reviewScreen.copyBallotId"),
                           copied: t("reviewScreen.ballotIdCopied"),
                           error: t("reviewScreen.ballotIdCopyError"),
+                          short: {
+                              copy: t("reviewScreen.copyBallotIdShort"),
+                              copied: t("reviewScreen.ballotIdCopiedShort"),
+                          },
                       }
                     : undefined
             }

@@ -20,7 +20,7 @@ use electoral_log::{
         },
     },
     ports::ElectoralLogStore,
-    proofs::{checkpoint_signing_bytes, LogState},
+    proofs::LogState,
     service::BoardClient,
     ElectoralLogMessage, LogEntry, LogQuery,
 };
@@ -195,6 +195,68 @@ async fn a_deleted_events_database_is_retired_with_its_records() -> Result<()> {
         ))
         .await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_reset_drops_its_tenants_retired_databases_only() -> Result<()> {
+    let databases = databases()?;
+    let (tenant, other_tenant, event) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let event_id = event.to_string();
+    databases
+        .create_event(&tenant.to_string(), &event_id)
+        .await?;
+    let retired = databases
+        .retire_event(&tenant.to_string(), &event_id, 1_791_000_001)
+        .await?
+        .unwrap();
+
+    let claimed = RetiredEventDatabase {
+        tenant_id: other_tenant.to_string(),
+        ..retired.clone()
+    };
+    assert!(databases.drop_retired(&claimed).await.is_err());
+    // The refused drop leaves the database and its catalog entry.
+    assert!(database_exists(&databases, &retired.database_name).await?);
+    assert_eq!(
+        databases.retired_events(&tenant.to_string()).await?.len(),
+        1
+    );
+    for malformed in [
+        RetiredEventDatabase {
+            tenant_id: "not-a-tenant".into(),
+            ..retired.clone()
+        },
+        RetiredEventDatabase {
+            election_event_id: "not-an-event".into(),
+            ..retired.clone()
+        },
+    ] {
+        assert!(databases.drop_retired(&malformed).await.is_err());
+    }
+
+    databases.drop_retired(&retired).await?;
+    assert!(!database_exists(&databases, &retired.database_name).await?);
+    assert!(databases
+        .retired_events(&tenant.to_string())
+        .await?
+        .is_empty());
+    // A retry finds nothing left to do.
+    databases.drop_retired(&retired).await?;
+    Ok(())
+}
+
+async fn database_exists(databases: &EventDatabases, database: &str) -> Result<bool> {
+    Ok(databases
+        .catalog()
+        .client()
+        .await?
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            &[&database],
+        )
+        .await?
+        .get(0))
 }
 
 async fn allows_connections(databases: &EventDatabases, database: &str) -> Result<bool> {
@@ -458,6 +520,7 @@ async fn export(store: &PostgresStore) -> Result<(Vec<ExportedRecord>, ExportMan
             format: EXPORT_FORMAT_V1.into(),
             election_event_id: "source".into(),
             board_log_uid: None,
+            ballot_verification_keys: vec![],
             logs,
         },
     ))
@@ -473,7 +536,9 @@ fn sign(
         reason,
         signer_pk: VerificationKey::from_sk(key)?.to_b64_string()?,
         signature: key
-            .sign(&checkpoint_signing_bytes(checkpoint, reason)?)?
+            .sign(&electoral_log::proofs::checkpoint_signed_message(
+                checkpoint, reason,
+            )?)?
             .to_b64_string()?,
     })
 }
@@ -771,7 +836,12 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
         .collect();
     assert_eq!(
         triggers,
-        ["ballot_box_seal_guard", "ballot_box_seal_guard_truncate"]
+        [
+            "ballot_box_seal_guard",
+            "ballot_box_seal_guard_truncate",
+            "ballot_privacy_guard",
+            "ballot_privacy_participation"
+        ]
     );
     assert!(!store.has_ballot_box_seals(&event_id).await?);
     let received = store
@@ -876,4 +946,354 @@ async fn independent_boards_import_with_explicit_main_board_and_verified_links()
             .await?;
     }
     result
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn retired_privacy_retention_is_bounded_and_keeps_the_log_read_only() -> Result<()> {
+    use chrono::{Duration, Utc};
+    use electoral_log::adapters::privacy::{BallotIdentity, ForensicNetworkRecord, PrivacyPurge};
+
+    let databases = databases()?;
+    let (tenant, event, election, area) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let event_id = event.to_string();
+    let board = board(&tenant, &event);
+    let store = databases
+        .create_event(&tenant.to_string(), &event_id)
+        .await?;
+    store.create_board(&board).await?;
+    store
+        .append(&board, &mut entries(0..2).into_iter().map(Ok))
+        .await?;
+    store
+        .set_ballot_identity(&event_id, BallotIdentity::Pseudonym)
+        .await?;
+    store
+        .allocate_voter_pseudonyms(
+            &event_id,
+            &["first".into(), "second".into(), "third".into()],
+        )
+        .await?;
+    let pseudonym = store.voter_pseudonym(&event_id, "first").await?.unwrap();
+    let before = Utc::now();
+    for index in 0..2 {
+        store
+            .record_forensic_network(&ForensicNetworkRecord {
+                election_event_id: &event_id,
+                election_id: Some(&election.to_string()),
+                area_id: Some(&area.to_string()),
+                event_kind: "cast",
+                delivery_id: &format!("retired-network-{index}"),
+                pseudonym: &pseudonym,
+                ballot_id: Some("ABCD-EFGH"),
+                ip: "192.0.2.1",
+                country: Some("GB"),
+                user_agent: None,
+                recorded_at: before - Duration::days(1),
+            })
+            .await?;
+    }
+    assert_eq!(store.refresh_forensic_summary(&event_id, 10).await?, 2);
+    let retired = databases
+        .retire_event(&tenant.to_string(), &event_id, 1_791_000_009)
+        .await?
+        .unwrap();
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+
+    // Every retention transaction is bounded, and each one closes the database.
+    assert_eq!(
+        databases
+            .purge_retired_privacy(&retired, PrivacyPurge::Mappings, 1)
+            .await?,
+        1
+    );
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+    assert_eq!(
+        databases
+            .purge_retired_privacy(&retired, PrivacyPurge::Mappings, 10)
+            .await?,
+        2
+    );
+    assert_eq!(
+        databases
+            .purge_retired_privacy(&retired, PrivacyPurge::Network(before), 1)
+            .await?,
+        1
+    );
+    assert_eq!(
+        databases
+            .purge_retired_privacy(&retired, PrivacyPurge::Network(before), 10)
+            .await?,
+        1
+    );
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+    let board_read = board.clone();
+    databases.read_retired_event(&retired, |store| async move {
+        assert_eq!(store.count(&board_read, &LogQuery::default()).await?, 2);
+        let client = store.client().await?;
+        let row = client.query_one(
+            "SELECT (SELECT count(*) FROM sequent_backend.voter_pseudonym),
+                    (SELECT count(*) FROM sequent_backend.forensic_network_record),
+                    (SELECT count(*) FROM sequent_backend.forensic_network_summary),
+                    (SELECT sum(removed)::bigint FROM sequent_backend.privacy_purge_evidence WHERE kind='mappings'),
+                    (SELECT sum(removed)::bigint FROM sequent_backend.privacy_purge_evidence WHERE kind='network')", &[]).await?;
+        assert_eq!(row.get::<_, i64>(0), 0);
+        assert_eq!(row.get::<_, i64>(1), 0);
+        assert_eq!(row.get::<_, i64>(2), 0);
+        assert_eq!(row.get::<_, i64>(3), 3);
+        assert_eq!(row.get::<_, i64>(4), 2);
+        assert!(client.execute("DELETE FROM sequent_backend.privacy_purge_evidence", &[]).await.is_err());
+        Ok(())
+    }).await?;
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+    assert!(databases
+        .purge_retired_privacy(&retired, PrivacyPurge::Mappings, 0)
+        .await
+        .is_err());
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+    assert!(databases
+        .read_retired_event(&retired, |_| async {
+            anyhow::bail!("read failed") as Result<()>
+        })
+        .await
+        .is_err());
+    assert!(!allows_connections(&databases, &retired.database_name).await?);
+    let foreign = RetiredEventDatabase {
+        tenant_id: Uuid::new_v4().to_string(),
+        ..retired.clone()
+    };
+    assert!(databases
+        .purge_retired_privacy(&foreign, PrivacyPurge::Mappings, 1)
+        .await
+        .is_err());
+    let catalog = databases.catalog().client().await?;
+    catalog
+        .batch_execute(&format!(
+            "DROP DATABASE \"{}\" WITH (FORCE)",
+            retired.database_name
+        ))
+        .await?;
+    catalog
+        .execute(
+            "DELETE FROM electoral_log_retired_events WHERE database_name=$1",
+            &[&retired.database_name],
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn event_privacy_retention_visits_active_and_every_retired_copy() -> Result<()> {
+    use chrono::{Duration, Utc};
+    use electoral_log::adapters::privacy::{BallotIdentity, ForensicNetworkRecord, PrivacyPurge};
+    let databases = databases()?;
+    let tenant = Uuid::new_v4().to_string();
+    let event = Uuid::new_v4().to_string();
+    let before = Utc::now();
+    let mut copies = Vec::new();
+    for copy in 0..3 {
+        let store = databases.create_event(&tenant, &event).await?;
+        store
+            .set_ballot_identity(&event, BallotIdentity::Pseudonym)
+            .await?;
+        store
+            .allocate_voter_pseudonyms(&event, &["first".into(), "second".into()])
+            .await?;
+        let code = store.voter_pseudonym(&event, "first").await?.unwrap();
+        store
+            .record_forensic_network(&ForensicNetworkRecord {
+                election_event_id: &event,
+                election_id: None,
+                area_id: None,
+                event_kind: "signin",
+                delivery_id: "same-operation-in-retained-copy",
+                pseudonym: &code,
+                ballot_id: None,
+                ip: "192.0.2.1",
+                country: None,
+                user_agent: None,
+                recorded_at: before - Duration::days(1),
+            })
+            .await?;
+        if copy < 2 {
+            copies.push(
+                databases
+                    .retire_event(&tenant, &event, 1_791_000_020 + copy)
+                    .await?
+                    .unwrap(),
+            );
+        }
+    }
+    assert!(databases
+        .purge_event_privacy(
+            &Uuid::new_v4().to_string(),
+            &event,
+            PrivacyPurge::Mappings,
+            1
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        databases
+            .purge_event_privacy(&tenant, &event, PrivacyPurge::Mappings, 1)
+            .await?,
+        3
+    );
+    assert_eq!(
+        databases
+            .purge_event_privacy(&tenant, &event, PrivacyPurge::Mappings, 1)
+            .await?,
+        3
+    );
+    assert_eq!(
+        databases
+            .purge_event_privacy(&tenant, &event, PrivacyPurge::Mappings, 1)
+            .await?,
+        0
+    );
+    assert_eq!(
+        databases
+            .purge_event_privacy(&tenant, &event, PrivacyPurge::Network(before), 1)
+            .await?,
+        3
+    );
+    assert_eq!(
+        databases
+            .purge_event_privacy(&tenant, &event, PrivacyPurge::Network(before), 1)
+            .await?,
+        0
+    );
+    for copy in &copies {
+        assert!(!allows_connections(&databases, &copy.database_name).await?);
+        databases
+            .read_retired_event(copy, |store| async move {
+                let row = store
+                    .client()
+                    .await?
+                    .query_one(
+                        "SELECT (SELECT count(*) FROM sequent_backend.voter_pseudonym),
+                 (SELECT count(*) FROM sequent_backend.forensic_network_record)",
+                        &[],
+                    )
+                    .await?;
+                assert_eq!(row.get::<_, i64>(0), 0);
+                assert_eq!(row.get::<_, i64>(1), 0);
+                Ok(())
+            })
+            .await?;
+    }
+    databases.drop_event(&tenant, &event).await?;
+    let catalog = databases.catalog().client().await?;
+    for copy in copies {
+        catalog
+            .batch_execute(&format!(
+                "DROP DATABASE \"{}\" WITH (FORCE)",
+                copy.database_name
+            ))
+            .await?;
+        catalog
+            .execute(
+                "DELETE FROM electoral_log_retired_events WHERE database_name=$1",
+                &[&copy.database_name],
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_deleted_tenants_log_database_is_dropped() -> Result<()> {
+    let databases = databases()?;
+    let (tenant, other_tenant) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    // Nothing to drop yet.
+    databases.drop_tenant(&tenant).await?;
+    databases.create_tenant(&tenant).await?;
+    databases.create_tenant(&other_tenant).await?;
+    let database = databases.tenant(&tenant).await?.unwrap().database_name;
+    databases.tenant_store(&tenant).await?;
+
+    databases.drop_tenant(&tenant).await?;
+    assert!(databases.tenant(&tenant).await?.is_none());
+    let catalog = databases.catalog().client().await?;
+    let exists: bool = catalog
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            &[&database],
+        )
+        .await?
+        .get(0);
+    assert!(!exists, "{database} is still there");
+    // Another tenant's log is untouched, and dropping again is a no-op.
+    assert!(databases.tenant(&other_tenant).await?.is_some());
+    databases.drop_tenant(&tenant).await?;
+    databases.drop_tenant(&other_tenant).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_tenants_retired_databases_count_their_ballots() -> Result<()> {
+    use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
+
+    let databases = databases()?;
+    let (tenant, other) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    assert_eq!(databases.retired_ballots(&tenant).await?, 0);
+    for (owner, ballots) in [(&tenant, 2), (&tenant, 0), (&other, 1)] {
+        let event = Uuid::new_v4().to_string();
+        let store = databases.create_event(owner, &event).await?;
+        store.create_ballot_box(&event).await?;
+        let (election, area) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        for _ in 0..ballots {
+            let (voter, ballot) = (
+                Uuid::new_v4().to_string(),
+                Uuid::new_v4().simple().to_string(),
+            );
+            let outcome = store
+                .accept_ballot(&AcceptBallot {
+                    election_event_id: &event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: &voter,
+                    ballot_id: &ballot,
+                    format: "test",
+                    content: "ciphertext",
+                    voter_signature: None,
+                    pseudonym_hash: &[1; 64],
+                    ballot_hash: &[2; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Valid,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 1,
+                })
+                .await?;
+            assert!(
+                matches!(outcome, AcceptOutcome::Accepted { .. }),
+                "{outcome:?}"
+            );
+        }
+        databases
+            .retire_event(owner, &event, 1_791_000_030)
+            .await?
+            .unwrap();
+    }
+    // Only the tenant's own retired copies count.
+    assert_eq!(databases.retired_ballots(&tenant).await?, 2);
+    assert_eq!(databases.retired_ballots(&other).await?, 1);
+
+    for owner in [&tenant, &other] {
+        for retired in databases.retired_events(owner).await? {
+            databases.drop_retired(&retired).await?;
+        }
+    }
+    assert_eq!(databases.retired_ballots(&tenant).await?, 0);
+    Ok(())
 }

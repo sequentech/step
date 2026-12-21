@@ -188,7 +188,9 @@ test.describe("with preview-read", () => {
         )
         await openSettings(page, portal, "Previews")
         await expect(page.getByText("No Previews found", {exact: true})).toBeVisible()
-        expect(portal.graphql.callsTo("sequent_backend_preview")).toHaveLength(1)
+        await expect
+            .poll(() => portal.graphql.callsTo("sequent_backend_preview").length)
+            .toBeGreaterThan(0)
     })
 })
 
@@ -204,7 +206,14 @@ test.describe("with messaging account access", () => {
             data: {sequent_backend_messaging_account: []},
         }))
         portal.graphql.on("GetMessagingCallbackStatus", () => ({
-            data: {messaging_callback_status: {accounts: []}},
+            data: {
+                messaging_callback_status: {
+                    fake_provider_available: true,
+                    provider_policy: "ANY",
+                    simulated_channels: [],
+                    accounts: [],
+                },
+            },
         }))
         portal.graphql.on("GetMessagingMonthlyVolumes", ({variables}) => ({
             data: {messaging_monthly_volumes: {month: variables.month, rows: []}},

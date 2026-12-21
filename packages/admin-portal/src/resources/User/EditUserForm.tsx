@@ -32,6 +32,7 @@ import {
     Button,
 } from "@mui/material"
 import {SecretAttributeInput} from "./SecretAttributeInput"
+import {isRequiredOnVoterForm} from "./voterFieldRequirement"
 import {useSecretRevealGuard} from "./useSecretRevealGuard"
 import {ElectionHeaderStyles} from "@/components/styles/ElectionHeaderStyles"
 import {
@@ -76,6 +77,7 @@ import {InputContainerStyle, InputLabelStyle, PasswordInputStyle} from "./EditPa
 import IconTooltip from "@/components/IconTooltip"
 import {faInfoCircle} from "@fortawesome/free-solid-svg-icons"
 import {useUsersPermissions} from "./useUsersPermissions"
+import {canEditVoterField, VoterFieldAccess} from "./voterFieldAccess"
 import {CustomAutocompleteArrayInput, ReviewChangesTable} from "@sequentech/ui-essentials"
 import {useCustomNotify} from "@/hooks/useCustomNotify"
 import {getSaveUserErrorMessage} from "./saveUserError"
@@ -192,14 +194,6 @@ const AttributeTextInput: React.FC<AttributeTextInputProps> = ({
             }}
             InputLabelProps={type === "date" ? {shrink: true} : undefined}
         />
-    )
-}
-
-const isFieldRequired = (config: UserProfileAttribute): boolean => {
-    // Keycloak controls requiredness. Username remains required by Step, while
-    // email keeps its existing optional behavior.
-    return Boolean(
-        (config?.required?.roles || config?.name === "username") && config?.name !== "email"
     )
 }
 
@@ -337,6 +331,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
         canEditVotersEmailTlf,
         canReadVoterSecretAttributes,
         canWriteVoterSecretAttributes,
+        canWritePermissionLabels,
     } = useUsersPermissions(electionEventId)
     const [tenantId] = useTenantStore()
     const refresh = useRefresh()
@@ -544,18 +539,45 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
         }
     )
 
-    // true if not affected by canEditVotersWhoVoted
-    // which happens if the voter has not voted
-    // or if current admin user has the permission canEditVotersWhoVoted
-
     const hasVoted = useMemo(() => {
         const votesInfo = voterVotes?.get_users.items[0]?.votes_info
         return votesInfo ? votesInfo.length > 0 : Boolean(electionEventId)
     }, [voterVotes, electionEventId])
 
-    const enabledByVoteNum = useMemo(() => {
-        return canEditVotersWhoVoted || (canEditVoters && !hasVoted)
-    }, [canEditVoters, canEditVotersWhoVoted, hasVoted])
+    // Mirrors harvest's edit_user: voter-voted-edit only lifts the "already
+    // voted" lock, and without voter-write only email and mobile can change.
+    const canEditField = useCallback(
+        (field: string) => {
+            const access: VoterFieldAccess = {
+                createMode: Boolean(createMode),
+                electionEventId,
+                hasVoted,
+                canEditVoters,
+                canEditVotersEmailTlf,
+                canEditVotersWhoVoted,
+            }
+            return canEditVoterField(access, field)
+        },
+        [
+            createMode,
+            electionEventId,
+            hasVoted,
+            canEditVoters,
+            canEditVotersEmailTlf,
+            canEditVotersWhoVoted,
+        ]
+    )
+
+    // Read from the stored record, not the draft: what the voter already has
+    // decides whether an edit may leave the identity document empty.
+    const isFieldRequired = useCallback(
+        (attr: UserProfileAttribute) =>
+            isRequiredOnVoterForm(attr, {
+                createMode: Boolean(createMode),
+                storedValue: attr.name ? record?.attributes?.[attr.name] : undefined,
+            }),
+        [createMode, record]
+    )
 
     const handleSelectedRolesOnCreate = useCallback(
         (id: string) => {
@@ -1146,6 +1168,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                 const displayName = attr.display_name ?? ""
                 const isRequired = isFieldRequired(attr)
                 const optionLabels = getInputOptionLabels(attr)
+                const fieldEditable = canEditField(attr.name)
                 if (isSecretAttribute(attr)) {
                     const name = attr.name
                     const stored = Boolean(user?.attributes?.[name]?.length)
@@ -1155,11 +1178,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                             label={getTranslationLabel(name, attr.display_name, t)}
                             values={secretAttributeValues[name] ?? []}
                             stored={stored}
-                            editable={
-                                canWriteVoterSecretAttributes &&
-                                (createMode || enabledByVoteNum) &&
-                                !saving
-                            }
+                            editable={canWriteVoterSecretAttributes && fieldEditable && !saving}
                             multivalued={Boolean(attr.multivalued)}
                             canReveal={
                                 dirtySecretAttributes.has(name) ||
@@ -1218,13 +1237,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                                     required: isRequired,
                                                     name: displayName,
                                                 }}
-                                                disabled={
-                                                    !(
-                                                        createMode ||
-                                                        !electionEventId ||
-                                                        enabledByVoteNum
-                                                    )
-                                                }
+                                                disabled={!fieldEditable}
                                                 fullWidth
                                                 style={{
                                                     display: "block",
@@ -1232,9 +1245,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                                 }}
                                             />
                                         )}
-                                        disabled={
-                                            !(createMode || !electionEventId || enabledByVoteNum)
-                                        }
+                                        disabled={!fieldEditable}
                                     />
                                 </FormControl>
                             </Grid>
@@ -1259,13 +1270,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                             key={choice.id}
                                             control={
                                                 <Checkbox
-                                                    disabled={
-                                                        !(
-                                                            createMode ||
-                                                            !electionEventId ||
-                                                            enabledByVoteNum
-                                                        )
-                                                    }
+                                                    disabled={!fieldEditable}
                                                     checked={value && value.includes(choice.id)}
                                                     onChange={() =>
                                                         handleCheckboxChange(attr.name ?? "")(
@@ -1290,7 +1295,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                             value={value}
                             onCommit={handleDateChange(attr.name)}
                             required={isRequired}
-                            disabled={!(createMode || !electionEventId || enabledByVoteNum)}
+                            disabled={!fieldEditable}
                         />
                     )
                 } else if (attr.name.toLowerCase().includes("area")) {
@@ -1303,14 +1308,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                             label={getTranslationLabel(attr.name, attr.display_name, t)}
                             fullWidth
                             initialValue={value}
-                            disabled={
-                                !(
-                                    createMode ||
-                                    !electionEventId ||
-                                    enabledByVoteNum ||
-                                    (!hasVoted && canEditVotersEmailTlf)
-                                )
-                            }
+                            disabled={!fieldEditable}
                         />
                     )
                 } else if (attr.name.toLowerCase().includes("trustee")) {
@@ -1340,7 +1338,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                 optionValue={"external_id"}
                                 optionText={"name"}
                                 onChange={handleArraySelectChange}
-                                disabled={!(createMode || !electionEventId || enabledByVoteNum)}
+                                disabled={!fieldEditable}
                             />
                         </>
                     )
@@ -1352,7 +1350,9 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                             defaultValue={permissionLabels}
                             onChange={handlePermissionLabelChanged}
                             choices={choices}
-                            disabled={!(createMode || !electionEventId || enabledByVoteNum)}
+                            disabled={
+                                !fieldEditable || (!electionEventId && !canWritePermissionLabels)
+                            }
                         />
                     )
                 }
@@ -1378,16 +1378,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                     }))
                                 }}
                                 required={isRequired}
-                                disabled={
-                                    !(
-                                        createMode ||
-                                        !electionEventId ||
-                                        enabledByVoteNum ||
-                                        (!hasVoted &&
-                                            attr.name === "email" &&
-                                            canEditVotersEmailTlf)
-                                    )
-                                }
+                                disabled={!fieldEditable}
                             />
                         ) : (
                             <FormStyles.TextInput
@@ -1401,6 +1392,11 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                     htmlInput: {
                                         "maxLength": getAttributeLengthBounds(attr)?.max,
                                         "aria-invalid": !!lengthErrors[attr.name],
+                                        // A new voter's username is typed, never a
+                                        // login the browser remembers for this site.
+                                        ...(attr.name === "username" && {
+                                            autoComplete: "off",
+                                        }),
                                     },
                                 }}
                                 sx={
@@ -1418,15 +1414,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                 }
                                 required={isFieldRequired(attr)}
                                 disabled={
-                                    (attr.name === "username" && !createMode) ||
-                                    !(
-                                        createMode ||
-                                        !electionEventId ||
-                                        enabledByVoteNum ||
-                                        (!hasVoted &&
-                                            attr.name === "email" &&
-                                            canEditVotersEmailTlf)
-                                    )
+                                    (attr.name === "username" && !createMode) || !fieldEditable
                                 }
                             />
                         )}
@@ -1451,10 +1439,12 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
             canWriteVoterSecretAttributes,
             canEditVoters,
             canEditVotersEmailTlf,
-            enabledByVoteNum,
             hasVoted,
             electionEventId,
+            canWritePermissionLabels,
             createMode,
+            canEditField,
+            isFieldRequired,
         ]
     )
 
@@ -1497,7 +1487,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                 </VoterField>
             )
         },
-        [renderFormInput, createMode]
+        [renderFormInput, createMode, isFieldRequired]
     )
     const formFields = (
         <VoterAttributeGroups
@@ -1602,9 +1592,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                 label={`${t("usersAndRolesScreen.users.fields.enabled")} *`}
                                 control={
                                     <Checkbox
-                                        disabled={
-                                            !(createMode || !electionEventId || enabledByVoteNum)
-                                        }
+                                        disabled={!canEditField("enabled")}
                                         checked={user?.enabled || false}
                                         onChange={(event: any) => {
                                             setUser({...user, enabled: event.target.checked})
@@ -1631,9 +1619,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         onSelectArea={handleAreaSelection}
                                         label={String(t("usersAndRolesScreen.users.fields.area"))}
                                         isRequired={true}
-                                        disabled={
-                                            !(createMode || !electionEventId || enabledByVoteNum)
-                                        }
+                                        disabled={!canEditField("area-id")}
                                         customStyle={{
                                             "& legend": {
                                                 display: "none",
@@ -1657,15 +1643,10 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             error={!!errorText}
-                                            disabled={
-                                                !(
-                                                    createMode ||
-                                                    !electionEventId ||
-                                                    enabledByVoteNum
-                                                )
-                                            }
+                                            disabled={!canEditField("password")}
                                         />
                                     </FormControl>
                                 </VoterField>
@@ -1681,16 +1662,11 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="confirm_password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             helperText={errorText}
                                             error={!!errorText}
-                                            disabled={
-                                                !(
-                                                    createMode ||
-                                                    !electionEventId ||
-                                                    enabledByVoteNum
-                                                )
-                                            }
+                                            disabled={!canEditField("password")}
                                         />
                                     </FormControl>
                                 </VoterField>
@@ -1720,13 +1696,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                             label={false}
                                             onChange={(e) => setTemportay(!temporary)}
                                             checked={temporary}
-                                            disabled={
-                                                !(
-                                                    createMode ||
-                                                    !electionEventId ||
-                                                    enabledByVoteNum
-                                                )
-                                            }
+                                            disabled={!canEditField("password")}
                                         />
                                     </InputContainerStyle>
                                 </VoterField>

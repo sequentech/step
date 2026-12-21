@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use uuid::Uuid;
 use windmill::domain::trustee_signatures::TrusteeSignatures;
-use windmill::services::signing::approve::SigningServices;
+use windmill::services::signing::approve::{NoDocumentSigner, SigningServices};
 use windmill::services::signing::custody_proofs::{
     custody_proof_labels, custody_proof_signature_status, take_custody_proof_step,
     trustee_signatures, CustodyProofCeremony, CustodyProofError, CustodyProofInput,
@@ -35,6 +35,7 @@ use windmill::services::signing::custody_proofs::{
     TallyCustodyProof, CUSTODY_PROOF_SIGNATURE_ANNOTATION,
 };
 use windmill::services::signing::guard::SigningRequestSummary;
+use windmill::services::signing::requests::{get_panel, SignerStatus};
 use windmill::services::signing::{SigningCaller, SigningError};
 
 /// The custody proof files: distinctive text that must never be stored.
@@ -718,6 +719,84 @@ async fn another_trustee_can_neither_sign_nor_use_the_request() {
             assert_eq!(
                 c.w.request(summary.id).await.status,
                 SigningRequestStatus::Completed
+            );
+        }
+    }
+}
+
+/// The tenant realm as Keycloak keeps it: both steps' sign roles held by
+/// the `sbei` group, whose members act for a trustee through their
+/// `trustee` attribute, whatever their usernames. One account is named
+/// after the trustee without acting for it, and one acts for it without
+/// the sign role.
+async fn keycloak_directory(tx: &Transaction<'_>, c: &Ceremonies) {
+    keycloak_tables(tx).await;
+    let realm = format!("tenant-{}", c.w.tenant);
+    let confirm = SigningAction::ConfirmCustodyProof.sign_permission();
+    let contribute = SigningAction::ContributeCustodyProof.sign_permission();
+    let (trustee, other) = (c.config.trustee_name, c.config.other_trustee_name);
+    let (me, them) = (&c.trustee.user_id, &c.other.user_id);
+    tx.batch_execute(&format!(
+        "INSERT INTO realm VALUES ('r', '{realm}');
+         INSERT INTO keycloak_role VALUES ('confirm', '{confirm}', 'r'),
+             ('contribute', '{contribute}', 'r');
+         INSERT INTO keycloak_group (id, name, realm_id) VALUES ('g', 'sbei', 'r');
+         INSERT INTO group_role_mapping VALUES ('confirm', 'g'), ('contribute', 'g');
+         INSERT INTO user_entity VALUES ('{me}', 'sbei-bangkok-1', 'Maria', 'Santos', true, 'r', NULL),
+             ('tokyo', 'sbei-tokyo-1', 'Jose', 'Rizal', true, 'r', NULL),
+             ('{them}', 'sbei-dhaka-1', 'Ana', 'Cruz', true, 'r', NULL),
+             ('named', '{trustee}', 'Named', 'After', true, 'r', NULL),
+             ('outside', 'outside', 'Out', 'Side', true, 'r', NULL);
+         INSERT INTO user_group_membership VALUES ('g', '{me}'), ('g', 'tokyo'),
+             ('g', '{them}'), ('g', 'named');
+         INSERT INTO user_attribute VALUES ('trustee', '{trustee}', '{me}'),
+             ('trustee', '{trustee}', 'tokyo'), ('trustee', '{other}', '{them}'),
+             ('trustee', '{trustee}', 'outside');"
+    ))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_panel_lists_whoever_acts_for_the_requests_trustee() {
+    for config in &CONFIGS {
+        let c = ceremonies(config).await;
+        for step in c.steps() {
+            c.require(step).await;
+            let ceremony = FakeCeremony::new();
+            let summary = c.start(&ceremony, step).await;
+            c.w.sign(&c.services, &c.trustee, summary.id, &c.certificate, at(1))
+                .await
+                .unwrap();
+
+            let mut hasura = c.w.pool.get().await.unwrap();
+            let htx = hasura.transaction().await.unwrap();
+            let mut keycloak = c.w.pool.get().await.unwrap();
+            let ktx = keycloak.transaction().await.unwrap();
+            keycloak_directory(&ktx, &c).await;
+            let panel = get_panel(
+                &htx,
+                &ktx,
+                &NoDocumentSigner,
+                &c.trustee,
+                c.w.tenant,
+                summary.id,
+            )
+            .await
+            .unwrap();
+            let signers: Vec<(&str, bool, SignerStatus)> = panel
+                .signers
+                .iter()
+                .map(|signer| (signer.username.as_str(), signer.is_you, signer.status))
+                .collect();
+            assert_eq!(
+                signers,
+                [
+                    ("sbei-bangkok-1", true, SignerStatus::Signed),
+                    ("sbei-tokyo-1", false, SignerStatus::NotSigned),
+                ],
+                "{}: {step:?}",
+                config.label
             );
         }
     }

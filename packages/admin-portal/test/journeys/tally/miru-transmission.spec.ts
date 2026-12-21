@@ -782,6 +782,75 @@ test.describe("on a tablet", () => {
     })
 })
 
+/**
+ * The tally and transmission roles the OVCS rc.40 workbook grants the `sbei` group
+ * (Permissions column F), plus the admin portal's client role. SBEI members print the
+ * transmission report at their Post (sequentech/meta#15491), so they hold
+ * `transmission-report-generate`, but neither `miru-create` nor `tally-write`.
+ */
+const SBEI_ROLES = [
+    "admin-user",
+    "election-event-read",
+    "election-read",
+    "admin-ceremony",
+    "keys-read",
+    "tally-read",
+    "tally-start",
+    "tally-results-read",
+    "tally-recount-execute",
+    "export-ceremony",
+    "election-event-tally-tab",
+    "area-read",
+    "tasks-read",
+    "document-read",
+    "document-download",
+    "document-upload",
+    "miru-download",
+    "miru-send",
+    "miru-sign",
+    "transmission-report-generate",
+]
+
+test.describe("an SBEI member", () => {
+    test.use({roles: SBEI_ROLES})
+    test("downloads the transmission report of their Post, without Regenerate", async ({
+        page,
+        portal,
+        report,
+    }) => {
+        const {world} = await transmissionWorld(portal)
+        world.documentUrls.set(REPORT_DOCUMENT_ID, report.url)
+        await openTransmission(page, portal)
+        await expect(
+            page.getByRole("button", {name: "send transmission package", exact: true})
+        ).toBeVisible()
+        await expect(
+            page.getByRole("button", {name: "regenerate transmission package", exact: true})
+        ).toHaveCount(0)
+        await page.getByLabel("export election data", {exact: true}).click()
+        const download = page.waitForEvent("download")
+        await page
+            .getByRole("menuitem", {name: "Download Transmission Report", exact: true})
+            .click()
+        const file = await download
+        expect(file.suggestedFilename()).toBe("transmission_report.pdf")
+        const filePath = await file.path()
+        expect(filePath).not.toBeNull()
+        expect(await readFile(filePath!)).toEqual(REPORT_BYTES)
+        const calls = portal.graphql.callsTo("generate_transmission_report")
+        expect(calls.map(({variables}) => variables)).toEqual([
+            {
+                tenantId: TENANT_ID,
+                electionEventId: EVENT_ID,
+                electionId: ELECTION_ID,
+                tallySessionId: TALLY_ID,
+            },
+        ])
+        expect(calls[0].headers["x-hasura-role"]).toBe("transmission-report-generate")
+        expect(portal.graphql.callsTo("CreateTransmissionPackage")).toEqual([])
+    })
+})
+
 test.describe("an assigned trustee without action privileges", () => {
     test.use({roles: [...TALLY_ROLES, "area-read"]})
     test("sees package status without send, regenerate, download or signature controls", async ({

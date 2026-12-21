@@ -25,7 +25,9 @@ use windmill::services;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::electoral_log::ElectoralLogAdminContext;
-use windmill::services::import::configuration_package::typed_checksum;
+use windmill::services::import::configuration_package::{
+    schedule_rejection, typed_checksum, PackageMember,
+};
 use windmill::services::import::import_election_event::{
     get_document, get_zip_entries,
 };
@@ -249,7 +251,7 @@ async fn refuse(
 /// request body: whether they may write encrypted voter attributes (and who
 /// does), what the voters file may grant, and who started the import, whom its
 /// log entries name.
-fn stamp_initiators(
+pub(crate) fn stamp_initiators(
     input: &mut import_election_event::ImportElectionEventBody,
     claims: &JwtClaims,
 ) {
@@ -281,7 +283,8 @@ fn stamp_initiators(
     });
 }
 
-#[instrument(skip(claims))]
+// The body carries the archive's password: never traced.
+#[instrument(skip(body, claims, activity))]
 #[post("/import-election-event", format = "json", data = "<body>")]
 pub async fn import_election_event_f(
     body: Json<import_election_event::ImportElectionEventBody>,
@@ -381,7 +384,7 @@ pub async fn import_election_event_f(
     let zip_entries_result =
         get_zip_entries(temp_file_path, &document_type).await;
 
-    let (_zip_entries, file_election_event_schema) = match zip_entries_result {
+    let (zip_entries, file_election_event_schema) = match zip_entries_result {
         Ok((zip_entries, _, file_election_event_schema)) => {
             (zip_entries, file_election_event_schema)
         }
@@ -389,6 +392,24 @@ pub async fn import_election_event_f(
             return Ok(refuse(task_execution, Refusal::of_check(&err)).await);
         }
     };
+
+    // Check-only must reject exactly the scoped display settings the worker would.
+    let file_election_event_schema =
+        match services::import::configuration_package::project_parameters(
+            file_election_event_schema,
+            &zip_entries,
+            package.as_ref().map(|verified| {
+                verified.manifest.content.companion_events.as_slice()
+            }),
+            PackageMember::Standalone,
+        ) {
+            Ok(document) => document,
+            Err(error) => {
+                return Ok(
+                    refuse(task_execution, Refusal::of_check(&error)).await
+                )
+            }
+        };
 
     let document_result =
         services::import::import_election_event::get_election_event_schema(
@@ -398,16 +419,41 @@ pub async fn import_election_event_f(
         )
         .await;
 
-    let (election_event_schema, _replacement_map) = match document_result {
-        Ok((election_event_schema, replacement_map)) => {
-            (election_event_schema, replacement_map)
-        }
-        Err(err) => {
-            return Ok(refuse(task_execution, Refusal::of_check(&err)).await);
-        }
-    };
+    let (election_event_schema, _replacement_map, warnings) =
+        match document_result {
+            Ok((election_event_schema, replacement_map, warnings)) => {
+                (election_event_schema, replacement_map, warnings)
+            }
+            Err(err) => {
+                return Ok(
+                    refuse(task_execution, Refusal::of_check(&err)).await
+                );
+            }
+        };
+
+    // Check-only must not approve an unsigned or malformed scoped schedule
+    // that the worker would refuse, including inline dates alongside the CSVs.
+    if let Err(problem) = PackageMember::Standalone.schedule_member(
+        zip_entries.iter().map(|(name, _)| name.as_str()),
+        package.is_some(),
+        !election_event_schema
+            .scheduled_events
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty(),
+    ) {
+        return Ok(refuse(
+            task_execution,
+            Refusal::of_check(&schedule_rejection(problem)),
+        )
+        .await);
+    }
 
     let id = election_event_schema.election_event.id.clone();
+    // What the read warned about without refusing (a different major version,
+    // meta#14760), in `problems` with `severity: warning` beside a success:
+    // the Admin Portal lists them and only an error disables the import.
+    let warnings = (!warnings.is_empty()).then_some(warnings);
 
     let check_only = input.check_only.unwrap_or(false);
     if check_only {
@@ -419,7 +465,7 @@ pub async fn import_election_event_f(
             message: Some("Import document checked".to_string()),
             error: None,
             task_execution: Some(task_execution),
-            problems: None,
+            problems: warnings,
         }));
     }
 
@@ -459,7 +505,7 @@ pub async fn import_election_event_f(
         message: Some("Task created: import_election_event".to_string()),
         error: None,
         task_execution: Some(task_execution),
-        problems: None,
+        problems: warnings,
     }))
 }
 

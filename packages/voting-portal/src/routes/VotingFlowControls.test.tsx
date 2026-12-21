@@ -11,6 +11,7 @@ import {createMemoryRouter, RouterProvider} from "react-router-dom"
 import {
     ECastVoteGoldLevelPolicy,
     EConsolidatedReportPolicy,
+    EScreenCapturePolicy,
     EUnderVotePolicy,
     EVotingPortalAuditButtonCfg,
 } from "@sequentech/ui-core"
@@ -20,6 +21,7 @@ import type {
     IContest,
     IDecodedVoteContest,
     IElection,
+    IElectionEventPresentation,
     IVotingScreenBackPolicy,
 } from "@sequentech/ui-core"
 import theme from "../../../ui-essentials/src/services/theme"
@@ -33,10 +35,13 @@ import confirmationScreenDataReducer, {
 import {
     BALLOT_DATA_EXPIRATION_KEY,
     BALLOT_DATA_KEY,
+    BALLOT_LOCATOR_KEY,
     SessionBallotData,
 } from "../store/castVotes/sessionBallotData"
 import {EReceiveBallotStatus} from "../hooks/useReceiveBallot"
 import type {IReceiveBallotState} from "../hooks/useReceiveBallot"
+import {EVoterCredentialStatus} from "../hooks/useVoterCredential"
+import type {IVoterCredentialState} from "../hooks/useVoterCredential"
 import VotingScreen from "./VotingScreen"
 import StartScreen from "./StartScreen"
 import AuditScreen from "./AuditScreen"
@@ -44,6 +49,9 @@ import {ReviewScreen} from "./ReviewScreen"
 import ConfirmationScreen from "./ConfirmationScreen"
 import SupportMaterialsScreen from "./SupportMaterialsScreen"
 import PublishedBallot from "./PublishedBallot"
+import auditableBallotsReducer, {
+    EBallotAuditStatus,
+} from "../store/auditableBallots/auditableBallotsSlice"
 
 jest.mock("react-i18next", () => ({
     Trans: ({i18nKey}: {i18nKey: string}) => i18nKey,
@@ -136,8 +144,15 @@ jest.mock("../store/hooks", () => ({
     useAppSelector: (selector: (state: RootState) => unknown) => selector(mockState),
     useAppDispatch: () => mockDispatch,
 }))
+jest.mock("react-redux", () => ({
+    ...jest.requireActual("react-redux"),
+    useStore: () => ({getState: () => mockState}),
+}))
 jest.mock("../providers/AuthContextProvider", () => ({
     AuthContext: jest.requireActual<typeof React>("react").createContext({
+        get userId() {
+            return mockUserId
+        },
         logout: (...args: unknown[]) => mockLogout(...args),
         isKiosk: () => mockIsKiosk,
         isGoldUser: () => mockIsGoldUser,
@@ -155,18 +170,23 @@ jest.mock("../providers/SettingsContextProvider", () => ({
 }))
 jest.mock("../services/BallotService", () => ({
     provideBallotService: () => ({
-        interpretContestSelection: () => mockDecodedContests,
-        interpretMultiContestSelection: () => mockDecodedContests,
+        interpretContestSelection: () => mockInterpretSelection(),
+        interpretMultiContestSelection: () => mockInterpretSelection(),
         hashBallot: () => "0123456789abcdef".repeat(4),
         hashMultiBallot: () => "0123456789abcdef".repeat(4),
         toHashableBallot: () => ({}),
         toHashableMultiBallot: () => ({}),
-        decodeAuditableBallot: () => mockDecodedBallot,
-        decodeAuditableMultiBallot: () => mockDecodedBallot,
+        decodeAuditableBallot: () => mockDecodeBallot(),
+        decodeAuditableMultiBallot: () => mockDecodeBallot(),
+        forgetVoterSigningKey: (...args: unknown[]) => mockForgetVoterSigningKey(...args),
     }),
 }))
 jest.mock("../hooks/useEncryptBallotForReview", () => ({
     useEncryptBallotForReview: () => ({encryptAndStoreBallot: jest.fn()}),
+}))
+// Audit admission has its own connected-store tests; this suite checks screen controls.
+jest.mock("../hooks/useAuditBallot", () => ({
+    useAuditBallot: () => ({ready: true, loading: false, error: false, retry: jest.fn()}),
 }))
 jest.mock("../hooks/useReceiveBallot", () => ({
     ...jest.requireActual("../hooks/useReceiveBallot"),
@@ -174,6 +194,10 @@ jest.mock("../hooks/useReceiveBallot", () => ({
         mockReceiveBallotParams(params)
         return mockReceiveBallotState
     },
+}))
+jest.mock("../hooks/useVoterCredential", () => ({
+    ...jest.requireActual("../hooks/useVoterCredential"),
+    useVoterCredential: () => mockVoterCredentialState,
 }))
 jest.mock("../hooks/useCastReceivedBallot", () => ({
     signReceivedCast: (...args: unknown[]) => mockSignReceivedCast(...args),
@@ -196,8 +220,11 @@ jest.mock("../components/SupportMaterial/SupportMaterial", () => ({SupportMateri
 jest.mock("../hooks/useVoterContext", () => ({useVoterContext: () => mockVoterContext}))
 jest.mock("@apollo/client/react", () => ({
     useMutation: () => [mockInsertCastVote],
-    useQuery: () => ({
-        data: mockElectionQueryData,
+    useQuery: (_query: unknown, options?: {variables?: Record<string, unknown>}) => ({
+        data:
+            options?.variables && "documentId" in options.variables
+                ? undefined
+                : mockElectionQueryData,
         startPolling: jest.fn(),
         stopPolling: jest.fn(),
     }),
@@ -212,12 +239,16 @@ const mockInsertCastVote = jest.fn()
 const mockReceiveBallotParams = jest.fn()
 const mockSignReceivedCast = jest.fn()
 const mockCastReceivedBallot = jest.fn()
+const mockForgetVoterSigningKey = jest.fn()
 let mockReceiveBallotState: IReceiveBallotState
+let mockVoterCredentialState: IVoterCredentialState
 const routeAction = jest.fn(() => null)
 let mockEmptyHashTranslation = false
+let mockUserId = "voter-1"
 let mockIsGoldUser = false
 let mockDisableAuth = true
-let mockDecodedBallot: BallotSelection | null = null
+const mockDecodeBallot = jest.fn<BallotSelection | null | undefined, []>()
+const mockInterpretSelection = jest.fn<BallotSelection, []>()
 let mockDecodedContests: Array<IDecodedVoteContest> = []
 let mockElectionQueryData:
     | {
@@ -344,14 +375,20 @@ beforeEach(() => {
     mockInsertCastVote.mockResolvedValue(CAST_VOTE_RESULT)
     mockReauthWithGold.mockResolvedValue(undefined)
     mockIsGoldUser = false
+    mockUserId = "voter-1"
     mockEmptyHashTranslation = false
     mockDisableAuth = true
-    mockDecodedBallot = null
+    // The ballot holds the selections on the screen unless a test says otherwise.
+    mockDecodeBallot.mockReset()
+    mockDecodeBallot.mockImplementation(() => mockState.ballotSelections["election-1"])
+    mockInterpretSelection.mockReset()
+    mockInterpretSelection.mockImplementation(() => mockDecodedContests)
     mockDecodedContests = []
     mockIsKiosk = false
     mockVoterContext = {loading: false}
     mockElectionQueryData = undefined
     mockReceiveBallotState = {status: EReceiveBallotStatus.NOT_REQUIRED}
+    mockVoterCredentialState = {status: EVoterCredentialStatus.NOT_REQUIRED}
     sessionStorage.clear()
     setUpState()
 })
@@ -500,6 +537,69 @@ describe("Confirmation ballot locator links", () => {
     })
 })
 
+describe("Printing the vote receipt", () => {
+    const PRINT = {name: "confirmationScreen.printButton"}
+
+    const confirmationWith = (isDemo: boolean) => {
+        setUpState({storedConfirmation: true})
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo}
+        return renderRoute(<ConfirmationScreen />, "confirmation")
+    }
+
+    it("keeps Print labelled and busy while the receipt is made, and takes one press", async () => {
+        mockInsertCastVote.mockReturnValue(new Promise(() => undefined))
+        confirmationWith(false)
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        const print = screen.getByRole("button", PRINT)
+        expect(print).toHaveAttribute("aria-busy", "true")
+        expect(print).not.toHaveClass("Mui-disabled")
+        expect(print).toHaveTextContent("confirmationScreen.printButton")
+
+        await user.click(print)
+        expect(mockInsertCastVote).toHaveBeenCalledTimes(1)
+    })
+
+    it("comes back and says so when the receipt can't be made", async () => {
+        mockInsertCastVote.mockRejectedValue(new Error("receipt failed"))
+        const {container} = confirmationWith(false)
+
+        await userEvent.setup().click(screen.getByRole("button", PRINT))
+
+        await waitFor(() =>
+            expect(
+                container.ownerDocument.querySelector(".print-receipt-error-dialog")
+            ).not.toBeNull()
+        )
+        const print = screen.getByRole("button", PRINT)
+        expect(print).not.toHaveAttribute("aria-busy")
+        expect(print).not.toBeDisabled()
+    })
+
+    it("is not left busy behind a demo vote's dialog", async () => {
+        // A demo vote is known by its ballot style's demo key.
+        setUpState()
+        const ballotEml = mockState.ballotStyles["election-1"]!.ballot_eml
+        ballotEml.public_key = {...ballotEml.public_key!, is_demo: true}
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: true}
+        renderRoute(<ConfirmationScreen />, "confirmation")
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(screen.getByRole("button", PRINT)).not.toHaveAttribute("aria-busy")
+
+        await user.click(
+            screen.getByRole("button", {name: "confirmationScreen.demoPrintDialog.ok"})
+        )
+        expect(document.querySelector(".demo-print-receipt-dialog")).toBeNull()
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
+    })
+})
+
 describe("Ballot ID copy visibility", () => {
     it("can hide the complete receipt ID row without hiding verification or actions", async () => {
         setUpState({storedConfirmation: true})
@@ -516,7 +616,7 @@ describe("Ballot ID copy visibility", () => {
         )
         expect(row.querySelector(".ballot-id-help-button")).toHaveProperty("tagName", "BUTTON")
         expect(row.querySelector(".ballot-id-value-desktop")).toHaveTextContent(BALLOT_ID)
-        expect(row.querySelector(".ballot-id-value-mobile")).toBeInTheDocument()
+        expect(row.querySelector(".ballot-id-value-mobile")).toBeNull()
         expect(container.querySelector(".finish-button-label")).toHaveTextContent(
             "confirmationScreen.finishButton"
         )
@@ -651,7 +751,9 @@ describe("Ballot ID copy visibility", () => {
         const help = within(screen.getByText(BALLOT_ID).parentElement!).getByRole("button", {
             name: "a11y.helpAbout",
         })
-        expect(getComputedStyle(help).marginLeft).toBe(visible ? "0px" : "16px")
+        const actions = help.closest(".ballot-id-actions")!
+        expect(actions).not.toBeNull()
+        expect(Boolean(actions.querySelector(".hash-copy-button"))).toBe(visible)
     })
 
     it("shows no copy control on either screen for fully acclaimed elections", () => {
@@ -671,16 +773,64 @@ describe("Ballot ID copy visibility", () => {
             const user = userEvent.setup()
             const writeText = jest.spyOn(navigator.clipboard, "writeText").mockResolvedValue()
             renderRoute(<ConfirmationScreen />, "confirmation")
-            await user.click(screen.getByRole("button", {name: "reviewScreen.copyBallotId"}))
+            const copy = screen.getByRole("button", {name: "reviewScreen.copyBallotId"})
+            expect(copy).toHaveTextContent("reviewScreen.copyBallotIdShort")
+            await user.click(copy)
             expect(writeText).toHaveBeenCalledWith(BALLOT_ID)
             expect(
                 screen.getByRole("button", {name: "reviewScreen.ballotIdCopied"})
-            ).toBeInTheDocument()
+            ).toHaveTextContent("reviewScreen.ballotIdCopiedShort")
         }
     )
 })
 
 describe("pending cast", () => {
+    it.each([false, true])(
+        "disposes only the legacy ballot that was cast, new ballot=%s",
+        async (newBallot) => {
+            mockDisableAuth = false
+            const resolveCastVote = deferCastVote()
+            renderRoute(<ReviewScreen />, "review")
+            await userEvent
+                .setup()
+                .click(screen.getByRole("button", {name: "reviewScreen.castBallotButton"}))
+            if (newBallot) {
+                const current = mockState.auditableBallots["election-1"]!
+                mockState = {
+                    ...mockState,
+                    auditableBallots: {
+                        ...mockState.auditableBallots,
+                        "election-1": {
+                            ...current,
+                            auditableBallot: {
+                                ...current.auditableBallot!,
+                                ballot_hash: "new-ballot-hash",
+                            },
+                        },
+                    },
+                }
+            }
+            mockDispatch.mockImplementation((action) => {
+                mockState = {
+                    ...mockState,
+                    auditableBallots: auditableBallotsReducer(mockState.auditableBallots, action),
+                }
+            })
+            resolveCastVote()
+            await waitFor(() => expect(routeAction).toHaveBeenCalledTimes(1))
+            expect(mockState.auditableBallots["election-1"]?.auditableBallot?.ballot_hash).toBe(
+                newBallot ? "new-ballot-hash" : undefined
+            )
+            expect(mockForgetVoterSigningKey).toHaveBeenCalledTimes(newBallot ? 0 : 1)
+            expect(mockDispatch).toHaveBeenCalledWith(
+                setConfirmationScreenData({
+                    electionId: "election-1",
+                    confirmationScreenData: {ballotId: BALLOT_ID, isDemo: false},
+                })
+            )
+        }
+    )
+
     it("disables the cast button and shows progress while the cast is pending", async () => {
         mockDisableAuth = false
         const resolveCastVote = deferCastVote()
@@ -712,6 +862,7 @@ describe("pending cast", () => {
         mockState = {...mockState, ballotSelections: {}}
         mockIsGoldUser = true
         const ballotData: SessionBallotData = {
+            owner: {tenantId: "tenant-1", eventId: "event-1", userId: "voter-1"},
             ballotId: BALLOT_ID,
             electionId: "election-1",
             isDemo: false,
@@ -724,7 +875,7 @@ describe("pending cast", () => {
         expect(mockInsertCastVote).toHaveBeenCalledWith({
             variables: {electionId: "election-1", ballotId: BALLOT_ID, content: "{}"},
         })
-        expect(screen.getByRole("heading", {name: "First contest"})).toBeInTheDocument()
+        expect(screen.getByRole("progressbar", {name: "a11y.loading"})).toBeInTheDocument()
         expect(screen.queryByRole("button", {name: "reviewScreen.castBallotButton"})).toBeNull()
         resolveCastVote()
         await waitFor(() => expect(routeAction).toHaveBeenCalledTimes(1))
@@ -772,6 +923,262 @@ describe("ballot received by the ballot box at review", () => {
         }
     }
 
+    it("retains the golden signed request while pending and retries its exact signature", async () => {
+        requireGoldLevel()
+        receiveAtReview()
+        mockState = {...mockState, ballotSelections: {}}
+        mockIsGoldUser = true
+        const saved: SessionBallotData = {
+            owner: {tenantId: "tenant-1", eventId: "event-1", userId: "voter-1"},
+            ballotId: BALLOT_ID,
+            electionId: "election-1",
+            isDemo: false,
+            ballot: "{}",
+            receivedCast,
+        }
+        const serialized = JSON.stringify(saved)
+        const expiry = String(Date.now() + 60_000)
+        sessionStorage.setItem(BALLOT_DATA_KEY, serialized)
+        sessionStorage.setItem(BALLOT_DATA_EXPIRATION_KEY, expiry)
+        let fail!: (value: boolean) => void
+        mockCastReceivedBallot.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    fail = resolve
+                })
+        )
+        renderRoute(<ReviewScreen />, "review")
+        expect(mockCastReceivedBallot).toHaveBeenCalledTimes(1)
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
+        await act(async () => fail(false))
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
+        expect(routeAction).not.toHaveBeenCalled()
+        await userEvent.setup().click(screen.getByRole("button", {name: "ballotPrivacy.retry"}))
+        await waitFor(() => expect(routeAction).toHaveBeenCalledTimes(1))
+        expect(mockCastReceivedBallot.mock.calls[1][0]).toEqual(receivedCast)
+        expect(mockSignReceivedCast).not.toHaveBeenCalled()
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBeNull()
+        expect(sessionStorage.getItem(BALLOT_DATA_EXPIRATION_KEY)).toBeNull()
+    })
+
+    it("does not confirm a ballot merely because gold login resolves", async () => {
+        requireGoldLevel()
+        receiveAtReview()
+        renderRoute(<ReviewScreen />, "review")
+        await userEvent
+            .setup()
+            .click(screen.getByRole("button", {name: "reviewScreen.castBallotButton"}))
+        await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+        expect(routeAction).not.toHaveBeenCalled()
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).not.toBeNull()
+    })
+
+    it("retries failed initial authentication without re-signing or extending expiry", async () => {
+        requireGoldLevel()
+        receiveAtReview()
+        mockReauthWithGold.mockRejectedValue(new Error("authentication unavailable"))
+        renderRoute(<ReviewScreen />, "review")
+        const user = userEvent.setup()
+        await user.click(screen.getByRole("button", {name: "reviewScreen.castBallotButton"}))
+        await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+        const saved = sessionStorage.getItem(BALLOT_DATA_KEY)
+        const expiry = sessionStorage.getItem(BALLOT_DATA_EXPIRATION_KEY)
+        await user.click(screen.getByRole("button", {name: "reviewScreen.castBallotButton"}))
+        await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(2))
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(saved)
+        expect(sessionStorage.getItem(BALLOT_DATA_EXPIRATION_KEY)).toBe(expiry)
+        expect(mockSignReceivedCast).toHaveBeenCalledTimes(1)
+        expect(routeAction).not.toHaveBeenCalled()
+    })
+
+    const saveRecovery = (
+        overrides: Partial<SessionBallotData> = {},
+        expiresAt = Date.now() + 300_000
+    ) => {
+        requireGoldLevel()
+        receiveAtReview()
+        mockState = {...mockState, ballotSelections: {}}
+        const saved = {
+            owner: {tenantId: "tenant-1", eventId: "event-1", userId: "voter-1"},
+            ballotId: BALLOT_ID,
+            electionId: "election-1",
+            isDemo: false,
+            ballot: "{}",
+            receivedCast,
+            ...overrides,
+        }
+        const serialized = JSON.stringify(saved)
+        sessionStorage.setItem(BALLOT_DATA_KEY, serialized)
+        sessionStorage.setItem(BALLOT_DATA_EXPIRATION_KEY, String(expiresAt))
+        return serialized
+    }
+
+    it("renews stale gold authentication without changing the request or its expiry", async () => {
+        const serialized = saveRecovery()
+        const expiry = sessionStorage.getItem(BALLOT_DATA_EXPIRATION_KEY)
+        mockIsGoldUser = false
+        renderRoute(<ReviewScreen />, "review")
+        await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+        expect(mockCastReceivedBallot).not.toHaveBeenCalled()
+        expect(routeAction).not.toHaveBeenCalled()
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
+        expect(sessionStorage.getItem(BALLOT_DATA_EXPIRATION_KEY)).toBe(expiry)
+        mockIsGoldUser = true
+        await userEvent.setup().click(screen.getByRole("button", {name: "ballotPrivacy.retry"}))
+        await waitFor(() => expect(routeAction).toHaveBeenCalledTimes(1))
+        expect(mockCastReceivedBallot.mock.calls[0][0]).toEqual(receivedCast)
+    })
+
+    it("keeps a recoverable request when gold authentication fails", async () => {
+        const serialized = saveRecovery()
+        mockReauthWithGold.mockRejectedValue(new Error("authentication unavailable"))
+        renderRoute(<ReviewScreen />, "review")
+        await screen.findByRole("button", {name: "ballotPrivacy.retry"})
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
+        expect(mockCastReceivedBallot).not.toHaveBeenCalled()
+        expect(routeAction).not.toHaveBeenCalled()
+    })
+
+    it.each(["expired", "malformed", "wrong-owner", "wrong-election", "missing-owner"])(
+        "refuses %s recovery data before casting",
+        async (kind) => {
+            saveRecovery(
+                kind === "wrong-owner"
+                    ? {owner: {tenantId: "tenant-1", eventId: "event-1", userId: "another-user"}}
+                    : kind === "wrong-election"
+                      ? {electionId: "other-election"}
+                      : {},
+                kind === "expired" ? Date.now() - 1 : Date.now() + 300_000
+            )
+            if (kind === "malformed") sessionStorage.setItem(BALLOT_DATA_KEY, "invalid-json")
+            if (kind === "missing-owner") {
+                const data = JSON.parse(sessionStorage.getItem(BALLOT_DATA_KEY)!)
+                delete data.owner
+                sessionStorage.setItem(BALLOT_DATA_KEY, JSON.stringify(data))
+            }
+            mockIsGoldUser = true
+            renderRoute(<ReviewScreen />, "review")
+            await screen.findByRole("button", {name: "reviewScreen.backButton"})
+            expect(mockCastReceivedBallot).not.toHaveBeenCalled()
+            expect(mockInsertCastVote).not.toHaveBeenCalled()
+            expect(routeAction).not.toHaveBeenCalled()
+            expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBeNull()
+            if (kind === "expired") {
+                expect(
+                    screen.getByRole("link", {name: "reviewScreen.castRecovery.checkBallot"})
+                ).toHaveAttribute(
+                    "href",
+                    `/tenant/tenant-1/event/event-1/election/election-1/ballot-locator/${RECEIVED_BALLOT_ID}?preview=true`
+                )
+            }
+        }
+    )
+
+    it("keeps the expired receipt locator across reloads without retaining a cast request", async () => {
+        saveRecovery({}, Date.now() - 1)
+        mockIsGoldUser = true
+        const first = renderRoute(<ReviewScreen />, "review")
+        const check = await screen.findByRole("link", {
+            name: "reviewScreen.castRecovery.checkBallot",
+        })
+        expect(check).toHaveAttribute("href", expect.stringContaining(RECEIVED_BALLOT_ID))
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBeNull()
+        first.unmount()
+        renderRoute(<ReviewScreen />, "review")
+        expect(
+            await screen.findByRole("link", {name: "reviewScreen.castRecovery.checkBallot"})
+        ).toHaveAttribute("href", expect.stringContaining(RECEIVED_BALLOT_ID))
+        expect(mockCastReceivedBallot).not.toHaveBeenCalled()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
+        await userEvent.setup().click(screen.getByRole("button", {name: "reviewScreen.backButton"}))
+        expect(sessionStorage.getItem(BALLOT_LOCATOR_KEY)).toBeNull()
+    })
+
+    it.each(["wrong-owner", "wrong-election", "wrong-receipt"])(
+        "does not retain an expired %s locator",
+        async (kind) => {
+            saveRecovery(
+                kind === "wrong-owner"
+                    ? {owner: {tenantId: "tenant-1", eventId: "event-1", userId: "other"}}
+                    : kind === "wrong-election"
+                      ? {electionId: "other"}
+                      : {
+                            receivedCast: {
+                                ...receivedCast,
+                                receivedBallot: {...receivedBallot, ballot_id: "invalid"},
+                            },
+                        },
+                Date.now() - 1
+            )
+            mockIsGoldUser = true
+            renderRoute(<ReviewScreen />, "review")
+            const generic = await screen.findByRole("link", {name: "ballotLocator.locate"})
+            expect(generic).toHaveAttribute("href", expect.not.stringContaining(RECEIVED_BALLOT_ID))
+            expect(sessionStorage.getItem(BALLOT_LOCATOR_KEY)).toBeNull()
+            expect(mockCastReceivedBallot).not.toHaveBeenCalled()
+        }
+    )
+
+    it("ignores a late cast result after a different saved request replaces it", async () => {
+        saveRecovery()
+        mockIsGoldUser = true
+        let finish!: (success: boolean) => void
+        mockCastReceivedBallot.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    finish = resolve
+                })
+        )
+        renderRoute(<ReviewScreen />, "review")
+        const replacement = JSON.stringify({ballotId: "replacement-request"})
+        sessionStorage.setItem(BALLOT_DATA_KEY, replacement)
+        await act(async () => finish(true))
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(replacement)
+        expect(routeAction).not.toHaveBeenCalled()
+        expect(mockDispatch).not.toHaveBeenCalledWith(
+            expect.objectContaining({type: setConfirmationScreenData.type})
+        )
+    })
+
+    it("ends recovery when the same mounted screen changes authenticated owner", async () => {
+        saveRecovery()
+        mockIsGoldUser = true
+        let finish!: (success: boolean) => void
+        mockCastReceivedBallot.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    finish = resolve
+                })
+        )
+        const view = renderRoute(<ReviewScreen />, "review")
+        mockUserId = "voter-2"
+        await act(async () => {
+            await view.router.navigate(`${ELECTION_PATH}/review?owner=changed`)
+        })
+        await screen.findByRole("button", {name: "reviewScreen.backButton"})
+        expect(screen.queryByRole("progressbar")).toBeNull()
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBeNull()
+        await act(async () => finish(true))
+        expect(routeAction).not.toHaveBeenCalled()
+    })
+
+    it("preserves a pending request across unmount and ignores its late result", async () => {
+        const saved = saveRecovery()
+        mockIsGoldUser = true
+        let finish!: (success: boolean) => void
+        mockCastReceivedBallot.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    finish = resolve
+                })
+        )
+        const view = renderRoute(<ReviewScreen />, "review")
+        view.unmount()
+        await act(async () => finish(true))
+        expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(saved)
+        expect(routeAction).not.toHaveBeenCalled()
+    })
+
     it("shows no Ballot ID and cannot cast until the ballot box has answered", () => {
         mockDisableAuth = false
         mockReceiveBallotState = {status: EReceiveBallotStatus.PENDING}
@@ -784,6 +1191,33 @@ describe("ballot received by the ballot box at review", () => {
         expect(cast).toBeDisabled()
         fireEvent.click(cast)
         expect(mockInsertCastVote).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ["is being signed", {status: EVoterCredentialStatus.PENDING}],
+        [
+            "could not be signed",
+            {status: EVoterCredentialStatus.FAILED, errorMsg: "reviewScreen.error.CAST_VOTE"},
+        ],
+    ])("cannot cast or audit a ballot that %s with a credential", (_case, credential) => {
+        mockDisableAuth = false
+        mockVoterCredentialState = credential
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeDisabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeDisabled()
+        expect(mockReceiveBallotParams).toHaveBeenLastCalledWith(
+            expect.objectContaining({awaitingSignature: true})
+        )
+    })
+
+    it("casts and audits a ballot once it is signed with a credential", () => {
+        mockDisableAuth = false
+        mockVoterCredentialState = {status: EVoterCredentialStatus.SIGNED}
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeEnabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeEnabled()
     })
 
     it("shows the ballot box's Ballot ID once received and casts it by signature", async () => {
@@ -905,12 +1339,13 @@ describe("ballot received by the ballot box at review", () => {
             ballotHash: BALLOT_ID,
             isMultiContest: false,
             skip: false,
+            awaitingSignature: false,
         })
     })
 
     it("does not send a ballot whose hash is inconsistent", () => {
         mockDisableAuth = false
-        mockState.auditableBallots["election-1"]!.auditableBallot.ballot_hash = "f".repeat(64)
+        mockState.auditableBallots["election-1"]!.auditableBallot!.ballot_hash = "f".repeat(64)
         renderRoute(<ReviewScreen />, "review")
 
         expect(mockReceiveBallotParams).toHaveBeenLastCalledWith(
@@ -963,7 +1398,11 @@ describe("ballot received by the ballot box at review", () => {
         )
         // Only the signature crossed the reload: the page signs nothing again.
         expect(mockSignReceivedCast).toHaveBeenCalledTimes(1)
-        expect(mockCastReceivedBallot).toHaveBeenCalledWith(receivedCast, expect.any(Function))
+        expect(mockCastReceivedBallot).toHaveBeenCalledWith(
+            receivedCast,
+            expect.any(Function),
+            expect.any(Function)
+        )
         expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 
@@ -1141,7 +1580,7 @@ describe("review ballot hash integrity", () => {
         expect(screen.getByRole("heading", {name: "First contest"})).toBeVisible()
         validReview.unmount()
 
-        mockState.auditableBallots["election-1"]!.auditableBallot.ballot_hash = "f".repeat(64)
+        mockState.auditableBallots["election-1"]!.auditableBallot!.ballot_hash = "f".repeat(64)
         renderRoute(<ReviewScreen />, "review")
         expect(screen.getByRole("alert")).toHaveTextContent("reviewScreen.error.INCONSISTENT_HASH")
         expect(screen.queryByText("errors.encoding.writeInCharsExceeded")).toBeNull()
@@ -1166,7 +1605,7 @@ it.each([false, true])(
         valid.unmount()
         jest.clearAllMocks()
         sessionStorage.clear()
-        mockState.auditableBallots["election-1"]!.auditableBallot.ballot_hash = "f".repeat(64)
+        mockState.auditableBallots["election-1"]!.auditableBallot!.ballot_hash = "f".repeat(64)
         const invalid = renderRoute(<ReviewScreen />, "review")
         const cast = screen.getByRole("button", {name: "reviewScreen.castBallotButton"})
         fireEvent.click(cast)
@@ -1182,7 +1621,7 @@ it.each([false, true])(
 it("keeps the integrity guard active with an empty custom error translation", () => {
     mockEmptyHashTranslation = true
     mockDisableAuth = false
-    mockState.auditableBallots["election-1"]!.auditableBallot.ballot_hash = "f".repeat(64)
+    mockState.auditableBallots["election-1"]!.auditableBallot!.ballot_hash = "f".repeat(64)
     renderRoute(<ReviewScreen />, "review")
     const cast = screen.getByRole("button", {name: "reviewScreen.castBallotButton"})
     fireEvent.click(cast)
@@ -1208,6 +1647,7 @@ it.each([
         mockState = {...mockState, ballotSelections: {}}
         const storeBallot = () => {
             const ballotData: SessionBallotData = {
+                owner: {tenantId: "tenant-1", eventId: "event-1", userId: "voter-1"},
                 ballotId: BALLOT_ID,
                 electionId: "election-1",
                 isDemo,
@@ -1228,7 +1668,7 @@ it.each([
 
         storeBallot()
         mockEmptyHashTranslation = emptyTranslation
-        mockState.auditableBallots["election-1"]!.auditableBallot.ballot_hash = "f".repeat(64)
+        mockState.auditableBallots["election-1"]!.auditableBallot!.ballot_hash = "f".repeat(64)
         const invalid = renderRoute(<ReviewScreen />, "review")
         expect(mockInsertCastVote).not.toHaveBeenCalled()
         expect(mockDispatch).not.toHaveBeenCalledWith(
@@ -1511,7 +1951,7 @@ describe("a ballot encrypted before the selections changed", () => {
 
     it("is reviewed when it holds the current selections", () => {
         mockState.ballotSelections = {"election-1": selectionOf(0)}
-        mockDecodedBallot = selectionOf(0)
+        mockDecodeBallot.mockReturnValue(selectionOf(0))
         const {router} = renderRoute(<ReviewScreen />, "review")
 
         expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/review`)
@@ -1520,7 +1960,7 @@ describe("a ballot encrypted before the selections changed", () => {
 
     it("is not offered for casting: the voter continues from the voting screen", async () => {
         mockState.ballotSelections = {"election-1": selectionOf(1)}
-        mockDecodedBallot = selectionOf(0)
+        mockDecodeBallot.mockReturnValue(selectionOf(0))
         const {router} = renderRoute(<ReviewScreen />, "review")
 
         await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
@@ -1529,12 +1969,22 @@ describe("a ballot encrypted before the selections changed", () => {
         expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 
-    it("is reviewed as before when it cannot be decoded", () => {
-        mockState.ballotSelections = {"election-1": selectionOf(1)}
-        mockDecodedBallot = null
+    it.each([
+        [
+            "decoding fails",
+            () =>
+                mockDecodeBallot.mockImplementation(() => {
+                    throw new Error("The ballot can't be decoded")
+                }),
+        ],
+        ["decoding returns nothing", () => mockDecodeBallot.mockReturnValue(null)],
+    ])("is not offered for casting when %s", async (_, setUpDecoding) => {
+        mockState.ballotSelections = {"election-1": selectionOf(0)}
+        setUpDecoding()
         const {router} = renderRoute(<ReviewScreen />, "review")
 
-        expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/review`)
+        await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
+        expect(screen.queryByRole("button", {name: "reviewScreen.castBallotButton"})).toBeNull()
     })
 })
 
@@ -1557,6 +2007,58 @@ it("keeps the audit download named when its mobile label is hidden", () => {
     const label = screen.getByText("auditScreen.downloadButton")
     label.style.display = "none"
     expect(screen.getByRole("button", {name: "auditScreen.downloadButton"})).toBeEnabled()
+})
+
+it("browser Back from an audited ballot goes to a fresh voting screen without offering its cast", async () => {
+    setUpState({})
+    mockState.auditableBallots["election-1"]!.auditStatus = EBallotAuditStatus.AUDITED
+    const {router} = renderRoute(<ReviewScreen />, "review")
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
+    expect(screen.queryByRole("button", {name: "reviewScreen.castBallotButton"})).toBeNull()
+    expect(mockInsertCastVote).not.toHaveBeenCalled()
+})
+
+it("returns to the start screen after auditing a declined ballot", async () => {
+    mockState.auditableBallots["election-1"]!.auditStatus = EBallotAuditStatus.AUDITED
+    mockState.extra = {...mockState.extra, declinedToVote: {"election-1": true}}
+    const {router} = renderRoute(<ReviewScreen />, "review")
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/start`))
+    expect(router.state.location.search).toBe("?preview=true")
+})
+
+describe("browser Back after casting", () => {
+    beforeEach(() => {
+        mockState.confirmationScreenData = {"election-1": {ballotId: BALLOT_ID, isDemo: false}}
+    })
+
+    it.each([
+        ["without", ECastVoteGoldLevelPolicy.NO_GOLD_LEVEL],
+        ["with", ECastVoteGoldLevelPolicy.GOLD_LEVEL],
+    ])("returns to the confirmation %s gold authentication", async (_, goldLevel) => {
+        mockDisableAuth = false
+        mockIsGoldUser = true
+        const election = mockState.elections["election-1"]!
+        election.presentation = {...election.presentation!, cast_vote_gold_level: goldLevel}
+        mockState.auditableBallots = {"election-1": {isBlankBallot: false}}
+        const {router} = renderRoute(<ReviewScreen />, "review")
+
+        await waitFor(() =>
+            expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/confirmation`)
+        )
+        expect(router.state.location.search).toBe("?preview=true")
+        // Reading the selections needs the encryption policy of the cast ballot.
+        expect(mockInterpretSelection).not.toHaveBeenCalled()
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
+    })
+
+    it("does not take a ballot audited later for the cast one", async () => {
+        mockState.auditableBallots["election-1"]!.auditStatus = EBallotAuditStatus.AUDITED
+        const {router} = renderRoute(<ReviewScreen />, "review")
+
+        await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
+    })
 })
 
 describe("published summaries before ballot downloads", () => {
@@ -1811,4 +2313,60 @@ it("keeps the current contest page throughout a refresh of the same published ba
     expect(mockInsertCastVote).not.toHaveBeenCalled()
     view.unmount()
     store.dispatch(clearVoterSession())
+})
+
+describe("screen-capture deterrents", () => {
+    let hasFocus: jest.SpyInstance
+    const withPolicy = (policy: EScreenCapturePolicy) => {
+        const ballotEml = mockState.ballotStyles["election-1"]!.ballot_eml
+        ballotEml.election_event_presentation = {
+            ...ballotEml.election_event_presentation,
+            screen_capture_policy: policy,
+        } as IElectionEventPresentation
+    }
+    const SCREENS: Record<string, () => React.ReactElement> = {
+        start: () => <StartScreen />,
+        vote: () => <VotingScreen />,
+        review: () => <ReviewScreen />,
+    }
+    const printNotice = () => document.body.querySelector(":scope > .capture-print-notice")
+
+    beforeEach(() => {
+        hasFocus = jest.spyOn(document, "hasFocus").mockReturnValue(true)
+    })
+    afterEach(() => hasFocus.mockRestore())
+
+    it.each(["vote", "review"])("guards the %s screen without repeating the notice", (path) => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        renderRoute(SCREENS[path](), path)
+        expect(screen.queryByRole("note")).toBeNull()
+        expect(screen.getByTestId("capture-watermark")).toBeInTheDocument()
+        expect(printNotice()).toHaveTextContent("captureProtection.printBlocked")
+    })
+
+    it("tells the voter before the ballot, without guarding the start screen", () => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        renderRoute(<StartScreen />, "start")
+        expect(screen.getByRole("note")).toHaveTextContent("captureProtection.notice.title")
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        expect(printNotice()).toBeNull()
+    })
+
+    it("leaves the audit screen printing its audited ballot", () => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        const print = jest.spyOn(window, "print").mockImplementation(() => undefined)
+        renderRoute(<AuditScreen />, "audit")
+        fireEvent.click(screen.getByRole("button", {name: "auditScreen.printButton"}))
+        expect(print).toHaveBeenCalledTimes(1)
+        expect(printNotice()).toBeNull()
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        print.mockRestore()
+    })
+
+    it.each(Object.keys(SCREENS))("changes nothing on the %s screen without a policy", (path) => {
+        renderRoute(SCREENS[path](), path)
+        expect(screen.queryByRole("note")).toBeNull()
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        expect(printNotice()).toBeNull()
+    })
 })

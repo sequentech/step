@@ -2,6 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::privacy::{
+    BallotCastEvidence, BallotReceivedEvidence, ForensicRead, PrivateBallotEvent,
+    PseudonymResolution,
+};
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -42,6 +46,44 @@ impl StatementHead {
         };
 
         match body {
+            StatementBody::CastVoteSealKeyPublished(pin) => StatementHead {
+                kind: StatementType::CastVoteSealKeyPublished,
+                description: format!(
+                    "Cast votes are sealed to HSM key {} version {} (fingerprint {}).",
+                    pin.key_id, pin.key_version, pin.fingerprint
+                ),
+                ..default_head
+            },
+            StatementBody::BallotReceived(_) => StatementHead {
+                kind: StatementType::BallotReceived,
+                description: "Ballot received under a pseudonym.".into(),
+                ..default_head
+            },
+            StatementBody::PrivacyCastVote(_) => StatementHead {
+                kind: StatementType::CastVote,
+                description: "Ballot cast under a pseudonym.".into(),
+                ..default_head
+            },
+            StatementBody::PseudonymResolved(_) => StatementHead {
+                kind: StatementType::PseudonymResolved,
+                description: "Pseudonym resolved by an authorized operator.".into(),
+                event_type: StatementEventType::USER,
+                ..default_head
+            },
+            StatementBody::ForensicRead(_) => StatementHead {
+                kind: StatementType::ForensicRead,
+                description: "Forensic data read by an authorized operator.".into(),
+                event_type: StatementEventType::USER,
+                ..default_head
+            },
+            StatementBody::PrivateBallotEvent(event) => StatementHead {
+                kind: match event.outcome {
+                    super::privacy::PrivateBallotOutcome::Rejected => StatementType::CastVoteError,
+                    super::privacy::PrivateBallotOutcome::Audited => StatementType::BallotAudited,
+                },
+                description: "Private ballot operation recorded.".into(),
+                ..default_head
+            },
             StatementBody::CastVote(_, _, _, _, _) => StatementHead {
                 kind: StatementType::CastVote,
                 description: "Inserted cast vote.".to_string(),
@@ -388,6 +430,11 @@ impl StatementHead {
                     ..default_head
                 }
             }
+            StatementBody::BallotDatabaseSealed(_, boxes, in_database, counted) => StatementHead {
+                kind: StatementType::BallotDatabaseSealed,
+                description: ballot_database_sealed_description(*boxes, *in_database, *counted),
+                ..default_head
+            },
             StatementBody::BallotBoxSealFailed(election, area, reason) => StatementHead {
                 kind: StatementType::BallotBoxSealFailed,
                 log_type: StatementLogType::ERROR,
@@ -538,6 +585,16 @@ pub fn ballot_box_sealed_description(
         "Ballot box of {election}, {area} sealed: {} of {} ballots counted.",
         group_thousands(counted),
         group_thousands(in_box),
+    )
+}
+
+pub fn ballot_database_sealed_description(boxes: u64, in_database: u64, counted: u64) -> String {
+    format!(
+        "Ballot database sealed: {} ballots in {} ballot {}, {} counted.",
+        group_thousands(in_database),
+        group_thousands(boxes),
+        if boxes == 1 { "box" } else { "boxes" },
+        group_thousands(counted),
     )
 }
 
@@ -830,6 +887,20 @@ pub enum StatementBody {
     /// `ConfigurationPackage` body is unchanged so existing signatures verify.
     /// Upgrade electoral-log readers before writers emit this variant.
     ConfigurationPackageWithContentHash(EventIdString, ConfigurationPackageImportDetails),
+    // Append only: keep all existing signed Borsh discriminants unchanged.
+    BallotReceived(BallotReceivedEvidence),
+    PrivacyCastVote(BallotCastEvidence),
+    PseudonymResolved(PseudonymResolution),
+    ForensicRead(ForensicRead),
+    PrivateBallotEvent(PrivateBallotEvent),
+    /// The election event's cast votes are sealed to this HSM key
+    /// (`hsm-seal-v1`); a cast refuses any other key.
+    CastVoteSealKeyPublished(crate::cast_vote_seal::CastVoteSealKeyPin),
+    /// Every ballot box of the election event is sealed (VOTE-FREEZE): the
+    /// database hash (SHA-512 of the manifest in `crate::database_seal`),
+    /// the ballot boxes, the ballots in the database and the ballots
+    /// counted. The head's timestamp is the seal time.
+    BallotDatabaseSealed(SealHash, u64, u64, u64),
 }
 
 // Note: When creating new variants, consider that the length limit STATEMENT_KIND_VARCHAR_LENGTH is 40.
@@ -908,6 +979,12 @@ pub enum StatementType {
     // Append only: signed historical statements encode this variant index.
     VotersImported,
     ReadinessVerified,
+    BallotReceived,
+    BallotAudited,
+    PseudonymResolved,
+    ForensicRead,
+    CastVoteSealKeyPublished,
+    BallotDatabaseSealed,
 }
 
 #[derive(

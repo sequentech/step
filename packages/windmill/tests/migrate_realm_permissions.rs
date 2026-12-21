@@ -31,13 +31,23 @@ use windmill::tasks::migrate_realm_permissions::{
 };
 
 /// The English labels Users and Roles shows for the migrated permissions
-/// (signing, messaging and readiness), read from the admin portal's translations: the
-/// migration gives each role its label as its description.
+/// (signing, messaging, readiness and privacy), read from the admin portal's
+/// translations: the migration gives each role its label as its description.
 fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
-    include_str!("../../admin-portal/src/translations/en.ts")
+    let lines: Vec<_> = include_str!("../../admin-portal/src/translations/en.ts")
         .lines()
-        .filter_map(|line| {
-            let (key, value) = line.trim().split_once(": ")?;
+        .map(str::trim)
+        .collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let (key, value) = line.split_once(':')?;
+            // Prettier wraps a longer label after its colon.
+            let value = match value.trim() {
+                "" => lines.get(index + 1).copied()?,
+                value => value,
+            };
             let key = key.trim_matches('"');
             // Other screens have keys like `signing-key-usage`; only
             // permissions count.
@@ -46,7 +56,12 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
                     || key.starts_with("signing-")
                     || key.starts_with("sign-")
                     || key.starts_with("messaging-")
-                    || key == "readiness-check");
+                    || key == "readiness-check"
+                    || key == "forensic-read"
+                    || key == "voter-pseudonym-resolve"
+                    || key == "tenant-reset"
+                    || key == "publish-election-write"
+                    || key == "monitoring-helpdesk-write");
             let value = value.trim_end_matches(',');
             (migrated && value.starts_with('"'))
                 .then(|| (key.to_string(), value.trim_matches('"').to_string()))
@@ -57,7 +72,7 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
 #[test]
 fn the_migration_adds_release_permissions_with_their_labels() {
     let expected = migrated_labels_in_the_portal();
-    assert_eq!(expected.len(), 26, "{expected:?}");
+    assert_eq!(expected.len(), 34, "{expected:?}");
     let roles: BTreeMap<String, String> = migrated_roles()
         .into_iter()
         .map(|role| (role.name.unwrap(), role.description.unwrap()))
@@ -89,6 +104,12 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
         "messaging-config-write",
         "messaging-config-read",
         "readiness-check",
+        "tenant-reset",
+        "sign-change-signing-rules",
+        "publish-election-write",
+        "sign-generate-vvpat",
+        "publish-write",
+        "monitoring-helpdesk-write",
     ];
     vec![
         Exchange::json(
@@ -145,8 +166,8 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
 async fn every_tenant_realm_gets_the_roles_it_lacks() {
     let tenants = ["tenant-one".to_string(), "tenant-two".to_string()];
     let mut exchanges = vec![
-        import("tenant-tenant-one", 200, json!({"added": 26, "skipped": 0})),
-        import("tenant-tenant-two", 200, json!({"added": 0, "skipped": 26})),
+        import("tenant-tenant-one", 200, json!({"added": 30, "skipped": 0})),
+        import("tenant-tenant-two", 200, json!({"added": 0, "skipped": 30})),
     ];
     exchanges.extend(groups_already_granted("tenant-tenant-one"));
     exchanges.extend(groups_already_granted("tenant-tenant-two"));
@@ -160,7 +181,7 @@ async fn every_tenant_realm_gets_the_roles_it_lacks() {
             RealmMigration {
                 realm: "tenant-tenant-one".to_string(),
                 roles: PartialImportSummary {
-                    added: 26,
+                    added: 30,
                     ..Default::default()
                 },
                 granted: vec![],
@@ -168,7 +189,7 @@ async fn every_tenant_realm_gets_the_roles_it_lacks() {
             RealmMigration {
                 realm: "tenant-tenant-two".to_string(),
                 roles: PartialImportSummary {
-                    skipped: 26,
+                    skipped: 30,
                     ..Default::default()
                 },
                 granted: vec![],
@@ -255,6 +276,12 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
         role("messaging-config-write"),
         role("messaging-config-read"),
         role("readiness-check"),
+        role("tenant-reset"),
+        role("sign-change-signing-rules"),
+        role("publish-election-write"),
+        role("sign-generate-vvpat"),
+        role("publish-write"),
+        role("monitoring-helpdesk-write"),
         Exchange::json(
             "POST",
             &format!("/admin/realms/{realm}/groups/admin-id/role-mappings/realm"),
@@ -289,6 +316,12 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "messaging-config-write".to_string(),
                     "messaging-config-read".to_string(),
                     "readiness-check".to_string(),
+                    "tenant-reset".to_string(),
+                    "sign-change-signing-rules".to_string(),
+                    "publish-election-write".to_string(),
+                    "sign-generate-vvpat".to_string(),
+                    "publish-write".to_string(),
+                    "monitoring-helpdesk-write".to_string(),
                 ],
             },
             GroupGrant {
@@ -320,7 +353,13 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "messaging-account-write",
                     "messaging-config-write",
                     "messaging-config-read",
-                    "readiness-check"
+                    "readiness-check",
+                    "tenant-reset",
+                    "sign-change-signing-rules",
+                    "publish-election-write",
+                    "sign-generate-vvpat",
+                    "publish-write",
+                    "monitoring-helpdesk-write"
                 ]),
             ),
             (
@@ -349,7 +388,12 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
     );
 }
 
-/// The groups and roles the migration grants are the realm templates' own.
+/// The groups and roles the migration grants are the realm templates' own,
+/// apart from `publish-election-write`: the signed packages give it to
+/// `admin`, and the tenant realm template doesn't (sequentech/meta#15768).
+/// Both templates give `admin` `publish-write`; only the tenant realm template
+/// gives it to `admin-light`, which the COMELEC one keeps to one election's
+/// publications (sequentech/meta#15449).
 #[test]
 fn the_granted_roles_are_the_realm_templates() {
     for (name, text) in [
@@ -376,10 +420,22 @@ fn the_granted_roles_are_the_realm_templates() {
                 .unwrap()
                 .iter()
                 .filter_map(|role| role.as_str())
-                .filter(|role| role.starts_with("messaging-") || *role == "readiness-check")
+                .filter(|role| {
+                    role.starts_with("messaging-")
+                        || *role == "readiness-check"
+                        || *role == "tenant-reset"
+                        || *role == "sign-change-signing-rules"
+                        || *role == "sign-generate-vvpat"
+                        || *role == "monitoring-helpdesk-write"
+                        || (group == "admin" && *role == "publish-write")
+                })
                 .map(str::to_string)
                 .collect();
-            let mut granted: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+            let mut granted: Vec<String> = roles
+                .iter()
+                .filter(|r| **r != Permissions::PUBLISH_ELECTION_WRITE)
+                .map(|r| r.to_string())
+                .collect();
             let mut held = held;
             granted.sort();
             held.sort();
@@ -393,7 +449,7 @@ async fn a_realm_that_fails_does_not_stop_the_others_and_fails_the_run() {
     let tenants = ["missing".to_string(), "present".to_string()];
     let mut exchanges = vec![
         import("tenant-missing", 404, json!({"error": "Realm not found."})),
-        import("tenant-present", 200, json!({"added": 26})),
+        import("tenant-present", 200, json!({"added": 30})),
     ];
     exchanges.extend(groups_already_granted("tenant-present"));
     let peer = HttpServer::start(exchanges);
@@ -450,7 +506,7 @@ async fn the_realm_of_every_tenant_in_the_database_is_migrated() {
             .iter()
             .flat_map(|tenant| {
                 let realm = format!("tenant-{tenant}");
-                let mut exchanges = vec![import(&realm, 200, json!({"added": 26}))];
+                let mut exchanges = vec![import(&realm, 200, json!({"added": 30}))];
                 exchanges.extend(groups_already_granted(&realm));
                 exchanges
             })

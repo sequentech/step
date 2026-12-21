@@ -37,7 +37,9 @@ pub enum TenantAction {
     DeleteElectionEvent,
     CreateTenant,
     DeleteTenant,
+    ResetTenant,
     ImportTenantConfig,
+    ApplyConfigurationPackage,
     ExportTenantConfig,
     CreateUser,
     EditUser,
@@ -66,7 +68,9 @@ impl TenantAction {
             Self::DeleteElectionEvent => "delete an election event",
             Self::CreateTenant => "create a tenant",
             Self::DeleteTenant => "delete a tenant",
+            Self::ResetTenant => "reset the tenant",
             Self::ImportTenantConfig => "import the tenant's configuration",
+            Self::ApplyConfigurationPackage => "apply a configuration package",
             Self::ExportTenantConfig => "export the tenant's configuration",
             Self::CreateUser => "create a staff account",
             Self::EditUser => "edit a staff account",
@@ -190,6 +194,7 @@ fn log_event(
         event_time_ms: Some(chrono::Utc::now().timestamp_millis()),
         details: None,
         admin_event: None,
+        deferral: None,
     })
 }
 

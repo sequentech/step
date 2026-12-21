@@ -35,6 +35,8 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {IEmail, IMethods, ISmsConfig} from "@/types/templates"
 import {EMessageChannel, IInstantMessageConfig} from "@/types/messaging"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
+import {localProviderReason} from "@/services/messaging"
 import {useEventMessagingConfig} from "@/hooks/useEventMessagingConfig"
 import {useLocation} from "react-router-dom"
 import {
@@ -44,6 +46,7 @@ import {
     sendNoticeChannels,
     sendableTemplates,
     sendingAccountFor,
+    sendsWrittenText,
 } from "./sendTemplatePayload"
 import {SendTemplateAudience} from "./SendTemplateAudience"
 import {ESendsFrom, type IAudiencePreview} from "@/queries/GetMessagingAudiencePreview"
@@ -198,7 +201,11 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         },
     })
 
-    const {accounts} = useMessagingAccounts({skip: !electionEventId, summaries: true})
+    const {accounts} = useMessagingAccounts({
+        skip: !electionEventId,
+        summaries: true,
+        callbackStatus: true,
+    })
     const {
         storedConfig,
         canRead: canReadMessaging,
@@ -210,10 +217,27 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         [canReadMessaging, storedConfig]
     )
     const noticeChannels = notices.kind === "CHANNELS" ? notices.channels : []
-    const sendsFrom = (channel: EMessageChannel): string => {
+    const localProviderReasons = new Map(
+        accounts.flatMap((account) => {
+            const reason = localProviderReason(account.sender, account.provider_deployment)
+            return reason ? [[account.id, reason] as const] : []
+        })
+    )
+    const sendsFrom = (channel: EMessageChannel): React.ReactNode => {
         const account = sendingAccountFor(storedConfig, accounts, channel)
         if (account === "ENVIRONMENT") return t("messaging.send.environment")
-        return account?.name ?? t("messaging.send.noAccount")
+        if (!account) return t("messaging.send.noAccount")
+        return (
+            <>
+                {account.name}
+                {localProviderReasons.has(account.id) && (
+                    <LocalProviderBadge
+                        reason={localProviderReasons.get(account.id)}
+                        sx={{ml: 1}}
+                    />
+                )}
+            </>
+        )
     }
 
     const content = template.i18n["en"]
@@ -477,6 +501,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 voterIds={template.audience.voter_ids}
                                 channels={noticeChannels}
                                 sendsFrom={sendsFrom}
+                                localProviderReasons={localProviderReasons}
                                 onPreview={setAudiencePreview}
                             />
                         ) : null}
@@ -525,7 +550,10 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 return null
                             }
                             const value = content[key]
-                            const editable = method === EMessageChannel.MESSENGER
+                            const editable = sendsWrittenText(
+                                method,
+                                sendingAccountFor(storedConfig, accounts, method)
+                            )
                             if (!value) {
                                 return null
                             }
