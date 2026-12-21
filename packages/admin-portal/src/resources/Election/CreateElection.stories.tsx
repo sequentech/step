@@ -8,6 +8,7 @@ import {GraphQLError} from "graphql"
 import {EVENT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {LANGUAGE_CONF, storyId} from "@/__stories__/fixtures"
+import {SidebarTree} from "@/components/menu/items/__stories__/SidebarTree"
 import {CreateElection} from "./CreateElection"
 import {
     ElectionLayout,
@@ -44,7 +45,12 @@ const meta = {
                     ? {errors: [new GraphQLError("Synthetic election rejected")]}
                     : {data: {create_election: {id: CREATED_ID}}},
         }),
-    render: () => <CreateElection />,
+    render: () => (
+        <>
+            <SidebarTree />
+            <CreateElection />
+        </>
+    ),
 } satisfies WidgetMeta<Scenario>
 export default meta
 type Story = StoryObj<Scenario>

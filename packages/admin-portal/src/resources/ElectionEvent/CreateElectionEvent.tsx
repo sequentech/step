@@ -33,7 +33,7 @@ import {useNavigate} from "react-router-dom"
 import {useTenantStore} from "../../providers/TenantContextProvider"
 import UploadIcon from "@mui/icons-material/Upload"
 import {styled} from "@mui/material/styles"
-import {useTreeMenuData} from "@/components/menu/items/use-tree-menu-hook"
+import {useRefetchTreeMenu} from "@/components/menu/items/use-tree-menu-hook"
 import {NewResourceContext} from "@/providers/NewResourceProvider"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
@@ -110,7 +110,7 @@ export const CreateElectionList: React.FC = () => {
     const refresh = useRefresh()
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
     const {setLastCreatedResource} = useContext(NewResourceContext)
-    const {refetch: refetchTreeMenu} = useTreeMenuData(false)
+    const refetchTreeMenu = useRefetchTreeMenu()
 
     const postDefaultValues = () => ({id: v4()})
 
@@ -198,7 +198,7 @@ export const CreateElectionList: React.FC = () => {
         refresh()
 
         setTimeout(() => {
-            refetchTreeMenu()
+            void refetchTreeMenu()
         }, globalSettings.QUERY_POLL_INTERVAL_MS)
     }
 
