@@ -199,7 +199,7 @@ records of the event listener and the `harvest` message sender.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HARVEST_INTERNAL_URL` | unset | Base URL with scheme, for example `https://harvest:8400`. It may end in a path prefix but must not have a query or fragment. Takes precedence over `HARVEST_DOMAIN`. Use the internal address, not the public one that the portals use. |
+| `HARVEST_INTERNAL_URL` | unset | Base URL with scheme, for example `https://harvest:8443`. It may end in a path prefix but must not have a query or fragment. Takes precedence over `HARVEST_DOMAIN`. Use the internal address, not the public one that the portals use. |
 | `HARVEST_DOMAIN` | | `host:port` of harvest. Used as `http://<HARVEST_DOMAIN>` when `HARVEST_INTERNAL_URL` is not set. A value that already has a scheme is used as it is. |
 | `HARVEST_TLS_POLICY` | `PLAINTEXT_ALLOWED` | `PLAINTEXT_ALLOWED` accepts `http` and `https`. `REQUIRE_TLS` accepts only an `https` base URL. |
 
@@ -210,8 +210,10 @@ does the `url` truststore provider. The policy also applies to
 truststore of its JVM, so the CA that issued it must be trusted there.
 
 To move an existing deployment to TLS: serve harvest over HTTPS (directly or
-through a TLS-terminating proxy or service mesh), set `HARVEST_INTERNAL_URL` to the
-`https` URL, and then set `HARVEST_TLS_POLICY=REQUIRE_TLS`.
+through a TLS proxy in its pod, on its own port), set `HARVEST_INTERNAL_URL` to the
+`https` URL, and then set `HARVEST_TLS_POLICY=REQUIRE_TLS`. A service mesh isn't
+enough on its own: Keycloak would still use an `http` address, which
+`REQUIRE_TLS` refuses.
 
 ### Harvest CA Bundle Storage
 
