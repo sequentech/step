@@ -94,6 +94,12 @@ BEGIN
             CHECK (ballot_status IN ('valid', 'pending', 'rejected'));
         ALTER TABLE electoral_log_messages ALTER COLUMN ballot_content SET STORAGE EXTERNAL;
     END IF;
+    -- A record with a ballot of up to about 5 KB stays in its row: moving the ballot
+    -- out to the TOAST table costs every vote another insert, index entry and read.
+    IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid = 'electoral_log_messages'::regclass
+                   AND reloptions @> ARRAY['toast_tuple_target=8160']) THEN
+        ALTER TABLE electoral_log_messages SET (toast_tuple_target = 8160);
+    END IF;
 END;
 $$;
 CREATE INDEX IF NOT EXISTS electoral_log_board_cursor ON electoral_log_messages (board_name, id);

@@ -820,7 +820,10 @@ impl PostgresStore {
             voting_channel: Some(ballot.voting_channel.to_string()),
             status: ballot.status.to_string(),
         });
-        let id = uuid::Uuid::new_v4();
+        // Time-ordered, so that each board's (board, delivery ID) index grows at its
+        // end instead of at random pages; the record's acceptance time is in the
+        // record already.
+        let id = uuid::Uuid::now_v7();
         let mut entries = preceding;
         entries.push(LogEntry {
             delivery_id: ballot_delivery_id(&event, &id),

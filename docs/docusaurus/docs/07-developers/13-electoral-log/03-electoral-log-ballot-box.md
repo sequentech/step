@@ -126,7 +126,7 @@ For each election and area it tallies, the tally reads one row per voter with th
 - **Nothing to wait for:** every accepted vote is on its board, so the tally reads all of them.
 - **Pending outcomes:** the tally refuses an area with ballots whose outcome is pending.
 - **Deterministic once voting is closed:** with voting closed, the boards no longer change, so reading an area again yields the same rows in the same order.
-- **Checkable:** each record's ballot columns are part of its leaf hash, so a verifier that recomputes the leaves, checks them against the board's signed checkpoints and checks each statement's signature and ballot hash detects a ballot changed after it was accepted. The load tool's `tally-reads --verify` does this per record (section 8.3).
+- **Checkable:** each record's ballot columns are part of its leaf hash, so a verifier that recomputes the leaves, checks them against the board's signed checkpoints and checks each statement's signature and ballot hash detects a ballot changed after it was accepted. The load tool's `tally-reads --verify` does this per record (section 8.2).
 
 ## 7. VoteSecure compatibility
 
@@ -140,4 +140,43 @@ The store does not interpret ballot content. The points VoteSecure needs are exp
 
 ## 8. Load tests
 
-RESULTS
+Measured on 21 December 2026 with `packages/electoral-log/bench/ballot-box/limit.sh`, which drives `packages/electoral-log/examples/ballot_box_load.rs`. The tool calls `PostgresStore::accept_ballot`, the call Harvest makes for each vote, from many concurrent clients: it signs each record, and the appenders batch, count and append the votes as in production.
+
+- **Host:** 16 vCPU Intel Xeon Platinum 8581C at 2.3 GHz, NVMe-attached disk. PostgreSQL 18.7 ran in Docker pinned to 4 of the CPUs, with synchronous commit, `max_wal_size=8GB` and `wal_compression=lz4`. The load tool ran pinned to 4 others.
+- **Data:** one election event with 4 ballot boards, 5 elections, 1,000 areas and 1,000,000 voters. Each vote is for a random voter and election, in the voter's own area, with 2 KB of random content; a voter may cast 3 votes per election. Voter-ID mode: no pseudonyms.
+- **Not included:** Harvest's validation and HTTP handling, which scale with Harvest instances; pseudonymous events, whose casts append two records each; several events at once.
+
+### 8.1 The votes/s limit
+
+Each step started a fresh database (6 GB container, `shared_buffers=1536MB`) and ran 60 seconds.
+
+| Clients | Votes/s |    p50 |    p95 |    p99 | Slowest |
+| ------: | ------: | -----: | -----: | -----: | ------: |
+|      64 |   4,207 |  15 ms |  18 ms |  30 ms |  329 ms |
+|     256 |   8,345 |  26 ms |  49 ms |  84 ms |  823 ms |
+|     512 |   9,583 |  47 ms |  85 ms | 213 ms |  746 ms |
+|   1,024 |  10,737 |  86 ms | 164 ms | 341 ms |  552 ms |
+|   2,048 |  11,528 | 166 ms | 320 ms | 404 ms |  642 ms |
+|   4,096 |  11,558 | 327 ms | 607 ms | 813 ms | 1.4 s   |
+
+- **The limit is about 11,500 to 12,500 votes/s on 4 database CPUs** with 2 KB ballots. Beyond 2,048 concurrent votes the throughput stays flat and the latency grows: the database's CPUs are busy, most of it inserting the records and their index entries. A vote waits for its batch: the more votes arrive at once, the larger the batches (about 300 votes per board at 2,048 clients) and the fewer transactions per vote.
+- **Held for minutes when the indexes fit in memory:** with a 24 GB container and `shared_buffers=8GB`, 4,096 clients cast 2,217,590 votes in 180 seconds, 12,302 votes/s, between 11,400 and 13,700 in every 15-second interval, with a p99 of 680 ms.
+- **Not when they don't:** in the 6 GB container, the same load fell from 12,600 votes/s to 5,000 after 1.2 million votes and to about 1,100 after 2 million, waiting on reads of index pages: 2,050,059 votes in 10 minutes, 3,410 votes/s on average, with a p99 of 6.4 s. Each vote inserts into several indexes in random order (by voter, by area, by Ballot ID), about 0.85 KB of index per vote together, and the records take about 5.6 KB per 2 KB ballot. Size the event database's memory to hold its indexes: about 1.5 GB per million votes.
+- **Two fixes found by these runs:** the Ballot ID check now looks up each ID on its own (as one scan, the planner chose another index and the check took 37 ms of each batch's transaction, against 2.6 ms now; 2,048 clients went from 9,200 to 11,700 votes/s), and records keep ballots of up to about 5 KB in their row and use time-ordered IDs, which together raised the 6 GB container's 10-minute average from 3,003 to 3,410 votes/s.
+- **The seal guard** costs one statement per batch, not per vote.
+
+### 8.2 Tally reads
+
+| Event                                                       | Read                                                          | Ballots/s |
+| ----------------------------------------------------------- | ------------------------------------------------------------- | --------: |
+| 762,569 votes, 4.6 GB, in memory (24 GB container)          | Tally input of every area, 4 at once                          |   342,650 |
+| Same                                                        | Same, verifying each record's signature, Ballot ID and leaf   |    35,681 |
+| 1.8 million votes, 10 GB, read from disk (6 GB container)   | Tally input of one election's 1,000 areas, 4 at once          |     3,227 |
+
+- **In memory,** an area's input took 1.6 ms at the median. Verifying every record, as `tally-reads --verify` does, is bound by the reader's CPU: 707,306 ballots in 20 seconds on 4 CPUs.
+- **From disk,** each area's ballots are spread over the records of the whole voting period, so reading an area is a random read per ballot: 368 ms per area of about 300 ballots.
+
+### 8.3 Not measured
+
+- Pseudonymous events, several events or tenants at once, and Harvest in the path.
+- Events larger than 2.2 million votes, and the 20,000 votes/s target, which needs more than 4 database CPUs at the measured cost per vote.
