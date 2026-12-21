@@ -345,6 +345,10 @@ mod postgres_wiring_tests {
             .await
             .unwrap();
         store.create_ballot_box(&event).await.unwrap();
+        let signer = electoral_log::signer::software(
+            voting_crypto::signing::SigningKey::generate().unwrap(),
+        );
+        crate::services::ballot_box::use_ballot_box_signer(&tenant, &event, signer.clone());
         let format = BallotFormat::HashableBallot.to_string();
         let AcceptOutcome::Accepted { id, .. } = store
             .accept_ballot(
@@ -366,9 +370,7 @@ mod postgres_wiring_tests {
                     username: None,
                     allowed_votes: 0,
                 },
-                &electoral_log::signer::software(
-                    voting_crypto::signing::SigningKey::generate().unwrap(),
-                ),
+                &signer,
             )
             .await
             .unwrap()

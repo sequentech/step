@@ -3147,25 +3147,48 @@ mod postgres_wiring_tests {
         Ok(())
     }
 
-    fn cast_vote(index: u8, user_id: &str) -> LogEntry {
-        LogEntry {
-            delivery_id: format!("cast-vote-{index}"),
-            message: ElectoralLogMessage {
-                id: 0,
-                created: 1_785_700_000 + i64::from(index),
-                sender_pk: "sender-public-key".to_string(),
-                statement_timestamp: 1_785_700_000 + i64::from(index),
-                statement_kind: StatementType::CastVote.to_string(),
-                message: vec![index],
-                version: "1".to_string(),
-                user_id: Some(user_id.to_string()),
-                username: Some(format!("{user_id}-name")),
-                election_id: Some("election-id".to_string()),
-                area_id: Some("area-id".to_string()),
-                ballot_id: Some(format!("{index:02x}").repeat(BALLOT_ID_LENGTH_BYTES)),
-                ballot: None,
-            },
-        }
+    /// The test's election.
+    const ELECTION: &str = "6f0b9a8e-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+
+    /// Cast a ballot of `voter` whose Ballot ID repeats `index`.
+    async fn cast_vote(
+        store: &electoral_log::adapters::postgres::PostgresStore,
+        event: &str,
+        index: u8,
+        voter: &str,
+    ) {
+        use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
+        let ballot_id = format!("{index:02x}").repeat(BALLOT_ID_LENGTH_BYTES);
+        let outcome = store
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: event,
+                    election_id: ELECTION,
+                    area_id: "7f0b9a8e-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+                    voter_id: voter,
+                    ballot_id: &ballot_id,
+                    format: "test",
+                    content: "ciphertext",
+                    voter_signature: None,
+                    pseudonym_hash: &[1; 64],
+                    ballot_hash: &[2; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Valid,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 0,
+                },
+                &electoral_log::signer::software(
+                    voting_crypto::signing::SigningKey::generate().expect("a key"),
+                ),
+            )
+            .await
+            .expect("a cast");
+        assert!(
+            matches!(outcome, AcceptOutcome::Accepted { .. }),
+            "{outcome:?}"
+        );
     }
 
     async fn cast_votes(
@@ -3178,7 +3201,7 @@ mod postgres_wiring_tests {
         let input = GetElectoralLogBody {
             tenant_id: tenant.to_string(),
             election_event_id: event.to_string(),
-            election_id: Some("election-id".to_string()),
+            election_id: Some(ELECTION.to_string()),
             limit,
             offset,
             ..Default::default()
@@ -3197,24 +3220,19 @@ mod postgres_wiring_tests {
     async fn cast_vote_log_pages_are_capped_and_a_filter_finds_the_voters_own_prefix_on_runtime() {
         let tenant = Uuid::new_v4().to_string();
         let event = Uuid::new_v4().to_string();
-        let slug = std::env::var("ENV_SLUG").expect("ENV_SLUG");
-        let board = get_event_board(&tenant, &event, &slug);
         let databases = crate::services::electoral_log_board::get_event_databases()
             .await
             .expect("electoral-log databases");
-        databases
+        let store = databases
             .create_event(&tenant, &event)
             .await
             .expect("event database");
-        let client = get_board_client().await.expect("board client");
-        client.create_board(&board).await.expect("board");
+        store.create_ballot_box(&event).await.expect("ballot box");
         // 60 cast votes of another voter, then the voter's own ballot abab...ab.
-        let mut entries: Vec<LogEntry> = (0..60u8)
-            .map(|index| cast_vote(index, "voter-two-id"))
-            .collect();
-        entries.push(cast_vote(0xab, "voter-one-id"));
-        let stored = client.append(&board, &entries).await.expect("cast votes");
-        assert_eq!(stored.len(), 61);
+        for index in 0..60u8 {
+            cast_vote(&store, &event, index, "voter-two-id").await;
+        }
+        cast_vote(&store, &event, 0xab, "voter-one-id").await;
 
         let page = cast_votes(
             &tenant,
@@ -3265,7 +3283,6 @@ mod postgres_wiring_tests {
                 .is_err()
         );
 
-        client.delete_board(&board).await.expect("delete board");
         databases
             .drop_event(&tenant, &event)
             .await

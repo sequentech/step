@@ -126,11 +126,30 @@ pub async fn accept_ballot(
 /// How long a ballot box's signer is reused before it is read again.
 const SIGNER_TTL: Duration = Duration::from_secs(300);
 
+type Signers = std::sync::Mutex<HashMap<(String, String), (Instant, SharedSigner)>>;
+/// The events' ballot box signers, as read lately.
+static SIGNERS: std::sync::LazyLock<Signers> = std::sync::LazyLock::new(Default::default);
+
+/// Sign an event's ballot box records with `signer`, for tests of events that
+/// exist only in the electoral log.
+#[cfg(test)]
+pub(crate) fn use_ballot_box_signer(
+    tenant_id: &str,
+    election_event_id: &str,
+    signer: SharedSigner,
+) {
+    SIGNERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            (tenant_id.to_string(), election_event_id.to_string()),
+            (Instant::now(), signer),
+        );
+}
+
 /// The signer of an event's ballot-box records: the key of the event's board, read
 /// once per [`SIGNER_TTL`] and process, since every vote needs it.
 pub async fn ballot_box_signer(tenant_id: &str, election_event_id: &str) -> Result<SharedSigner> {
-    type Signers = std::sync::Mutex<HashMap<(String, String), (Instant, SharedSigner)>>;
-    static SIGNERS: std::sync::LazyLock<Signers> = std::sync::LazyLock::new(Default::default);
     let key = (tenant_id.to_string(), election_event_id.to_string());
     if let Some((read_at, signer)) = SIGNERS
         .lock()

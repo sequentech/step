@@ -325,7 +325,7 @@ pub(crate) struct CastSigner<'a> {
 
 /// The records of a pseudonymous cast: the binding of its received ballot, then
 /// its evidence, with the receipt the ballot box signs for it.
-fn private_cast_records(
+pub(crate) fn private_cast_records(
     signing: &CastSigner<'_>,
     accept: &AcceptBallot<'_>,
     received: &ReceivedBallot,
