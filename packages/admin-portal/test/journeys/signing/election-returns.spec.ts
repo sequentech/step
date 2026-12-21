@@ -178,7 +178,10 @@ test("a reopened transmission request sends only its signed Post and country", a
         })
         return {data: {send_transmission_package: {id: tallyId}}}
     })
-    const panel = await openRequest(page, portal, `Transmission · ${POST} · ${SPAIN}`)
+    const panel = await openRequest(page, portal, {
+        code: "SEND-0002",
+        title: `Transmission · ${POST} · ${SPAIN}`,
+    })
     await panel.getByRole("button", {name: "Send to 2 destinations"}).click()
     expect(
         portal.graphql.calls.filter(

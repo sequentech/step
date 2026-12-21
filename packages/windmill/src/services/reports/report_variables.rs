@@ -2,6 +2,7 @@ use crate::postgres::area::{get_area_by_id, get_areas_by_election_id};
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::approved_templates::approved_templates_for;
 use super::generation::annotate_template_data;
 use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::election::get_election_by_id;
@@ -12,6 +13,7 @@ use crate::postgres::results_election::{
 };
 use crate::postgres::tally_session::get_tally_sessions_by_election_event_id;
 use crate::postgres::tally_session_execution::get_tally_session_executions;
+use crate::postgres::template::get_template_by_alias;
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::election_dates::get_election_dates;
 use crate::services::election_event_status::get_election_event_status;
@@ -23,7 +25,9 @@ use crate::types::miru_plugin::MiruSbeiUser;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::StringifiedPeriodDates;
-use sequent_core::election_config::manifest::{report_stamp, sha256_hex, ConfigurationStamp};
+use sequent_core::election_config::manifest::{
+    report_settings_for, report_stamp_for_election, sha256_hex, ConfigurationStamp,
+};
 use sequent_core::services::translations::{Alias, Name};
 use sequent_core::types::hasura::core::{Area, Election, ElectionEvent};
 use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
@@ -63,28 +67,82 @@ pub const CONFIGURATION_TEMPLATE_SHA256: &str = "configuration_template_sha256";
 
 /// The stamp of a `report_type` report drawn with `template`, for an event
 /// imported from a signed configuration package: `None` for any other event,
-/// and a refusal when the configuration approved another template for that
-/// report.
+/// and a refusal when neither the configuration package nor the newest
+/// executed configuration approval covering the report approved that
+/// template (meta#15657). `election_id` is the Post of a report of one Post,
+/// `None` for a report of the whole event, which only an event-level
+/// approval covers.
 #[instrument(err, skip(hasura_transaction, template))]
 pub async fn configuration_stamp(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
+    election_id: Option<&str>,
     report_type: &ReportType,
     template: &str,
 ) -> Result<Option<ConfigurationStamp>> {
-    manifest_of_event(hasura_transaction, tenant_id, election_event_id)
+    let Some((manifest, manifest_sha256)) =
+        manifest_of_event(hasura_transaction, tenant_id, election_event_id).await?
+    else {
+        return Ok(None);
+    };
+    let report_type = report_type.to_string();
+    // The configuration names a report's election by its external id: the
+    // import gave the election the id the platform knows it by. An election
+    // without one is checked as a report of the event, against every design
+    // the configuration sets for the type when it sets none event-wide.
+    let election_external_id = match election_id {
+        Some(election_id) => get_election_by_id(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            election_id,
+        )
         .await?
-        .map(|(manifest, manifest_sha256)| {
-            report_stamp(
-                &manifest,
-                &manifest_sha256,
-                &report_type.to_string(),
-                template,
-            )
-            .map_err(|problem| anyhow!(problem.message))
-        })
-        .transpose()
+        .and_then(|election| election.external_id),
+        None => None,
+    };
+    let settings = report_settings_for(&manifest, &report_type, election_external_id.as_deref());
+    // The templates the configuration names for this report, as stored: a
+    // design signed as a stored-template JSON cell is checked against that
+    // cell, rebuilt from the stored template (meta#15656).
+    let aliases: HashSet<&str> = settings
+        .iter()
+        .filter_map(|setting| setting.template.as_deref())
+        .collect();
+    let mut stored = Vec::new();
+    for alias in &aliases {
+        if let Some(row) = get_template_by_alias(hasura_transaction, tenant_id, alias).await? {
+            stored.push(row.template);
+        }
+    }
+    // The digests the newest executed approvals covering this report signed
+    // for those templates: a template edited and approved since the package
+    // passes without a new one.
+    let approvals = approved_templates_for(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+    )
+    .await?;
+    let also_approved: Vec<String> = aliases
+        .iter()
+        .filter_map(|alias| approvals.get(*alias))
+        .flatten()
+        .cloned()
+        .collect();
+    report_stamp_for_election(
+        &manifest,
+        &manifest_sha256,
+        &report_type,
+        election_external_id.as_deref(),
+        template,
+        &stored,
+        &also_approved,
+    )
+    .map(Some)
+    .map_err(|problem| anyhow!(problem.message))
 }
 
 /// The stamp of a report generated without a template, such as a CSV
@@ -404,10 +462,30 @@ pub async fn extract_election_event_annotations(
     })
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct InspectorData {
     pub role: String,
     pub name: String,
+}
+
+/// The SBEI members of an area: the election event's SBEI users whose ids
+/// the area's annotations name, each once, in the event's order. Empty when
+/// the area names none.
+pub fn area_sbei_members(
+    area_sbei_ids: &[String],
+    sbei_users: &[MiruSbeiUser],
+) -> Vec<InspectorData> {
+    let mut seen_ids = HashSet::new();
+    sbei_users
+        .iter()
+        .filter(|user| {
+            area_sbei_ids.contains(&user.miru_id) && seen_ids.insert(user.miru_id.as_str())
+        })
+        .map(|user| InspectorData {
+            role: user.miru_role.clone(),
+            name: user.miru_name.clone(),
+        })
+        .collect()
 }
 
 pub struct AreaData {
@@ -428,24 +506,7 @@ pub async fn extract_area_data(
         area_sbei_ids.is_empty(),
         election_event_sbei_users.is_empty(),
     ) {
-        (false, false) => {
-            let mut seen_ids = HashSet::new();
-            election_event_sbei_users
-                .into_iter()
-                .filter_map(|user| {
-                    if area_sbei_ids.contains(&user.miru_id)
-                        && seen_ids.insert(user.miru_id.clone())
-                    {
-                        Some(InspectorData {
-                            role: user.miru_role,
-                            name: user.miru_name,
-                        })
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-        }
+        (false, false) => area_sbei_members(&area_sbei_ids, &election_event_sbei_users),
         _ => vec![
             InspectorData {
                 role: "".to_string(),
@@ -747,6 +808,29 @@ mod area_data_tests {
             names,
             [DEFULT_CHAIRPERSON, DEFULT_POLL_CLERK, DEFULT_THIRD_MEMBER]
         );
+    }
+
+    #[test]
+    fn an_areas_sbei_members_are_only_the_users_it_names() {
+        let users = vec![
+            sbei("SBEI-02", "Poll Clerk", "Jose R. Dela Cruz"),
+            sbei("SBEI-01", "Chairperson", "Maria L. Santos"),
+            sbei("SBEI-01", "Chairperson", "Maria L. Santos"),
+        ];
+        let ids = vec!["SBEI-01".to_string(), "SBEI-02".to_string()];
+        let names: Vec<String> = area_sbei_members(&ids, &users)
+            .into_iter()
+            .map(|member| format!("{} ({})", member.name, member.role))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Jose R. Dela Cruz (Poll Clerk)",
+                "Maria L. Santos (Chairperson)"
+            ]
+        );
+        assert!(area_sbei_members(&[], &users).is_empty());
+        assert!(area_sbei_members(&["SBEI-07".to_string()], &users).is_empty());
     }
 }
 

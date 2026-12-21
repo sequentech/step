@@ -1453,7 +1453,15 @@ async fn build_reports_template_data(
     election_event_id: String,
     election_id: &str,
     hasura_transaction: &Transaction<'_>,
-) -> Result<(Option<String>, String, Option<PrintToPdfOptionsLocal>)> {
+) -> Result<(
+    Option<String>,
+    String,
+    Option<PrintToPdfOptionsLocal>,
+    Option<String>,
+)> {
+    // The results report's `report_options.report_title` (e.g. "Election
+    // Return"); unset for the initialization report.
+    let mut report_title: Option<String> = None;
     let (report_content_template, pdf_options): (Option<String>, Option<PrintToPdfOptionsLocal>) =
         match tally_type_enum {
             TallyType::INITIALIZATION_REPORT => {
@@ -1514,7 +1522,13 @@ async fn build_reports_template_data(
                     })?;
 
                 match template_data_opt {
-                    Some(template) => (template.document, template.pdf_options),
+                    Some(template) => {
+                        report_title = template
+                            .report_options
+                            .as_ref()
+                            .and_then(|options| options.report_title.clone());
+                        (template.document, template.pdf_options)
+                    }
                     None => {
                         let default_doc: String = renderer.get_default_user_template()
                     .await
@@ -1525,6 +1539,8 @@ async fn build_reports_template_data(
                             if let Ok(default_extra_config) =
                                 renderer.get_default_extra_config().await
                             {
+                                report_title =
+                                    default_extra_config.report_options.report_title.clone();
                                 Some(default_extra_config.pdf_options)
                             } else {
                                 None
@@ -1541,7 +1557,17 @@ async fn build_reports_template_data(
         }
         _ => get_public_asset_template(PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM).await?,
     };
-    Ok((report_content_template, report_system_template, pdf_options))
+    let mut pdf_options = pdf_options.unwrap_or_else(|| PrintToPdfOptionsLocal {
+        print_background: Some(true),
+        ..Default::default()
+    });
+    crate::services::reports::template_renderer::apply_page_header_footer(&mut pdf_options, true);
+    Ok((
+        report_content_template,
+        report_system_template,
+        Some(pdf_options),
+        report_title,
+    ))
 }
 
 fn should_force_initial_results(
@@ -1591,7 +1617,7 @@ pub async fn execute_tally_session_wrapped(
     let election_id = election_ids_default.get(0).map_or("", |v| v.as_str());
 
     // Check the report type and create renderer according the report type
-    let (report_content_template, report_system_template, pdf_options) =
+    let (report_content_template, report_system_template, pdf_options, report_title) =
         build_reports_template_data(
             tally_type_enum.clone(),
             tenant_id.clone(),
@@ -1672,6 +1698,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
+            report_title.as_deref(),
         )
         .await
         {
@@ -1756,6 +1783,128 @@ pub async fn execute_tally_session_wrapped(
     .await
 }
 
+/// Whether the server's creation-time coverage receipt vouches for this
+/// session: one entry for each of the session's Posts and nothing else, all
+/// canonical UUIDs. A Post without countries is an explicit empty list.
+fn initialization_coverage_vouches(
+    tally_session: &TallySession,
+    coverage: &std::collections::BTreeMap<String, Vec<String>>,
+) -> bool {
+    let posts: std::collections::BTreeSet<&str> = tally_session
+        .election_ids
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let canonical = |id: &str| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id);
+    !coverage.is_empty()
+        && coverage
+            .keys()
+            .map(String::as_str)
+            .eq(posts.iter().copied())
+        && coverage
+            .iter()
+            .all(|(post, countries)| canonical(post) && countries.iter().all(|c| canonical(c)))
+}
+
+/// Before an unfinished initialization report reads ballots, finish the
+/// event's legitimately staged verified cast vote key (the opening path's
+/// checks, HSM self-test, signed pin and completion) in `transaction`.
+/// Only a genuine report the tally would execute qualifies: a stored
+/// `INITIALIZATION_REPORT` session, not completed, whose execution status is
+/// exactly `IN_PROGRESS` (as [`map_plaintext_data`] requires), and which
+/// has the server-written immutable coverage receipt from its creation
+/// transaction. The session row alone is administrator-editable and is not
+/// trusted. Anything else, or an event without a verified job, is
+/// untouched, and no voting status changes. [`transactions_wrapper`]
+/// commits it before the tally's own transaction and its per-area reads
+/// start, so they see the published key. On error the database transaction
+/// rolls back; the immutable signed pin is reusable on retry.
+#[instrument(err, skip(transaction))]
+pub async fn complete_cast_vote_key_before_initialization(
+    transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    use crate::postgres::election_initialization::initialization_report_coverage;
+    use crate::postgres::tally_session::get_tally_session_by_id_for_update_if_exist;
+    use crate::services::cast_vote_seal::verified_publication::complete_before_initialization_report;
+    use crate::services::signing::actions::initialize::is_initialization;
+
+    // Read and lock just this session so a concurrent cancellation cannot
+    // slip between the active-state check and the key publication.
+    let Some(tally_session) = get_tally_session_by_id_for_update_if_exist(
+        transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let initialization = tally_session
+        .tally_type
+        .as_deref()
+        .is_some_and(is_initialization);
+    let in_progress = get_execution_status(tally_session.execution_status.clone())
+        == Some(TallyExecutionStatus::IN_PROGRESS);
+    if !initialization || tally_session.is_execution_completed || !in_progress {
+        return Ok(());
+    }
+    let (Ok(tenant), Ok(event), Ok(session)) = (
+        parse_uuid_v4(tenant_id),
+        parse_uuid_v4(election_event_id),
+        parse_uuid_v4(tally_session_id),
+    ) else {
+        return Ok(());
+    };
+    // Only the server's creation transaction can write this receipt.
+    let Some(coverage) =
+        initialization_report_coverage(transaction, tenant, event, session).await?
+    else {
+        info!("Initialization report {tally_session_id} has no coverage receipt; the cast vote key is not published by it");
+        return Ok(());
+    };
+    if !initialization_coverage_vouches(&tally_session, &coverage) {
+        warn!("Initialization report {tally_session_id} does not match its coverage receipt; the cast vote key is not published by it");
+        return Ok(());
+    }
+    let election_event =
+        get_election_event_by_id(transaction, tenant_id, election_event_id).await?;
+    if election_event.is_archived {
+        return Ok(());
+    }
+    complete_before_initialization_report(transaction, &election_event).await
+}
+
+/// [`complete_cast_vote_key_before_initialization`] in a transaction of its
+/// own, committed only when it succeeds.
+async fn commit_cast_vote_key_before_initialization(
+    hasura_db_client: &mut DbClient,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    let transaction = hasura_db_client
+        .transaction()
+        .await
+        .with_context(|| "Error acquiring hasura transaction")?;
+    // On an error the transaction is dropped, rolling back any completion.
+    complete_cast_vote_key_before_initialization(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?;
+    transaction
+        .commit()
+        .await
+        .with_context(|| "Error committing the cast vote key publication")
+}
+
 /// Runs one execution of the tally session in a transaction of its own.
 /// On success it commits, then starts the held tally reports and stages the
 /// initialization log entries. On an error it rolls back and logs the error
@@ -1775,6 +1924,28 @@ pub async fn transactions_wrapper(
         .get()
         .await
         .with_context(|| "Error acquiring hasura connection pool")?;
+    // The queue type is only a fast path; the preflight checks the
+    // persisted session and the independent server receipt before writing.
+    if tally_type
+        .as_deref()
+        .is_some_and(crate::services::signing::actions::initialize::is_initialization)
+    {
+        if let Err(error) = commit_cast_vote_key_before_initialization(
+            &mut hasura_db_client,
+            &tenant_id,
+            &election_event_id,
+            &tally_session_id,
+        )
+        .await
+        {
+            drop(hasura_db_client);
+            let message = format!("{error:#}");
+            tracing::error!("Cast vote key not ready for the initialization report: {message}");
+            handle_tally_session_error(&message, &tenant_id, &election_event_id, &tally_session_id)
+                .await?;
+            return Err(error.into());
+        }
+    }
     let hasura_transaction = hasura_db_client
         .transaction()
         .await
@@ -1923,6 +2094,69 @@ mod tests {
     use anyhow::Result;
     use sequent_core::ballot::{BallotStyle, Contest};
     use sequent_core::types::hasura::core::{Area, TallySessionContest};
+
+    #[test]
+    fn only_a_matching_coverage_receipt_vouches_for_a_report() {
+        use super::initialization_coverage_vouches;
+        use sequent_core::types::hasura::core::TallySession;
+        use std::collections::BTreeMap;
+        let post = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let country = uuid::Uuid::new_v4().to_string();
+        let session_of = |election_ids: Option<Vec<String>>| TallySession {
+            id: String::new(),
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            election_ids,
+            area_ids: None,
+            is_execution_completed: false,
+            keys_ceremony_id: String::new(),
+            execution_status: None,
+            threshold: 1,
+            configuration: None,
+            tally_type: None,
+            permission_label: None,
+        };
+        let session = session_of(Some(vec![post.clone()]));
+        let receipt = |entries: &[(&str, Vec<String>)]| -> BTreeMap<String, Vec<String>> {
+            entries
+                .iter()
+                .map(|(post, countries)| (post.to_string(), countries.clone()))
+                .collect()
+        };
+        // Post with countries, and a Post without any (explicit empty list).
+        assert!(initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![country.clone()])])
+        ));
+        assert!(initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![])])
+        ));
+        // Empty, another Post's, extra Posts, or non-canonical IDs.
+        assert!(!initialization_coverage_vouches(&session, &receipt(&[])));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&other, vec![])])
+        ));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![]), (&other, vec![])])
+        ));
+        assert!(!initialization_coverage_vouches(
+            &session,
+            &receipt(&[(&post, vec![country.to_uppercase()])])
+        ));
+        let no_posts = session_of(None);
+        assert!(!initialization_coverage_vouches(
+            &no_posts,
+            &receipt(&[(&post, vec![])])
+        ));
+    }
 
     #[test]
     fn initial_results_are_forced_only_after_execution_completes() {

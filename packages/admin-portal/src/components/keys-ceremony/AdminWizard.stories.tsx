@@ -124,9 +124,15 @@ export const Configure: Story = {
     args: {current: "none"},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(
-            await canvas.findByRole("heading", {name: "Create Election Event Key Ceremony"})
-        ).toBeVisible()
+        // The loading view has its own heading, replaced once the form mounts:
+        // wait for the loaded summary, then query the heading afresh.
+        await expect(await canvas.findByText(/^Trustees selected: \d+ of \d+$/)).toBeVisible()
+        await waitFor(() =>
+            expect(
+                canvas.getByRole("heading", {name: "Create Election Event Key Ceremony"})
+            ).toBeVisible()
+        )
+        await expect(canvas.getByRole("button", {name: "Create Key Ceremony"})).toBeVisible()
         expect(currentStep(canvasElement)).toHaveTextContent("Configure")
         await waitFor(() =>
             expect(data.calls.map(({args: [resource]}) => resource)).toContain(

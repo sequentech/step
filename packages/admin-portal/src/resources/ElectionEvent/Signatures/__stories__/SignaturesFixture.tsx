@@ -29,6 +29,7 @@ import {
     SigningAction,
     SigningRequestStatus,
     SigningRequirement,
+    SigningScope,
     StaffCertificateRegistration,
     StaffCertificateStatus,
     CancelReason,
@@ -39,6 +40,7 @@ import {
     type IStaffCertificate,
     type IStaffCrl,
     type IStaffIssuer,
+    type IWaitingSigningRequest,
 } from "@/lib/signing/types"
 import {recordsOrPending} from "../../__stories__/ElectionEventFixture"
 import {capacityAlias} from "../useSigningSettings"
@@ -579,12 +581,14 @@ export interface ISigningHandlerOptions {
     refuse?: Partial<Record<string, Record<string, unknown>>>
     /** The Posts a rule save reports as short of signers. */
     shortPosts?: Array<{election_id: string; name: string; count: number}>
+    /** The roles the signed-in member's token carries, which the waiting list reads. */
+    roles?: string[]
 }
 
 /** The signing reads of the organization and its writes, which succeed unless told otherwise. */
 export function signingHandlers(
     organization: ISigningOrganization,
-    {failWrites = false, refuse = {}, shortPosts = []}: ISigningHandlerOptions = {}
+    {failWrites = false, refuse = {}, shortPosts = [], roles = []}: ISigningHandlerOptions = {}
 ): Record<string, Handler> {
     const write =
         (operation: string, field: string, value: (operation: Operation) => unknown) =>
@@ -615,33 +619,45 @@ export function signingHandlers(
         GetSigningRequests: () => ({
             data: {sequent_backend_signing_request: organization.requests},
         }),
+        // The request lists title held reports from this read; none is held here.
+        GetHeldReportRequests: () => ({data: {signingHeldReportRequests: {requests: []}}}),
         SigningEventInfo: () => ({
             data: {
                 signingEventInfo: {time_zone: organization.timeZone, titles: organization.titles},
             },
         }),
-        // As Hasura answers a signer: the waiting requests of the action of the role sent.
-        GetWaitingSigningRequests: (operation) => {
-            const role = operation.getContext().headers?.["x-hasura-role"]
-            return {
-                data: {
-                    sequent_backend_signing_request: organization.requests
+        // As Harvest answers a signer: the waiting requests of every action
+        // their token's roles sign, but a trustee's, whichever role sent it.
+        SigningWaitingRequests: () => ({
+            data: {
+                signingWaitingRequests: {
+                    requests: organization.requests
                         .filter(
                             (request) =>
                                 request.status === SigningRequestStatus.Waiting &&
-                                SIGNING_ACTIONS[request.action].signPermission === role
+                                SIGNING_ACTIONS[request.action].scope !== SigningScope.Trustee &&
+                                roles.includes(SIGNING_ACTIONS[request.action].signPermission)
                         )
-                        .map(({approvals, ...request}) => ({
-                            ...request,
-                            approvals: approvals.map(({id, username, signed_at}) => ({
-                                id,
-                                user_id: userIdOf(username),
-                                signed_at,
-                            })),
-                        })),
+                        .map(
+                            (request): IWaitingSigningRequest => ({
+                                id: request.id,
+                                action: request.action,
+                                election_id: request.election_id,
+                                area_id: request.area_id,
+                                code: request.code,
+                                required: request.required,
+                                created_at: request.created_at,
+                                expires_at: request.expires_at,
+                                approvals: request.approvals.map(({id, username, signed_at}) => ({
+                                    id,
+                                    user_id: userIdOf(username),
+                                    signed_at,
+                                })),
+                            })
+                        ),
                 },
-            }
-        },
+            },
+        }),
         SigningPutRule: write("SigningPutRule", "signingPutRule", ({variables}) => ({
             revision: Number(variables.expected_revision) + 1,
             cancelled: [],

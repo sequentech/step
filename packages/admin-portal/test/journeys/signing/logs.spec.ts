@@ -270,11 +270,6 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
     ).toHaveCount(1)
     await expect(page.getByRole("option", {name: "Lockdown changed", exact: true})).toHaveCount(1)
     await expect(page.getByRole("option", {name: "SigningActionExecuted"})).toHaveCount(0)
-    // The list prints the raw kind: the approval's option names it too.
-    await expect(
-        page.getByRole("option", {name: "Approval signed (SigningRequestSigned)", exact: true})
-    ).toHaveCount(1)
-    await expect(page.getByRole("option", {name: "Approval signed", exact: true})).toHaveCount(0)
     await page.getByRole("option", {name: "Approval threshold reached", exact: true}).click()
 
     // The server filters by the exact kind; the page shows what it answers.
@@ -285,10 +280,10 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
         filter: {statement_kind: "SigningRequestCompleted"},
     })
 
-    // The approval's option, named with the kind the list prints, filters by that raw kind.
+    // The signed request's option, named with the kind the list prints, filters by that raw kind.
     // Once a kind is chosen, the combobox is also named by its value.
     await page.getByRole("combobox", {name: /^Statement kind/}).click()
-    const signed = {name: "Approval signed (SigningRequestSigned)", exact: true}
+    const signed = {name: "Signing request signed (SigningRequestSigned)", exact: true}
     await page.getByRole("option", signed).click()
     await expect(rows).toHaveCount(4)
     await expect(rows.filter({hasText: "SigningRequestSigned"})).toHaveCount(4)

@@ -171,6 +171,7 @@ const catalanTranslation: TranslationType = {
             printBlocked: "No es permet imprimir la papereta.",
         },
         a11y: {
+            loading: "Carregant…",
             skipToContent: "Vés al contingut principal",
             helpAbout: "Ajuda sobre {{topic}}",
             previewMaterial: "Vista prèvia de {{title}}",
@@ -568,7 +569,7 @@ const catalanTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "No hi ha eleccions en les quals pugueu votar. Això podria ser perquè l'àrea no té cap pregunta associada. Si us plau, torneu-ho a provar més tard o contacteu amb el servei d'assistència.",
+                    "Encara no hi ha eleccions en les quals pugueu votar. Les vostres eleccions encara no tenen cap papereta publicada. Si us plau, torneu-ho a provar més tard o contacteu amb el servei d'assistència.",
                 electionEventNotPublished:
                     "L'esdeveniment electoral encara no ha estat publicat. Si us plau, torneu-ho a provar més tard o contacteu amb el servei d'assistència.",
             },
@@ -578,6 +579,7 @@ const catalanTranslation: TranslationType = {
             },
             votingClosedAt: "La votació es va tancar el {{close}} ({{localClose}}).",
             votingClosedOn: "La votació es va tancar el {{close}}.",
+            votingNotOpen: "La votació no està oberta per a aquesta papereta ara mateix.",
         },
         errors: {
             encoding: {

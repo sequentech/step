@@ -34,7 +34,7 @@ use sequent_core::encrypt::hash_ballot_style;
 use sequent_core::serialization::deserialize_with_path::{deserialize_str, deserialize_value};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use serde::Deserialize;
-use tracing::instrument;
+use tracing::{instrument, warn};
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
 
@@ -236,6 +236,14 @@ pub(crate) async fn check_published_ballot(
         ballot_hash: &input.ballot_id,
     };
     let style = check_ballot_style(transaction, &scope, &area, &envelope).await?;
+    if let Err(refused) = refuse_demo_publication(&style) {
+        warn!(
+            ballot_style_id = %style.id,
+            election_id = %style.election_id,
+            "Refused a ballot cast against a demo public key"
+        );
+        return Err(refused);
+    }
     let entries = match policy {
         ContestEncryptionPolicy::SINGLE_CONTEST => {
             let ballot: sequent_core::ballot::SignedHashableBallot =
@@ -257,6 +265,16 @@ pub(crate) async fn check_published_ballot(
     sequent_core::encrypt::verify_ballot_ciphertexts(&entries, &style, policy)
         .map_err(|error| CastVoteError::PokValidationFailed(error.to_string()))?;
     Ok(style)
+}
+
+/// A publication whose public key is the demo stand-in cannot take ballots:
+/// the portal never sends them (it fakes the cast), and a real key may later
+/// replace the demo one, which would orphan anything stored under it.
+pub(crate) fn refuse_demo_publication(style: &BallotStyle) -> Result<(), CastVoteError> {
+    match &style.public_key {
+        Some(key) if key.is_demo => Err(CastVoteError::DemoPublication),
+        _ => Ok(()),
+    }
 }
 
 fn parse_uuid_field(value: &str, field: &str) -> Result<Uuid, CastVoteError> {

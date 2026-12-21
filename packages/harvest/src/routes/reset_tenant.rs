@@ -23,10 +23,10 @@ use std::collections::BTreeSet;
 use tracing::instrument;
 use uuid::Uuid;
 use windmill::services::celery_app::get_celery_app;
-use windmill::services::database::get_hasura_pool;
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::services::tenant_reset::{
-    self, OtherTenant, Preview, Refusal, ResetOptions, ERASE_BALLOTS_PHRASE,
+    self, OtherTenant, Preview, Refusal, ResetOptions, CONFIRMATION_PHRASE,
+    ERASE_BALLOTS_PHRASE,
 };
 use windmill::tasks::reset_tenant::reset_tenant_t;
 use windmill::types::tasks::ETasksExecution;
@@ -41,13 +41,13 @@ pub struct TenantResetPreviewOutput {
     #[serde(flatten)]
     preview: Preview,
     /// What the admin types to confirm.
-    slug: String,
+    confirmation_phrase: &'static str,
 }
 
 #[derive(Deserialize, Debug)]
 pub struct ResetTenantInput {
     tenant_id: String,
-    /// The tenant's slug, typed by the admin.
+    /// `CONFIRMATION_PHRASE`, typed by the admin.
     confirmation: String,
     /// `ERASE_BALLOTS_PHRASE`, typed by the admin, to erase cast or sealed
     /// ballots where the deployment allows it.
@@ -157,20 +157,6 @@ fn without_other_tenants(mut preview: Preview) -> Preview {
     preview
 }
 
-/// The tenant's slug, what the admin types to confirm.
-async fn tenant_slug(tenant_id: &str) -> Result<String, RouteError> {
-    let client = get_hasura_pool().await.get().await.map_err(internal)?;
-    let tenant = Uuid::parse_str(tenant_id).map_err(internal)?;
-    let row = client
-        .query_one(
-            "SELECT slug FROM sequent_backend.tenant WHERE id = $1",
-            &[&tenant],
-        )
-        .await
-        .map_err(internal)?;
-    Ok(row.get(0))
-}
-
 /// Refusals that stop a reset the admin confirmed: a ballot refusal, of the
 /// tenant or of a tenant its reset deletes, does not when the deployment
 /// allows erasing them and the admin typed the phrase.
@@ -257,13 +243,17 @@ pub async fn tenant_reset_preview(
     claims: JwtClaims,
 ) -> Result<Json<TenantResetPreviewOutput>, RouteError> {
     let tenant_id = own_tenant(&claims, &body.tenant_id)?;
-    let slug = tenant_slug(&tenant_id).await?;
     let mut preview =
-        tenant_reset::preview(&tenant_id).await.map_err(internal)?;
+        tenant_reset::preview(&tenant_id, Some(&claims.hasura_claims.user_id))
+            .await
+            .map_err(internal)?;
     if !may_delete_tenants(&claims) {
         preview = without_other_tenants(preview);
     }
-    Ok(Json(TenantResetPreviewOutput { preview, slug }))
+    Ok(Json(TenantResetPreviewOutput {
+        preview,
+        confirmation_phrase: CONFIRMATION_PHRASE,
+    }))
 }
 
 #[instrument(skip(claims, activity))]
@@ -287,11 +277,10 @@ pub async fn reset_tenant_f(
                 .to_string(),
         ));
     }
-    let slug = tenant_slug(&tenant_id).await?;
-    if input.confirmation.trim() != slug {
+    if input.confirmation.trim() != CONFIRMATION_PHRASE {
         return Err((
             Status::BadRequest,
-            "Type the tenant's identifier to confirm".to_string(),
+            format!("Type {CONFIRMATION_PHRASE} to confirm"),
         ));
     }
     let erase_ballots = input
@@ -307,7 +296,10 @@ pub async fn reset_tenant_f(
         ));
     }
     // The claim checks them all again.
-    let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
+    let preview =
+        tenant_reset::preview(&tenant_id, Some(&claims.hasura_claims.user_id))
+            .await
+            .map_err(internal)?;
     let Some(delete_tenants) = confirmed_tenants_to_delete(
         &preview.other_tenants,
         input
@@ -373,6 +365,7 @@ pub async fn reset_tenant_f(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windmill::services::tenant_reset::realm::CallerRefusal;
 
     #[test]
     fn typed_phrase_lifts_only_an_overridable_ballot_refusal() {
@@ -380,11 +373,13 @@ mod tests {
             cast: 1,
             sealed: 0,
             overridable: true,
+            elections: vec![],
         };
         let fixed = Refusal::Ballots {
             cast: 1,
             sealed: 0,
             overridable: false,
+            elections: vec![],
         };
         assert!(blocking_refusals(&[overridable.clone()], true).is_empty());
         assert_eq!(
@@ -402,6 +397,20 @@ mod tests {
             blocking_refusals(&[Refusal::BallotsUnknown], true),
             [Refusal::BallotsUnknown]
         );
+    }
+
+    #[test]
+    fn an_admin_who_would_lose_access_is_refused_before_any_task() {
+        let caller = Refusal::CallerAccess {
+            access: CallerRefusal::RolesLost {
+                roles: vec!["sign-generate-vvpat".to_string()],
+            },
+        };
+        assert_eq!(
+            blocking_refusals(&[caller.clone()], true),
+            [caller.clone()]
+        );
+        assert_eq!(blocking_refusals(&[caller.clone()], false), [caller]);
     }
 
     fn other(id: &str, slug: &str) -> OtherTenant {
@@ -466,6 +475,7 @@ mod tests {
             cast: 3,
             sealed: 0,
             overridable: true,
+            elections: vec![],
         };
         let pending = preview(
             vec![Refusal::OtherTenant {
@@ -592,6 +602,7 @@ mod tests {
                 cast: 1,
                 sealed: 0,
                 overridable,
+                elections: vec![],
             }),
         };
         assert!(blocking_refusals(&[other(true)], true).is_empty());

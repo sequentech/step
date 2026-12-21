@@ -39,6 +39,7 @@ pub mod reports;
 pub mod transmission;
 pub mod voter;
 pub mod voting;
+pub mod vvpat;
 
 use super::executors::{ExecutionOutcome, PostCommit, PostCommitTask, SigningExecutor};
 use super::guard::{effective_rule, effective_rule_in_mode, guard, GuardOutcome, GuardRequest};
@@ -74,7 +75,7 @@ use tracing::{error, instrument, warn};
 use uuid::Uuid;
 
 /// The actions this module runs.
-pub const ACTIONS: [SigningAction; 10] = [
+pub const ACTIONS: [SigningAction; 11] = [
     SigningAction::InitializeVoting,
     SigningAction::OpenVoting,
     SigningAction::CloseVoting,
@@ -85,6 +86,7 @@ pub const ACTIONS: [SigningAction; 10] = [
     SigningAction::GenerateElectionReturns,
     SigningAction::GenerateReports,
     SigningAction::PublishDesign,
+    SigningAction::GenerateVvpat,
 ];
 
 /// The code of a failure after a call outside the database.
@@ -262,7 +264,9 @@ pub fn release_task_name(title: &str) -> String {
 pub fn released_task_annotations(action: SigningAction, result: &Value) -> Option<Value> {
     if !matches!(
         action,
-        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+        SigningAction::GenerateElectionReturns
+            | SigningAction::GenerateReports
+            | SigningAction::GenerateVvpat
     ) {
         return None;
     }
@@ -314,6 +318,7 @@ impl SigningExecutor for DispatchedExecutor {
                 "code": request.code,
             }),
             name.as_deref(),
+            request.election_id,
         )
         .await?;
         Ok(ExecutionOutcome::Dispatched {
@@ -358,6 +363,9 @@ pub struct EffectRefused {
     /// A stable code, kept as the request's result.
     pub code: String,
     pub message: String,
+    /// What people are shown of why, kept with the code in the request's
+    /// result: configuration checks they can act on, never an internal error.
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for EffectRefused {
@@ -370,9 +378,19 @@ impl std::error::Error for EffectRefused {}
 
 /// A refusal before acting; see [`EffectRefused`].
 pub fn refuse(code: &str, message: impl Into<String>) -> anyhow::Error {
+    refuse_with_reasons(code, message, Vec::new())
+}
+
+/// A refusal that shows people `reasons`; see [`EffectRefused::reasons`].
+pub fn refuse_with_reasons(
+    code: &str,
+    message: impl Into<String>,
+    reasons: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(EffectRefused {
         code: code.to_owned(),
         message: message.into(),
+        reasons,
     })
 }
 
@@ -496,6 +514,7 @@ impl SignedActionEffects for ProductionEffects {
                     result => result,
                 }
             }
+            SigningAction::GenerateVvpat => vvpat::generate(hasura_transaction, request).await,
             other => Err(refuse(
                 "no-effect",
                 format!("{other} is not run by a signed action task"),
@@ -675,6 +694,7 @@ pub async fn run_claimed(
                             "The stored proof has no active direct HSM scope.",
                         ),
                         &progress,
+                        request.action,
                     )
                     .await;
                 }
@@ -704,6 +724,7 @@ pub async fn run_claimed(
                                 "The request lacks an applied server-managed signing quorum.",
                             ),
                             &progress,
+                            request.action,
                         )
                         .await;
                     }
@@ -738,7 +759,9 @@ pub async fn run_claimed(
                     };
                 match committed {
                     Ok(result) => result,
-                    Err(error) => return settle_failure(client, task, error, &progress).await,
+                    Err(error) => {
+                        return settle_failure(client, task, error, &progress, request.action).await
+                    }
                 }
             }
         };
@@ -791,22 +814,75 @@ pub async fn run_claimed(
     Ok(RunOutcome::Executed(result))
 }
 
+/// How a failed effect settles: the code that fails the request, with the
+/// reasons it shows, or `None` to leave it for the sweeper. A refusal fails
+/// it with its code; a failure after acting fails it as [`EFFECT_PARTIAL`],
+/// except when the electoral log's key service could not sign for an action
+/// that [`retries_when_signer_unavailable`]: its effect rolled back whole,
+/// so the sweeper may run it again (meta#15867, meta#15852).
+pub fn failure_code(
+    error: &anyhow::Error,
+    reached_outside: bool,
+    action: SigningAction,
+) -> Option<(String, Vec<String>)> {
+    if let Some(refused) = error.downcast_ref::<EffectRefused>() {
+        return Some((refused.code.clone(), refused.reasons.clone()));
+    }
+    let retryable = retries_when_signer_unavailable(action)
+        && electoral_log::signer::is_signer_unavailable(error);
+    (reached_outside && !retryable).then(|| (EFFECT_PARTIAL.to_owned(), Vec::new()))
+}
+
+/// The actions whose effect, failing after acting because the electoral
+/// log's key service could not sign, may run again: every effect before the
+/// failing post is in the effect's transaction (rolled back), and the post
+/// that failed appended nothing (an entry is signed before it is appended).
+///
+/// - A report release (meta#15867): the document and release rows and the
+///   stored manifest's row roll back; a repeated report entry appends
+///   nothing; the e-mail waits for the commit.
+/// - Opening and closing voting, at a Post or event-wide (open, resume,
+///   close; meta#15852): the channel statuses, the cast vote key's
+///   completion and the ballot boxes' seals are rows of the transaction; the
+///   cast vote key's board pin has a fixed delivery ID and is read before
+///   it is posted, so it posts once. The board entries go last, after every
+///   row is written. A retry checks the signed "from" statuses again under
+///   the status locks (refused if they changed). When the key service stops
+///   between two entries of one change (several channels), the entries
+///   before it are on the log and a retry posts them again, as a new signed
+///   request would. The checkpoint task is queued only once every entry is
+///   posted, and the opposite request is cancelled after the commit.
+///
+/// Left out: approving a voter (Keycloak changes outside the transaction),
+/// transmitting results (the package leaves the server), approving a
+/// configuration (writes the voter files, and its board post's error drops
+/// the cause), initializing voting (the tally ceremony's audit posts are
+/// unchecked). Actions that never [`EffectProgress::reach_outside`] are
+/// left for the sweeper anyway.
+pub fn retries_when_signer_unavailable(action: SigningAction) -> bool {
+    reports::releases_a_report(action)
+        || matches!(
+            action,
+            SigningAction::OpenVoting | SigningAction::CloseVoting
+        )
+}
+
 /// A failed effect: a refusal, or a failure after acting, fails the request;
-/// a failure before acting leaves it for the sweeper.
+/// a failure before acting leaves it for the sweeper ([`failure_code`]).
 async fn settle_failure(
     client: &mut Client,
     task: &SignedActionTask,
     error: anyhow::Error,
     progress: &EffectProgress,
+    action: SigningAction,
 ) -> Result<RunOutcome> {
-    let code = match error.downcast_ref::<EffectRefused>() {
-        Some(refused) => Some(refused.code.clone()),
-        None if progress.reached_outside() => Some(EFFECT_PARTIAL.to_owned()),
-        None => None,
+    let (code, reasons) = match failure_code(&error, progress.reached_outside(), action) {
+        Some((code, reasons)) => (Some(code), reasons),
+        None => (None, Vec::new()),
     };
     let transaction = client.transaction().await?;
     let Some(code) = code else {
-        warn!(request_id = %task.request_id, "the signed action failed before acting: {error:#}");
+        warn!(request_id = %task.request_id, "the signed action failed and is left to try again: {error:#}");
         set_signed_action_task_status(
             &transaction,
             task.tenant_id,
@@ -829,7 +905,10 @@ async fn settle_failure(
         task.election_event_id,
         task.request_id,
         task.task_execution_id,
-        DispatchedResult::Failed { code: code.clone() },
+        DispatchedResult::Failed {
+            code: code.clone(),
+            reasons,
+        },
     )
     .await?;
     set_signed_action_task_status(

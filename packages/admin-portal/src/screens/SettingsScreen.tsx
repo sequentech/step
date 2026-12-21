@@ -145,7 +145,10 @@ export const SettingsScreen: React.FC = () => {
                         ? [
                               {
                                   label: t("electionTypeScreen.tabs.logs"),
-                                  component: () => <SettingsLogs />,
+                                  // The component itself: a re-render of this
+                                  // screen (e.g. a token refresh) keeps the
+                                  // log's filters, open menus and page.
+                                  component: SettingsLogs,
                               },
                           ]
                         : []),

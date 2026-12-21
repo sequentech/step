@@ -36,9 +36,7 @@ describe("planned close (meta#15607)", () => {
                 planned_close: planned,
             })?.date
         ).toBe(real)
-        expect(
-            getEndDateEntry({last_stopped_at: real, planned_close: planned})?.date
-        ).toBe(real)
+        expect(getEndDateEntry({last_stopped_at: real, planned_close: planned})?.date).toBe(real)
     })
 
     it("is not shown for a closed ballot", () => {

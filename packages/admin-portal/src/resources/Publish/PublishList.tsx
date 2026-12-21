@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {ReactElement, useState, useContext, useEffect, useCallback} from "react"
+import React, {ReactElement, ReactNode, useState, useContext, useEffect, useCallback} from "react"
 import {useTranslation} from "react-i18next"
 import {Add, Visibility, Preview} from "@mui/icons-material"
 import {Dialog} from "@sequentech/ui-essentials"
@@ -39,6 +39,21 @@ import {AdminDateField} from "@/components/AdminDateTime"
 
 const OMIT_FIELDS: string[] = []
 
+/**
+ * The list with no publication: react-admin then shows this instead of the
+ * list and its toolbar, so the voting status row comes along, as voting
+ * may be open with no publication on this tab (meta#15766).
+ */
+const EmptyWithStatus: React.FC<{statusActions: ReactElement; children: ReactNode}> = ({
+    statusActions,
+    children,
+}) => (
+    <Box sx={{width: "100%"}}>
+        {statusActions}
+        {children}
+    </Box>
+)
+
 const filters: Array<ReactElement> = [
     <TextInput source="id" key={0} />,
     <BooleanInput source="is_generated" key={1} />,
@@ -67,6 +82,8 @@ type TPublishList = {
     initializationReportPolicy?: import("@sequentech/ui-core").EInitializeReportPolicy
     setBallotPublicationId: (id: string | Identifier) => void
     onPreview: (id: string | Identifier) => void
+    /** The event's own controls, on its toolbar; event level only (meta#15804). */
+    eventActions?: ReactNode
 }
 
 export const PublishList: React.FC<TPublishList> = ({
@@ -90,6 +107,7 @@ export const PublishList: React.FC<TPublishList> = ({
     initializationReportPolicy,
     setBallotPublicationId = () => null,
     onPreview = () => null,
+    eventActions,
 }) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
@@ -154,32 +172,57 @@ export const PublishList: React.FC<TPublishList> = ({
     ]
 
     if (!canReadPublish) {
-        return <Empty />
+        // No publication toolbar to read, but the event's own controls stay.
+        return publishType === EPublishType.Event && eventActions ? (
+            <Box sx={{width: "100%"}}>
+                <Box
+                    className="publish-event-actions"
+                    sx={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        gap: 0.5,
+                        mb: 1,
+                    }}
+                >
+                    {eventActions}
+                </Box>
+                <Empty />
+            </Box>
+        ) : (
+            <Empty />
+        )
     }
+
+    const publishActions = (
+        type: EPublishActionsType.List | EPublishActionsType.Status
+    ): ReactElement => (
+        <PublishActions
+            publishType={publishType}
+            status={status}
+            electionStatus={electionStatus}
+            electionPresentation={electionPresentation}
+            changingStatus={changingStatus}
+            kioskModeEnabled={kioskModeEnabled}
+            onlineModeEnabled={onlineModeEnabled}
+            earlyVotingEnabled={earlyVotingEnabled}
+            telephoneVotingEnabled={telephoneVotingEnabled}
+            onGenerate={onGenerate}
+            onChangeStatus={onChangeStatus}
+            onInitialize={onInitialize}
+            initializing={initializing}
+            perCountryInitialization={perCountryInitialization}
+            initializationReportPolicy={initializationReportPolicy}
+            eventActions={eventActions}
+            type={type}
+        />
+    )
 
     return (
         <Box>
             <List
-                actions={
-                    <PublishActions
-                        publishType={publishType}
-                        status={status}
-                        electionStatus={electionStatus}
-                        electionPresentation={electionPresentation}
-                        changingStatus={changingStatus}
-                        kioskModeEnabled={kioskModeEnabled}
-                        onlineModeEnabled={onlineModeEnabled}
-                        earlyVotingEnabled={earlyVotingEnabled}
-                        telephoneVotingEnabled={telephoneVotingEnabled}
-                        onGenerate={onGenerate}
-                        onChangeStatus={onChangeStatus}
-                        onInitialize={onInitialize}
-                        initializing={initializing}
-                        perCountryInitialization={perCountryInitialization}
-                        initializationReportPolicy={initializationReportPolicy}
-                        type={EPublishActionsType.List}
-                    />
-                }
+                actions={publishActions(EPublishActionsType.List)}
                 resource="sequent_backend_ballot_publication"
                 queryOptions={{refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}}
                 filter={
@@ -206,7 +249,11 @@ export const PublishList: React.FC<TPublishList> = ({
                     "& .RaList-actions > form": {flex: "0 1 auto"},
                     "& .RaList-content": {overflowX: "auto", contain: "inline-size"},
                 }}
-                empty={<Empty />}
+                empty={
+                    <EmptyWithStatus statusActions={publishActions(EPublishActionsType.Status)}>
+                        <Empty />
+                    </EmptyWithStatus>
+                }
                 disableSyncWithLocation
             >
                 <ResetFilters />

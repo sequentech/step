@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The viz-ocr service (packages/viz-ocr-service): unit + end-to-end tests on
+# the synthetic fixtures, and the hardened container answering /healthz with no
+# network. The image itself is built by beyond's airgap/prepare.sh from the
+# pinned step commit (sequentech.local/viz-ocr:latest); nothing is published here.
+name: viz-ocr service
+on:
+  pull_request:
+    paths:
+      - 'packages/viz-ocr-service/**'
+      - '.github/workflows/viz-ocr-service.yml'
+  push:
+    branches: [main, ovcs]
+    paths:
+      - 'packages/viz-ocr-service/**'
+      - '.github/workflows/viz-ocr-service.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/viz-ocr-service
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the baked models
+        run: cd models && sha256sum -c ../scripts/models.sha256
+      - name: Tests (unit + e2e on synthetic fixtures)
+        env:
+          VIZ_OCR_DEADLINE_MS: '30000'
+        run: cargo test --locked
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t viz-ocr:ci packages/viz-ocr-service
+      - name: Run it hardened, read-only, with no network
+        run: |
+          docker run -d --name viz-ocr-ci --network none --read-only \
+            --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges:true \
+            --cpus 2 --memory 1g viz-ocr:ci
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' viz-ocr-ci)" = healthy ] && break
+            sleep 2
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' viz-ocr-ci)" = healthy
+      - name: Container logs
+        if: always()
+        run: docker logs viz-ocr-ci || true

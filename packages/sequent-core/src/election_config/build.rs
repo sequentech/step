@@ -124,6 +124,7 @@ pub fn control_columns(sheet_key: &str) -> &'static [&'static str] {
         SHEET_AREA_CONTESTS => &["area.external_id", "contest.external_id"],
         SHEET_SCHEDULED_EVENTS => &[
             "event_name",
+            super::schedule_scope::COLUMN,
             "event_type",
             "election.external_id",
             "scheduled_datetime",
@@ -415,6 +416,9 @@ pub struct Bundle {
     /// Where the voting window actually lives: `scheduled_events` in the JSON
     /// document is not read by the importer.
     pub scheduled_events: JsonTable,
+    /// Present only for explicit workbook scopes. The primary table is then Live.
+    pub companion_schedules: Option<CompanionSchedules>,
+    pub scoped_parameters: Vec<super::parameter_scope::ScopedParameter>,
 
     /// `export_reports-<id>.csv`, or nothing when the source names no reports.
     pub reports: Option<PlainTable>,
@@ -453,6 +457,10 @@ pub struct Bundle {
     #[cfg(feature = "election_config_archive")]
     pub(super) workbook_tenant_artifacts: Vec<super::archive::Artifact>,
 
+    /// The `ProjectTasks` tab, validated: `None` without the tab, `Some([])`
+    /// for a header-only one. Written as the root `projects_tasks.json`.
+    pub project_tasks: Option<Vec<super::project_tasks::ProjectTask>>,
+
     /// The preset that was applied, if any.
     pub auth_preset: Option<&'static str>,
 
@@ -477,8 +485,15 @@ pub fn build(
         options.base_export.as_ref(),
     )
     .map_err(Report::from_problem)?;
+    let scoped = super::parameter_scope::from_rows(
+        workbook.rows(SHEET_PARAMETERS),
+        None,
+    )?;
     let mut bundle =
         Builder::new(workbook, templates, options, sources)?.build()?;
+    super::parameter_scope::check_document(&bundle.export, &scoped)
+        .map_err(|e| Problem::error(Code::InvalidValue, "Parameters", e))?;
+    bundle.scoped_parameters = scoped;
     // A site with no Internet would show an empty space for these.
     for problem in super::page_images::check(workbook) {
         bundle.warnings.push(problem);
@@ -894,7 +909,8 @@ impl<'a> Builder<'a> {
         // external_id against them.
         let voters = self.build_voters();
         let ert_voters = self.build_ert_voters();
-        let scheduled_events = self.build_scheduled_events();
+        let (scheduled_events, companion_schedules) =
+            self.build_scheduled_events();
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
@@ -910,6 +926,21 @@ impl<'a> Builder<'a> {
                 Err(problem) => {
                     self.report.push(problem);
                     Vec::new()
+                }
+            };
+
+        // The delivery project plan. Not part of the event: it reaches the
+        // delivery root as `projects_tasks.json` through `archive::layout`,
+        // and a bad row refuses the build here, with its cell, rather than
+        // signing a member a reader would refuse.
+        let project_tasks =
+            match super::project_tasks::from_workbook(self.workbook) {
+                Ok(tasks) => tasks,
+                Err(problems) => {
+                    for problem in problems {
+                        self.report.push(problem);
+                    }
+                    None
                 }
             };
 
@@ -935,6 +966,8 @@ impl<'a> Builder<'a> {
             voters,
             ert_voters,
             scheduled_events,
+            companion_schedules,
+            scoped_parameters: Vec::new(),
             reports,
             admin_users,
             role_permissions,
@@ -945,6 +978,7 @@ impl<'a> Builder<'a> {
             admin_realm_patch,
             #[cfg(feature = "election_config_archive")]
             workbook_tenant_artifacts,
+            project_tasks,
             auth_preset: self.auth_preset.map(|preset| preset.name),
             warnings: self.report,
         })
@@ -983,6 +1017,9 @@ impl<'a> Builder<'a> {
         let mut warnings = Vec::new();
 
         for row in self.workbook.rows(SHEET_PARAMETERS) {
+            if super::schedule_scope::has_scope(row) {
+                continue;
+            }
             let Some(key) = row.get("key") else {
                 // A row with a comment but no key is a note to the author.
                 continue;
@@ -2214,6 +2251,12 @@ impl std::fmt::Debug for BuildOptions {
             .debug_struct("BuildOptions")
             .finish_non_exhaustive()
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompanionSchedules {
+    pub ert: JsonTable,
+    pub ftl: JsonTable,
 }
 
 impl std::fmt::Debug for Bundle {

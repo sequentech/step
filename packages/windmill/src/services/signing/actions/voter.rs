@@ -323,6 +323,26 @@ pub async fn gate_voter_decision(
     let Some((tenant_id, election_event_id)) = event_ids(tenant_id, election_event_id) else {
         return Ok(GuardOutcome::Proceed);
     };
+    // Without required signatures gate() proceeds before building the
+    // request: the caller must still see the application, as Hasura's row
+    // filter on its permission label shows it.
+    if caller.limited_to_posts() {
+        let application = match Uuid::parse_str(application_id) {
+            Ok(id) => {
+                get_application_for_signing(hasura_transaction, tenant_id, election_event_id, id)
+                    .await?
+            }
+            Err(_) => None,
+        };
+        // A labelled caller is refused when the application is unknown too.
+        if !application.is_some_and(|application| {
+            caller.reaches_voter([application.permission_label.as_deref()])
+        }) {
+            return Err(SigningError::Forbidden(
+                "This application belongs to a Post you can't access.".into(),
+            ));
+        }
+    }
     let outcome = gate(
         hasura_transaction,
         caller,

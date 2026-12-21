@@ -170,6 +170,7 @@ const galegoTranslation: TranslationType = {
             printBlocked: "Non está permitido imprimir a papeleta.",
         },
         a11y: {
+            loading: "Cargando…",
             skipToContent: "Ir ao contido principal",
             helpAbout: "Axuda sobre {{topic}}",
             previewMaterial: "Vista previa de {{title}}",
@@ -564,7 +565,7 @@ const galegoTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Non hai eleccións nas que poidas votar. Isto pode deberse a que a área non ten ningunha pregunta asociada. Inténteo de novo máis tarde ou contacte co soporte para obter asistencia.",
+                    "Aínda non hai eleccións nas que poidas votar. As túas eleccións aínda non teñen unha papeleta publicada. Inténteo de novo máis tarde ou contacte co soporte para obter asistencia.",
                 electionEventNotPublished:
                     "O evento electoral aínda non foi publicado. Inténteo de novo máis tarde ou contacte co soporte para obter asistencia.",
             },
@@ -574,6 +575,7 @@ const galegoTranslation: TranslationType = {
             },
             votingClosedAt: "A votación pechou o {{close}} ({{localClose}}).",
             votingClosedOn: "A votación pechou o {{close}}.",
+            votingNotOpen: "A votación non está aberta para esta papeleta agora mesmo.",
         },
         errors: {
             encoding: {

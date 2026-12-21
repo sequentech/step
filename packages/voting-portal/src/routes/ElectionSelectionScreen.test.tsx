@@ -35,8 +35,10 @@ jest.mock("@sequentech/ui-essentials", () => ({
     PageLimit: ({children}: any) => <div>{children}</div>,
     Dialog: () => null,
     IconButton: () => null,
-    SelectElection: ({isActive, hasVoted}: any) => (
-        <button disabled={!isActive}>{hasVoted ? "Already voted" : "Vote"}</button>
+    SelectElection: ({isActive, hasVoted, title}: any) => (
+        <button disabled={!isActive} data-title={title}>
+            {hasVoted ? "Already voted" : "Vote"}
+        </button>
     ),
 }))
 jest.mock("../providers/AuthContextProvider", () => ({
@@ -323,5 +325,95 @@ test.each([false, true])("preview honors skip_election_list=%s", async (skipElec
         router.dispose()
         client.stop()
         sessionStorage.removeItem("isDemo")
+    }
+})
+
+test("an open test twin gates its Post by annotation until the test ballot is cast", async () => {
+    // The published shape: the Post's external id and the twin's annotation
+    // naming it. The twin's name has no TEST in it.
+    const post = {...election, id: "post", external_id: "POST-1", name: "Post 1"}
+    const twin = {
+        ...election,
+        id: "twin",
+        external_id: "POST-1:test",
+        name: "Rehearsal",
+        annotations: {test_copy_of: "POST-1"},
+    }
+    const published: Record<string, unknown> = {[urls.event_url]: event}
+    const files = [post, twin].map((item) => {
+        const fileUrls = {
+            ...urls,
+            election_url: `${urls.election_url}/${item.id}`,
+            summary_url: `${urls.summary_url}/${item.id}`,
+        }
+        published[fileUrls.election_url] = item
+        published[fileUrls.summary_url] = {
+            id: `style-${item.id}`,
+            area_presentation: {},
+            election_dates: {},
+        }
+        return {
+            id: `style-${item.id}`,
+            election_id: item.id,
+            version: "v1",
+            urls: fileUrls,
+            status: item.status,
+            num_allowed_revotes: 1,
+            voting_channels: {online: true},
+        }
+    })
+    global.fetch = jest.fn(async (url) => new Response(JSON.stringify(published[String(url)])))
+    const client = new ApolloClient({
+        cache: new InMemoryCache(),
+        link: new ApolloLink(
+            (operation) =>
+                new Observable((observer) => {
+                    if (operation.operationName !== "GetVoterStatus") {
+                        observer.error(new Error(`Unexpected operation ${operation.operationName}`))
+                        return
+                    }
+                    observer.next({
+                        data: {
+                            get_ballot_files_urls: {event_id: "event", status: event.status, files},
+                            cast_votes: [],
+                        },
+                    })
+                    observer.complete()
+                })
+        ),
+    })
+    const router = createMemoryRouter(
+        [
+            {
+                path: "/tenant/:tenantId/event/:eventId/election-chooser",
+                element: <ElectionSelectionScreen />,
+            },
+        ],
+        {initialEntries: ["/tenant/tenant/event/event/election-chooser"]}
+    )
+    const view = render(
+        <Provider store={store} stabilityCheck="never">
+            <ThemeProvider theme={theme}>
+                <ApolloProvider client={client}>
+                    <RouterProvider router={router} />
+                </ApolloProvider>
+            </ThemeProvider>
+        </Provider>
+    )
+    const card = (title: string) =>
+        screen.getAllByRole("button").find((button) => button.dataset.title === title)
+    try {
+        await waitFor(() => expect(card("Rehearsal")).toBeEnabled())
+        expect(card("Post 1")).toBeDisabled()
+        act(() => {
+            store.dispatch(
+                addCastVotes([{...cast, election_id: "twin", status: CastVoteStatus.VALID}])
+            )
+        })
+        await waitFor(() => expect(card("Post 1")).toBeEnabled())
+    } finally {
+        view.unmount()
+        router.dispose()
+        client.stop()
     }
 })

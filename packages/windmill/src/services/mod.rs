@@ -92,6 +92,7 @@ pub mod serialize_tasks_logs;
 pub mod signing;
 pub mod sql_utils;
 pub mod support_materials;
+pub mod tally_ballot_inclusion;
 pub mod tally_public_verification;
 pub mod tally_sheet_import;
 pub mod tally_sheets;
@@ -114,6 +115,7 @@ pub mod vault;
 pub mod vote_privacy;
 pub mod voter_credentials;
 pub mod voter_secret_attributes;
+pub mod voter_template_variables;
 pub mod voting_status;
 pub mod weight_batches;
 

@@ -14,6 +14,26 @@ use wasm_bindgen::prelude::*;
 
 const MAX_INPUT: usize = 32_000_000;
 const CATALOG: &str = include_str!("../catalog/v1/catalog.json");
+/// The OVCS section: report types added after release/10.0 (step #4747).
+const OVCS_CATALOG: &str = include_str!("../catalog/ovcs/catalog.json");
+/// The pinned 10.0 catalog with the OVCS section under `sections`. Its
+/// top-level `reports` stay exactly the 28 release/10.0 families.
+fn public_catalog() -> Value {
+    let mut catalog: Value = serde_json::from_str(CATALOG).expect("embedded catalog");
+    let ovcs: Value = serde_json::from_str(OVCS_CATALOG).expect("embedded OVCS catalog");
+    catalog["sections"] = json!([ovcs]);
+    catalog
+}
+/// Every report family, 10.0 first, for looking a report type up.
+pub(crate) fn lookup_catalog() -> Result<Value, String> {
+    let mut catalog: Value = serde_json::from_str(CATALOG).map_err(|e| e.to_string())?;
+    let ovcs: Value = serde_json::from_str(OVCS_CATALOG).map_err(|e| e.to_string())?;
+    let reports = catalog["reports"]
+        .as_array_mut()
+        .ok_or("Missing catalog reports")?;
+    reports.extend(ovcs["reports"].as_array().cloned().unwrap_or_default());
+    Ok(catalog)
+}
 fn failure(message: impl ToString) -> Value {
     json!({"html":null,"diagnostics":[{"severity":"error","code":"render","message":message.to_string()}]})
 }
@@ -34,7 +54,7 @@ pub fn execute(input: Value) -> Value {
         return failure("Input exceeds 32 MB");
     }
     match input["op"].as_str().unwrap_or("render") {
-        "catalog" => serde_json::from_str(CATALOG).expect("embedded catalog"),
+        "catalog" => public_catalog(),
         "prerender_prepare" => match prepare_input(&input) {
             Ok(prepared) => serde_json::to_value(prepared).unwrap(),
             Err(e) => failure(e),
@@ -63,7 +83,7 @@ pub fn execute(input: Value) -> Value {
     }
 }
 fn render(input: &Value) -> Result<Value, String> {
-    let catalog: Value = serde_json::from_str(CATALOG).map_err(|e| e.to_string())?;
+    let catalog = lookup_catalog()?;
     let report = catalog["reports"]
         .as_array()
         .unwrap()
@@ -275,7 +295,7 @@ fn bounded_render(
 fn prepare_input(input: &Value) -> Result<prerender::Prepared, String> {
     let language = input["language"].as_str().unwrap_or("en");
     let default = input["defaultLanguage"].as_str().unwrap_or("en");
-    let catalog: Value = serde_json::from_str(CATALOG).map_err(|e| e.to_string())?;
+    let catalog = lookup_catalog()?;
     let report = catalog["reports"]
         .as_array()
         .unwrap()

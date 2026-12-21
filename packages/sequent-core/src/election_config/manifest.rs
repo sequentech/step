@@ -176,6 +176,13 @@ pub struct ReportSetting {
     /// The template's alias, when the report uses the organization's design.
     pub template: Option<String>,
     pub template_sha256: Option<String>,
+    /// The `external_id` of the election (Post) the row is set for, or
+    /// `None` for the event-wide row. Absent from manifests written before
+    /// rows named their election (meta#15660), and omitted when `None`, so
+    /// their content hashes are what they were: such a manifest's rows all
+    /// read as event-wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election: Option<String>,
 }
 
 /// One approver's signature over [`approval_payload`].
@@ -382,31 +389,182 @@ pub fn report_stamp(
     report_type: &str,
     template: &str,
 ) -> Result<ConfigurationStamp, Problem> {
-    let template_sha256 = sha256_hex(template.as_bytes());
-    let designs: Vec<Option<&String>> = manifest
+    report_stamp_of_stored(
+        manifest,
+        manifest_sha256,
+        report_type,
+        template,
+        &[],
+        &[],
+    )
+}
+
+/// The digest a configuration signs for a report's design: that of its
+/// templates-file cell (`template.document`), as it was written. Signing
+/// and the check of the template a report is drawn with both use it.
+pub fn template_sha256(cell: &str) -> String {
+    sha256_hex(cell.as_bytes())
+}
+
+/// The digest a configuration approval signs for a stored template (its
+/// `template` column): that of the whole stored template as compact JSON
+/// with sorted keys, which is one of its [`signed_cells`] forms and holds
+/// its document and page setup, so a template edited after the approval
+/// matches it no longer. `None` for a template without a text `document`.
+///
+/// [`signed_cells`]: super::package_templates::signed_cells
+pub fn approved_template_sha256(stored: &serde_json::Value) -> Option<String> {
+    stored.get("document")?.as_str()?;
+    super::canonical::compact(stored)
+        .ok()
+        .map(|cell| template_sha256(&cell))
+}
+
+/// [`report_stamp`], given also the stored templates the configuration
+/// names for the report (the platform's `template` column). A template read
+/// from a stored-template JSON cell keeps only its inner document as the
+/// one it is drawn with, so the cell the configuration signed is rebuilt
+/// from the stored template whose document `template` is
+/// (`package_templates::signed_cells`).
+///
+/// `also_approved` are the digests the newest executed configuration
+/// approval covering the report signed for its templates
+/// ([`approved_template_sha256`], meta#15657): a template passes when one of
+/// its forms is a digest the package names, or one of those. With none, the
+/// package alone decides, as before.
+pub fn report_stamp_of_stored(
+    manifest: &Manifest,
+    manifest_sha256: &str,
+    report_type: &str,
+    template: &str,
+    stored: &[serde_json::Value],
+    also_approved: &[String],
+) -> Result<ConfigurationStamp, Problem> {
+    report_stamp_for_election(
+        manifest,
+        manifest_sha256,
+        report_type,
+        None,
+        template,
+        stored,
+        also_approved,
+    )
+}
+
+/// The settings of `report_type` that apply to a report of `election` (an
+/// election's `external_id`; `None` for a report of the whole event), the
+/// way the platform picks the row a report is drawn with: the election's own
+/// rows, or else the event-wide ones. When neither is set, every row of the
+/// type applies, so a report the configuration sets only for other
+/// elections is still drawn with one of their designs and never with one
+/// nobody approved. A manifest written before rows named their election has
+/// only event-wide rows, so every row of the type applies, as it always did.
+pub fn report_settings_for<'a>(
+    manifest: &'a Manifest,
+    report_type: &str,
+    election: Option<&str>,
+) -> Vec<&'a ReportSetting> {
+    let of_type: Vec<&'a ReportSetting> = manifest
         .content
         .reports
         .iter()
         .filter(|setting| setting.report_type == report_type)
-        .map(|setting| setting.template_sha256.as_ref())
         .collect();
-    let approved: Vec<&str> = designs
+    let scoped = |scope: Option<&str>| -> Vec<&'a ReportSetting> {
+        of_type
+            .iter()
+            .copied()
+            .filter(|setting| setting.election.as_deref() == scope)
+            .collect()
+    };
+    if let Some(election) = election {
+        let own = scoped(Some(election));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    let event_wide = scoped(None);
+    if event_wide.is_empty() {
+        return of_type;
+    }
+    event_wide
+}
+
+/// [`report_stamp_of_stored`] for a report of `election` (its
+/// `external_id`; `None` for a report of the whole event): the template is
+/// checked against the designs of the rows that apply to that election
+/// ([`report_settings_for`]), so one election's design never passes for
+/// another's. Every applicable row that names a design is checked: a row
+/// that leaves the design to the platform doesn't excuse a template the
+/// others name.
+pub fn report_stamp_for_election(
+    manifest: &Manifest,
+    manifest_sha256: &str,
+    report_type: &str,
+    election: Option<&str>,
+    template: &str,
+    stored: &[serde_json::Value],
+    also_approved: &[String],
+) -> Result<ConfigurationStamp, Problem> {
+    let drawn_sha256 = template_sha256(template);
+    let designs: Vec<Option<&String>> =
+        report_settings_for(manifest, report_type, election)
+            .into_iter()
+            .map(|setting| setting.template_sha256.as_ref())
+            .collect();
+    let packaged: Vec<&str> = designs
         .iter()
         .flatten()
         .map(|digest| digest.as_str())
         .collect();
-    if !approved.is_empty()
-        && approved.len() == designs.len()
-        && !approved.contains(&template_sha256.as_str())
+    let mut approved = packaged.clone();
+    approved.extend(also_approved.iter().map(String::as_str));
+    let mut forms = vec![drawn_sha256.clone()];
+    for cell in stored
+        .iter()
+        .filter(|stored| {
+            stored.get("document").and_then(serde_json::Value::as_str)
+                == Some(template)
+        })
+        .flat_map(super::package_templates::signed_cells)
     {
-        let approved = approved.join(", ");
+        let digest = template_sha256(&cell);
+        if !forms.contains(&digest) {
+            forms.push(digest);
+        }
+    }
+    let matched = forms
+        .iter()
+        .find(|digest| approved.contains(&digest.as_str()))
+        .cloned();
+    if !packaged.is_empty() && matched.is_none() {
+        let template_sha256 = drawn_sha256;
+        let packaged = packaged.join(", ");
+        let signed_approval = if also_approved.is_empty() {
+            "none".to_string()
+        } else {
+            also_approved.join(", ")
+        };
+        let approved = if also_approved.is_empty() {
+            packaged.clone()
+        } else {
+            format!("{packaged}, {signed_approval}")
+        };
+        let report = match election {
+            Some(election) => {
+                format!("{report_type} report of election '{election}'")
+            }
+            None => format!("{report_type} report"),
+        };
         return Err(Problem::error(
             Code::IntegrityMismatch,
             "reports",
             format!(
-                "the {report_type} report's template is not the one the \
+                "the {report}'s template is not the one the \
                  signed configuration approved: its digest is \
-                 {template_sha256}, and the configuration says {approved}"
+                 {template_sha256}, the configuration package says \
+                 {packaged}, and the newest executed configuration \
+                 approval says {signed_approval}"
             ),
         )
         .id("package.report-template-changed")
@@ -418,7 +576,7 @@ pub fn report_stamp(
         external_id: manifest.configuration.external_id.clone(),
         revision: manifest.configuration.revision,
         manifest_sha256: manifest_sha256.to_string(),
-        template_sha256,
+        template_sha256: matched.unwrap_or(drawn_sha256),
     })
 }
 
@@ -564,6 +722,26 @@ const REPORT_TYPE_COLUMN: &str = "report_type";
 const REPORT_TEMPLATE_COLUMN: &str = "template_alias";
 const REPORT_COPIES_COLUMN: &str = "copies";
 const REPORT_FORMATS_COLUMN: &str = "output_formats";
+const REPORT_ELECTION_COLUMN: &str = "election_id";
+
+/// The `external_id` of each election the bundle's event document holds,
+/// by the id the bundle gave it.
+fn election_external_ids(
+    bundle: &super::build::Bundle,
+) -> BTreeMap<String, String> {
+    bundle
+        .export
+        .get("elections")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|election| {
+            let id = election.get("id")?.as_str()?;
+            let external_id = election.get("external_id")?.as_str()?;
+            Some((id.to_string(), external_id.to_string()))
+        })
+        .collect()
+}
 
 /// How many copies a report prints when its row doesn't say.
 const DEFAULT_REPORT_COPIES: u32 = 1;
@@ -589,6 +767,7 @@ fn report_settings(
         (!text.is_empty()).then(|| text.to_string())
     };
 
+    let elections = election_external_ids(bundle);
     for (index, row) in table.rows.iter().enumerate() {
         let path = format!("reports[{index}]");
         let Some(report_type) = cell(row, REPORT_TYPE_COLUMN) else {
@@ -612,6 +791,23 @@ fn report_settings(
             .id("package.report-unreadable")
             .detail("report", &report_type)
             .detail("reason", reason)
+        };
+
+        // The election a row is set for, by the external id the workbook
+        // names it with: the importer gives the election a new id, so only
+        // that one names it in the signed configuration and on the platform.
+        let election = match cell(row, REPORT_ELECTION_COLUMN) {
+            None => None,
+            Some(id) => match elections.get(&id) {
+                Some(external_id) => Some(external_id.clone()),
+                None => {
+                    report.push(unreadable(format!(
+                        "its election {id} has no external id in the \
+                         configuration"
+                    )));
+                    continue;
+                }
+            },
         };
 
         let copies =
@@ -662,7 +858,7 @@ fn report_settings(
                     );
                     continue;
                 }
-                found.map(|template| sha256_hex(template.document.as_bytes()))
+                found.map(|template| template_sha256(&template.document))
             }
         };
 
@@ -672,6 +868,7 @@ fn report_settings(
             copies,
             template,
             template_sha256,
+            election,
         });
     }
 
@@ -758,11 +955,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
     }
 
     for report in &after.reports {
-        match before
-            .reports
-            .iter()
-            .find(|old| old.report_type == report.report_type)
-        {
+        match before.reports.iter().find(|old| {
+            old.report_type == report.report_type
+                && old.election == report.election
+        }) {
             None => all.push(report_change(ChangeKind::Added, report)),
             Some(old) if old != report => {
                 all.push(report_change(ChangeKind::Changed, report))
@@ -771,11 +967,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
         }
     }
     for old in &before.reports {
-        if !after
-            .reports
-            .iter()
-            .any(|report| report.report_type == old.report_type)
-        {
+        if !after.reports.iter().any(|report| {
+            report.report_type == old.report_type
+                && report.election == old.election
+        }) {
             all.push(report_change(ChangeKind::Removed, old));
         }
     }
@@ -786,7 +981,10 @@ fn report_change(kind: ChangeKind, report: &ReportSetting) -> Change {
     Change {
         subject: ChangeSubject::Report,
         kind,
-        name: report.report_type.clone(),
+        name: match &report.election {
+            Some(election) => format!("{} / {election}", report.report_type),
+            None => report.report_type.clone(),
+        },
         versions: None,
     }
 }

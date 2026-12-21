@@ -10,6 +10,7 @@ import {
     Box,
     Button,
     Chip,
+    Link,
     CircularProgress,
     Drawer,
     IconButton,
@@ -23,6 +24,7 @@ import {
 } from "@mui/material"
 import CloseIcon from "@mui/icons-material/Close"
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined"
+import UndoIcon from "@mui/icons-material/Undo"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useOptionalSigningRequest} from "@/hooks/useSignedAction"
 import type {ISigningRequestContext} from "@/components/signing/SigningProvider"
@@ -35,6 +37,7 @@ import {
     useSigningEventInfo,
     useWaitingSigningRequests,
 } from "./useSigningSettings"
+import {useDismissedRequests} from "./dismissedRequests"
 
 const isOpen = (request: IWaitingSigningRequest, now: Date) =>
     !request.expires_at || Date.parse(request.expires_at) > now.getTime()
@@ -76,13 +79,19 @@ const WaitingList: React.FC<{
     // A held report's request says which report it holds.
     const heldTitle = useHeldReportTitles(electionEventId)
     const [open, setOpen] = useState(false)
+    const [showDismissed, setShowDismissed] = useState(false)
     const titleId = useId()
+    // Dismissing only hides a request from this list, for this user.
+    const {isDismissed, dismiss, restore} = useDismissedRequests(userId)
 
     const now = new Date()
-    const shown = (requests ?? []).filter((request) => isOpen(request, now))
+    const listed = (requests ?? []).filter((request) => isOpen(request, now))
+    const active = listed.filter((request) => !isDismissed(request.id))
+    const dismissedCount = listed.length - active.length
+    const shown = showDismissed ? listed : active
     const signedByMe = (request: IWaitingSigningRequest) =>
         request.approvals.some((approval) => approval.user_id === userId)
-    const toSign = shown.filter((request) => !signedByMe(request)).length
+    const toSign = active.filter((request) => !signedByMe(request)).length
     const title = (request: IWaitingSigningRequest) =>
         heldTitle(request.id) ??
         [
@@ -163,6 +172,18 @@ const WaitingList: React.FC<{
                         <CloseIcon />
                     </IconButton>
                 </Stack>
+                {dismissedCount ? (
+                    <Link
+                        component="button"
+                        type="button"
+                        sx={{mt: 1}}
+                        onClick={() => setShowDismissed((value) => !value)}
+                    >
+                        {showDismissed
+                            ? t("signing.waiting.hideDismissed")
+                            : t("signing.waiting.showDismissed", {count: dismissedCount})}
+                    </Link>
+                ) : null}
                 <Box sx={{mt: 2}}>
                     {error ? (
                         <Alert severity="error">{t("signing.waiting.loadError")}</Alert>
@@ -173,9 +194,41 @@ const WaitingList: React.FC<{
                     ) : (
                         <List aria-labelledby={titleId} disablePadding>
                             {shown.map((request) => (
-                                <ListItem key={request.id} disablePadding>
+                                <ListItem
+                                    key={request.id}
+                                    disablePadding
+                                    secondaryAction={
+                                        isDismissed(request.id) ? (
+                                            <Tooltip title={t("signing.waiting.restore")}>
+                                                <IconButton
+                                                    edge="end"
+                                                    size="small"
+                                                    aria-label={t("signing.waiting.restore")}
+                                                    onClick={() => restore(request.id)}
+                                                >
+                                                    <UndoIcon fontSize="small" />
+                                                </IconButton>
+                                            </Tooltip>
+                                        ) : (
+                                            <Tooltip title={t("signing.waiting.dismissHint")}>
+                                                <IconButton
+                                                    edge="end"
+                                                    size="small"
+                                                    aria-label={t("signing.waiting.dismiss")}
+                                                    onClick={() => dismiss(request.id)}
+                                                >
+                                                    <CloseIcon fontSize="small" />
+                                                </IconButton>
+                                            </Tooltip>
+                                        )
+                                    }
+                                >
                                     <ListItemButton
                                         divider
+                                        sx={{
+                                            pr: 6,
+                                            opacity: isDismissed(request.id) ? 0.6 : 1,
+                                        }}
                                         onClick={() => openRequest(request)}
                                         data-request={request.id}
                                     >

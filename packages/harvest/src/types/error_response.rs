@@ -48,6 +48,8 @@ pub enum ErrorCode {
     ConfirmPolicyShowCastVoteLogsFailed,
     BallotChecksEnded,
     BallotIdMismatch,
+    /// The ballot was made with a demo publication's key: never stored.
+    DemoPublication,
     BallotPublicationValidation,
     TallyValidation,
     VotingStatusValidation,

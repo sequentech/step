@@ -49,6 +49,25 @@ pub const VOTER_LEADING_COLUMNS: &[&str] = &[
     "authorized-election-ids",
 ];
 
+/// The optional identity column an ERT census keeps, blank, once any of its
+/// voters carries an enrollment identity (meta#15635).
+const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
+/// Columns that only an ERT voter with an enrollment identity fills.
+const ERT_IDENTITY_SIGNALS: &[&str] =
+    &["first_name", "last_name", "dateOfBirth", "embassy"];
+
+/// Whether `key` is the ERT census sheet and one of its `rows` carries an
+/// enrollment identity.
+fn carries_ert_identity(key: &str, rows: &[Row]) -> bool {
+    key == crate::election_config::sheet::SHEET_ERT_VOTERS
+        && rows.iter().any(|row| {
+            ERT_IDENTITY_SIGNALS.iter().any(|column| {
+                let text = row.get(column).map(value_as_text);
+                !text.unwrap_or_default().trim().is_empty()
+            })
+        })
+}
+
 /// A CSV to be written: header plus already-stringified rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlainTable {
@@ -248,7 +267,17 @@ impl Builder<'_> {
             );
         }
 
-        let table = self.drop_empty_voter_columns(PlainTable { columns, rows });
+        // An ERT census whose voters carry an enrollment identity keeps the
+        // optional middle-name column even when every one leaves it blank:
+        // the lookup reads that column. Without any identity it goes as
+        // before, and the official census is never concerned.
+        let keep_blank: &[&str] = if carries_ert_identity(key, &sheet.rows) {
+            &[ERT_OPTIONAL_IDENTITY_COLUMN]
+        } else {
+            &[]
+        };
+        let table = PlainTable { columns, rows };
+        let table = self.drop_empty_voter_columns(table, keep_blank);
         self.check_voter_reachability(&table);
         table
     }
@@ -340,11 +369,17 @@ impl Builder<'_> {
     /// An all-blank column carries nothing, and one of them is actively harmful:
     /// `get_copy_from_query` treats the mere presence of a `password` header as
     /// "hash a password for each of these voters", so a blank password column
-    /// would give every voter an empty credential.
-    fn drop_empty_voter_columns(&mut self, table: PlainTable) -> PlainTable {
+    /// would give every voter an empty credential. `keep_blank` names
+    /// passthrough columns kept even so.
+    fn drop_empty_voter_columns(
+        &mut self,
+        table: PlainTable,
+        keep_blank: &[&str],
+    ) -> PlainTable {
         let keep: Vec<usize> = (0..table.columns.len())
             .filter(|index| {
                 VOTER_LEADING_COLUMNS.contains(&table.columns[*index].as_str())
+                    || keep_blank.contains(&table.columns[*index].as_str())
                     || table.rows.iter().any(|row| {
                         row.get(*index).is_some_and(|value| !value.is_empty())
                     })
@@ -442,9 +477,35 @@ impl Builder<'_> {
 
     // -- scheduled events -------------------------------------------------
 
-    pub(super) fn build_scheduled_events(&mut self) -> JsonTable {
-        let rows_in: Vec<Row> =
-            self.workbook.rows(SHEET_SCHEDULED_EVENTS).to_vec();
+    pub(super) fn build_scheduled_events(
+        &mut self,
+    ) -> (JsonTable, Option<super::CompanionSchedules>) {
+        use crate::election_config::schedule_scope::{
+            has_scope, resolve_rows, ScheduleTarget,
+        };
+        let rows = self.workbook.rows(SHEET_SCHEDULED_EVENTS);
+        if !rows.iter().any(has_scope) {
+            return (self.schedule_table(rows), None);
+        }
+        let mut table = |target| match resolve_rows(rows, target) {
+            Ok(rows) => self.schedule_table(&rows),
+            Err(problems) => {
+                for problem in problems {
+                    self.report.push(problem);
+                }
+                JsonTable::default()
+            }
+        };
+        (
+            table(ScheduleTarget::Live),
+            Some(super::CompanionSchedules {
+                ert: table(ScheduleTarget::Ert),
+                ftl: table(ScheduleTarget::Ftl),
+            }),
+        )
+    }
+
+    fn schedule_table(&mut self, rows_in: &[Row]) -> JsonTable {
         let mut rows: Vec<Vec<JsonField>> = Vec::new();
 
         // Kept alongside so the window check does not have to read the payload
@@ -454,7 +515,7 @@ impl Builder<'_> {
         let mut identities: Vec<(EventProcessors, Option<String>, usize)> =
             Vec::new();
 
-        for row in &rows_in {
+        for row in rows_in {
             let Some(processor) = self.event_processor(row) else {
                 continue;
             };

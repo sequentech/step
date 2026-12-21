@@ -137,6 +137,37 @@ pub fn ballot_box_time(micros: i64) -> Result<DateTime<Utc>> {
         .ok_or_else(|| anyhow!("Ballot box time out of range: {micros}"))
 }
 
+/// The voters with a valid ballot in an election, each once, in voter order,
+/// with the time the first of those ballots was accepted, in microseconds
+/// since the epoch. Pending and rejected ballots don't count, and neither do
+/// the voter's ballots in any other election, such as their Post's TEST
+/// election. The voters are the population `participation` counts.
+pub async fn first_accepted_ballots<C: deadpool_postgres::GenericClient>(
+    client: &C,
+    election_event_id: &str,
+    election_id: &str,
+) -> Result<Vec<(String, i64)>> {
+    let rows = client
+        .query(
+            "SELECT voter_id, (extract(epoch FROM min(accepted_at)) * 1000000)::bigint \
+             FROM ballot_box_ballot \
+             WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
+               AND status = $3 \
+             GROUP BY voter_id \
+             ORDER BY voter_id",
+            &[
+                &election_event_id,
+                &election_id,
+                &BallotStatus::Valid.to_string(),
+            ],
+        )
+        .await
+        .context("Error reading the voters' first accepted ballots")?;
+    rows.iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+        .collect()
+}
+
 /// A voter's cast vote, as the voting portal reads it.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct VoterCastVote {
@@ -350,5 +381,56 @@ mod tests {
         assert!(in_scope(&scope, &ballot("a1", "e1")));
         assert!(!in_scope(&scope, &ballot("a2", "e1")));
         assert!(!in_scope(&scope, &ballot("a1", "e2")));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn each_voter_is_dated_by_their_first_accepted_ballot_in_the_election() -> Result<()> {
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        let event = "00000000-0000-4000-8000-0000000000e1";
+        let official = "00000000-0000-4000-8000-0000000000a1";
+        let test_twin = "00000000-0000-4000-8000-0000000000b1";
+        transaction
+            .batch_execute(&format!(
+                r#"
+                CREATE TEMP TABLE ballot_box_ballot (
+                    election_event_id UUID NOT NULL, election_id UUID NOT NULL,
+                    voter_id TEXT NOT NULL, status TEXT NOT NULL,
+                    accepted_at TIMESTAMPTZ NOT NULL
+                ) ON COMMIT DROP;
+                INSERT INTO ballot_box_ballot VALUES
+                    ('{event}', '{official}', 'v1', 'valid', '2026-12-06T02:00:00Z'),
+                    ('{event}', '{official}', 'v1', 'valid', '2026-12-06T04:00:00Z'),
+                    ('{event}', '{test_twin}', 'v1', 'valid', '2026-12-06T00:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'rejected', '2026-12-06T00:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'pending', '2026-12-06T01:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'valid', '2026-12-06T03:00:00Z'),
+                    ('{event}', '{official}', 'v3', 'pending', '2026-12-06T01:00:00Z'),
+                    ('{event}', '{test_twin}', 'v4', 'valid', '2026-12-06T01:00:00Z'),
+                    ('00000000-0000-4000-8000-0000000000e2', '{official}', 'v5', 'valid',
+                        '2026-12-05T23:00:00Z');
+                "#
+            ))
+            .await?;
+
+        assert_eq!(
+            first_accepted_ballots(&transaction, event, official).await?,
+            [
+                ("v1".to_string(), 1_796_522_400_000_000),
+                ("v2".to_string(), 1_796_526_000_000_000),
+            ],
+            "the first valid ballot of the election only: not the TEST twin's, \
+             a rejected or pending one, or another event's"
+        );
+        assert_eq!(
+            first_accepted_ballots(&transaction, event, test_twin).await?,
+            [
+                ("v1".to_string(), 1_796_515_200_000_000),
+                ("v4".to_string(), 1_796_518_800_000_000),
+            ]
+        );
+        Ok(())
     }
 }

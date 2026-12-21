@@ -239,10 +239,13 @@ async fn with_the_rules_off_every_action_runs_as_today() {
     );
     let mut client = w.pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
+    // A reviewer without a Post label is not limited to Posts, so the rule
+    // being off lets the route run as it always did.
+    let reviewer = caller("reviewer", &[Permissions::APPLICATION_WRITE], &[]);
     let voter = gate_voter_approval(
         &tx,
         &tx,
-        &who,
+        &reviewer,
         &w.tenant.to_string(),
         &w.event.to_string(),
         "not-a-uuid",
@@ -250,6 +253,20 @@ async fn with_the_rules_off_every_action_runs_as_today() {
     )
     .await;
     assert_eq!(voter.unwrap(), GuardOutcome::Proceed);
+    // One limited to a Post is refused an application it can't see, the rule
+    // on or off.
+    let post_reviewer = caller("ofov", &[Permissions::APPLICATION_WRITE], &[&w.label]);
+    let refused = gate_voter_approval(
+        &tx,
+        &tx,
+        &post_reviewer,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        "not-a-uuid",
+        "registry-user",
+    )
+    .await;
+    assert!(matches!(refused, Err(SigningError::Forbidden(_))));
     // Ids that are not UUIDs fail in the route as they always did.
     let malformed = gate_publication(&tx, &who, "tenant", "event", "publication").await;
     assert_eq!(malformed.unwrap(), GuardOutcome::Proceed);

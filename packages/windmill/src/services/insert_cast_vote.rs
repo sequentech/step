@@ -294,6 +294,7 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotCastSignatureFailed(_)
         | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotAlreadyCast
+        | CastVoteError::DemoPublication
         | CastVoteError::BallotAudited
         | CastVoteError::CiphertextAlreadyCast => {
             Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err))
@@ -403,6 +404,11 @@ pub enum CastVoteError {
     /// one): nothing is stored.
     #[serde(rename = "ballot_seal_failed")]
     BallotSealFailed(String),
+    /// The ballot was made with a publication whose public key is the demo
+    /// stand-in: nothing can be cast against it, and nothing is stored.
+    #[serde(rename = "demo_publication")]
+    #[strum(to_string = "demo_publication")]
+    DemoPublication,
     #[serde(rename = "unknown_error")]
     UnknownError(String),
 }
@@ -592,7 +598,14 @@ pub(crate) async fn try_cast(
                     .clone()
                     .unwrap_or_default(),
             )
-            .await?;
+            .await;
+            // A demo publication's refusal is final: no retry can cast it.
+            let ballot_style = match ballot_style {
+                Err(CastVoteError::DemoPublication) => {
+                    return Ok(CastOutcome::refused(CastVoteError::DemoPublication));
+                }
+                other => other?,
+            };
 
             let (ballot_tracker_policy, published_ballot_styles) = ballot_tracker_context(
                 &hasura_transaction,

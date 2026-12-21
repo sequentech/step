@@ -20,7 +20,7 @@ cd "$HERE"
 
 digest() {
     # Everything the WASM is built from, by path and content.
-    find Cargo.toml Cargo.lock src catalog/v1 -type f -print0 \
+    find Cargo.toml Cargo.lock src catalog/v1 catalog/ovcs -type f -print0 \
         | LC_ALL=C sort -z \
         | xargs -0 sha256sum \
         | sha256sum | cut -d' ' -f1

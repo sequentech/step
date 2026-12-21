@@ -54,6 +54,9 @@ use crate::election_config::policy::{
 };
 use crate::election_config::problem::{Code, Problem, Report};
 use crate::election_config::report::{ReportFormat, ReportType};
+use crate::election_config::schedule_scope::{
+    has_scope, resolve_rows, ScheduleTarget,
+};
 use crate::election_config::sheet::SHEET_REPORTS;
 use crate::election_config::sheet::{Origin, Row, Sheet, Workbook};
 use crate::election_config::time::Timestamp;
@@ -100,6 +103,10 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
         None,
     )
     .map_err(Report::from_problem)?;
+    super::parameter_scope::from_rows(
+        workbook.rows(super::sheet::SHEET_PARAMETERS),
+        None,
+    )?;
     let mut report = Report::default();
     let mut plan = Blueprint {
         version: BLUEPRINT_VERSION,
@@ -151,6 +158,16 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
             }
             plan.signing = signing;
         }
+        Err(problems) => {
+            for problem in problems {
+                report.push(problem);
+            }
+        }
+    }
+    // The delivery project plan: absent tab, absent plan; a header-only tab,
+    // an explicit empty one. Every bad row is reported against its cell.
+    match super::project_tasks::from_workbook(workbook) {
+        Ok(tasks) => plan.project_tasks = tasks,
         Err(problems) => {
             for problem in problems {
                 report.push(problem);
@@ -372,6 +389,7 @@ fn parameters(workbook: &Workbook) -> Vec<(String, Value)> {
     workbook
         .rows(super::sheet::SHEET_PARAMETERS)
         .iter()
+        .filter(|row| !has_scope(row))
         .filter_map(|row| {
             let key = row.text("key")?.trim().to_string();
             let value = row.get("value").filter(|value| !blank(value))?;
@@ -644,7 +662,8 @@ fn without_read_parameters(sheets: Vec<Sheet>) -> Vec<Sheet> {
                 return Some(sheet);
             }
             sheet.rows.retain(|row| {
-                row.get("value").is_none_or(blank)
+                has_scope(row)
+                    || row.get("value").is_none_or(blank)
                     || !row
                         .text("key")
                         .is_some_and(|key| read_parameter(key.trim()))
@@ -1619,7 +1638,7 @@ fn read_schedule(
     // `check_imported_schedule` refuses an event-wide one beside it.
     let scoped_voting = sheet.rows.iter().any(|row| {
         is_voting_transition(&text(row, "event_type"))
-            && !text(row, "election.external_id").is_empty()
+            && (!text(row, "election.external_id").is_empty() || has_scope(row))
     });
     // Rows the wizard has no window for — `ALLOW_INIT_REPORT` and the
     // enrollment period — are kept on the platform sheet with the plan rather
@@ -1628,6 +1647,13 @@ fn read_schedule(
     let mut carried = sheet.clone();
     carried.rows.clear();
     for row in &sheet.rows {
+        let scope = match ScheduleTarget::from_row(row) {
+            Ok(scope) => scope,
+            Err(problem) => {
+                report.push(problem);
+                continue;
+            }
+        };
         let kind = text(row, "event_type");
         // Besides the wizard's own window, an event-wide row is carried too:
         // Step applies it to every election. An election's
@@ -1643,6 +1669,12 @@ fn read_schedule(
             continue;
         }
         if !is_voting_transition(&kind) {
+            // An explicit target is an instruction, never silently discard it.
+            if scope.is_some() {
+                refuse(report, row, "event_type", Code::InvalidValue,
+                    format!("'{kind}' is not a supported targeted action; expected {}", carried_action_names()));
+                continue;
+            }
             warn_about(
                 report,
                 row,
@@ -1703,16 +1735,28 @@ fn is_voting_transition(kind: &str) -> bool {
 
 /// What the carried sheet may hold: an election's voting transitions, the
 /// actions that allow an initialization report and the voting period's end,
-/// and enrollment's opening and close. Step closes enrollment for the whole
-/// event only.
-const CARRIED_ACTIONS: [EventProcessors; 6] = [
+/// enrollment's opening and close, and the lockdown period's start and end.
+/// Step closes enrollment, and starts and ends lockdown, for the whole event
+/// only.
+const CARRIED_ACTIONS: [EventProcessors; 8] = [
     EventProcessors::START_VOTING_PERIOD,
     EventProcessors::END_VOTING_PERIOD,
     EventProcessors::ALLOW_INIT_REPORT,
     EventProcessors::ALLOW_VOTING_PERIOD_END,
     EventProcessors::START_ENROLLMENT_PERIOD,
     EventProcessors::END_ENROLLMENT_PERIOD,
+    EventProcessors::START_LOCKDOWN_PERIOD,
+    EventProcessors::END_LOCKDOWN_PERIOD,
 ];
+
+/// The lockdown period's start or end: Step refuses one naming an election.
+fn is_lockdown(action: &EventProcessors) -> bool {
+    matches!(
+        action,
+        EventProcessors::START_LOCKDOWN_PERIOD
+            | EventProcessors::END_LOCKDOWN_PERIOD
+    )
+}
 
 /// `kind` as one of [`CARRIED_ACTIONS`], matched as written.
 fn carried_action(kind: &str) -> Option<EventProcessors> {
@@ -1729,18 +1773,49 @@ fn carried_action_names() -> String {
         .join(", ")
 }
 
-/// The carried sheet has no edit controls in the Plan wizard. Check it again
-/// after any plan edit, e.g. deleting an election or entering an event-wide
-/// window that would overlap the imported rows.
+/// Check imported rows again after an edit: removing a Post, changing a
+/// target, or adding a shared voting window can invalidate its schedule.
 pub(super) fn check_imported_schedule(
     plan: &Blueprint,
     sheet: &super::sheet::Sheet,
     report: &mut Report,
 ) {
-    let carries_voting = sheet
-        .rows
+    if !sheet.rows.iter().any(has_scope) {
+        check_effective_schedule(plan, &sheet.rows, report);
+        return;
+    }
+    // The wizard has one shared open/close window. Rows in the workbook may
+    // be event-wide in one event and per-Post in another. Validate each
+    // target independently, never borrowing another event's dates or scope.
+    let mut reported = BTreeSet::new();
+    for target in ScheduleTarget::ALL {
+        let mut result = Report::default();
+        match resolve_rows(&sheet.rows, target) {
+            Ok(rows) => check_effective_schedule(plan, &rows, &mut result),
+            Err(errors) => result.problems.extend(errors),
+        }
+        for problem in result.problems {
+            // A shared cell can be bad in all three targets: report it once.
+            if reported.insert((problem.path.clone(), problem.message.clone()))
+            {
+                report.push(problem);
+            }
+        }
+    }
+}
+
+fn check_effective_schedule(
+    plan: &Blueprint,
+    effective_rows: &[Row],
+    report: &mut Report,
+) {
+    let mut voting = effective_rows
         .iter()
-        .any(|row| is_voting_transition(&text(row, "event_type")));
+        .filter(|row| is_voting_transition(&text(row, "event_type")))
+        .peekable();
+    let carries_voting = voting.peek().is_some();
+    let per_post_voting =
+        voting.any(|row| !text(row, "election.external_id").is_empty());
     let has_window =
         [&plan.schedule.voting_opens, &plan.schedule.voting_closes]
             .into_iter()
@@ -1758,7 +1833,7 @@ pub(super) fn check_imported_schedule(
         .map(|election| election.external_id.as_str())
         .collect();
     let mut rows = BTreeMap::new();
-    for row in &sheet.rows {
+    for row in effective_rows {
         let kind = text(row, "event_type");
         let Some(action) = carried_action(&kind) else {
             refuse(
@@ -1775,7 +1850,8 @@ pub(super) fn check_imported_schedule(
             continue;
         };
         let election = text(row, "election.external_id");
-        if election.is_empty() && is_voting_transition(&kind) {
+        if per_post_voting && election.is_empty() && is_voting_transition(&kind)
+        {
             refuse(report, row, "election.external_id", Code::InvalidValue,
                 "an event-wide voting transition cannot be mixed with imported per-election transitions");
             continue;
@@ -1793,6 +1869,22 @@ pub(super) fn check_imported_schedule(
                     "the enrollment close is event-wide, so {kind} cannot be \
                      scheduled for '{election}'; schedule it once for the whole \
                      event, naming no election"
+                ),
+            );
+            continue;
+        }
+        // Lockdown is the whole event's: Step's import refuses a row naming
+        // an election.
+        if !election.is_empty() && is_lockdown(&action) {
+            refuse(
+                report,
+                row,
+                "election.external_id",
+                Code::InvalidValue,
+                format!(
+                    "lockdown is event-wide, so {kind} cannot be scheduled for \
+                     '{election}'; schedule it once for the whole event, \
+                     naming no election"
                 ),
             );
             continue;
@@ -1858,6 +1950,22 @@ pub(super) fn check_imported_schedule(
                     ),
                 );
             }
+        }
+    }
+    let starts = EventProcessors::START_LOCKDOWN_PERIOD.to_string();
+    let ends = EventProcessors::END_LOCKDOWN_PERIOD.to_string();
+    if let (Some((start, _)), Some((end, row))) = (
+        rows.get(&(String::new(), starts)),
+        rows.get(&(String::new(), ends)),
+    ) {
+        if end <= start {
+            refuse(
+                report,
+                row,
+                "scheduled_datetime",
+                Code::InvalidValue,
+                "lockdown must end after it starts",
+            );
         }
     }
     // The close is the event's, so it comes after every opening: the event's

@@ -552,6 +552,148 @@ async fn a_signed_report_is_fetched_only_within_its_requests_post() {
     }
 }
 
+/// The released Election Return of `post`: a signed generate-election-returns
+/// request of that Post, its release row and the task its release runs
+/// under, annotated with the released document as the release annotates it.
+/// Answers the task id.
+async fn released_return_task(
+    services: &Services,
+    event: &Event,
+    post: &str,
+) -> uuid::Uuid {
+    let released = document(services, event, None).await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    let request_id = uuid::Uuid::new_v4();
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.signing_request
+             (id, tenant_id, election_event_id, action, election_id,
+              scope_key, subject, canonical_payload, payload_sha256, code,
+              rule_revision, rule_snapshot, required, requested_by,
+              requested_by_username)
+         VALUES ($1, $2, $3, 'generate-election-returns', $4, $5, '{}', '{}',
+                 $6, $7, 1, '{}', 1, 'requester', 'requester')",
+        &[
+            &request_id,
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(post),
+            &request_id.to_string(),
+            &"0".repeat(64),
+            &request_id.to_string()[..9].to_uppercase(),
+        ],
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.signing_report_release
+             (request_id, tenant_id, election_event_id, target,
+              results_event_id, election_id, report_type, file_name,
+              released_document_id, released_at)
+         VALUES ($1, $2, $3, 'tally-result', $4, $5, 'ELECTORAL_RESULTS',
+                 'election-return.pdf', $6, now())",
+        &[
+            &request_id,
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(&results),
+            &uuid_of(post),
+            &uuid_of(&released),
+        ],
+    )
+    .await;
+    let mut client = services.hasura.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let task = windmill::postgres::signing_actions::insert_signed_action_task(
+        &tx,
+        uuid_of(&event.tenant_id),
+        uuid_of(&event.election_event_id),
+        "requester",
+        &json!({
+            "signing_request_id": request_id,
+            "action": "generate-election-returns",
+        }),
+        Some("Release signed Election Results (Election Return)"),
+        Some(uuid_of(post)),
+    )
+    .await
+    .unwrap();
+    windmill::postgres::signing_actions::annotate_signed_action_task(
+        &tx,
+        uuid_of(&event.tenant_id),
+        task,
+        &json!({"document_id": released, "protected": false}),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    task
+}
+
+/// The task's Post and the document it offers to download.
+async fn task_post_and_document(
+    services: &Services,
+    task: uuid::Uuid,
+) -> (Option<uuid::Uuid>, String) {
+    let rows = rows::query(
+        &services.hasura,
+        "SELECT election_id, annotations->>'document_id' AS document_id
+         FROM sequent_backend.tasks_execution WHERE id = $1",
+        &[&task],
+    )
+    .await;
+    (rows[0].get("election_id"), rows[0].get("document_id"))
+}
+
+/// meta#15628: a released Election Return is a task's document. An SBEI of
+/// one Post downloads their own Post's signed results from its task and gets
+/// 403 on another Post's; the task records its Post, which Hasura's task
+/// list filters by the same labels.
+#[rocket::async_test]
+async fn a_signed_return_task_document_is_fetched_only_within_its_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let north_task = released_return_task(&services, &event, &north).await;
+    let south_task = released_return_task(&services, &event, &south).await;
+
+    let (north_post, north_return) =
+        task_post_and_document(&services, north_task).await;
+    let (south_post, south_return) =
+        task_post_and_document(&services, south_task).await;
+    assert_eq!(north_post, Some(uuid_of(&north)));
+    assert_eq!(south_post, Some(uuid_of(&south)));
+
+    let sbei = reader(&event, &[Permissions::DOCUMENT_DOWNLOAD])
+        .permission_labels(&["north"]);
+    let (status, body) =
+        fetch(&services, &sbei, &request(&event, &north_return)).await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(
+        body["url"],
+        format!("https://documents.test/{north_return}")
+    );
+    let (status, body) =
+        fetch(&services, &sbei, &request(&event, &south_return)).await;
+    assert_eq!(status, Status::Forbidden, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(POST_DENIED)),
+        "{body}"
+    );
+    assert!(body.get("url").is_none(), "{body}");
+
+    // An admin holding both Posts' labels downloads either.
+    assert_north_only(&services, &event, &north_return).await;
+    let both = reader(&event, &[Permissions::DOCUMENT_DOWNLOAD])
+        .permission_labels(&["north", "south"]);
+    let (status, body) =
+        fetch(&services, &both, &request(&event, &south_return)).await;
+    assert_eq!(status, Status::Ok, "{body}");
+}
+
 /// A tally's archive (`tar_gz_pdfs` holds every Post's election-returns PDF)
 /// is a document of each Post its results list: only admins whose labels
 /// reach all of them fetch it, whatever older tally it belongs to.

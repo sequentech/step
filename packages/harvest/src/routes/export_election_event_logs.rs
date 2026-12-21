@@ -24,7 +24,7 @@ use windmill::services::audit_log_export::{
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::reports::activity_log::{
-    ActivityLogExportOptions, ReportFormat,
+    ActivityLogExportOptions, LogAccountKind, ReportFormat,
 };
 use windmill::services::tasks_execution::*;
 use windmill::tasks::export_audit_logs::export_audit_logs;
@@ -52,12 +52,63 @@ pub struct ExportElectionEventInput {
     area_id: Option<String>,
     #[serde(default)]
     username: Option<String>,
+    /// Filters of the whole-log CSV or PDF (the activity logs report): the
+    /// countries, the kind of account (`SBEI`, `OFOV` or `VOTER`) and the
+    /// tally authorization view. With them, `election_id` keeps one Post.
+    #[serde(default)]
+    area_ids: Option<Vec<String>>,
+    #[serde(default)]
+    account_kind: Option<String>,
+    #[serde(default)]
+    tally_authorization: Option<bool>,
 }
 
 /// The format of the exports that carry each entry's signatures.
 const SQL_FORMAT: &str = "SQL";
 
 impl ExportElectionEventInput {
+    /// The activity logs report's options: the range, the zone and, for
+    /// the whole log, its filters.
+    pub fn activity_options(
+        &self,
+    ) -> Result<ActivityLogExportOptions, (Status, String)> {
+        let account_kind = self
+            .account_kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+            .map(|kind| {
+                LogAccountKind::from_str(kind).map_err(|_| {
+                    (
+                        Status::BadRequest,
+                        format!("Unknown account kind {kind:?}"),
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(ActivityLogExportOptions {
+            created_from: self.created_from.clone(),
+            created_to: self.created_to.clone(),
+            time_zone: self.time_zone.clone(),
+            election_id: self.election_id.clone(),
+            area_ids: self.area_ids.clone().unwrap_or_default(),
+            account_kind,
+            tally_authorization: self.tally_authorization.unwrap_or(false),
+        })
+    }
+
+    /// Whether the request filters the whole log beyond its range.
+    fn has_activity_filters(&self) -> bool {
+        self.area_ids
+            .as_ref()
+            .is_some_and(|areas| !areas.is_empty())
+            || self
+                .account_kind
+                .as_deref()
+                .is_some_and(|kind| !kind.trim().is_empty())
+            || self.tally_authorization == Some(true)
+    }
+
     /// The scoped or SQL export the request asks for, which the audit export
     /// writes; `None` for the whole log as CSV or PDF, which the activity
     /// logs report writes.
@@ -79,6 +130,13 @@ impl ExportElectionEventInput {
         let sql = self.format.eq_ignore_ascii_case(SQL_FORMAT);
         if scope == AuditExportScope::All && !sql {
             return Ok(None);
+        }
+        if self.has_activity_filters() {
+            return Err(bad_request(
+                "Countries, account kinds and the tally authorization view \
+                 filter the whole log as CSV or PDF"
+                    .to_string(),
+            ));
         }
         let request = AuditExportRequest {
             tenant_id: claims.hasura_claims.tenant_id.clone(),
@@ -226,11 +284,7 @@ pub async fn export_election_event_logs_route(
         )
     })?;
     info!("{:?}", report_fmt);
-    let options = ActivityLogExportOptions {
-        created_from: body.created_from.clone(),
-        created_to: body.created_to.clone(),
-        time_zone: body.time_zone.clone(),
-    };
+    let options = body.activity_options()?;
     // Refuse a bad range or zone now rather than in the task.
     options
         .range()
@@ -320,7 +374,34 @@ mod tests {
             election_id: election_id.map(str::to_string),
             area_id: None,
             username: None,
+            area_ids: None,
+            account_kind: None,
+            tally_authorization: None,
         }
+    }
+
+    /// meta#15660: the whole log's filters reach the activity logs report,
+    /// and a scoped or SQL export refuses them.
+    #[test]
+    fn whole_log_filters_reach_the_report_and_scoped_exports_refuse_them() {
+        let mut request = input(None, Some(ELECTION));
+        request.area_ids = Some(vec!["ph-tokyo".to_string()]);
+        request.account_kind = Some("sbei".to_string());
+        request.tally_authorization = Some(true);
+        assert!(request.audit_export(&claims()).unwrap().is_none());
+        let options = request.activity_options().unwrap();
+        assert_eq!(options.election_id.as_deref(), Some(ELECTION));
+        assert_eq!(options.area_ids, ["ph-tokyo"]);
+        assert_eq!(options.account_kind, Some(LogAccountKind::SBEI));
+        assert!(options.tally_authorization);
+        request.account_kind = Some("nobody".to_string());
+        assert!(request.activity_options().is_err());
+        request.account_kind = None;
+        request.format = "SQL".to_string();
+        assert_eq!(
+            request.audit_export(&claims()).unwrap_err().0,
+            Status::BadRequest
+        );
     }
 
     fn claims() -> jwt::JwtClaims {

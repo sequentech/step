@@ -45,7 +45,6 @@ import {
     Box,
     Button,
     Checkbox,
-    CheckboxProps,
     Chip,
     FormControlLabel,
     Menu,
@@ -121,7 +120,8 @@ import {ListActionsMenu} from "@/components/ListActionsMenu"
 import SyncAltIcon from "@mui/icons-material/SyncAlt"
 import {ReconciliationWizard} from "@/resources/VoterListSync/ReconciliationWizard"
 import EditPassword from "./EditPassword"
-import {styled, ThemeProvider, useTheme} from "@mui/material/styles"
+import {useDatagridSelectionTheme} from "@/hooks/useDatagridSelectionTheme"
+import {styled, ThemeProvider} from "@mui/material/styles"
 import {DELETE_USERS} from "@/queries/DeleteUsers"
 import {buildUserFilterPayload} from "@/queries/GetUsers"
 import {ETasksExecution} from "@/types/tasksExecution"
@@ -158,6 +158,19 @@ export const VOTED_CHANNEL = "voted-channel"
 export const DISABLE_COMMENT = "disable-comment"
 export const SUPPORT_MATERIALS_ACKNOWLEDGED = "support-materials-acknowledged"
 export const VOTE_WEIGHT = "vote-weight"
+/** The voter's embassy or Post, which their area is named after. */
+const POST_ATTRIBUTE = "embassy"
+
+/**
+ * "BANGKOK PE (Bangkok PCG)": the voter's area with the embassy or Post enrolling compares,
+ * so the Approvals comparison and this list name the same place the same way.
+ */
+export const areaWithPost = (record: IUser): string => {
+    const area = record?.area?.name ?? ""
+    const value = record?.attributes?.[POST_ATTRIBUTE]
+    const post = String((Array.isArray(value) ? value[0] : value) ?? "").trim()
+    return post && post !== area ? `${area} (${post})` : area
+}
 
 const DataGridContainerStyle = styled(DatagridConfigurable, {
     shouldForwardProp: (prop) => prop !== "isOpenSideBar", // Prevent `isOpenSideBar` from being passed to the DOM
@@ -218,6 +231,12 @@ export interface ListUsersProps {
     aside?: ReactElement
     electionEventId?: string
     electionId?: string
+    /**
+     * The election's `authorized-election-ids` value (external_id or id). When
+     * set, the list shows only voters eligible for that election, and starts
+     * on enabled voters to match the dashboard's Eligible Voters count.
+     */
+    authorizedElectionAlias?: string
     /** The username of the voter a link asked to show. */
     linkedVoter?: string | null
     /** Called once the list shows the linked voter. */
@@ -228,36 +247,13 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     aside,
     electionEventId,
     electionId,
+    authorizedElectionAlias,
     linkedVoter,
     onLinkedVoterHandled,
 }) => {
     const privacyPresentation = useEventPresentation(electionEventId)
     const {t, i18n} = useTranslation()
-    const parentTheme = useTheme()
-    // React-admin still labels the checkbox root; MUI 7 needs the input slot.
-    const selectionTheme = useMemo(
-        () => ({
-            ...parentTheme,
-            components: {
-                ...parentTheme.components,
-                MuiCheckbox: {
-                    ...parentTheme.components?.MuiCheckbox,
-                    defaultProps: {
-                        ...parentTheme.components?.MuiCheckbox?.defaultProps,
-                        slotProps: {
-                            root: {"aria-label": undefined},
-                            input: (props: CheckboxProps) => ({
-                                ...props.inputProps,
-                                "aria-label":
-                                    props["aria-label"] ?? props.inputProps?.["aria-label"],
-                            }),
-                        },
-                    },
-                },
-            },
-        }),
-        [parentTheme]
-    )
+    const selectionTheme = useDatagridSelectionTheme()
     const [tenantId] = useTenantStore()
     // The Voted Channel attribute can only ever be written by the Datafix
     // integration, so the column and filter are gated on the event being
@@ -1090,6 +1086,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
         tenant_id: tenantId,
         election_event_id: electionEventId,
         election_id: electionId,
+        ...(authorizedElectionAlias ? {authorized_to_election_alias: authorizedElectionAlias} : {}),
     }
 
     useEffect(() => {
@@ -1259,6 +1256,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             console.log(``)
             console.log(`Error importing voters: ${err}`)
             updateWidgetFail(currWidget.identifier)
+            notify(t("electionEventScreen.import.importVotersError"), {type: "error"})
         }
     }
 
@@ -1481,7 +1479,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                                     label={String(t("usersAndRolesScreen.users.fields.area"))}
                                     render={(record: IUser) =>
                                         record?.area?.name ? (
-                                            <Chip label={record?.area?.name ?? ""} />
+                                            <Chip label={areaWithPost(record)} />
                                         ) : (
                                             "-"
                                         )
@@ -1703,6 +1701,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                     }}
                     aside={aside}
                     filters={Filters}
+                    filterDefaultValues={authorizedElectionAlias ? {enabled: true} : undefined}
                     disableSyncWithLocation
                 >
                     <LinkedVoterFilter username={linkedVoter} onHandled={onLinkedVoterHandled} />

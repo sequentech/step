@@ -306,8 +306,11 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
+/** The type label is literal text: "Statistical Report (Participation)" has parentheses. */
 const reportRow = (canvasElement: HTMLElement, type: string) =>
-    within(canvasElement).findByRole("row", {name: new RegExp(` ${type} `)})
+    within(canvasElement).findByRole("row", {
+        name: new RegExp(` ${type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `),
+    })
 
 /** The row's cells after its selection checkbox. */
 const cells = (row: HTMLElement) =>
@@ -577,9 +580,9 @@ export const SignaturesColumnSaysWhatEachReportNeeds: Story = {
         await within(await reportRow(canvasElement, "Initialization Report")).findByText(
             needsText(2)
         )
-        await within(await reportRow(canvasElement, "Statistical Report (Participation)")).findByText(
-            needsText(2)
-        )
+        await within(
+            await reportRow(canvasElement, "Statistical Report (Participation)")
+        ).findByText(needsText(2))
         // Activity logs take no signatures.
         expect(cells(await reportRow(canvasElement, "Activity Logs"))).toContain("-")
         // The election returns and the initialization report are signed by the
@@ -652,8 +655,9 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, heldRequest: true},
     play: async ({canvasElement}) => {
         const row = await reportRow(canvasElement, "Statistical Report (Participation)")
+        // The Signatures cell is one line: its pending request opens from "Sign".
         await userEvent.click(
-            await within(row).findByRole("button", {name: i18n.t("signing.results.openRequest")})
+            await within(row).findByRole("button", {name: i18n.t("signing.results.sign")})
         )
         await waitFor(() => expect(signingApi.getRequest).toHaveBeenCalledWith(REQUEST_ID))
         await expect(await within(document.body).findByTestId("signing-code")).toHaveTextContent(

@@ -43,7 +43,7 @@ use serde_json::json;
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::{RecordDeserialize, RecordSerialize};
-use windmill::domain::readiness::CheckKind;
+use windmill::domain::readiness::{CheckKind, ElectionActivity, FindingCode, ReadinessReport};
 use windmill::postgres::configuration_packages::{companion_role_of_event, record_import};
 use windmill::postgres::voter_import::{complete_import_task, record_voter_import};
 use windmill::services::audit_log::AuditActor;
@@ -431,6 +431,18 @@ async fn seal_tested_box(
     )
     .await
     .unwrap();
+}
+
+/// The codes of the tested event's close and seal findings for `election`.
+fn tested_findings(report: &ReadinessReport, election: Uuid) -> Vec<FindingCode> {
+    report
+        .checks
+        .iter()
+        .filter(|check| check.kind == CheckKind::TestedFinished)
+        .flat_map(|check| &check.findings)
+        .filter(|finding| finding.election_id == Some(election.to_string()))
+        .map(|finding| finding.code)
+        .collect()
 }
 
 async fn assert_signed_report(
@@ -1016,6 +1028,132 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .await
             .unwrap();
 
+        // A second Post the test never opened needs no close and no seal,
+        // published or not, and the signed designs of a Post never published
+        // are not required. Once it opens it must close, and be sealed.
+        tx.batch_execute("SAVEPOINT untouched_sibling")
+            .await
+            .unwrap();
+        let sibling = FixtureIds {
+            election: Uuid::new_v4(),
+            ..tested_ids
+        };
+        let official_sibling = FixtureIds {
+            election: Uuid::new_v4(),
+            ..official_ids
+        };
+        // Published on the tested event, a generated draft on the official.
+        for (ids, published) in [(official_sibling, false), (sibling, true)] {
+            tx.execute("INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, external_id, status) VALUES ($1, $2, $3, 'sibling-election', '{}'::jsonb)", &[&ids.election, &tenant, &ids.event]).await.unwrap();
+            let (additional, _) =
+                content_with_algorithm(&tx, ids, DesignDigestAlgorithm::V1, |_| {}, published)
+                    .await;
+            let row = tx.query_one("SELECT manifest FROM sequent_backend.configuration_package WHERE election_event_id = $1", &[&ids.event]).await.unwrap();
+            let mut manifest: Manifest = serde_json::from_value(row.get(0)).unwrap();
+            manifest
+                .content
+                .ballot_designs
+                .extend(additional.ballot_designs);
+            manifest.content_sha256 = manifest.content.sha256().unwrap();
+            let hash =
+                sequent_core::election_config::manifest::sha256_hex(&manifest.to_bytes().unwrap());
+            tx.execute("UPDATE sequent_backend.configuration_package SET manifest = $2, manifest_sha256 = $3 WHERE election_event_id = $1", &[&ids.event, &serde_json::to_value(manifest).unwrap(), &hash]).await.unwrap();
+        }
+        let mut verdicts = Vec::new();
+        // Each history is one the lifecycle guards permit. Closing directly
+        // without starting is a terminal branch of its own, so it is isolated
+        // and rolled back to the untouched state before the Post opens.
+        for (isolated, status) in [
+            // Never touched.
+            (false, json!({})),
+            // Closed directly without ever starting, as Seal at close allows.
+            (
+                true,
+                json!({"voting_status":"CLOSED", "voting_period_dates":{
+                    "first_stopped_at":"2026-10-13T10:00:00Z", "last_stopped_at":"2026-10-13T10:00:00Z"
+                }}),
+            ),
+            // Opened and still open.
+            (
+                false,
+                json!({"voting_status":"OPEN", "voting_period_dates":{
+                    "first_started_at":"2026-10-13T09:00:00Z", "last_started_at":"2026-10-13T09:00:00Z"
+                }}),
+            ),
+            // Opened and closed, its box not sealed yet.
+            (false, closed_status.clone()),
+        ] {
+            if isolated {
+                tx.batch_execute("SAVEPOINT closed_unstarted_sibling")
+                    .await
+                    .unwrap();
+            }
+            tx.execute(
+                "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
+                &[&sibling.election, &status],
+            )
+            .await
+            .unwrap();
+            let report = verify(
+                &tx,
+                &tenant_id,
+                &event_id,
+                &tested_event.to_string(),
+                &actor,
+            )
+            .await
+            .unwrap();
+            verdicts.push(report);
+            if isolated {
+                tx.batch_execute("ROLLBACK TO SAVEPOINT closed_unstarted_sibling")
+                    .await
+                    .unwrap();
+            }
+        }
+        seal_tested_box(&tx, sibling, &tested_db, &tested_key).await;
+        let sealed = verify(
+            &tx,
+            &tenant_id,
+            &event_id,
+            &tested_event.to_string(),
+            &actor,
+        )
+        .await
+        .unwrap();
+        tx.batch_execute("ROLLBACK TO SAVEPOINT untouched_sibling")
+            .await
+            .unwrap();
+        let [untouched, closed_unstarted, opened, unsealed] = &verdicts[..] else {
+            panic!("Four verdicts");
+        };
+        for report in [untouched, closed_unstarted] {
+            assert!(report.passed, "{:#?}", report.checks);
+            assert_eq!(report.evidence.tested.expected_boxes.len(), 1);
+            assert!(report.evidence.tested.elections.iter().any(|election| {
+                election.election_id == sibling.election.to_string()
+                    && election.activity == Some(ElectionActivity::Untouched)
+            }));
+        }
+        assert!(!opened.passed);
+        assert!(
+            tested_findings(opened, sibling.election).contains(&FindingCode::ChannelsOpen),
+            "{:#?}",
+            opened.checks
+        );
+        assert!(!unsealed.passed);
+        assert_eq!(
+            tested_findings(unsealed, sibling.election),
+            [FindingCode::BoxesUnsealed],
+            "{:#?}",
+            unsealed.checks
+        );
+        assert!(sealed.passed, "{:#?}", sealed.checks);
+        assert_eq!(sealed.evidence.tested.expected_boxes.len(), 2);
+        assert_eq!(
+            sealed.evidence.tested.expected_boxes,
+            sealed.evidence.tested.sealed_boxes
+        );
+
         // A generated draft was never used for voting. It must not enlarge
         // the tested publication's required seal scope.
         tx.batch_execute("SAVEPOINT draft_publication")
@@ -1045,8 +1183,8 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .unwrap();
 
         // Matching signed packages are insufficient if both actual
-        // publications omit an approved design. The publication checker used
-        // by publishing permits subsets; readiness requires the whole scope.
+        // publications omit an approved ballot of a Post they publish, as
+        // publication admission refuses it too.
         tx.batch_execute("SAVEPOINT missing_design").await.unwrap();
         for id in [event, tested_event] {
             let row = tx.query_one("SELECT manifest FROM sequent_backend.configuration_package WHERE election_event_id = $1", &[&id]).await.unwrap();
@@ -1462,6 +1600,7 @@ async fn a_post_publication_after_scheduled_enrollment_and_lockdown_is_still_the
     for (revision, (algorithm, unsigned_edit)) in (1..).zip([
         (DesignDigestAlgorithm::V1, false),
         (DesignDigestAlgorithm::V2, false),
+        (DesignDigestAlgorithm::V1, true),
         (DesignDigestAlgorithm::V2, true),
     ]) {
         let ids = FixtureIds {
@@ -1533,6 +1672,7 @@ async fn a_post_publication_after_scheduled_enrollment_and_lockdown_is_still_the
             let restored = checked.restored.clone().expect("scheduled values put back");
             assert_eq!(restored.enrollment, None);
             assert_eq!(restored.locked_down, None);
+            assert_eq!(restored.voting_period_end, None);
             // What the publication's log entry records: the approved digests.
             let logged: Vec<String> = checked
                 .digests
@@ -1540,6 +1680,149 @@ async fn a_post_publication_after_scheduled_enrollment_and_lockdown_is_still_the
                 .map(|digest| digest.sha256.clone())
                 .collect();
             assert_eq!(logged, approved, "{algorithm:?}");
+        }
+    }
+    tx.rollback().await.unwrap();
+}
+
+/// Regression for meta#15651 (rc.52 field report, synthetic data): the
+/// imported package's scheduled events were past-dated and all ran at import.
+/// ALLOW_VOTING_PERIOD_END set every election's `presentation.voting_period_end`
+/// from null to "allowed", which every ballot style embeds, and the first
+/// configuration approval of a Post failed as publication-invalid. Each field
+/// a scheduled or lifecycle task writes into a ballot style, alone and all
+/// together, still passes under V1 and V2; an unsigned edit alongside any of
+/// them is still refused.
+#[tokio::test]
+async fn a_post_publication_after_each_scheduled_change_is_still_the_approved_design() {
+    use sequent_core::ballot::{
+        BallotStyle, ElectionPresentation, Enrollment, LockedDown, VotingPeriodEnd,
+    };
+    use windmill::services::ballot_styles::design_check::check_publication_designs;
+
+    fn event(style: &mut BallotStyle) -> &mut sequent_core::ballot::ElectionEventPresentation {
+        style
+            .election_event_presentation
+            .get_or_insert_with(Default::default)
+    }
+    fn election(style: &mut BallotStyle) -> &mut ElectionPresentation {
+        style
+            .election_presentation
+            .get_or_insert_with(Default::default)
+    }
+    // What each scheduled task writes (the voting start, pause, stop and
+    // close, init report, allow tally and test windows write only statuses
+    // and dates, which no design digest covers).
+    type Change = fn(&mut BallotStyle);
+    let changes: [(&str, Change); 6] = [
+        ("START_ENROLLMENT_PERIOD", |style| {
+            event(style).enrollment = Some(Enrollment::ENABLED)
+        }),
+        ("END_ENROLLMENT_PERIOD", |style| {
+            event(style).enrollment = Some(Enrollment::DISABLED)
+        }),
+        ("START_LOCKDOWN_PERIOD", |style| {
+            event(style).locked_down = Some(LockedDown::LOCKED_DOWN)
+        }),
+        ("END_LOCKDOWN_PERIOD", |style| {
+            event(style).locked_down = Some(LockedDown::NOT_LOCKED_DOWN)
+        }),
+        ("ALLOW_VOTING_PERIOD_END allowed", |style| {
+            election(style).voting_period_end = Some(VotingPeriodEnd::ALLOWED)
+        }),
+        ("ALLOW_VOTING_PERIOD_END disallowed", |style| {
+            election(style).voting_period_end = Some(VotingPeriodEnd::DISALLOWED)
+        }),
+    ];
+    // As on ovcs-server: enrollment closed, then the voting period end allowed.
+    let field_report: Change = |style| {
+        event(style).enrollment = Some(Enrollment::DISABLED);
+        election(style).voting_period_end = Some(VotingPeriodEnd::ALLOWED);
+    };
+    let all: Change = |style| {
+        event(style).enrollment = Some(Enrollment::ENABLED);
+        event(style).locked_down = Some(LockedDown::LOCKED_DOWN);
+        election(style).voting_period_end = Some(VotingPeriodEnd::ALLOWED);
+    };
+    let mut cases: Vec<(&str, Change)> = changes.to_vec();
+    cases.push(("the rc.52 field report", field_report));
+    cases.push(("all of them", all));
+
+    let mut db = schema::pool().await.get().await.unwrap();
+    let tx = db.transaction().await.unwrap();
+    let tenant = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+        &[&tenant, &format!("post-scheduled-all-{tenant}")],
+    )
+    .await
+    .unwrap();
+
+    let mut revision = 0;
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        for (name, change) in &cases {
+            for unsigned_edit in [false, true] {
+                revision += 1;
+                let ids = FixtureIds {
+                    tenant,
+                    event: Uuid::new_v4(),
+                    election: Uuid::new_v4(),
+                    area: Uuid::new_v4(),
+                };
+                tx.execute("INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol, status) VALUES ($1, $2, 'RSA256', '{}'::jsonb)", &[&ids.event, &tenant]).await.unwrap();
+                tx.execute("INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, status, permission_label) VALUES ($1, $2, $3, '{}'::jsonb, 'post-synthetic')", &[&ids.election, &tenant, &ids.event]).await.unwrap();
+                tx.execute("INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name) VALUES ($1, $2, $3, 'Synthetic Post area')", &[&ids.area, &tenant, &ids.event]).await.unwrap();
+                let (content, publication) =
+                    published_content_with_algorithm(&tx, ids, algorithm, |style| {
+                        change(style);
+                        if unsigned_edit {
+                            election(style).grace_period_secs = Some(600);
+                        }
+                    })
+                    .await;
+                let approved: Vec<String> = content
+                    .ballot_designs
+                    .iter()
+                    .map(|design| design.sha256.clone())
+                    .collect();
+                imported_manifest(&tx, ids, revision, content).await;
+
+                let checked = check_publication_designs(
+                    &tx,
+                    &tenant.to_string(),
+                    &ids.event.to_string(),
+                    &publication.to_string(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                if unsigned_edit {
+                    assert_eq!(checked.mismatches.len(), 1, "{algorithm:?} {name}");
+                    assert_eq!(checked.restored, None, "{algorithm:?} {name}");
+                    assert!(
+                        checked.mismatches[0]
+                            .to_string()
+                            .contains("not the approved design"),
+                        "{algorithm:?} {name}"
+                    );
+                } else {
+                    assert!(
+                        checked.mismatches.is_empty(),
+                        "{algorithm:?} {name}: {:?}",
+                        checked.mismatches
+                    );
+                    let restored = checked.restored.clone().expect("scheduled values put back");
+                    assert_eq!(restored.enrollment, None, "{name}");
+                    assert_eq!(restored.locked_down, None, "{name}");
+                    assert_eq!(restored.voting_period_end, None, "{name}");
+                    let logged: Vec<String> = checked
+                        .digests
+                        .iter()
+                        .map(|digest| digest.sha256.clone())
+                        .collect();
+                    assert_eq!(logged, approved, "{algorithm:?} {name}");
+                }
+            }
         }
     }
     tx.rollback().await.unwrap();

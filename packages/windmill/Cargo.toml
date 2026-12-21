@@ -103,6 +103,11 @@ aws-smithy-types = { version = "1.3" }
 aws-sdk-secretsmanager = "1.66"
 
 wrap-map-err = { path = "../wrap-map-err" }
+# A configuration package application imports its schedule into Projects
+# through the same host boundary the authenticated gateway uses.
+sequent-plugin-api = { path = "../plugins/api" }
+sequent-plugin-host = { path = "../plugins/host" }
+sequent-plugin-projects = { path = "../plugins/projects" }
 electoral-log = { path = "../electoral-log" }
 messaging = { path = "../messaging" }
 sequent-core = { path = "../sequent-core", features = ["reports", "s3", "keycloak", "log", "probe", "areas", "default_features", "plugins_wit", "sqlite", "monitoring", "election_config_signing"] }

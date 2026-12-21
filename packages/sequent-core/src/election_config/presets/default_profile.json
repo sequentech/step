@@ -156,7 +156,7 @@
             {
               "alias": "scanovate-registration",
               "config": {
-                "attributes-to-store": "{\"philippinePassport\":[{\"UserAttribute\":\"firstName\",\"attributePath\":\"/first_name_english\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"lastName\",\"attributePath\":\"/last_name_english\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"sequent.read-only.id-card-number\",\"attributePath\":\"/document_number\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"dateOfBirth\",\"attributePath\":\"/date_of_birth\",\"process\":\"ocr\",\"sourceDateFormat\":\"yyyy-MM-dd\",\"storeDateFormat\":\"yyyy-MM-dd\",\"type\":\"date\"},{\"UserAttribute\":\"issuingCountry\",\"attributePath\":\"/issuing_country_code\",\"process\":\"ocr\",\"type\":\"text\"}]}",
+                "attributes-to-store": "{\"philippinePassport\":[{\"UserAttribute\":\"firstName\",\"attributePath\":\"/first_name_english\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"lastName\",\"attributePath\":\"/last_name_english\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"middleName\",\"attributePath\":\"/middle_name\",\"process\":\"viz\",\"type\":\"text\"},{\"UserAttribute\":\"sequent.read-only.id-card-number\",\"attributePath\":\"/document_number\",\"process\":\"ocr\",\"type\":\"text\"},{\"UserAttribute\":\"dateOfBirth\",\"attributePath\":\"/date_of_birth\",\"process\":\"ocr\",\"sourceDateFormat\":\"yyyy-MM-dd\",\"storeDateFormat\":\"yyyy-MM-dd\",\"type\":\"date\"},{\"UserAttribute\":\"issuingCountry\",\"attributePath\":\"/issuing_country_code\",\"process\":\"ocr\",\"type\":\"text\"}]}",
                 "attributes-to-validate": "{\"philippinePassport\":[{\"attributePath\":\"/date_of_expiry\",\"errorMsg\":\"scanovateAttributesError\",\"isBeforeDateValue\":\"now\",\"process\":\"ocr\",\"sourceDateFormat\":\"yyyy-MM-dd\",\"type\":\"isBeforeDateValue\"}]}",
                 "doc-id-type": "sequent.read-only.id-card-type",
                 "document-liveness-url": "{{scanovate_document_liveness_url}}",
@@ -185,7 +185,7 @@
                 "reply-by-hours": "72",
                 "search-attributes": "firstName,middleName,lastName,dateOfBirth",
                 "telUserAttribute": "sequent.read-only.mobile-number",
-                "unset-attributes": "email,sequent.read-only.mobile-number,sequent.read-only.id-card-number-validated",
+                "unset-attributes": "sequent.read-only.id-card-number-validated",
                 "update-attributes": "sequent.read-only.id-card-number-validated,email,sequent.read-only.mobile-number,sequent.read-only.id-card-number,sequent.read-only.id-card-type"
               }
             },
@@ -227,7 +227,10 @@
         "mobile",
         "sequent.read-only.id-card-type",
         "sequent.read-only.id-card-number",
-        "sequent.read-only.id-card-number-validated"
+        "sequent.read-only.id-card-number-validated",
+        "middleNameOcrTier",
+        "middleNameOcrPresent",
+        "middleNameSource"
       ],
       "required_parameters": [],
       "requires": [

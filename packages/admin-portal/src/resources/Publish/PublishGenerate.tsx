@@ -18,6 +18,11 @@ import {PublishStatus} from "./EPublishStatus"
 import {usePublishPermissions} from "./usePublishPermissions"
 import PublishExport from "./PublishExport"
 import {DesignReview} from "./DesignReview"
+import {
+    ESkippedElectionsVariant,
+    type ISkippedElection,
+    SkippedElectionsAlert,
+} from "./SkippedElectionsAlert"
 import {designPublishOffered} from "@/lib/signing/operationalApprovalPolicy"
 import {
     CHECK_BALLOT_PUBLICATION_DESIGN,
@@ -87,6 +92,8 @@ export type TPublishGenerate = {
     onlineModeEnabled: IChannelButtonInfo
     earlyVotingEnabled: IChannelButtonInfo
     telephoneVotingEnabled: IChannelButtonInfo
+    /** The elections this event publication leaves out, with why. */
+    skippedElections?: ISkippedElection[]
 }
 
 export const PublishGenerate: React.FC<TPublishGenerate> = ({
@@ -106,9 +113,11 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
     onlineModeEnabled,
     earlyVotingEnabled,
     telephoneVotingEnabled,
+    skippedElections = [],
 }): React.JSX.Element => {
     const {t} = useTranslation()
     const notify = useNotify()
+    const [skippedDismissedFor, setSkippedDismissedFor] = useState<string | Identifier | null>(null)
 
     const {
         canReadPublish,
@@ -207,6 +216,13 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
 
     return (
         <Box sx={{flexGrow: 2, flexShrink: 0}}>
+            {ballotPublicationId && skippedDismissedFor !== ballotPublicationId ? (
+                <SkippedElectionsAlert
+                    variant={ESkippedElectionsVariant.PUBLICATION}
+                    skipped={skippedElections}
+                    onClose={() => setSkippedDismissedFor(ballotPublicationId)}
+                />
+            ) : null}
             {!readOnly && (
                 <PublishActions
                     ballotPublicationId={ballotPublicationId}

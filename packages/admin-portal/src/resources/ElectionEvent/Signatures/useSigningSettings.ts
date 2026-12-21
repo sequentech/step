@@ -37,7 +37,7 @@ import {
     GET_SIGNING_REQUESTS,
     GET_SIGNING_RULES,
     GET_SIGNING_RULE_CAPACITIES,
-    GET_WAITING_SIGNING_REQUESTS,
+    SIGNING_WAITING_REQUESTS,
     SIGNING_EVENT_INFO,
     SIGNING_DELETE_ISSUER,
     SIGNING_EXPORT_REQUESTS,
@@ -148,9 +148,8 @@ export function useSigningRequests(
 }
 
 /**
- * The sign permissions whose requests a signer finds in Hasura: every
- * action's but a trustee's, whose requests the trustee's ceremony step reads
- * through Harvest.
+ * The sign permissions whose requests are on a signer's waiting list: every
+ * action's but a trustee's, whose requests the trustee's ceremony step reads.
  */
 export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Array.from(
     new Set(
@@ -170,11 +169,6 @@ const useHolds = () => {
     )
 }
 
-/**
- * The event's requests waiting for signatures of the actions the user may
- * sign, in their Posts, oldest first: one query per `sign-<action>` they
- * hold, each as that role (its select permission keeps to its action).
- */
 /** The listed sign permissions the user holds ([`LISTED_SIGN_PERMISSIONS`]). */
 export function useListedSignPermissions() {
     const holds = useHolds()
@@ -184,6 +178,11 @@ export function useListedSignPermissions() {
 /** How often the waiting requests are read again while the page is visible. */
 export const WAITING_REFRESH_MS = 30_000
 
+/**
+ * The event's waiting requests the user may sign, in their Posts, and those
+ * they signed, oldest first. The server decides who may sign: it leaves out
+ * a request the user may not sign.
+ */
 export function useWaitingSigningRequests(
     electionEventId: string,
     {refreshMs = WAITING_REFRESH_MS}: {refreshMs?: number} = {}
@@ -221,35 +220,32 @@ export function useWaitingSigningRequests(
     }, [roles.length, refreshMs, reload])
 
     useEffect(() => {
+        const [role] = roles
+        if (!role) {
+            setRequests([])
+            return
+        }
         let current = true
-        Promise.all(
-            roles.map((role) =>
-                client.query<{sequent_backend_signing_request: IWaitingSigningRequest[]}>({
-                    query: GET_WAITING_SIGNING_REQUESTS,
-                    variables: {electionEventId},
-                    // The same query as each role: never merged in flight nor in the cache.
-                    context: {...asRole(role), queryDeduplication: false},
-                    fetchPolicy: "no-cache",
-                })
-            )
-        ).then(
-            (answers) => {
-                if (!current) return
-                const byId = new Map<string, IWaitingSigningRequest>()
-                for (const {data} of answers) {
-                    for (const request of data?.sequent_backend_signing_request ?? []) {
-                        byId.set(request.id, request)
-                    }
-                }
-                setError(false)
-                setRequests(
-                    Array.from(byId.values()).sort((a, b) =>
-                        a.created_at.localeCompare(b.created_at)
+        client
+            .query<{signingWaitingRequests: {requests: IWaitingSigningRequest[]}}>({
+                query: SIGNING_WAITING_REQUESTS,
+                variables: {electionEventId},
+                // The server reads every role the token carries; any sign role sends it.
+                context: asRole(role),
+                fetchPolicy: "no-cache",
+            })
+            .then(
+                ({data}) => {
+                    if (!current) return
+                    setError(false)
+                    setRequests(
+                        [...(data?.signingWaitingRequests?.requests ?? [])].sort((a, b) =>
+                            a.created_at.localeCompare(b.created_at)
+                        )
                     )
-                )
-            },
-            () => current && setError(true)
-        )
+                },
+                () => current && setError(true)
+            )
         return () => {
             current = false
         }

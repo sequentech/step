@@ -651,15 +651,88 @@ pub fn caller_groups_deleted(
     lost
 }
 
+/// Why the admin doing a reset can't do it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum CallerRefusal {
+    /// Their account gets access from `groups`, which the reset deletes.
+    GroupsDeleted { groups: Vec<String> },
+    /// They would lose `roles`, which their groups give them now.
+    RolesLost { roles: Vec<String> },
+    /// Users hold `emails`, which belonged to other users before the first
+    /// import, and the realm won't let the reset free them, for `why`.
+    EmailsHeld { emails: Vec<String>, why: String },
+}
+
+impl std::fmt::Display for CallerRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallerRefusal::GroupsDeleted { groups } => write!(
+                f,
+                "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups the reset keeps reset the tenant",
+                groups.join(", ")
+            ),
+            CallerRefusal::RolesLost { roles } => write!(
+                f,
+                "Your account would lose roles its groups give it now ({}): have an admin who keeps those roles reset the tenant",
+                roles.join(", ")
+            ),
+            CallerRefusal::EmailsHeld { emails, why } => write!(
+                f,
+                "Users hold emails that belonged to other users before the first import ({}), and the reset can't free them because {why}: change those users' emails, then reset again",
+                emails.join(", ")
+            ),
+        }
+    }
+}
+
+/// The caller check passed: the admin doing the reset keeps their account
+/// and access. Claiming the tenant takes one, so a reset the check refuses
+/// stops before the tenant is locked.
+#[derive(Debug)]
+pub struct CallerKept(());
+
+/// The caller check's verdict: a `CallerKept` only when nothing refused.
+pub fn caller_kept(refusal: Option<CallerRefusal>) -> Result<CallerKept> {
+    match refusal {
+        None => Ok(CallerKept(())),
+        Some(refusal) => Err(anyhow!("{refusal}")),
+    }
+}
+
+/// The roles that the caller's groups give them `now` and that neither the
+/// groups restored give them `after` nor are theirs `direct`ly.
+pub fn roles_lost(
+    now: &BTreeSet<String>,
+    after: &BTreeSet<String>,
+    direct: &BTreeSet<String>,
+) -> Vec<String> {
+    now.iter()
+        .filter(|role| !after.contains(*role) && !direct.contains(*role))
+        .cloned()
+        .collect()
+}
+
 /// Checks, before anything is changed, that restoring `baseline` keeps the
 /// account and access of `keep_user`, the admin doing the reset.
-#[instrument(skip(client, baseline), err)]
 pub async fn check_caller(
     client: &PubKeycloakAdmin,
     realm: &str,
     baseline: &RealmBaseline,
     keep_user: &str,
-) -> Result<()> {
+) -> Result<CallerKept> {
+    caller_kept(caller_refusal(client, realm, baseline, keep_user).await?)
+}
+
+/// Why restoring `baseline` would cost `keep_user`, the admin doing the
+/// reset, their account or access, if it would.
+#[instrument(skip(client, baseline), err)]
+pub async fn caller_refusal(
+    client: &PubKeycloakAdmin,
+    realm: &str,
+    baseline: &RealmBaseline,
+    keep_user: &str,
+) -> Result<Option<CallerRefusal>> {
     let admin = Admin { client, realm };
     let current: Vec<String> = admin.groups().await?.into_keys().collect();
     let recorded: Vec<String> = baseline.groups.iter().map(|g| g.path.clone()).collect();
@@ -669,12 +742,9 @@ pub async fn check_caller(
         .iter()
         .filter_map(|g| str_field(g, "path"))
         .collect();
-    let lost = caller_groups_deleted(&current, &recorded, &caller);
-    if !lost.is_empty() {
-        return Err(anyhow!(
-            "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups the reset keeps reset the tenant",
-            lost.join(", ")
-        ));
+    let groups = caller_groups_deleted(&current, &recorded, &caller);
+    if !groups.is_empty() {
+        return Ok(Some(CallerRefusal::GroupsDeleted { groups }));
     }
     // Surviving groups go back to their recorded roles: the caller must
     // not lose a role that only those groups give.
@@ -703,16 +773,9 @@ pub async fn check_caller(
             .await?,
         &admin.client_roles(&format!("users/{keep_user}")).await?,
     );
-    let lost: Vec<String> = now
-        .iter()
-        .filter(|role| !after.contains(*role) && !direct.contains(*role))
-        .cloned()
-        .collect();
-    if !lost.is_empty() {
-        return Err(anyhow!(
-            "Your account would lose roles its groups give it now ({}): have an admin who keeps those roles reset the tenant",
-            lost.join(", ")
-        ));
+    let roles = roles_lost(&now, &after, &direct);
+    if !roles.is_empty() {
+        return Ok(Some(CallerRefusal::RolesLost { roles }));
     }
     // The emails the restore frees for their recorded owners: checked here,
     // before anything is deleted, so that a realm that refuses it stops the
@@ -721,15 +784,14 @@ pub async fn check_caller(
     if !conflicts.is_empty() {
         let settings = admin.get("", &[]).await?;
         let profile = admin.get("users/profile", &[]).await?;
-        if let Some(reason) = why_emails_cannot_be_freed(&settings, &profile) {
-            let emails: Vec<&str> = conflicts.iter().map(|(_, e)| e.as_str()).collect();
-            return Err(anyhow!(
-                "Users hold emails that belonged to other users before the first import ({}), and the reset can't free them because {reason}: change those users' emails, then reset again",
-                emails.join(", ")
-            ));
+        if let Some(why) = why_emails_cannot_be_freed(&settings, &profile) {
+            return Ok(Some(CallerRefusal::EmailsHeld {
+                emails: conflicts.into_iter().map(|(_, email)| email).collect(),
+                why: why.to_string(),
+            }));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The paths and every parent path: a subgroup's members get its parents'
@@ -1411,6 +1473,54 @@ mod tests {
             &profile(json!({"roles": ["user"]}))
         )
         .is_some());
+    }
+
+    fn set(v: &[&str]) -> BTreeSet<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_roles_that_nothing_else_gives_are_lost() {
+        let now = set(&[
+            "admin",
+            "publish-election-write",
+            "sign-generate-vvpat",
+            "realm-management:view-users",
+        ]);
+        let after = set(&["admin", "realm-management:view-users"]);
+        let direct = set(&["sign-generate-vvpat"]);
+        assert_eq!(
+            roles_lost(&now, &after, &direct),
+            s(&["publish-election-write"])
+        );
+        assert!(roles_lost(&now, &now, &set(&[])).is_empty());
+    }
+
+    #[test]
+    fn a_refused_caller_check_gives_nothing_to_claim_the_tenant_with() {
+        let refused = caller_kept(Some(CallerRefusal::RolesLost {
+            roles: s(&["publish-election-write", "sign-generate-vvpat"]),
+        }));
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "Your account would lose roles its groups give it now (publish-election-write, sign-generate-vvpat): have an admin who keeps those roles reset the tenant"
+        );
+        assert!(caller_kept(None).is_ok());
+    }
+
+    #[test]
+    fn a_caller_refusal_says_what_it_is_about() {
+        let refusal = CallerRefusal::GroupsDeleted {
+            groups: s(&["/new"]),
+        };
+        assert_eq!(
+            serde_json::to_value(&refusal).unwrap(),
+            json!({"reason": "groups_deleted", "groups": ["/new"]})
+        );
+        assert_eq!(
+            refusal.to_string(),
+            "Your account gets access from groups the reset deletes (/new): have an admin whose access comes from groups the reset keeps reset the tenant"
+        );
     }
 
     #[test]

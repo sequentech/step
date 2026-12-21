@@ -280,7 +280,12 @@ pub fn compile_v10(
         if name == "t" && translation {
             return Ok(());
         }
-        if matches!(name, "t" | "number" | "date") || name.starts_with("studio_") {
+        // A bare {{number}} or {{date}} is a field lookup at STEP runtime,
+        // e.g. the enrollment status row number; only helper calls are refused.
+        let bare_field = helper.params.is_empty() && helper.hash.is_empty();
+        if (matches!(name, "t") || (matches!(name, "number" | "date") && !bare_field))
+            || name.starts_with("studio_")
+        {
             return Err(unsupported(name));
         }
         if (!helper.params.is_empty() || !helper.hash.is_empty()) && !HELPERS.contains(&name) {

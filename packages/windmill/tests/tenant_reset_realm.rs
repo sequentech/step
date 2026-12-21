@@ -7,6 +7,7 @@
 
 use reqwest::Url;
 use sequent_core::services::keycloak::PubKeycloakAdmin;
+use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1061,6 +1062,32 @@ async fn the_caller_must_not_lose_access_or_email() {
         .unwrap()
         .fields
         .insert("email".into(), json!("alice@example.com"));
+    check_caller(&client, REALM, &baseline, &admin)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_admin_keeps_the_roles_the_signed_package_gives_its_group() {
+    // The OVCS signed packages give `/admin` these two, which the installed
+    // realm's group lacks; the reset gives them back, so it doesn't refuse.
+    let keycloak = FakeKeycloak::start(installed());
+    let client = keycloak.client();
+    let baseline = capture_realm(&client, REALM).await.unwrap();
+    let admin = keycloak.realm().user_id("admin");
+    let group = keycloak.realm().group_id("/admin").unwrap();
+    keycloak
+        .realm()
+        .groups
+        .iter_mut()
+        .find(|g| g.id == group)
+        .unwrap()
+        .realm_roles
+        .extend([
+            Permissions::PUBLISH_ELECTION_WRITE.to_string(),
+            Permissions::SIGN_GENERATE_VVPAT.to_string(),
+        ]);
+
     check_caller(&client, REALM, &baseline, &admin)
         .await
         .unwrap();

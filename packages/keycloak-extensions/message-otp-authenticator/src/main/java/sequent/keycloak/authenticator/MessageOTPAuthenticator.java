@@ -339,40 +339,36 @@ public class MessageOTPAuthenticator
               isOtl);
         }
       } else {
-        // invalid
+        // invalid: the code page again, also where this step is one of the alternatives, as
+        // Keycloak's own code form does. Handing over to the next alternative would end the sign-in
+        // in an error page for a voter who has no other way.
         boolean attemptsExhausted = Utils.registerFailedAttempt(authSession, configMap, challenge);
         context.getEvent().error(attemptsExhausted ? TOO_MANY_ATTEMPTS : INVALID_CODE);
 
-        AuthenticationExecutionModel execution = context.getExecution();
-        if (execution.isRequired()) {
-          Response page;
-          if (attemptsExhausted) {
-            page = exhaustedForm(context, configMap, messageCourier, deferredUser);
-          } else {
-            LoginFormsProvider form =
-                context
-                    .form()
-                    .setError(
-                        context.form().getMessage("messageOtp.auth.codeInvalid")
-                            + "<br><br>code_id: "
-                            + sessionId);
-            page = codeForm(context, form, configMap, messageCourier, deferredUser, false, false);
-          }
-          context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
-
-          Utils.sendFeedback(
-              config,
-              session,
-              user,
-              authSession,
-              messageCourier,
-              /* success */ false,
-              deferredUser,
-              isOtl);
-
-        } else if (execution.isConditional() || execution.isAlternative()) {
-          context.attempted();
+        Response page;
+        if (attemptsExhausted) {
+          page = exhaustedForm(context, configMap, messageCourier, deferredUser);
+        } else {
+          LoginFormsProvider form =
+              context
+                  .form()
+                  .setError(
+                      context.form().getMessage("messageOtp.auth.codeInvalid")
+                          + "<br><br>code_id: "
+                          + sessionId);
+          page = codeForm(context, form, configMap, messageCourier, deferredUser, false, false);
         }
+        context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, page);
+
+        Utils.sendFeedback(
+            config,
+            session,
+            user,
+            authSession,
+            messageCourier,
+            /* success */ false,
+            deferredUser,
+            isOtl);
       }
 
     } catch (IOException error) {

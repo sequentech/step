@@ -192,6 +192,7 @@ describe("rules", () => {
                 actions: [
                     SigningAction.GenerateElectionReturns,
                     SigningAction.GenerateReports,
+                    SigningAction.GenerateVvpat,
                     SigningAction.TransmitResults,
                 ],
             },

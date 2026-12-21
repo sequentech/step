@@ -426,7 +426,12 @@ fn candidates_print_one_table_per_contest_in_the_column_block() {
         })
     };
     let mut first = data["reports"][0].as_object().unwrap().clone();
-    first.extend(contest("Senator", &["Ana", "Ben"]).as_object().unwrap().clone());
+    first.extend(
+        contest("Senator", &["Ana", "Ben"])
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
     data.insert(
         "reports".into(),
         json!([first, contest("Party-list", &["Uno", "Dos", "Tres"])]),
@@ -436,12 +441,17 @@ fn candidates_print_one_table_per_contest_in_the_column_block() {
 
     let columns = &rendered[rendered.find(r#"<div class="candidate-columns">"#).unwrap()..];
     assert_eq!(columns.matches(r#"<table class="candidates">"#).count(), 2);
-    assert_eq!(columns.matches(r#"<td class="votes">VOTES</td>"#).count(), 2);
+    assert_eq!(
+        columns.matches(r#"<td class="votes">VOTES</td>"#).count(),
+        2
+    );
     assert!(text.contains(r#"<td class="name">Senator</td>"#), "{text}");
     assert!(text.contains(r#"<td class="name">Tres</td>"#), "{text}");
     assert!(!text.contains("VOTES GARNERED"), "{text}");
     assert!(
-        text.contains(r#"<strong>Number of Ballots Counted:</strong> </td> <td class="value"> 0 </td>"#),
+        text.contains(
+            r#"<strong>Number of Ballots Counted:</strong> </td> <td class="value"> 0 </td>"#
+        ),
         "{text}"
     );
 
@@ -451,8 +461,5 @@ fn candidates_print_one_table_per_contest_in_the_column_block() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(
-        text.contains(r#"<td class="value"> 1,234 </td>"#),
-        "{text}"
-    );
+    assert!(text.contains(r#"<td class="value"> 1,234 </td>"#), "{text}");
 }

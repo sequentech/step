@@ -11,27 +11,91 @@ fn only_sources_whose_facts_the_platform_records_are_connected() {
     let producer = |source: DataSourceId| source.spec().producer;
     for source in [
         VoterTurnout,
+        TestVoting,
         EnrollmentDecisions,
         PollStatus,
+        FinalTestingLockdown,
         CountingTransmission,
         VotingEnrollmentActivity,
         AccessSecurity,
     ] {
         assert_eq!(producer(source), Producer::Available, "{source}");
     }
-    let pending = [
-        (TestVoting, PendingProducer::TestElectionDesignation),
-        (
-            FinalTestingLockdown,
-            PendingProducer::FinalTestingLockdownState,
-        ),
-        (AttackDetections, PendingProducer::AttackDetectionFeed),
-        (Helpdesk, PendingProducer::HelpdeskIntegration),
+    let interim = [
+        (VotingCredentials, InterimRule::CredentialsAtPasswordSet),
+        (AttackDetections, InterimRule::DetectionsBySignInRules),
+        (Helpdesk, InterimRule::IssuesRecordedInStep),
     ];
-    for (source, reason) in pending {
-        assert_eq!(producer(source), Producer::Pending(reason), "{source}");
+    for (source, rule) in interim {
+        assert_eq!(producer(source), Producer::Interim(rule), "{source}");
     }
+    assert!(
+        DataSourceId::iter().all(|source| producer(source).counts()),
+        "no source is left pending"
+    );
     assert_eq!(DataSourceId::iter().count(), 11);
+}
+
+/// Attack detections are counted by Step's sign-in rules until a detection
+/// feed exists, by category, for the whole event.
+#[test]
+fn attack_detections_are_counted_by_sign_in_rules_until_a_feed_exists() {
+    let rule = InterimRule::DetectionsBySignInRules;
+    let spec = DataSourceId::AttackDetections.spec();
+    assert_eq!(spec.producer, Producer::Interim(rule));
+    assert_eq!(rule.stands_in_for(), PendingProducer::AttackDetectionFeed);
+    assert_eq!(rule.notice(), Notice::DetectionsBySignInRules);
+    assert_eq!(spec.counting_unit, CountingUnit::Detections);
+    assert_eq!(spec.measures, [Measure::Detections]);
+    assert!(spec.counts_per_hour(Measure::Detections));
+    assert!(spec.may_group_by("category"));
+    for dimension in ["region", "post", "country"] {
+        assert!(!spec.may_group_by(dimension), "{dimension}");
+    }
+    assert_eq!(
+        DetectionCategory::iter()
+            .map(|category| (category.to_string(), category.label()))
+            .collect::<Vec<_>>(),
+        [
+            ("brute_force".to_string(), "Brute force"),
+            ("credential_stuffing".to_string(), "Credential stuffing"),
+            ("otp_abuse".to_string(), "OTP abuse"),
+        ]
+    );
+    assert_eq!(
+        "otp_abuse".parse::<DetectionCategory>(),
+        Ok(DetectionCategory::OtpAbuse)
+    );
+    assert!("bot_traffic".parse::<DetectionCategory>().is_err());
+}
+
+/// Helpdesk issues are the ones recorded in Step until a helpdesk system is
+/// connected; an issue is pending until it is resolved.
+#[test]
+fn helpdesk_issues_are_recorded_in_step_until_a_helpdesk_is_connected() {
+    let rule = InterimRule::IssuesRecordedInStep;
+    let spec = DataSourceId::Helpdesk.spec();
+    assert_eq!(spec.producer, Producer::Interim(rule));
+    assert_eq!(rule.stands_in_for(), PendingProducer::HelpdeskIntegration);
+    assert_eq!(rule.notice(), Notice::IssuesRecordedInStep);
+    assert_eq!(spec.counting_unit, CountingUnit::ReportedIssues);
+    assert_eq!(spec.measures, [Measure::Issues, Measure::PendingIssues]);
+    assert!(spec.counts_per_hour(Measure::Issues));
+    for dimension in ["region", "post", "category"] {
+        assert!(spec.may_group_by(dimension), "{dimension}");
+    }
+    use HelpdeskIssueStatus as S;
+    assert_eq!(
+        S::iter()
+            .map(|status| status.to_string())
+            .collect::<Vec<_>>(),
+        ["OPEN", "IN_PROGRESS", "RESOLVED"]
+    );
+    assert!(S::Open.is_pending());
+    assert!(S::InProgress.is_pending());
+    assert!(!S::Resolved.is_pending());
+    assert_eq!("IN_PROGRESS".parse::<S>(), Ok(S::InProgress));
+    assert!("CLOSED".parse::<S>().is_err());
 }
 
 /// Credentials are counted by a stand-in until DEV-ENROLLMENT's event
@@ -52,6 +116,51 @@ fn credentials_are_counted_at_the_password_until_their_event_exists() {
     let spec = DataSourceId::VotingCredentials.spec();
     assert_eq!(spec.counting_unit, CountingUnit::ApprovedVoters);
     assert!(spec.counts_per_hour(Measure::CredentialsIssued));
+}
+
+/// Test voting counts the pre-enrolled voters who cast a ballot in an ERT
+/// test twin, each once, and puts the test votes in hours; its Posts are
+/// the official ones the twins copy.
+#[test]
+fn test_voting_counts_pre_enrolled_voters_who_cast_a_test_ballot() {
+    let spec = DataSourceId::TestVoting.spec();
+    assert_eq!(spec.producer, Producer::Available);
+    assert_eq!(spec.counting_unit, CountingUnit::DistinctPreEnrolledVoters);
+    assert_eq!(spec.measures, [Measure::PreEnrolled, Measure::TestVoted]);
+    assert!(spec.counts_per_hour(Measure::TestVoted));
+    assert!(!spec.counts_per_hour(Measure::PreEnrolled));
+    for dimension in ["region", "post", "country"] {
+        assert!(spec.may_group_by(dimension), "{dimension}");
+    }
+    assert_eq!(spec.voter_dimensions, VoterDimensions::Configured);
+}
+
+/// Final testing and lockdown counts Posts: each is not tested, tested or
+/// locked down, and a locked down Post was tested.
+#[test]
+fn final_testing_counts_posts_tested_and_locked_down() {
+    use PostState as S;
+    let spec = DataSourceId::FinalTestingLockdown.spec();
+    assert_eq!(spec.producer, Producer::Available);
+    assert_eq!(spec.counting_unit, CountingUnit::PostsInScope);
+    assert_eq!(
+        spec.measures,
+        [Measure::Posts, Measure::Tested, Measure::LockedDown]
+    );
+    assert_eq!(spec.states, [S::NotTested, S::Tested, S::LockedDown]);
+    let reached = |state: PostState| {
+        spec.measures
+            .iter()
+            .filter(|measure| state.has_reached(**measure))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reached(S::NotTested), [Measure::Posts]);
+    assert_eq!(reached(S::Tested), [Measure::Posts, Measure::Tested]);
+    assert_eq!(
+        reached(S::LockedDown),
+        [Measure::Posts, Measure::Tested, Measure::LockedDown]
+    );
 }
 
 /// Failed sign-ins split by whether the username named an account, and
@@ -86,7 +195,7 @@ fn activity_counts_first_votes_and_approvals_only() {
 
 #[test]
 fn a_connected_source_offers_no_measure_only_a_pending_producer_counts() {
-    let pending_only = [Measure::CredentialsIssued, Measure::TestVoted];
+    let pending_only = [Measure::CredentialsIssued];
     for source in DataSourceId::iter() {
         let spec = source.spec();
         if spec.producer != Producer::Available {

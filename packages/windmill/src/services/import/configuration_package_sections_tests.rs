@@ -238,30 +238,65 @@ fn the_kept_grant_is_the_one_the_realm_upgrade_gives() {
 }
 
 #[test]
-fn a_newer_workbook_naming_the_rules_signature_blocks_on_an_older_realm() {
-    // Why the shared rc.42 workbook must not gain the row before receivers
-    // upgrade: a realm without the role refuses the whole section.
+fn a_catalog_role_the_realm_lacks_is_created_not_refused() {
+    // A realm whose permission migration never ran lacks a role this release
+    // knows: the import creates it and grants it, instead of refusing.
     let wanted = read_group_roles(NEW_WORKBOOK).unwrap();
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
+    assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+    assert!(preview.needs_apply);
     assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: sign-change-signing-rules"]
+        preview.changes,
+        json!([
+            {"role": SIGNER, "action": format!("will create role {SIGNER}")},
+            {"group": "admin", "action": "create", "add": ["sign-change-signing-rules", "tally"], "remove": []},
+        ])
+    );
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn a_catalog_role_the_realm_has_is_not_created() {
+    let wanted = vec![GroupRoles {
+        group: "admin".into(),
+        roles: set(&["tally"]),
+    }];
+    let current = BTreeMap::from([("admin".to_string(), set(&["tally"]))]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert!(roles_to_create(&wanted, &realm_roles()).is_empty());
+    assert!(!preview.needs_apply);
+    assert!(preview.blockers.is_empty());
+    assert_eq!(
+        preview.changes,
+        json!([{"group": "admin", "action": "unchanged", "add": [], "remove": []}])
     );
 }
 
 #[test]
 fn an_unknown_role_blocks_before_any_group_changes() {
     // The importer would fail on this row after changing earlier groups; the
-    // preview stops the whole section first.
+    // preview stops the whole section first. A name the release does not
+    // know is never created.
     let wanted = vec![GroupRoles {
         group: "admin".into(),
-        roles: set(&["tally", "not-a-role"]),
+        roles: set(&["tally", "not-a-role", SIGNER]),
     }];
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
-    assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: not-a-role"]
-    );
+    assert_eq!(preview.blockers.len(), 1);
+    assert!(preview.blockers[0].starts_with(
+        "group 'admin' requests roles neither the realm nor this release defines: not-a-role ("
+    ));
+    assert!(preview.blockers[0].contains("step-cli step migrate-realm-permissions"));
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn reserved_names_are_never_catalog_roles() {
+    assert!(catalog_role(SIGNER));
+    assert!(catalog_role("election-event-read"));
+    assert!(!catalog_role("not-a-role"));
+    assert!(!catalog_role("admin"));
+    assert!(!catalog_role("super-admin-user"));
 }
 
 #[test]
@@ -830,13 +865,14 @@ fn admin_roster_supported_attributes_survive_and_secrets_are_rejected() {
 #[test]
 fn admin_roster_existing_attributes_and_privileges_are_checked() {
     use super::super::import_users::{
-        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
     };
     let rows = read_admin_rows(b"username,group_name,permission_labels,trustee,title\none,admin,label-a,native-trustee,Officer\n").unwrap();
     let denied = ImportUsersPrivileges::default();
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
     };
     assert!(
         !admin_detail_problems(&rows, &BTreeMap::new(), &BTreeSet::new(), &denied, false)
@@ -877,6 +913,39 @@ fn admin_roster_existing_attributes_and_privileges_are_checked() {
 }
 
 #[test]
+fn a_new_administrators_trustee_needs_trustee_write() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
+    };
+    let rows =
+        read_admin_rows(b"username,group_name,trustee\nOne,trustee,native-trustee\n").unwrap();
+    let registered = set(&["native-trustee"]);
+    let all_but_trustee = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Forbidden,
+    };
+    assert_eq!(
+        admin_detail_problems(&rows, &BTreeMap::new(), &registered, &all_but_trustee, true),
+        ["administrator 'One' trustee requires trustee-write"]
+    );
+    let allowed = ImportUsersPrivileges {
+        trustee: TrusteePolicy::Allowed,
+        ..all_but_trustee
+    };
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &registered, &allowed, true).is_empty());
+    // The package leaves an existing administrator's trustee as it is.
+    let current = BTreeMap::from([(
+        "one".to_string(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["native-trustee"]))]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &registered, &all_but_trustee, true).is_empty());
+}
+
+#[test]
 fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     use super::super::import_users::{
         GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
@@ -888,6 +957,7 @@ fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     let privileges = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let mut current = BTreeMap::from([(
         "one".into(),
@@ -929,6 +999,7 @@ fn admin_roster_permission_labels_are_reconciled_not_blocked() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, false).is_empty());
 }
@@ -941,6 +1012,7 @@ fn admin_label_reconciliation_is_exact_idempotent_and_privileged() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let denied = ImportUsersPrivileges {
         permission_labels: PermissionLabelPolicy::Forbidden,
@@ -1006,6 +1078,7 @@ fn verified_existing_admin_email_is_advisory_and_other_conflicts_still_block() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let rows = read_admin_rows(b"username,group_name,email,email_verified,enabled\nAdmin,admin,new@example.test,true,true\n").unwrap();
     let members = BTreeMap::from([("admin".into(), set(&["admin"]))]);
@@ -1137,6 +1210,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let denied = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(!profile_write_stamped(&denied));
     assert_eq!(
@@ -1146,6 +1220,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, true).is_empty());
@@ -1159,10 +1234,12 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let restricted = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(!profile_write_stamped(&restricted));
@@ -1251,7 +1328,7 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
 
 #[test]
 fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let rows = [AdminRow {
         username: "trustee1".into(),
         group: "trustee".into(),
@@ -1259,6 +1336,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
     }];
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let trustees = set(&["trustee1"]);
@@ -1300,7 +1378,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
 
 #[test]
 fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let members = ["sbei-bangkok-3", "sbei-tokyo-3"];
     let rows = members.map(|username| AdminRow {
         username: username.into(),
@@ -1309,6 +1387,7 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     });
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let registered = set(&["trustee1", "trustee3"]);
@@ -1336,6 +1415,103 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     assert!(
         problems[0].contains(members[0]) && problems[0].contains("without an assigned trustee")
     );
+}
+
+/// Trustees deselected (the Settings default): the live registry is the only
+/// authority for an administrator's trustee link, and the deselected
+/// member's names never satisfy one. Every other roster check is unchanged.
+#[test]
+fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
+    };
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
+    };
+    let restricted = ImportUsersPrivileges::default();
+    // The deselected member proposes the genuine trustee and a new one.
+    let proposed = set(&["trustee3", "trustee9"]);
+    let live = || vec![Some("trustee3".to_owned()), None];
+    let skipped = admin_trustee_authority(live(), &proposed, false);
+    assert_eq!(skipped, set(&["trustee3"]));
+    // Control: imported in the same run, the package's names are planned.
+    assert_eq!(
+        admin_trustee_authority(live(), &proposed, true),
+        set(&["trustee3", "trustee9"])
+    );
+
+    // An existing SBEI member with the same genuine link: an unrelated,
+    // permitted profile update previews without a blocker.
+    let rows = read_admin_rows(
+        b"username,group_name,trustee,email\nsbei-tokyo-3,sbei,trustee3,new@example.invalid\n",
+    )
+    .unwrap();
+    let current = BTreeMap::from([(
+        "sbei-tokyo-3".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([
+                ("trustee".into(), set(&["trustee3"])),
+                ("email".into(), set(&["old@example.invalid"])),
+            ]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &skipped, &allowed, true).is_empty());
+    let updates = admin_profile_updates(&rows, &current, true);
+    assert_eq!(
+        updates["sbei-tokyo-3"].email.as_deref(),
+        Some("new@example.invalid")
+    );
+    // The link itself is still immutable: a different live link blocks.
+    let mut relinked = current.clone();
+    relinked
+        .get_mut("sbei-tokyo-3")
+        .unwrap()
+        .fields
+        .insert("trustee".into(), set(&["trustee1"]));
+    let problems = admin_detail_problems(&rows, &relinked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("will not replace it"));
+    // And the unrelated update still needs its own authorization.
+    assert!(!admin_detail_problems(&rows, &current, &skipped, &allowed, false).is_empty());
+
+    // A new administrator bound to the live trustee goes through the
+    // original safeguards: allowed with the scoped grant, refused without.
+    let new = read_admin_rows(b"username,group_name,trustee\nsbei-lima-3,sbei,trustee3\n").unwrap();
+    assert!(admin_detail_problems(&new, &BTreeMap::new(), &skipped, &allowed, true).is_empty());
+    let problems = admin_detail_problems(&new, &BTreeMap::new(), &skipped, &restricted, true);
+    assert_eq!(problems.len(), 2);
+    assert!(problems[0].contains("requires user-write and role-write"));
+    assert!(problems[1].contains("requires trustee-write"));
+
+    // A trustee only the deselected member proposes is not registered: the
+    // genuine-key blocker, for a new and for an existing administrator.
+    let ghost =
+        read_admin_rows(b"username,group_name,trustee\nsbei-oslo-9,sbei,trustee9\n").unwrap();
+    let problems = admin_detail_problems(&ghost, &BTreeMap::new(), &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee; register its genuine public keys first"));
+    let linked = BTreeMap::from([(
+        "sbei-oslo-9".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["trustee9"]))]),
+            ..Default::default()
+        },
+    )]);
+    let problems = admin_detail_problems(&ghost, &linked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee"));
+    // Control: the same row is fine only when Trustees is imported too.
+    assert!(admin_detail_problems(
+        &ghost,
+        &BTreeMap::new(),
+        &admin_trustee_authority(live(), &proposed, true),
+        &allowed,
+        true
+    )
+    .is_empty());
 }
 
 #[test]
@@ -1516,11 +1692,11 @@ fn an_ert_roster_overlapping_the_official_census_is_refused_as_the_import_compar
     assert!(!problems[0].to_lowercase().contains("ada"));
     // The normalization is the import's own.
     assert_eq!(
-        crate::services::import::import_users::normalize_username("Ada"),
+        sequent_core::types::keycloak::normalize_username("Ada"),
         "ada"
     );
     assert_eq!(
-        crate::services::import::import_users::normalize_username(" ada"),
+        sequent_core::types::keycloak::normalize_username(" ada"),
         " ada"
     );
 }
