@@ -499,7 +499,9 @@ impl PostgresStore {
     }
 
     /// The voter's cast received ballots in an election whose short Ballot ID
-    /// matches, with their stored ballots, in acceptance order.
+    /// matches, with their stored ballots, in acceptance order. A ballot's
+    /// acceptance time is the one its cast receipt gives the voter: the record's
+    /// own time is in whole seconds.
     pub async fn received_cast_ballots(
         &self,
         election_event_id: &str,
@@ -518,7 +520,8 @@ impl PostgresStore {
                 &format!(
                     "SELECT r.ballot_id, b.id::text, b.ballot_id, b.election_id::text, \
                             b.area_id::text, b.voter_id, b.status, b.voting_channel, \
-                            (extract(epoch FROM b.accepted_at) * 1000000)::bigint, b.content \
+                            (extract(epoch FROM COALESCE(r.cast_at, b.accepted_at)) * 1000000)::bigint, \
+                            b.content \
                      FROM ballot_box_received r \
                      JOIN cast_vote_records b \
                        ON b.election_event_id = r.election_event_id AND b.ballot_id = r.ballot_hash \

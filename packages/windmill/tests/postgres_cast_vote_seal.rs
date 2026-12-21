@@ -1242,10 +1242,12 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
         None
     );
 
-    // The dump: refused without an opener, the voters' ballots with one.
+    // The dump: refused without an opener, the voters' ballots with one. The
+    // ballots were on their boards once accepted: the sequencer has none to
+    // append.
     assert_eq!(
         ballot_box::sequence_event(&direct.tenant, &direct.event).await?,
-        Some(3)
+        Some(0)
     );
     let refused = direct.dump(&pool).await.unwrap_err();
     assert!(format!("{refused:#}").contains("no opener"), "{refused:#}");

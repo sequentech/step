@@ -288,18 +288,29 @@ SET status = 'received', cast_at = NULL, cast_signature = NULL, cast_receipt_sig
 WHERE election_event_id = $1::text::uuid AND ballot_hash = ANY($2::text[]) AND status = 'cast'
 "#;
 
-const FORENSIC: &str = r#"
-WITH forensic AS (
+/// What the accepted votes of a batch bring with them, in one statement for every
+/// event: a pseudonymous event's participation of their pseudonyms, and the
+/// network data of the votes that have it.
+const ACCEPTED_WITH: &str = r#"
+WITH participation AS (
+    INSERT INTO sequent_backend.voter_participation (election_event_id, election_id, pseudonym)
+    SELECT $1::text::uuid, e::uuid, p FROM UNNEST($2::text[], $3::text[]) AS u(e, p)
+    WHERE EXISTS (SELECT 1 FROM sequent_backend.ballot_identity
+                  WHERE election_event_id = $1::text::uuid AND mode = 'pseudonym')
+    ON CONFLICT DO NOTHING
+), forensic AS (
     INSERT INTO sequent_backend.forensic_network_record
         (election_event_id, election_id, area_id, event_kind, delivery_id, pseudonym,
          ballot_id, ip, country, user_agent, recorded_at)
     SELECT $1::text::uuid, e::uuid, a::uuid, 'cast', d, p, b, ip, c, ua, at
-    FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
-                $8::text[], $9::text[], $10::timestamptz[])
+    FROM UNNEST($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[],
+                $10::text[], $11::text[], $12::timestamptz[])
         AS u(e, a, d, p, b, ip, c, ua, at)
     ON CONFLICT (election_event_id, delivery_id) DO NOTHING RETURNING id
+), forensic_queued AS (
+    INSERT INTO sequent_backend.forensic_summary_pending (record_id) SELECT id FROM forensic
 )
-INSERT INTO sequent_backend.forensic_summary_pending (record_id) SELECT id FROM forensic
+SELECT 1
 "#;
 
 /// The name of an event's ballot board.
@@ -1249,15 +1260,6 @@ async fn decide_batch(
         }
     }
 
-    let private: bool = tx
-        .query_one(
-            "SELECT EXISTS (SELECT 1 FROM sequent_backend.ballot_identity \
-             WHERE election_event_id = $1::text::uuid AND mode = 'pseudonym')",
-            &[&event],
-        )
-        .await?
-        .try_get(0)?;
-
     // 4. The election's rules: one area per voter, and its revote limit.
     let wanted = open(&decisions);
     let mut counted = HashSet::new();
@@ -1308,33 +1310,20 @@ async fn decide_batch(
         tx.execute(UNMARK_RECEIVED, &[&event, &unmark]).await?;
     }
 
-    // 5. What an accepted vote brings with it: its pseudonym's participation and
-    //    its network data.
+    // 5. What an accepted vote brings with it: its pseudonym's participation, in
+    //    a pseudonymous event, and its network data.
     let accepted = open(&decisions);
-    let participating: Vec<usize> = accepted
-        .iter()
-        .copied()
-        .filter(|&i| votes[i].status != BallotStatus::Rejected)
-        .collect();
-    if private && !participating.is_empty() {
-        tx.execute(
-            "INSERT INTO sequent_backend.voter_participation (election_event_id, election_id, pseudonym) \
-             SELECT $1::text::uuid, e::uuid, p FROM UNNEST($2::text[], $3::text[]) AS u(e, p) \
-             ON CONFLICT DO NOTHING",
-            &[
-                &event,
-                &column(|v| &v.election, &participating),
-                &column(|v| &v.voter, &participating),
-            ],
-        )
-        .await?;
-    }
-    let with_forensics: Vec<usize> = accepted
-        .iter()
-        .copied()
-        .filter(|&i| votes[i].forensic.is_some())
-        .collect();
-    if !with_forensics.is_empty() {
+    if !accepted.is_empty() {
+        let participating: Vec<usize> = accepted
+            .iter()
+            .copied()
+            .filter(|&i| votes[i].status != BallotStatus::Rejected)
+            .collect();
+        let with_forensics: Vec<usize> = accepted
+            .iter()
+            .copied()
+            .filter(|&i| votes[i].forensic.is_some())
+            .collect();
         let forensic = |field: fn(&Forensic) -> Option<&str>| -> Vec<Option<String>> {
             with_forensics
                 .iter()
@@ -1346,9 +1335,11 @@ async fn decide_batch(
             .map(|&i| votes[i].forensic.as_ref().expect("forensic").recorded_at)
             .collect();
         tx.execute(
-            FORENSIC,
+            ACCEPTED_WITH,
             &[
                 &event,
+                &column(|v| &v.election, &participating),
+                &column(|v| &v.voter, &participating),
                 &column(|v| &v.election, &with_forensics),
                 &column(|v| &v.area, &with_forensics),
                 &forensic(|f| Some(&f.delivery_id)),
@@ -1360,7 +1351,8 @@ async fn decide_batch(
                 &recorded_at,
             ],
         )
-        .await?;
+        .await
+        .context("Error recording the batch's participation and network data")?;
     }
 
     // 6. The accepted votes' records, in arrival order.

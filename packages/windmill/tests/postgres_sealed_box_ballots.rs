@@ -1018,10 +1018,10 @@ fn a_ballot_changed_past_the_guard_after_the_seal_is_rejected() {
     })
 }
 
-/// Accepted ballots the sequencer hasn't appended stop the count, as for
-/// any box, without a rejection: nothing was found to differ.
+/// A cast ballot is on its ballot board once accepted: the count of a box
+/// never waits for the sequencer, and finds nothing to reject.
 #[test]
-fn a_box_with_ballots_not_on_the_log_yet_is_an_error_not_a_rejection() {
+fn a_box_is_counted_before_the_sequencer_runs() {
     event_database::run(async {
         let pool = schema::pool().await;
         let mut client = pool.get().await.unwrap();
@@ -1033,14 +1033,10 @@ fn a_box_with_ballots_not_on_the_log_yet_is_an_error_not_a_rejection() {
             entries.push(stored.entry(disposition, weight));
         }
         w.seal(&tx, w.manifest(entries, 4), &w.key).await;
-        let error = w.count(&tx).await.unwrap_err().to_string();
-        assert!(
-            error.ends_with("accepted ballot(s) are not in the electoral log yet"),
-            "{error}"
-        );
+        let counted = format!("{:?}", w.count(&tx).await.unwrap());
         assert!(w.rejections().await.is_empty());
         w.database.sequence(&w.key).await;
-        w.count(&tx).await.unwrap();
+        assert_eq!(format!("{:?}", w.count(&tx).await.unwrap()), counted);
         w.finish().await;
     })
 }
