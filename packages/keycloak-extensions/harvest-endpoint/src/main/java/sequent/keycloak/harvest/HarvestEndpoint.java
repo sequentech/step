@@ -14,7 +14,7 @@ import java.util.function.UnaryOperator;
 /**
  * Base URL of the harvest service used by the Keycloak extensions.
  *
- * <p>{@code HARVEST_INTERNAL_URL} (for example {@code https://harvest:8400}) takes precedence. When
+ * <p>{@code HARVEST_INTERNAL_URL} (for example {@code https://harvest:8443}) takes precedence. When
  * it is not set, the base URL is {@code http://<HARVEST_DOMAIN>}. {@code HARVEST_TLS_POLICY} (a
  * {@link HarvestTlsPolicy}, {@code PLAINTEXT_ALLOWED} by default) decides whether a plain {@code
  * http} base URL is accepted.

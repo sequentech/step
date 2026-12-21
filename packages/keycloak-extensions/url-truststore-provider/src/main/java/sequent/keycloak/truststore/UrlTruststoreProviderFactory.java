@@ -74,7 +74,7 @@ import sequent.keycloak.harvest.HarvestEndpoint;
  *   --spi-truststore-provider=url
  *   --spi-truststore-url-refresh-interval-seconds=3600   (optional)
  *   --spi-truststore-url-url=https://example.com/global-ca.pem  (optional)
- *   HARVEST_INTERNAL_URL=https://harvest:8000   (or HARVEST_DOMAIN=harvest:8000)
+ *   HARVEST_INTERNAL_URL=https://harvest:8443   (or HARVEST_DOMAIN=harvest:8400)
  *   HARVEST_TLS_POLICY=REQUIRE_TLS     (optional, PLAINTEXT_ALLOWED by default)
  * </pre>
  */
