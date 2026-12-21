@@ -40,6 +40,7 @@ pub struct UserTasksState {
     pub connection_count: usize,
     /// How many times the elections' areas were read.
     pub election_area_link_reads: usize,
+    import_completed_before_send_error: bool,
     failures: HashMap<UserTaskCall, String>,
 }
 
@@ -92,6 +93,9 @@ impl InMemoryUserTasks {
     pub fn snapshot(&self) -> UserTasksState {
         self.state().clone()
     }
+    pub fn complete_import_before_send_error(&self) {
+        self.state().import_completed_before_send_error = true;
+    }
     pub fn fail_on(&self, call: UserTaskCall, message: &str) {
         self.state().failures.insert(call, message.into());
     }
@@ -133,6 +137,28 @@ impl UserTaskLedger for InMemoryUserTasks {
             Some(annotations),
         ))
     }
+    async fn fail_import_if_in_progress(
+        &self,
+        task: &TasksExecution,
+        message: &str,
+    ) -> anyhow::Result<bool> {
+        let mut state = self.state();
+        state.check(UserTaskCall::Fail)?;
+        let stored = state
+            .tasks
+            .iter_mut()
+            .find(|stored| {
+                stored.id == task.id && stored.tenant_id == task.tenant_id
+            })
+            .ok_or_else(|| anyhow!("Task missing"))?;
+        if stored.execution_status != "IN_PROGRESS" {
+            return Ok(false);
+        }
+        stored.execution_status = "FAILED".into();
+        state.failed_tasks.push((task.id.clone(), message.into()));
+        Ok(true)
+    }
+
     async fn fail(
         &self,
         task: &TasksExecution,
@@ -203,8 +229,16 @@ impl UserTaskDispatch for InMemoryUserTasks {
         task: TasksExecution,
     ) -> Result<(), UserTaskSendFailure> {
         let mut state = self.state();
+        let result = state.check_send(UserTaskCall::SendImport);
+        if result.is_err() && state.import_completed_before_send_error {
+            if let Some(stored) =
+                state.tasks.iter_mut().find(|stored| stored.id == task.id)
+            {
+                stored.execution_status = "SUCCESS".into();
+            }
+        }
         state.import_attempts.push((input, task));
-        state.check_send(UserTaskCall::SendImport)
+        result
     }
     async fn export(
         &self,
