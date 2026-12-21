@@ -88,7 +88,7 @@ impl fmt::Display for CloudflareError {
 
 impl Error for CloudflareError {}
 
-#[instrument]
+#[instrument(skip_all)]
 pub fn get_cloudflare_vars() -> Result<(String, String), Box<dyn Error>> {
     cloudflare_vars(
         std::env::var("CLOUDFLARE_ZONE").ok(),
