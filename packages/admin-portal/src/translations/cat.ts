@@ -8045,7 +8045,7 @@ const catalanTranslation: TranslationType = {
                 loadError: "No s'ha pogut llegir l'entrada.",
             },
             query: {
-                help: "Les consultes s'executen sobre la base de dades del registre electoral de l'esdeveniment electoral en una transacció de només lectura. Les seves taules són electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending i ballot_box_sequencer; trellis_logs descriu els seus registres Merkle.",
+                help: "Les consultes s'executen sobre la base de dades del registre electoral de l'esdeveniment electoral en una transacció de només lectura. Les seves taules són electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board i ballot_box_sequencer; trellis_logs descriu els seus registres Merkle.",
                 scope: "Cada esdeveniment electoral té la seva pròpia base de dades, així que una consulta llegeix un sol esdeveniment.",
                 chooseEvent: "Trieu l'esdeveniment electoral que voleu consultar.",
                 placeholder: "SELECT …",

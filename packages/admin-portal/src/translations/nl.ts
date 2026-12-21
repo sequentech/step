@@ -8071,7 +8071,7 @@ const dutchTranslation: TranslationType = {
                 loadError: "Het record kon niet worden gelezen.",
             },
             query: {
-                help: "Query's worden uitgevoerd op de verkiezingslogdatabase van het verkiezingsevenement in een alleen-lezen transactie. De tabellen zijn electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending en ballot_box_sequencer; trellis_logs beschrijft de Merkle-logs.",
+                help: "Query's worden uitgevoerd op de verkiezingslogdatabase van het verkiezingsevenement in een alleen-lezen transactie. De tabellen zijn electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board en ballot_box_sequencer; trellis_logs beschrijft de Merkle-logs.",
                 scope: "Elk verkiezingsevenement heeft een eigen database, dus een query leest één evenement.",
                 chooseEvent: "Kies het verkiezingsevenement dat u wilt bevragen.",
                 placeholder: "SELECT …",

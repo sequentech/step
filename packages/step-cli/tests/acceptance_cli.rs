@@ -18,6 +18,7 @@ use std::{
     thread,
 };
 use uuid::Uuid;
+use voting_crypto::signing::SigningKey;
 use voting_crypto::RistrettoCtx;
 use windmill::services::ballot_box::BallotFormat;
 use windmill::services::electoral_log_board::get_event_databases;
@@ -270,7 +271,7 @@ fn election_event(server: TcpListener, requests: usize, logged_hash: Vec<u8>) {
 }
 
 /// The voter's ballot, accepted into the election event's ballot box on the
-/// server `ELECTORAL_LOG_PG_*` names and recorded by the sequencer.
+/// server `ELECTORAL_LOG_PG_*` names: a cast-vote record on its ballot board.
 fn cast_vote(event: &str, content: &str) {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let store = get_event_databases()
@@ -283,30 +284,33 @@ fn cast_vote(event: &str, content: &str) {
         let (election, area) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         let format = BallotFormat::HashableBallot.to_string();
         let outcome = store
-            .accept_ballot(&AcceptBallot {
-                election_event_id: event,
-                election_id: &election,
-                area_id: &area,
-                voter_id: "voter-1",
-                ballot_id: "ballot-1",
-                format: &format,
-                content,
-                voter_signature: None,
-                pseudonym_hash: &[0; 64],
-                ballot_hash: &[0; 64],
-                voting_channel: "ONLINE",
-                status: BallotStatus::Valid,
-                voter_ip: None,
-                voter_country: None,
-                username: None,
-                allowed_votes: 0,
-            })
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: "voter-1",
+                    ballot_id: "ballot-1",
+                    format: &format,
+                    content,
+                    voter_signature: None,
+                    pseudonym_hash: &[0; 64],
+                    ballot_hash: &[0; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Valid,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 0,
+                },
+                &electoral_log::signer::software(SigningKey::generate().unwrap()),
+            )
             .await
             .unwrap();
-        let AcceptOutcome::Accepted { seq, .. } = outcome else {
-            panic!("the ballot is refused: {outcome:?}");
-        };
-        store.remove_pending(event, &[seq]).await.unwrap();
+        assert!(
+            matches!(outcome, AcceptOutcome::Accepted { .. }),
+            "the ballot is refused: {outcome:?}"
+        );
     });
 }
 

@@ -990,8 +990,9 @@ fn a_ballot_changed_past_the_guard_after_the_seal_is_rejected() {
         let w = World::new(&tx, "seal-at-close").await;
         let entries = cast_all(&w).await;
         w.seal(&tx, w.manifest(entries, 4), &w.key).await;
-        let change = "UPDATE ballot_box_ballot SET content = 'dave-changed'
-         WHERE election_event_id = $1::text::uuid AND ballot_id = 'id-dave'";
+        let change = "UPDATE electoral_log_messages SET ballot_content = 'dave-changed'
+         WHERE ballot_id = 'id-dave' AND ballot_content IS NOT NULL AND board_name IN
+             (SELECT board_name FROM ballot_box_board WHERE election_event_id = $1::text::uuid)";
         let event = w.event.to_string();
         let event_client = w.database.store.client().await.unwrap();
         // The guard refuses the change.

@@ -150,7 +150,7 @@ pub async fn first_accepted_ballots<C: deadpool_postgres::GenericClient>(
     let rows = client
         .query(
             "SELECT voter_id, (extract(epoch FROM min(accepted_at)) * 1000000)::bigint \
-             FROM ballot_box_ballot \
+             FROM cast_vote_records \
              WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                AND status = $3 \
              GROUP BY voter_id \
@@ -395,12 +395,12 @@ mod tests {
         transaction
             .batch_execute(&format!(
                 r#"
-                CREATE TEMP TABLE ballot_box_ballot (
+                CREATE TEMP TABLE cast_vote_records (
                     election_event_id UUID NOT NULL, election_id UUID NOT NULL,
                     voter_id TEXT NOT NULL, status TEXT NOT NULL,
                     accepted_at TIMESTAMPTZ NOT NULL
                 ) ON COMMIT DROP;
-                INSERT INTO ballot_box_ballot VALUES
+                INSERT INTO cast_vote_records VALUES
                     ('{event}', '{official}', 'v1', 'valid', '2026-12-06T02:00:00Z'),
                     ('{event}', '{official}', 'v1', 'valid', '2026-12-06T04:00:00Z'),
                     ('{event}', '{test_twin}', 'v1', 'valid', '2026-12-06T00:00:00Z'),

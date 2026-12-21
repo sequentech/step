@@ -294,7 +294,7 @@ impl Fixture {
     /// (format, content, ballot_id) of each stored cast vote, in order.
     async fn stored(&self, table: &str) -> Result<Vec<(String, String, String)>> {
         let sql = match table {
-            "ballot_box_ballot" => "SELECT format, content, ballot_id FROM ballot_box_ballot WHERE election_event_id=$1::text::uuid ORDER BY seq",
+            "cast_vote_records" => "SELECT format, content, ballot_id FROM cast_vote_records WHERE election_event_id=$1::text::uuid ORDER BY seq",
             _ => "SELECT 'received', content, ballot_hash FROM ballot_box_received WHERE election_event_id=$1::text::uuid ORDER BY received_at",
         };
         Ok(self
@@ -1230,7 +1230,7 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
         assert_eq!(cast.content.as_deref(), Some(input.content.as_str()));
         inputs.push(input);
     }
-    let stored = direct.stored("ballot_box_ballot").await?;
+    let stored = direct.stored("cast_vote_records").await?;
     assert_eq!(stored.len(), 3);
     for (row, input) in stored.iter().zip(&inputs) {
         assert_sealed(row, input, &key);
@@ -1269,7 +1269,7 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
         .receive_and_cast(&voter, input.clone(), &voter_key)
         .await?;
     let received_rows = received.stored("ballot_box_received").await?;
-    let cast_rows = received.stored("ballot_box_ballot").await?;
+    let cast_rows = received.stored("cast_vote_records").await?;
     assert_eq!((received_rows.len(), cast_rows.len()), (1, 1));
     assert_sealed(&received_rows[0], &input, &received_key);
     assert_sealed(&cast_rows[0], &input, &received_key);
@@ -1297,7 +1297,7 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     assert_eq!(
-        legacy.stored("ballot_box_ballot").await?,
+        legacy.stored("cast_vote_records").await?,
         vec![(
             "hashable-ballot".to_string(),
             input.content.clone(),
@@ -1325,7 +1325,7 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
             "{:?}",
             refused.err()
         );
-        assert!(fixture.stored("ballot_box_ballot").await?.is_empty());
+        assert!(fixture.stored("cast_vote_records").await?.is_empty());
     }
 
     for fixture in [direct, received, legacy] {

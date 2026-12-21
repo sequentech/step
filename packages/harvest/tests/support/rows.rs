@@ -385,24 +385,29 @@ impl Event {
         let ballot_id = Uuid::new_v4().simple().to_string();
         let format = BallotFormat::HashableBallot.to_string();
         let outcome = ballot_box
-            .accept_ballot(&AcceptBallot {
-                election_event_id: &self.election_event_id,
-                election_id,
-                area_id,
-                voter_id: voter,
-                ballot_id: &ballot_id,
-                format: &format,
-                content: "ballot",
-                voter_signature: None,
-                pseudonym_hash: &[0; 64],
-                ballot_hash: &[0; 64],
-                voting_channel: "ONLINE",
-                status: BallotStatus::Valid,
-                voter_ip: Some("192.0.2.1"),
-                voter_country: Some("ES"),
-                username: Some(voter),
-                allowed_votes: 0,
-            })
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: &self.election_event_id,
+                    election_id,
+                    area_id,
+                    voter_id: voter,
+                    ballot_id: &ballot_id,
+                    format: &format,
+                    content: "ballot",
+                    voter_signature: None,
+                    pseudonym_hash: &[0; 64],
+                    ballot_hash: &[0; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Valid,
+                    voter_ip: Some("192.0.2.1"),
+                    voter_country: Some("ES"),
+                    username: Some(voter),
+                    allowed_votes: 0,
+                },
+                &electoral_log::signer::software(
+                    voting_crypto::signing::SigningKey::generate().unwrap(),
+                ),
+            )
             .await
             .expect("accepted ballot");
         assert!(

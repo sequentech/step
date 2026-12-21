@@ -2994,7 +2994,7 @@ fn a_discard_of_ballots_in_a_sealed_box_is_refused_whole() {
             .await
             .unwrap()
             .query(
-                "SELECT status FROM ballot_box_ballot
+                "SELECT status FROM cast_vote_records
              WHERE election_event_id = $1::text::uuid ORDER BY seq",
                 &[&event],
             )

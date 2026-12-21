@@ -140,7 +140,7 @@ async fn query(
             &json!({
                 "tenant_id": event.tenant_id,
                 "election_event_id": event.election_event_id,
-                "sql": "SELECT election_id::text FROM ballot_box_ballot",
+                "sql": "SELECT election_id::text FROM cast_vote_records",
             }),
         )
         .await,

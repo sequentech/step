@@ -437,7 +437,7 @@ async fn count_cast(tenant_id: &str) -> Result<CastBallots> {
         let client = store.client().await?;
         let rows = client
             .query(
-                "SELECT election_id::text, count(*) FROM ballot_box_ballot GROUP BY election_id",
+                "SELECT election_id::text, count(*) FROM cast_vote_records GROUP BY election_id",
                 &[],
             )
             .await

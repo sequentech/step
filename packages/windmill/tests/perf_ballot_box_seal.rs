@@ -363,7 +363,7 @@ fn seal_130_boxes_the_largest_with_50k_ballots() {
             let toggle = if enabled { "ENABLE" } else { "DISABLE" };
             event_client
                 .batch_execute(&format!(
-                    "ALTER TABLE ballot_box_ballot {toggle} TRIGGER ballot_box_seal_guard"
+                    "ALTER TABLE electoral_log_messages {toggle} TRIGGER ballot_box_seal_guard_insert"
                 ))
                 .await
                 .unwrap();
@@ -372,7 +372,7 @@ fn seal_130_boxes_the_largest_with_50k_ballots() {
             report.push((enabled, elapsed));
         }
         event_client
-            .batch_execute("ALTER TABLE ballot_box_ballot ENABLE TRIGGER ballot_box_seal_guard")
+            .batch_execute("ALTER TABLE electoral_log_messages ENABLE TRIGGER ballot_box_seal_guard_insert")
             .await
             .unwrap();
         for (enabled, elapsed) in &report {

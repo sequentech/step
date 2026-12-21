@@ -109,7 +109,7 @@ def verify_casts(target: dict, casts: list[dict]) -> bool:
     with connect(target["ballot_box"]) as connection:
         for cast in casts:
             row = connection.execute(
-                "SELECT ballot_id, election_event_id::text, election_id::text FROM ballot_box_ballot WHERE election_event_id = %s::uuid AND id = %s::uuid",
+                "SELECT ballot_id, election_event_id::text, election_id::text FROM cast_vote_records WHERE election_event_id = %s::uuid AND id = %s::uuid",
                 (cast["election_event_id"], cast["id"]),
             ).fetchone()
             expected = tuple(

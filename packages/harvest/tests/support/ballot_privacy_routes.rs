@@ -1139,10 +1139,13 @@ async fn signed_private_ballot(
 ) -> String {
     use chrono::Utc;
     use electoral_log::adapters::ballot_box::{
-        AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus,
+        AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus, SignedCast,
     };
     use electoral_log::adapters::ballot_box_received::{
-        ReceiveBallot, ReceiveOutcome, ReceivedSignature,
+        ReceiveBallot, ReceiveOutcome, ReceivedSignature, ReceivedStatus,
+    };
+    use electoral_log::adapters::privacy::{
+        PendingReceivedBallot, ReceivedEvidenceKind,
     };
     use electoral_log::ports::ElectoralLogStore;
     use sequent_core::ballot_receipt::*;
@@ -1257,8 +1260,30 @@ async fn signed_private_ballot(
         let hash = voting_crypto::hash::hash_to_array(pseudonym.as_bytes())?;
         let encrypted_hash =
             sequent_core::encrypt::hash_ballot_sha512(&hashable)?;
+        // The cast's records, as windmill signs them: the received ballot's
+        // binding, then the cast's evidence.
+        let authority = electoral_log::signer::software(authority_key.clone());
+        let mut cast = received.clone();
+        cast.status = ReceivedStatus::Cast;
+        cast.cast_at = Some(now);
+        cast.cast_signature = Some(cast_signature.clone());
+        cast.cast_receipt_signature =
+            Some(cast_receipt.cast_receipt_signature.clone());
+        let binding = windmill::services::vote_privacy::received_log_entry(
+            &tenant,
+            &PendingReceivedBallot {
+                id: 0,
+                queued_at: received.received_at,
+                kind: ReceivedEvidenceKind::Received,
+                ballot: received.clone(),
+            },
+            &authority,
+        )?;
+        let evidence = windmill::services::vote_privacy::cast_evidence(
+            &cast, &tenant, "ONLINE", &authority,
+        )?;
         let outcome = store
-            .accept_received_ballot(
+            .accept_received_ballot_signed(
                 &AcceptBallot {
                     election_event_id: &event,
                     election_id: &election,
@@ -1284,6 +1309,11 @@ async fn signed_private_ballot(
                     cast_receipt_signature: &cast_receipt
                         .cast_receipt_signature,
                 },
+                None,
+                SignedCast {
+                    cast: (&evidence).try_into()?,
+                    preceding: vec![binding],
+                },
             )
             .await?;
         assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
@@ -1291,37 +1321,19 @@ async fn signed_private_ballot(
         if !publish {
             return Ok(received.ballot_id);
         }
+        // The cast is on its ballot board; the received ballot's evidence is
+        // relayed to the event's board, as the sequencer does.
         let queued = store.pending_received_ballots(&event, 10).await?;
-        let received = store
-            .received_ballot_by_id(
-                &event,
-                &election,
-                &pseudonym,
-                &received.ballot_id,
-            )
-            .await?
-            .unwrap();
-        let pending = store.pending_ballots(&event, 10).await?;
-        let authority = electoral_log::signer::software(authority_key.clone());
-        let entries = vec![
-            windmill::services::vote_privacy::received_log_entry(
+        let entries =
+            vec![windmill::services::vote_privacy::received_log_entry(
                 &tenant, &queued[0], &authority,
-            )?,
-            windmill::services::vote_privacy::cast_log_entry(
-                &received,
-                &tenant,
-                &event,
-                &pending[0],
-                &authority,
-            )?,
-        ];
+            )?];
         store
             .append(board, &mut entries.into_iter().map(Ok))
             .await?;
         store
             .remove_pending_received(&event, &[queued[0].id])
             .await?;
-        store.remove_pending(&event, &[pending[0].seq]).await?;
         Ok(received.ballot_id)
     }
     .await;

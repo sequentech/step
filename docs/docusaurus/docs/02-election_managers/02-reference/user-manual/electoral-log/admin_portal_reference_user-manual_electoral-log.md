@@ -41,7 +41,7 @@ The **Query** tab appears for users of the super-admin tenant with both the `ele
 
 - Queries can only read. They run in a read-only transaction, as a database user that can only read, and stop after 30 seconds.
 - Only queries that return rows run: `SELECT`, `VALUES`, `TABLE` or `WITH`.
-- Queries read the chosen election event's electoral-log database: each election event has its own, so a query cannot compare events. Its main tables are `electoral_log_messages`, `ballot_box_ballot`, `ballot_box_voter`, `ballot_box_pending` and `ballot_box_sequencer`; `trellis_logs` lists the event's Merkle logs.
+- Queries read the chosen election event's electoral-log database: each election event has its own, so a query cannot compare events. Its main tables are `electoral_log_messages`, `ballot_box_voter`, `ballot_box_board` and `ballot_box_sequencer`; `trellis_logs` lists the event's Merkle logs. Cast votes are records of the event's ballot boards, listed in `ballot_box_board`; the view `cast_vote_records` gives one row per cast vote, with its content and latest status.
 - Each query is recorded in the server logs with the user who ran it.
 
 Examples:
@@ -55,7 +55,7 @@ ORDER BY records DESC;
 
 -- Ballots accepted per hour and voting channel
 SELECT date_trunc('hour', accepted_at) AS hour, voting_channel, count(*) AS ballots
-FROM ballot_box_ballot
+FROM cast_vote_records
 GROUP BY 1, 2
 ORDER BY 1, 2;
 

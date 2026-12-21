@@ -496,8 +496,8 @@ seconds. For every window it records:
   (`applications`, `monitoring_voter`,
   `monitoring_login_counter`, `tally_session`, Keycloak's
   `user_entity`, `user_attribute`, `user_group_membership` and
-  `credential`, and the event's ballot box: its `ballot_box_ballot`
-  partition and `ballot_box_pending`, in the event's electoral-log
+  `credential`, and the event's ballot box: `electoral_log_messages`,
+  whose ballot boards hold its cast votes, in the event's electoral-log
   database, named after `--electoral-log-db`) and for the tables Harvest
   reads;
 - snapshot passes, from `monitoring_snapshot_run` inserts;

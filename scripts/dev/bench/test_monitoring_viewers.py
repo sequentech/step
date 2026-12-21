@@ -349,17 +349,15 @@ class SourceReadsTest(unittest.TestCase):
                 "sequent_backend.monitoring_voter",
                 "sequent_backend.monitoring_snapshot",
                 "keycloak:public.user_entity",
-                f"electoral-log:public.ballot_box_ballot_{EVENT_HEX}",
-                "electoral-log:public.ballot_box_pending",
+                "electoral-log:public.electoral_log_messages",
                 f"electoral-log:public.ballot_box_voter_{EVENT_HEX}",
-                "public.ballot_box_pending",
+                "public.electoral_log_messages",
             )
         }
         self.assertEqual(
             sorted(source_reads(deltas, EVENT)),
             [
-                f"electoral-log:public.ballot_box_ballot_{EVENT_HEX}",
-                "electoral-log:public.ballot_box_pending",
+                "electoral-log:public.electoral_log_messages",
                 "keycloak:public.user_entity",
                 "sequent_backend.monitoring_voter",
             ],
@@ -380,7 +378,7 @@ class SourceReadsTest(unittest.TestCase):
         outputs = {
             ("postgres", "postgres", "sequent_backend"): "applications\t1",
             ("postgres-keycloak", "postgres", "public"): "credential\t2",
-            ("postgres", database, "public"): "ballot_box_pending\t3",
+            ("postgres", database, "public"): "electoral_log_messages\t3",
         }
         calls = []
 
@@ -408,7 +406,7 @@ class SourceReadsTest(unittest.TestCase):
             {
                 "sequent_backend.applications": 1,
                 "keycloak:public.credential": 2,
-                "electoral-log:public.ballot_box_pending": 3,
+                "electoral-log:public.electoral_log_messages": 3,
             },
         )
 
