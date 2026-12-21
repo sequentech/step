@@ -155,10 +155,10 @@ const PRIVATE_FIRST_VOTE_HOURS: &str = "
     WITH scopes(scope, election_id, area_id) AS (
         SELECT * FROM unnest($2::int[], $3::uuid[], $4::uuid[])
     ), watermark AS (
-        SELECT min(seq) AS pending_seq FROM ballot_box_pending WHERE election_event_id = $1
+        SELECT NULL::bigint AS pending_seq
     ), first_votes AS (
         SELECT s.scope, min(b.accepted_at) AS at
-        FROM ballot_box_ballot b
+        FROM cast_vote_records b
         JOIN sequent_backend.ballot_identity i USING (election_event_id)
         JOIN scopes s ON b.election_id = s.election_id
                      AND (s.area_id IS NULL OR b.area_id = s.area_id)
@@ -233,11 +233,9 @@ pub fn tally_ballots_query(
     let area = canonical_uuid(area_id)?;
     Ok(format!(
         "SELECT DISTINCT ON (b.voter_id) b.voter_id, b.content, b.voting_channel \
-         FROM ballot_box_ballot b \
+         FROM cast_vote_records b \
          WHERE b.election_event_id = '{event}' AND b.election_id = '{election}' \
            AND b.area_id = '{area}' AND b.status = '{VALID}' \
-           AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
-                           WHERE p.election_event_id = b.election_event_id AND p.seq = b.seq) \
          ORDER BY b.voter_id, b.seq DESC"
     ))
 }
@@ -256,11 +254,9 @@ pub fn tally_ballots_with_ids_query(
     Ok(format!(
         "SELECT DISTINCT ON (b.voter_id) b.voter_id, b.content, b.voting_channel, b.ballot_id, \
                 b.format \
-         FROM ballot_box_ballot b \
+         FROM cast_vote_records b \
          WHERE b.election_event_id = '{event}' AND b.election_id = '{election}' \
            AND b.area_id = '{area}' AND b.status = '{VALID}' \
-           AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
-                           WHERE p.election_event_id = b.election_event_id AND p.seq = b.seq) \
          ORDER BY b.voter_id, b.seq DESC"
     ))
 }
@@ -293,7 +289,7 @@ impl PostgresStore {
             .await?
             .query(
                 &format!(
-                    "SELECT {STORED_BALLOT} FROM ballot_box_ballot \
+                    "SELECT {STORED_BALLOT} FROM cast_vote_records \
                      WHERE election_event_id = $1::text::uuid AND voter_id = $2 \
                      ORDER BY seq"
                 ),
@@ -321,7 +317,7 @@ impl PostgresStore {
             .await?
             .query(
                 &format!(
-                    "SELECT {STORED_BALLOT}, content FROM ballot_box_ballot \
+                    "SELECT {STORED_BALLOT}, content FROM cast_vote_records \
                      WHERE election_event_id = $1::text::uuid AND voter_id = $2 \
                        AND election_id = $3::text::uuid AND {condition} \
                      ORDER BY seq"
@@ -353,7 +349,7 @@ impl PostgresStore {
             .query(
                 "WITH latest AS ( \
                      SELECT DISTINCT ON (voter_id) voting_channel \
-                     FROM ballot_box_ballot \
+                     FROM cast_vote_records \
                      WHERE election_event_id = $1::text::uuid AND status = $3 \
                        AND ($2::text[] IS NULL OR election_id = ANY($2::text[]::uuid[])) \
                      ORDER BY voter_id, seq DESC \
@@ -413,7 +409,7 @@ impl PostgresStore {
                 CROSS JOIN LATERAL generate_series(
                     bounds.start_bucket, bounds.end_bucket, bounds.bucket_interval
                 ) AS series(bucket)
-                LEFT JOIN ballot_box_ballot b
+                LEFT JOIN cast_vote_records b
                     ON b.election_event_id = $1::text::uuid
                     AND ($2::text[] IS NULL OR b.election_id = ANY($2::text[]::uuid[]))
                     AND b.status = $9
@@ -451,50 +447,16 @@ impl PostgresStore {
     }
 
     /// Valid ballots grouped by IP address, country and election, most first.
-    /// Ballots without an IP address or country are left out.
+    /// Cast-vote records carry no network data, so there are none: the ballot box
+    /// keeps a cast's network data, when its policy allows, only as a forensic
+    /// record.
     pub async fn ballots_by_ip(
         &self,
         election_event_id: &str,
         filter: &IpBallotsFilter<'_>,
     ) -> Result<Vec<IpBallots>> {
-        let rows = self
-            .client()
-            .await?
-            .query(
-                "SELECT voter_ip, voter_country, election_id::text, array_agg(voter_id ORDER BY seq), \
-                        count(*) AS ballots \
-                 FROM ballot_box_ballot \
-                 WHERE election_event_id = $1::text::uuid AND status = $7 \
-                   AND voter_ip IS NOT NULL AND voter_country IS NOT NULL \
-                   AND ($2::text IS NULL OR voter_ip ILIKE $2) \
-                   AND ($3::text IS NULL OR voter_country ILIKE $3) \
-                   AND ($4::text[] IS NULL OR election_id = ANY($4::text[]::uuid[])) \
-                 GROUP BY voter_ip, voter_country, election_id \
-                 ORDER BY ballots DESC, voter_ip, voter_country, election_id \
-                 LIMIT $5 OFFSET $6",
-                &[
-                    &election_event_id,
-                    &filter.ip_pattern,
-                    &filter.country_pattern,
-                    &filter.elections,
-                    &filter.limit,
-                    &filter.offset,
-                    &VALID,
-                ],
-            )
-            .await
-            .context("Error counting ballots by IP address")?;
-        rows.iter()
-            .map(|row| {
-                Ok(IpBallots {
-                    ip: row.try_get(0)?,
-                    country: row.try_get(1)?,
-                    election_id: row.try_get(2)?,
-                    voter_ids: row.try_get(3)?,
-                    count: row.try_get(4)?,
-                })
-            })
-            .collect()
+        let _ = (canonical_uuid(election_event_id)?, filter);
+        Ok(vec![])
     }
 
     /// For each of these voters and each election they voted in, their ballots that
@@ -511,7 +473,7 @@ impl PostgresStore {
             .query(
                 "SELECT voter_id, election_id::text, count(*), \
                         (extract(epoch FROM max(accepted_at)) * 1000000)::bigint \
-                 FROM ballot_box_ballot \
+                 FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND voter_id = ANY($2) \
                    AND ($3::text IS NULL OR election_id = $3::text::uuid) AND status <> $4 \
                  GROUP BY voter_id, election_id",
@@ -544,7 +506,7 @@ impl PostgresStore {
             .client()
             .await?
             .query(
-                "SELECT DISTINCT voter_id FROM ballot_box_ballot \
+                "SELECT DISTINCT voter_id FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                    AND status = $3 \
                  ORDER BY voter_id",
@@ -574,12 +536,9 @@ impl PostgresStore {
                         counted.area_id::text \
                  FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id, \
                               b.area_id \
-                       FROM ballot_box_ballot b \
+                       FROM cast_vote_records b \
                        WHERE b.election_event_id = $1::text::uuid \
                          AND b.election_id = $2::text::uuid AND b.status = $3 \
-                         AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
-                                         WHERE p.election_event_id = b.election_event_id \
-                                           AND p.seq = b.seq) \
                        ORDER BY b.voter_id, b.seq DESC) counted \
                  LEFT JOIN ballot_box_received r \
                    ON r.election_event_id = counted.election_event_id \
@@ -614,7 +573,7 @@ impl PostgresStore {
             .await?
             .query_opt(
                 &format!(
-                    "SELECT {DIRECT_CAST_EVIDENCE_COLUMNS} FROM ballot_box_ballot b \
+                    "SELECT {DIRECT_CAST_EVIDENCE_COLUMNS} FROM cast_vote_records b \
                      WHERE b.election_event_id = $1::text::uuid AND b.ballot_id = $2 \
                        AND b.election_id::text = ANY($3) \
                        AND NOT EXISTS (SELECT 1 FROM ballot_box_received r \
@@ -642,7 +601,7 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT count(*), count(DISTINCT voter_id) FROM ballot_box_ballot \
+                "SELECT count(*), count(DISTINCT voter_id) FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND status = $3 \
                    AND ($2::text IS NULL OR election_id = $2::text::uuid) \
                    AND ($4::text IS NULL OR area_id = $4::text::uuid)",
@@ -712,13 +671,11 @@ impl PostgresStore {
             .query_one(
                 "SELECT GREATEST($2, read_to), GREATEST($2, LEAST(read_to, settled)) \
                  FROM (SELECT coalesce( \
-                           (SELECT min(seq) - 1 FROM ballot_box_pending \
-                            WHERE election_event_id = $1::text::uuid), \
-                           (SELECT max(seq) FROM ballot_box_ballot \
+                           (SELECT max(seq) FROM cast_vote_records \
                             WHERE election_event_id = $1::text::uuid), \
                            $2) AS read_to, \
                          coalesce( \
-                           (SELECT max(seq) FROM ballot_box_ballot \
+                           (SELECT max(seq) FROM cast_vote_records \
                             WHERE election_event_id = $1::text::uuid \
                               AND accepted_at <= now() - make_interval(secs => $3)), \
                            $2) AS settled) AS bounds",
@@ -731,7 +688,7 @@ impl PostgresStore {
             .query(
                 "SELECT election_id::text, voter_id, \
                         (extract(epoch FROM min(accepted_at)) * 1000000)::bigint \
-                 FROM ballot_box_ballot \
+                 FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND seq > $2 AND seq <= $3 \
                    AND status = $4 \
                  GROUP BY election_id, voter_id",
@@ -757,8 +714,9 @@ impl PostgresStore {
 
 /// Checks before an election's area is tallied.
 impl PostgresStore {
-    /// Accepted ballots of an election's area that the sequencer has not appended
-    /// to the board yet.
+    /// Privacy evidence of an election's area that the sequencer has not appended
+    /// to the board yet. Ballots never wait: a ballot is in its board once
+    /// accepted.
     pub async fn unsequenced_count(
         &self,
         election_event_id: &str,
@@ -769,12 +727,7 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT (SELECT count(*) FROM ballot_box_pending p
-                 JOIN ballot_box_ballot b
-                   ON b.election_event_id = p.election_event_id AND b.seq = p.seq
-                 WHERE p.election_event_id = $1::text::uuid
-                   AND b.election_id = $2::text::uuid AND b.area_id = $3::text::uuid)
-                 + (SELECT count(*) FROM sequent_backend.ballot_evidence_pending p
+                "SELECT (SELECT count(*) FROM sequent_backend.ballot_evidence_pending p
                     JOIN ballot_box_received r ON r.election_event_id = p.election_event_id AND r.id = p.received_id
                     WHERE p.election_event_id = $1::text::uuid
                       AND r.election_id = $2::text::uuid AND r.area_id = $3::text::uuid)",
@@ -796,7 +749,7 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT count(*) FROM ballot_box_ballot \
+                "SELECT count(*) FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                    AND area_id = $3::text::uuid AND status = $4",
                 &[&election_event_id, &election_id, &area_id, &PENDING],
@@ -819,11 +772,9 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT count(*) FROM ballot_box_ballot b \
+                "SELECT count(*) FROM cast_vote_records b \
                  WHERE b.election_event_id = $2::text::uuid AND b.election_id = $3::text::uuid \
                    AND b.area_id = $4::text::uuid AND b.status = $5 \
-                   AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
-                                   WHERE p.election_event_id = b.election_event_id AND p.seq = b.seq) \
                    AND NOT EXISTS (SELECT 1 FROM electoral_log_messages m \
                                    WHERE m.board_name = $1 \
                                      AND m.delivery_id = 'ballot-box:' || b.election_event_id::text \

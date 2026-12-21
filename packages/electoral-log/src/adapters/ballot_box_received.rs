@@ -520,7 +520,7 @@ impl PostgresStore {
                             b.area_id::text, b.voter_id, b.status, b.voting_channel, \
                             (extract(epoch FROM b.accepted_at) * 1000000)::bigint, b.content \
                      FROM ballot_box_received r \
-                     JOIN ballot_box_ballot b \
+                     JOIN cast_vote_records b \
                        ON b.election_event_id = r.election_event_id AND b.ballot_id = r.ballot_hash \
                      WHERE r.election_event_id = $1::text::uuid AND r.voter_id = $2 \
                        AND r.election_id = $3::text::uuid AND r.status = $5 AND {condition} \

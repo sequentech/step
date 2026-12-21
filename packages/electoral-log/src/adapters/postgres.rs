@@ -234,6 +234,8 @@ impl PostgresConnection {
 #[derive(Clone)]
 pub struct PostgresStore {
     pool: Pool,
+    /// The ballot boards' appenders of this process, shared by the store's clones.
+    appenders: super::ballot_box::Appenders,
 }
 
 impl PostgresStore {
@@ -246,7 +248,18 @@ impl PostgresStore {
         let pool = Pool::builder(Manager::new(config, tls))
             .max_size(pool_size)
             .build()?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            appenders: Default::default(),
+        })
+    }
+
+    pub(crate) fn appenders(&self) -> &super::ballot_box::Appenders {
+        &self.appenders
+    }
+
+    pub(crate) fn clone_pool(&self) -> Pool {
+        self.pool.clone()
     }
 
     /// The store of the database of `ELECTORAL_LOG_PG_DATABASE`.

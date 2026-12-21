@@ -724,14 +724,14 @@ impl EventDatabases {
                     let client = store.client().await?;
                     // A copy older than the ballot box has none.
                     let exists: bool = client
-                        .query_one("SELECT to_regclass('ballot_box_ballot') IS NOT NULL", &[])
+                        .query_one("SELECT to_regclass('cast_vote_records') IS NOT NULL", &[])
                         .await?
                         .get(0);
                     if !exists {
                         return Ok(0i64);
                     }
                     Ok(client
-                        .query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+                        .query_one("SELECT count(*) FROM cast_vote_records", &[])
                         .await?
                         .get(0))
                 })

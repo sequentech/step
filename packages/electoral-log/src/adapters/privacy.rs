@@ -197,11 +197,13 @@ impl PostgresStore {
         } else {
             if mode == BallotIdentity::Pseudonym {
                 tx.batch_execute(
-                    "LOCK TABLE ballot_box_ballot, ballot_box_received IN SHARE ROW EXCLUSIVE MODE",
+                    // Every vote counts itself in `ballot_box_voter` in the transaction
+                    // that appends it.
+                    "LOCK TABLE ballot_box_voter, ballot_box_received IN SHARE ROW EXCLUSIVE MODE",
                 )
                 .await?;
                 let row = tx.query_one(
-                    "SELECT EXISTS (SELECT 1 FROM ballot_box_ballot WHERE election_event_id = $1::text::uuid)
+                    "SELECT EXISTS (SELECT 1 FROM cast_vote_records WHERE election_event_id = $1::text::uuid)
                         OR EXISTS (SELECT 1 FROM ballot_box_received WHERE election_event_id = $1::text::uuid)",
                     &[&event],
                 ).await?;
@@ -676,7 +678,7 @@ fn search_prefix(input: &str) -> Result<String> {
 const PRIVACY_BALLOT_SCOPE: &str = "b.election_event_id = $1::text::uuid AND b.area_id = $2::text::uuid
     AND ($3::text IS NULL OR b.election_id = $3::text::uuid)
     AND ($4::text[] IS NULL OR b.election_id::text = ANY($4)) AND b.status = 'valid' AND r.status = 'cast'";
-const PRIVACY_BALLOT_JOIN: &str = "ballot_box_ballot b JOIN ballot_box_received r
+const PRIVACY_BALLOT_JOIN: &str = "cast_vote_records b JOIN ballot_box_received r
     ON r.election_event_id = b.election_event_id AND r.ballot_hash = b.ballot_id
     AND r.election_id = b.election_id AND r.voter_id = b.voter_id";
 
@@ -804,7 +806,7 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT count(*) FROM ballot_box_ballot WHERE election_event_id = $1::text::uuid
+                "SELECT count(*) FROM cast_vote_records WHERE election_event_id = $1::text::uuid
              AND area_id = $2::text::uuid AND ($3::text IS NULL OR election_id = $3::text::uuid)
              AND ($4::text[] IS NULL OR election_id::text = ANY($4)) AND status = 'valid'",
                 &[&event, &area, &election, &elections],

@@ -17,6 +17,13 @@ use electoral_log::adapters::privacy::{
 };
 use uuid::Uuid;
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 #[tokio::test]
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Result<()> {
@@ -165,7 +172,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     let mut leaking = ballot.clone();
     leaking.voter_ip = Some("192.0.2.10");
     let rejected = store
-        .accept_received_ballot_with_forensics(&leaking, &cast, &record)
+        .accept_received_ballot_with_forensics(&leaking, &cast, &record, &test_signer())
         .await
         .expect_err("network data cannot enter public ballots");
     assert_eq!(
@@ -182,8 +189,8 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     let records: i64 = store.client().await?.query_one("SELECT count(*) FROM sequent_backend.forensic_network_record WHERE election_event_id = $1::text::uuid", &[&event]).await?.get(0);
     assert_eq!(records, 0, "failed acceptance creates no forensic record");
     let (first, second) = tokio::join!(
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record),
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &test_signer()),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &test_signer()),
     );
     let outcomes = [first?, second?];
     assert_eq!(
@@ -569,7 +576,7 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
                     voter_country: None,
                     username: None,
                     allowed_votes: 0,
-                })
+                }, &test_signer())
                 .await?
             {
                 AcceptOutcome::Accepted { id, .. } => Ok::<_, anyhow::Error>((pseudonym, id)),
@@ -589,7 +596,7 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
                 &id,
                 BallotStatus::Valid,
                 BallotStatus::Rejected
-            )
+            , "test", &test_signer())
             .await?
     );
     accept("rejected", BallotStatus::Rejected).await?;

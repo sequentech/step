@@ -16,6 +16,13 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 /// Applying the schema takes locks that deadlock with the appends of tests running
 /// at the same time, so each test binary applies it once.
 static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
@@ -205,7 +212,7 @@ async fn the_ballot_box_is_paged_by_its_keys() -> Result<()> {
     ] {
         assert!(matches!(
             store
-                .accept_ballot(&vote(&event, &election, area, voter, ballot))
+                .accept_ballot(&vote(&event, &election, area, voter, ballot), &test_signer())
                 .await?,
             AcceptOutcome::Accepted { .. }
         ));

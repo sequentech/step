@@ -28,6 +28,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 fn databases() -> Result<EventDatabases> {
     EventDatabases::from_env()
 }
@@ -1273,7 +1280,7 @@ async fn a_tenants_retired_databases_count_their_ballots() -> Result<()> {
                     voter_country: None,
                     username: None,
                     allowed_votes: 1,
-                })
+                }, &test_signer())
                 .await?;
             assert!(
                 matches!(outcome, AcceptOutcome::Accepted { .. }),

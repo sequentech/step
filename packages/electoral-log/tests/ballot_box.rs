@@ -29,6 +29,13 @@ use electoral_log::{ElectoralLogMessage, LogEntry, StoredRecord};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 /// Applying the schema takes locks that deadlock with the appends of tests running
 /// at the same time, so each test binary applies it once.
 static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
@@ -109,7 +116,7 @@ impl Vote {
     }
 
     async fn accept_with_id(&self, store: &PostgresStore) -> Result<(i64, String)> {
-        match store.accept_ballot(&self.request()).await? {
+        match store.accept_ballot(&self.request(), &test_signer()).await? {
             AcceptOutcome::Accepted { seq, id } => Ok((seq, id)),
             other => anyhow::bail!("unexpected {other:?}"),
         }
@@ -157,22 +164,22 @@ async fn votes_follow_the_revote_and_area_rules() -> Result<()> {
 
     let first = Vote::new(&event, &election, &area, "voter-a", 2);
     assert!(matches!(
-        store.accept_ballot(&first.request()).await?,
+        store.accept_ballot(&first.request(), &test_signer()).await?,
         AcceptOutcome::Accepted { .. }
     ));
     let again = Vote::new(&event, &election, &area, "voter-a", 2);
     assert!(matches!(
-        store.accept_ballot(&again.request()).await?,
+        store.accept_ballot(&again.request(), &test_signer()).await?,
         AcceptOutcome::Accepted { .. }
     ));
     let third = Vote::new(&event, &election, &area, "voter-a", 2);
     assert_eq!(
-        store.accept_ballot(&third.request()).await?,
+        store.accept_ballot(&third.request(), &test_signer()).await?,
         AcceptOutcome::TooManyVotes
     );
     let elsewhere = Vote::new(&event, &election, &other_area, "voter-a", 0);
     assert_eq!(
-        store.accept_ballot(&elsewhere.request()).await?,
+        store.accept_ballot(&elsewhere.request(), &test_signer()).await?,
         AcceptOutcome::VotedInOtherArea
     );
 
@@ -187,7 +194,7 @@ async fn votes_follow_the_revote_and_area_rules() -> Result<()> {
     let mut reused = Vote::new(&event, &election, &area, "voter-b", 0);
     reused.ballot = first.ballot.clone();
     assert_eq!(
-        store.accept_ballot(&reused.request()).await?,
+        store.accept_ballot(&reused.request(), &test_signer()).await?,
         AcceptOutcome::DuplicateBallotId
     );
     assert!(store
@@ -199,7 +206,7 @@ async fn votes_follow_the_revote_and_area_rules() -> Result<()> {
     for _ in 0..5 {
         let vote = Vote::new(&event, &election, &area, "voter-c", 0);
         assert!(matches!(
-            store.accept_ballot(&vote.request()).await?,
+            store.accept_ballot(&vote.request(), &test_signer()).await?,
             AcceptOutcome::Accepted { .. }
         ));
     }
@@ -226,7 +233,7 @@ async fn concurrent_votes_of_one_voter_respect_the_limit() -> Result<()> {
         let store = store.clone();
         let vote = Vote::new(&event, &election, &area, "voter", 3);
         tasks.push(tokio::spawn(async move {
-            store.accept_ballot(&vote.request()).await
+            store.accept_ballot(&vote.request(), &test_signer()).await
         }));
     }
     let mut accepted = 0;
@@ -271,7 +278,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
     // A pending ballot counts toward the limit.
     let again = Vote::new(&event, &election, &area, "voter-a", 1);
     assert_eq!(
-        store.accept_ballot(&again.request()).await?,
+        store.accept_ballot(&again.request(), &test_signer()).await?,
         AcceptOutcome::TooManyVotes
     );
 
@@ -284,7 +291,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
                 &pending_id,
                 BallotStatus::Valid,
                 BallotStatus::Rejected
-            )
+            , "test", &test_signer())
             .await?
     );
     assert!(
@@ -295,7 +302,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
                 &pending_id,
                 BallotStatus::Pending,
                 BallotStatus::Valid
-            )
+            , "test", &test_signer())
             .await?
     );
     assert!(
@@ -306,7 +313,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
                 &pending_id,
                 BallotStatus::Pending,
                 BallotStatus::Rejected
-            )
+            , "test", &test_signer())
             .await?
     );
     assert!(store.pending_ballot(&event, &pending_id).await?.is_none());
@@ -324,7 +331,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
             &pending_id,
             BallotStatus::Rejected,
             BallotStatus::Valid
-        )
+        , "test", &test_signer())
         .await
         .is_err());
 
@@ -340,7 +347,7 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
                 &rejected_id,
                 BallotStatus::Pending,
                 BallotStatus::Rejected
-            )
+            , "test", &test_signer())
             .await?
     );
     assert_eq!(
@@ -375,8 +382,8 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
     Vote::new(&event, &other_election, &area, "voter-c", 0)
         .accept(&store)
         .await?;
-    assert_eq!(store.reject_voter_ballots(&event, "voter-c").await?, 3);
-    assert_eq!(store.reject_voter_ballots(&event, "voter-c").await?, 0);
+    assert_eq!(store.reject_voter_ballots(&event, "voter-c", "test", &test_signer()).await?, 3);
+    assert_eq!(store.reject_voter_ballots(&event, "voter-c", "test", &test_signer()).await?, 0);
     for election in [&election, &other_election] {
         assert_eq!(
             store
@@ -458,7 +465,7 @@ async fn accepted_ballots_wait_for_the_sequencer_in_order() -> Result<()> {
     let mut seqs = Vec::new();
     for voter in ["v1", "v2", "v3", "v4"] {
         let vote = Vote::new(&event, &election, &area, voter, 1);
-        match store.accept_ballot(&vote.request()).await? {
+        match store.accept_ballot(&vote.request(), &test_signer()).await? {
             AcceptOutcome::Accepted { seq, .. } => seqs.push(seq),
             other => anyhow::bail!("unexpected {other:?}"),
         }
@@ -509,7 +516,7 @@ async fn events_without_a_ballot_box_refuse_votes() -> Result<()> {
     let (event, election, area, _) = ids();
     assert!(!store.has_ballot_box(&event).await?);
     let vote = Vote::new(&event, &election, &area, "voter", 1);
-    assert!(store.accept_ballot(&vote.request()).await.is_err());
+    assert!(store.accept_ballot(&vote.request(), &test_signer()).await.is_err());
     Ok(())
 }
 
@@ -851,6 +858,7 @@ fn cast_vote_record(event: &str, seq: i64) -> LogEntry {
             election_id: None,
             area_id: None,
             ballot_id: None,
+            ballot: None,
         },
     }
 }
@@ -982,7 +990,7 @@ async fn ballot_boxes_come_and_go_without_holding_back_other_events_votes() -> R
     assert!(!dropping.is_finished());
     let vote = Vote::new(&event, &election, &area, "voter", 0);
     let accepted =
-        tokio::time::timeout(Duration::from_secs(5), store.accept_ballot(&vote.request()))
+        tokio::time::timeout(Duration::from_secs(5), store.accept_ballot(&vote.request(), &test_signer()))
             .await??;
     assert!(matches!(accepted, AcceptOutcome::Accepted { .. }));
     in_progress.batch_execute("ROLLBACK").await?;
@@ -1022,6 +1030,7 @@ fn seal_record(ballot_box: BallotBoxId<'_>, kind: &str) -> LogEntry {
             election_id: Some(ballot_box.election_id.into()),
             area_id: Some(ballot_box.area_id.into()),
             ballot_id: None,
+            ballot: None,
         },
     }
 }
@@ -1115,7 +1124,7 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
     // New ballots: only the sealed box refuses them, and the refusal stores nothing.
     let refused = Vote::new(&event, &election, &area, "voter-c", 0);
     assert_eq!(
-        store.accept_ballot(&refused.request()).await?,
+        store.accept_ballot(&refused.request(), &test_signer()).await?,
         AcceptOutcome::BallotBoxSealed
     );
     assert!(store
@@ -1124,7 +1133,7 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
         .is_none());
     let open = Vote::new(&event, &election, &other_area, "voter-d", 0);
     assert!(matches!(
-        store.accept_ballot(&open.request()).await?,
+        store.accept_ballot(&open.request(), &test_signer()).await?,
         AcceptOutcome::Accepted { .. }
     ));
 
@@ -1136,12 +1145,14 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
             &sealed_id,
             BallotStatus::Valid,
             BallotStatus::Rejected,
+            "test",
+            &test_signer(),
         )
         .await
         .unwrap_err();
     assert!(is_sealed_refusal(&error), "{error:#}");
     let error = store
-        .reject_voter_ballots(&event, "voter-a")
+        .reject_voter_ballots(&event, "voter-a", "test", &test_signer())
         .await
         .unwrap_err();
     assert!(is_sealed_refusal(&error), "{error:#}");
@@ -1157,7 +1168,7 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
                 &open_id,
                 BallotStatus::Valid,
                 BallotStatus::Rejected
-            )
+            , "test", &test_signer())
             .await?
     );
 
@@ -1277,7 +1288,7 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
     .await?;
     let late = Vote::new(&event, &election, &other_area, "voter-e", 0);
     assert_eq!(
-        store.accept_ballot(&late.request()).await?,
+        store.accept_ballot(&late.request(), &test_signer()).await?,
         AcceptOutcome::BallotBoxSealed
     );
     let failed = store
@@ -1312,7 +1323,7 @@ async fn writes_wait_for_a_seal_in_progress_and_a_seal_waits_for_no_write() -> R
     let accept_later = |voter: &'static str| {
         let store = store.clone();
         let vote = Vote::new(&event, &election, &area, voter, 0);
-        tokio::spawn(async move { store.accept_ballot(&vote.request()).await })
+        tokio::spawn(async move { store.accept_ballot(&vote.request(), &test_signer()).await })
     };
 
     // A write in progress keeps the sealer out, without making it wait.
@@ -1339,7 +1350,7 @@ async fn writes_wait_for_a_seal_in_progress_and_a_seal_waits_for_no_write() -> R
     assert!(matches!(
         tokio::time::timeout(
             Duration::from_secs(5),
-            store.accept_ballot(&other.request())
+            store.accept_ballot(&other.request(), &test_signer())
         )
         .await??,
         AcceptOutcome::Accepted { .. }
@@ -1598,7 +1609,7 @@ async fn received_ballots_are_cast_once_and_refusals_keep_them_received() -> Res
     // Only the voter's received ballot with that Ballot ID and hash is cast.
     assert_eq!(
         store
-            .accept_received_ballot(&vote.request(), &cast("NONE-NONE"))
+            .accept_received_ballot(&vote.request(), &cast("NONE-NONE"), &test_signer())
             .await?,
         AcceptOutcome::NotReceivable
     );
@@ -1606,12 +1617,12 @@ async fn received_ballots_are_cast_once_and_refusals_keep_them_received() -> Res
     other_hash.ballot = Uuid::new_v4().simple().to_string();
     assert_eq!(
         store
-            .accept_received_ballot(&other_hash.request(), &cast(&ballot_id))
+            .accept_received_ballot(&other_hash.request(), &cast(&ballot_id), &test_signer())
             .await?,
         AcceptOutcome::NotReceivable
     );
     let id = match store
-        .accept_received_ballot(&vote.request(), &cast(&ballot_id))
+        .accept_received_ballot(&vote.request(), &cast(&ballot_id), &test_signer())
         .await?
     {
         AcceptOutcome::Accepted { id, .. } => id,
@@ -1640,7 +1651,7 @@ async fn received_ballots_are_cast_once_and_refusals_keep_them_received() -> Res
     // A second cast stores nothing.
     assert_eq!(
         store
-            .accept_received_ballot(&vote.request(), &cast(&ballot_id))
+            .accept_received_ballot(&vote.request(), &cast(&ballot_id), &test_signer())
             .await?,
         AcceptOutcome::DuplicateBallotId
     );
@@ -1676,7 +1687,7 @@ async fn received_ballots_are_cast_once_and_refusals_keep_them_received() -> Res
         let ballot_id = received.receive(&store, &short_ballot_id()).await?;
         assert_eq!(
             store
-                .accept_received_ballot(&received.vote(1).request(), &cast(&ballot_id))
+                .accept_received_ballot(&received.vote(1).request(), &cast(&ballot_id), &test_signer())
                 .await?,
             expected
         );
@@ -1723,7 +1734,7 @@ async fn concurrent_casts_of_a_received_ballot_store_one() -> Result<()> {
             let ballot_id = ballot_id.clone();
             tokio::spawn(async move {
                 store
-                    .accept_received_ballot(&vote.request(), &cast(&ballot_id))
+                    .accept_received_ballot(&vote.request(), &cast(&ballot_id), &test_signer())
                     .await
             })
         })
@@ -1772,7 +1783,7 @@ async fn a_received_ballot_of_a_sealed_box_stays_received() -> Result<()> {
     seal_box(&store, &board, ballot_box(&event, &election, &area), false).await?;
     assert_eq!(
         store
-            .accept_received_ballot(&ballot.vote(0).request(), &cast(&ballot_id))
+            .accept_received_ballot(&ballot.vote(0).request(), &cast(&ballot_id), &test_signer())
             .await?,
         AcceptOutcome::BallotBoxSealed
     );
@@ -1845,7 +1856,7 @@ async fn inclusion_reads_a_receipt_by_its_exact_ballot_id_in_its_event() -> Resu
     );
     assert!(matches!(
         store
-            .accept_received_ballot(&ballot.vote(1).request(), &cast(&ballot_id))
+            .accept_received_ballot(&ballot.vote(1).request(), &cast(&ballot_id), &test_signer())
             .await?,
         AcceptOutcome::Accepted { .. }
     ));
@@ -2038,7 +2049,7 @@ async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() 
     let signed_id = signed.receive(&store, &short_ballot_id()).await?;
     assert!(matches!(
         store
-            .accept_received_ballot(&signed.vote(1).request(), &cast(&signed_id))
+            .accept_received_ballot(&signed.vote(1).request(), &cast(&signed_id), &test_signer())
             .await?,
         AcceptOutcome::Accepted { .. }
     ));

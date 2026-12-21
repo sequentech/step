@@ -46,6 +46,7 @@ fn entry(delivery: &str, created: i64, user: Option<&str>) -> LogEntry {
             election_id: Some("election-a".into()),
             area_id: Some("area-a".into()),
             ballot_id: Some("00ff".into()),
+            ballot: None,
         },
     }
 }

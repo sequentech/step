@@ -247,7 +247,7 @@ where
         .bind(
             &format!(
                 "SELECT seq, voter_id, status, format, content, ballot_id, voting_channel \
-                 FROM ballot_box_ballot WHERE {BOX} ORDER BY seq"
+                 FROM cast_vote_records WHERE {BOX} ORDER BY seq"
             ),
             &box_parameters(&ballot_box),
         )
@@ -376,7 +376,7 @@ impl PostgresStore {
         self.client()
             .await?
             .query(
-                "SELECT election_id::text, area_id::text, count(*) FROM ballot_box_ballot \
+                "SELECT election_id::text, area_id::text, count(*) FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid GROUP BY 1, 2 ORDER BY 1, 2",
                 &[&election_event_id],
             )
@@ -416,7 +416,7 @@ impl PostgresStore {
         self.client()
             .await?
             .query(
-                "SELECT DISTINCT b.election_id::text, b.area_id::text FROM ballot_box_ballot b \
+                "SELECT DISTINCT b.election_id::text, b.area_id::text FROM cast_vote_records b \
                  JOIN ballot_box_seal s ON s.election_event_id = b.election_event_id \
                    AND s.election_id = b.election_id AND s.area_id = b.area_id \
                  WHERE b.election_event_id = $1::text::uuid AND b.voter_id = $2 \
@@ -440,7 +440,7 @@ impl PostgresStore {
         self.client()
             .await?
             .query(
-                "SELECT DISTINCT area_id::text FROM ballot_box_ballot \
+                "SELECT DISTINCT area_id::text FROM cast_vote_records \
                  WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                  ORDER BY 1",
                 &[&election_event_id, &election_id],

@@ -14,6 +14,13 @@ use electoral_log::adapters::postgres::PostgresStore;
 use electoral_log::adapters::privacy::{BallotIdentity, ReceivedEvidenceKind};
 use uuid::Uuid;
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 struct Fixture {
     store: PostgresStore,
     event: String,
@@ -225,7 +232,7 @@ async fn audit_is_owned_idempotent_and_excludes_concurrent_cast() -> Result<()> 
             &f.pseudonym,
             &received.ballot_id
         ),
-        f.store.accept_received_ballot(&cast, &cast_receipt)
+        f.store.accept_received_ballot(&cast, &cast_receipt, &test_signer())
     );
     match (audited?, casted?) {
         (AuditOutcome::Audited, AcceptOutcome::NotReceivable) => {
@@ -422,7 +429,7 @@ async fn cast_attribution_failure_rolls_back_receipt_and_vote_side_effects() -> 
          WHEN (NEW.election_event_id = '{}'::uuid) EXECUTE FUNCTION {name}();", f.event)).await?;
     let failed = f
         .store
-        .accept_received_ballot_with_forensics(&cast, &receipt, &record)
+        .accept_received_ballot_with_forensics(&cast, &receipt, &record, &test_signer())
         .await;
     connection.batch_execute(&format!("DROP TRIGGER {name} ON sequent_backend.forensic_network_record; DROP FUNCTION {name}();")).await?;
     let failed = failed.expect_err("injected attribution failure must reach caller");
@@ -450,7 +457,7 @@ async fn cast_attribution_failure_rolls_back_receipt_and_vote_side_effects() -> 
     assert!(f.store.pending_ballots(&f.event, 10).await?.is_empty());
     assert!(matches!(
         f.store
-            .accept_received_ballot_with_forensics(&cast, &receipt, &record)
+            .accept_received_ballot_with_forensics(&cast, &receipt, &record, &test_signer())
             .await?,
         AcceptOutcome::Accepted { .. }
     ));
@@ -567,10 +574,11 @@ async fn matched_receipt_and_cast_storage_cost() -> Result<()> {
                                     user_agent: network.user_agent,
                                     recorded_at: receipt.cast_at,
                                 },
+                                &test_signer(),
                             )
                             .await?
                     }
-                    _ => f.store.accept_received_ballot(&cast, &receipt).await?,
+                    _ => f.store.accept_received_ballot(&cast, &receipt, &test_signer()).await?,
                 };
                 assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
             }
