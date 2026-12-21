@@ -20,6 +20,33 @@
     "total_voters": 1250,
     "voted_voters": 895,
     "participation_percentage": 71.6,
-    "votes_count": 910
+    "votes_count": 910,
+    "posts": [
+      {
+        "election_id": "00000000-0000-0000-0000-000000000003",
+        "post": "Post A",
+        "registered_voters": 14,
+        "voted_voters": 10,
+        "turnout_percentage": 71.43,
+        "contests": [
+          {
+            "contest_id": "00000000-0000-0000-0000-000000000004",
+            "name": "President",
+            "total_votes": 10,
+            "valid_votes": 9,
+            "blank_votes": 1,
+            "invalid_votes": 1
+          }
+        ]
+      },
+      {
+        "election_id": "00000000-0000-0000-0000-000000000005",
+        "post": "Post B",
+        "registered_voters": 12,
+        "voted_voters": 0,
+        "turnout_percentage": 0.0,
+        "contests": []
+      }
+    ]
   }
 }

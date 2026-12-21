@@ -44,6 +44,8 @@ export function useVoterContext(selectedElectionId?: string) {
         setRetrying(true)
         setDownloadError(undefined)
         setLoaded(undefined)
+        // Failed downloads were already evicted from the publication cache,
+        // so the load below refetches them and reuses successful objects.
         try {
             // A failed object download can reuse the authorized metadata.
             // Expired URLs still use the bounded renewal below.

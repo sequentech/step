@@ -15,6 +15,7 @@ mod schema;
 
 use chrono::{Duration, Utc};
 use deadpool_postgres::Transaction;
+use electoral_log::seal::SealRecordSignerKey;
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
@@ -245,7 +246,9 @@ async fn seals_are_permanent_and_follow_their_status_flow() {
     let signed = ClosedBy::Signed {
         signers: Some(vec![ClosedBySigner {
             name: "Chair".into(),
-            certificate_sha256: "ab".into(),
+            key: SealRecordSignerKey::Certificate {
+                certificate_sha256: "ab".into(),
+            },
         }]),
         signing_code: Some("CODE".into()),
     };
@@ -710,19 +713,79 @@ async fn the_seal_policy_locks_once_the_event_opened() {
     )
     .await
     .unwrap();
-    // Missing and unknown values read as do-not-seal, so dropping the key
-    // changes the policy and is refused.
+    // A missing or unknown value reads as seal-at-close, so dropping the key
+    // keeps the policy; turning it off is refused.
+    tx.execute(
+        "UPDATE sequent_backend.election_event
+         SET presentation = presentation - 'ballot_box_seal_policy' WHERE id = $1",
+        &[&w.event],
+    )
+    .await
+    .unwrap();
     assert_eq!(
         refused(
             &tx,
             "UPDATE sequent_backend.election_event
-             SET presentation = presentation - 'ballot_box_seal_policy' WHERE id = $1",
-            &[&w.event],
+             SET presentation = jsonb_set(presentation, '{ballot_box_seal_policy}', $2)
+             WHERE id = $1",
+            &[&w.event, &json!(DO_NOT_SEAL)],
         )
         .await
         .0,
         "42501"
     );
+}
+
+/// Seal at close became the default: an event where voting had opened
+/// without sealing gets an explicit do-not-seal first, so it keeps its rules.
+#[tokio::test]
+async fn the_default_keeps_the_policy_of_events_that_opened() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    tx.batch_execute(include_str!(
+        "../../../hasura/migrations/backend-db/1795700000100_ballot_box_seal_default/down.sql"
+    ))
+    .await
+    .unwrap();
+    let drop_policy = "UPDATE sequent_backend.election_event
+         SET presentation = presentation - 'ballot_box_seal_policy' WHERE id = $1";
+    let unset_opened = world_with_policy(&tx, DO_NOT_SEAL).await;
+    tx.execute(drop_policy, &[&unset_opened.event])
+        .await
+        .unwrap();
+    open_voting(&tx, &unset_opened).await;
+    let off_opened = world_with_policy(&tx, DO_NOT_SEAL).await;
+    open_voting(&tx, &off_opened).await;
+    let sealing_opened = world(&tx).await;
+    open_voting(&tx, &sealing_opened).await;
+    let unset_new = world_with_policy(&tx, DO_NOT_SEAL).await;
+    tx.execute(drop_policy, &[&unset_new.event]).await.unwrap();
+
+    tx.batch_execute(include_str!(
+        "../../../hasura/migrations/backend-db/1795700000100_ballot_box_seal_default/up.sql"
+    ))
+    .await
+    .unwrap();
+
+    for (w, stored, effective) in [
+        (&unset_opened, Some(DO_NOT_SEAL), DO_NOT_SEAL),
+        (&off_opened, Some(DO_NOT_SEAL), DO_NOT_SEAL),
+        (&sealing_opened, Some(SEAL_AT_CLOSE), SEAL_AT_CLOSE),
+        (&unset_new, None, SEAL_AT_CLOSE),
+    ] {
+        let row = tx
+            .query_one(
+                "SELECT presentation ->> 'ballot_box_seal_policy',
+                        sequent_backend.ballot_box_seal_policy(presentation)
+                 FROM sequent_backend.election_event WHERE id = $1",
+                &[&w.event],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, Option<String>>(0).as_deref(), stored);
+        assert_eq!(row.get::<_, String>(1), effective);
+    }
 }
 
 /// Marks voting as having opened on the world's election (a trusted

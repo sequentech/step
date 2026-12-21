@@ -24,7 +24,17 @@ const ELECTORAL_RESULTS: &str = "ELECTORAL_RESULTS";
 /// The first id `SequentialIds` hands out.
 const FIRST_ID: &str = "00000000-0000-0000-0000-000000000001";
 
-fn election_event(presentation: Value, bulletin_board_reference: Option<Value>) -> ElectionEvent {
+/// These tests are not about the seal: an event that doesn't choose a seal
+/// policy here doesn't seal.
+fn election_event(
+    mut presentation: Value,
+    bulletin_board_reference: Option<Value>,
+) -> ElectionEvent {
+    if let Some(fields) = presentation.as_object_mut() {
+        fields
+            .entry("ballot_box_seal_policy")
+            .or_insert(json!("do-not-seal"));
+    }
     serde_json::from_value(json!({
         "id": EVENT, "tenant_id": TENANT, "is_archived": false,
         "encryption_protocol": "RistrettoCtx", "presentation": presentation,
@@ -114,6 +124,7 @@ fn published(
         area_annotations: area_annotations.map(|value| serde_json::from_value(value).unwrap()),
         multi_contest_encoding_mode: None,
         ballot_box_key: None,
+        voter_credential_issuer: None,
     };
     BallotStyle {
         id: ballot_style.id.clone(),

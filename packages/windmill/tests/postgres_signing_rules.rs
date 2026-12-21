@@ -17,6 +17,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::monitoring::revision::DashboardMode;
 use sequent_core::signing::{
     CancelReason, RequesterSigning, SigningAction, SigningRequestStatus, SigningRequirement,
+    SigningRule,
 };
 use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::permissions::Permissions;
@@ -24,6 +25,7 @@ use serde_json::json;
 use signing::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use strum::IntoEnumIterator;
 use uuid::Uuid;
 use windmill::postgres::signing::*;
 use windmill::postgres::signing_actions::count_published_configuration_versions;
@@ -31,11 +33,13 @@ use windmill::services::monitoring::config_store::{
     reset_to_preset, Author, EventRef, MonitoringConfigAudit, RecordedChange,
 };
 use windmill::services::signing::approve::NoDocumentSigner;
-use windmill::services::signing::guard::{guard_at, GuardOutcome, GuardRequest};
+use windmill::services::signing::guard::{effective_rule, guard_at, GuardOutcome, GuardRequest};
 use windmill::services::signing::requests::{event_info, get_panel};
 use windmill::services::signing::rules::{
-    capacity, commit_rule, list_rules, save_rule, RuleWarning, SaveRuleInput, SigningRoleAdmin,
+    capacity, commit_rule, list_rules, save_rule, save_signed_rule, RuleWarning, SaveRuleInput,
+    SigningRoleAdmin,
 };
+use windmill::services::signing::settings_gate;
 use windmill::services::signing::signers::{list_signers, signer_titles, GroupChange};
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 
@@ -365,6 +369,176 @@ async fn capacity_of(
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn hsm_capacity_can_read_all_actions_before_their_first_rule() {
+    let (post, other) = LABELS[0];
+    let w = world_in(schema::isolated_pool().await, post).await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        1,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    w.rule(
+        SigningAction::InitializeVoting,
+        2,
+        RequesterSigning::NotAllowed,
+        None,
+    )
+    .await;
+
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    // This is the stock mandatory HSM tenant floor, not a mounted device
+    // or an effect authorization. Only two rules were saved above.
+    htx.execute(
+        "INSERT INTO sequent_backend.operational_signing_required_tenant (tenant_id) VALUES ($1)",
+        &[&w.tenant],
+    )
+    .await
+    .unwrap();
+    let other_post = second_post(&htx, &w, other).await;
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    directory(&ktx, &realm(w.tenant), post, other).await;
+    for (id, action) in [
+        ("init-role", SigningAction::InitializeVoting),
+        ("config-role", SigningAction::ApproveConfiguration),
+    ] {
+        run(
+            &ktx,
+            "INSERT INTO keycloak_role VALUES ($1, $2, 'r1')",
+            &[id, &action.sign_permission().to_string()],
+        )
+        .await;
+        run(
+            &ktx,
+            "INSERT INTO group_role_mapping VALUES ($1, 'g-sbei')",
+            &[id],
+        )
+        .await;
+    }
+
+    // The portal requires all action capacity aliases at once. It must be
+    // possible to see candidate roles before a rule is first saved.
+    let mut read_count = 0;
+    for action in SigningAction::iter() {
+        let found = capacity_of(&htx, &ktx, &w, action, None, None).await;
+        read_count += 1;
+        let strict = effective_rule(&htx, w.tenant, w.event, action).await;
+        match action {
+            SigningAction::ApproveConfiguration => {
+                assert_eq!(strict.unwrap().required(), 1);
+                assert_eq!(found.max, 2);
+                assert_eq!(
+                    found
+                        .roles
+                        .iter()
+                        .map(|r| r.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["g-sbei"]
+                );
+                assert!(found.posts_short_without_requester.is_empty());
+            }
+            SigningAction::InitializeVoting => {
+                assert_eq!(strict.unwrap().required(), 2);
+                assert_eq!(found.max, 2);
+                assert_eq!(
+                    found
+                        .posts_short
+                        .iter()
+                        .map(|p| p.election_id)
+                        .collect::<Vec<_>>(),
+                    [other_post]
+                );
+                assert_eq!(found.posts_short_without_requester.len(), 2);
+            }
+            SigningAction::CloseVoting => {
+                assert!(
+                    strict.is_err(),
+                    "A capacity default must not authorize editing or executing an action"
+                );
+                assert_eq!(found.max, 2);
+                assert!(found.posts_short.is_empty());
+                assert_eq!(
+                    found
+                        .posts_short_without_requester
+                        .iter()
+                        .map(|p| p.election_id)
+                        .collect::<Vec<_>>(),
+                    [other_post]
+                );
+            }
+            // Publish's rule, under its own action, signed by Publish's roles.
+            SigningAction::PublishDesign => {
+                let rule = strict.unwrap();
+                assert_eq!(rule.action, SigningAction::PublishDesign);
+                assert_eq!(rule.required(), 1);
+                let publish = capacity_of(
+                    &htx,
+                    &ktx,
+                    &w,
+                    SigningAction::ApproveConfiguration,
+                    None,
+                    None,
+                )
+                .await;
+                let design: Vec<_> = found.roles.iter().map(|r| r.id.as_str()).collect();
+                let publish: Vec<_> = publish.roles.iter().map(|r| r.id.as_str()).collect();
+                assert_eq!(design, publish);
+            }
+            _ => {
+                assert!(
+                    strict.is_err(),
+                    "Capacity is readable; execution still needs a required rule"
+                );
+                assert!(found.roles.is_empty());
+            }
+        }
+    }
+    assert_eq!(read_count, SigningAction::iter().count());
+
+    // Actual manual custody still uses the strict shared tally gate, not
+    // the zero-report worker's separately authenticated automated case.
+    assert!(
+        windmill::services::signing::custody_proofs::tally_trustee_signatures(
+            &htx,
+            &w.tenant.to_string(),
+            &w.event.to_string(),
+            &Uuid::new_v4().to_string(),
+        )
+        .await
+        .is_err()
+    );
+
+    // Saving a first rule uses the same projection with the proposed count
+    // and requester choice; it must not need an already-required old rule.
+    let proposed = capacity_of(
+        &htx,
+        &ktx,
+        &w,
+        SigningAction::CloseVoting,
+        Some(2),
+        Some(RequesterSigning::Allowed),
+    )
+    .await;
+    assert_eq!(
+        proposed
+            .posts_short
+            .iter()
+            .map(|p| p.election_id)
+            .collect::<Vec<_>>(),
+        [other_post]
+    );
+    assert!(proposed.posts_short_without_requester.is_empty());
+    assert!(
+        effective_rule(&htx, w.tenant, w.event, SigningAction::CloseVoting)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -700,7 +874,16 @@ async fn a_rule_save_is_checked_against_the_posts_and_cancels_waiting_requests()
             assert_eq!(details["allowed_by"], json!(["signing-rules-write"]));
         }
         let rules = list_rules(&htx, w.tenant, w.event).await.unwrap();
-        assert_eq!(rules.len(), 10);
+        // Design Publish applies Publish's rule: it lists no rule of its own.
+        assert_eq!(
+            rules.len(),
+            SigningAction::iter()
+                .filter(|action| action.rule_action() == *action)
+                .count()
+        );
+        assert!(rules
+            .iter()
+            .all(|r| r.rule.action != SigningAction::PublishDesign));
         let close = rules.iter().find(|r| r.rule.action == ACTION).unwrap();
         assert_eq!(
             (
@@ -1169,4 +1352,258 @@ async fn the_event_info_names_its_zone_and_titles_to_who_may_read_them() {
             Err(SigningError::Forbidden(_))
         ));
     }
+}
+
+/// The admin who signs settings changes, holding the settings gate's sign
+/// permission in the realm, as the gate's rule needs a signer to be required.
+async fn gate_signer(tx: &Transaction<'_>, id: &str) {
+    user(tx, id, "r1", true).await;
+    let sign = settings_gate::GATE.sign_permission().to_string();
+    run(
+        tx,
+        "INSERT INTO keycloak_role VALUES ('gate-role', $1, 'r1')",
+        &[&sign],
+    )
+    .await;
+    run(
+        tx,
+        "INSERT INTO user_role_mapping VALUES ('gate-role', $1)",
+        &[id],
+    )
+    .await;
+}
+
+/// Applies `input` with the settings-change request `request_id` in a
+/// transaction of its own, committed only when it saves.
+async fn apply_signed(
+    w: &World,
+    who: &SigningCaller,
+    input: &SaveRuleInput,
+    request_id: Uuid,
+) -> Result<i64, SigningError> {
+    let (post, other) = LABELS[0];
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    second_post(&htx, w, other).await;
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    directory(&ktx, &realm(w.tenant), post, other).await;
+    gate_signer(&ktx, "admin").await;
+    let saved = save_signed_rule(&htx, &ktx, who, w.tenant, w.event, input, request_id).await?;
+    htx.commit().await.unwrap();
+    Ok(saved.outcome.revision)
+}
+
+/// Starts the settings-change request for `input`, committed when started.
+async fn try_request(
+    w: &World,
+    who: &SigningCaller,
+    input: &SaveRuleInput,
+) -> Result<settings_gate::SettingsRequest, SigningError> {
+    let change = settings_gate::rule_change(w.tenant, w.event, input)?;
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let started = settings_gate::request(&tx, who, w.tenant, w.event, &change).await?;
+    tx.commit().await.unwrap();
+    Ok(started)
+}
+
+/// Starts the settings-change request for `input`, committed: its id.
+async fn request_change(w: &World, who: &SigningCaller, input: &SaveRuleInput) -> Uuid {
+    let started = try_request(w, who, input).await.unwrap();
+    assert_eq!(started.summary.required, 1);
+    assert_eq!(started.expected_revision, input.expected_revision);
+    started.summary.id
+}
+
+fn gate_error(result: Result<i64, SigningError>) -> &'static str {
+    match result {
+        Ok(_) => "saved",
+        Err(SigningError::Forbidden(_)) => "forbidden",
+        Err(SigningError::Conflict(_)) => "conflict",
+        Err(SigningError::Closed { .. }) => "closed",
+        Err(SigningError::NotFound(_)) => "not-found",
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+/// sequentech/meta#15516: a rule save applies only with one authorized
+/// signature over exactly that change, under the rule revision it was
+/// made from, and only once; the gate can't switch itself off.
+#[tokio::test]
+async fn a_rule_save_needs_one_signature_over_the_exact_change_and_applies_once() {
+    let w = world(LABELS[0].0).await;
+    let admin = caller(
+        "admin",
+        &[
+            Permissions::SIGNING_RULES_WRITE,
+            Permissions::SIGN_CHANGE_SIGNING_RULES,
+        ],
+        &[],
+    );
+    let editor = caller("editor", &[Permissions::SIGNING_RULES_WRITE], &[]);
+    let certificate = cert("admin", "admin", "Admin");
+    w.register("admin", &certificate, None).await;
+    w.register("editor", &certificate, Some("admin")).await;
+    let services = services(FakeVerifier::knowing(&[&certificate]), vec![]);
+
+    // The gate is never switched off, signed or not.
+    let mut gate_off = input(1, 0);
+    gate_off.action = SigningAction::ChangeSigningRules;
+    gate_off.requirement = SigningRequirement::NotRequired;
+    assert!(matches!(
+        settings_gate::rule_change(w.tenant, w.event, &gate_off),
+        Err(SigningError::Forbidden(_))
+    ));
+
+    let wanted = input(1, 0);
+    let id = request_change(&w, &admin, &wanted).await;
+    // Starting it again answers the same request.
+    assert_eq!(request_change(&w, &admin, &wanted).await, id);
+    // Unsigned: refused, nothing saved.
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &wanted, id).await),
+        "closed"
+    );
+    // Someone without the sign permission can't sign it.
+    assert!(matches!(
+        w.sign(&services, &editor, id, &certificate, chrono::Utc::now())
+            .await,
+        Err(SigningError::Forbidden(_))
+    ));
+    let signed = w
+        .sign(&services, &admin, id, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(signed.status, SigningRequestStatus::Completed);
+
+    // Another change, another person: refused, and the request stays usable.
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &input(2, 0), id).await),
+        "conflict"
+    );
+    assert_eq!(
+        gate_error(apply_signed(&w, &editor, &wanted, id).await),
+        "forbidden"
+    );
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
+
+    // Applied once; a replay is refused.
+    assert_eq!(apply_signed(&w, &admin, &wanted, id).await.unwrap(), 1);
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Executed);
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &wanted, id).await),
+        "conflict"
+    );
+
+    // A change signed from revision 1, after the rule moved on: stale.
+    let next = input(1, 1);
+    let id = request_change(&w, &admin, &next).await;
+    w.sign(&services, &admin, id, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let mut moved = SigningRule::default_for(ACTION);
+        moved.requirement = SigningRequirement::Required;
+        upsert_signing_rule(&tx, w.tenant, w.event, &moved, 1, "other", None)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &next, id).await),
+        "conflict"
+    );
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
+    // Starting a change from a revision that is gone is refused at once: no
+    // request is started that could never apply.
+    assert!(matches!(
+        try_request(&w, &admin, &next).await,
+        Err(SigningError::Conflict(_))
+    ));
+
+    // A signed request that can no longer apply (the gate's rule changed
+    // since) is not answered again: a retry cancels it and starts a new one.
+    let current = input(1, 2);
+    let stale = request_change(&w, &admin, &current).await;
+    w.sign(&services, &admin, stale, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let gate = SigningRule::default_for(SigningAction::ChangeSigningRules);
+        upsert_signing_rule(&tx, w.tenant, w.event, &gate, 1, "other", None)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &current, stale).await),
+        "conflict"
+    );
+    let retried = request_change(&w, &admin, &current).await;
+    assert_ne!(retried, stale);
+    assert_eq!(
+        w.request(stale).await.status,
+        SigningRequestStatus::Cancelled
+    );
+    w.sign(&services, &admin, retried, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        apply_signed(&w, &admin, &current, retried).await.unwrap(),
+        3
+    );
+    assert_eq!(
+        w.request(retried).await.status,
+        SigningRequestStatus::Executed
+    );
+}
+
+/// sequentech/meta#15516: the gate's own rule, never saved, is saved as
+/// its default before the first request; a first edit of it binds that
+/// saved revision instead of being stale, and applies once signed.
+#[tokio::test]
+async fn a_first_edit_of_the_gate_rule_binds_its_saved_default() {
+    let w = world(LABELS[0].0).await;
+    let admin = caller(
+        "admin",
+        &[
+            Permissions::SIGNING_RULES_WRITE,
+            Permissions::SIGN_CHANGE_SIGNING_RULES,
+        ],
+        &[],
+    );
+    let certificate = cert("admin", "admin", "Admin");
+    w.register("admin", &certificate, None).await;
+    let services = services(FakeVerifier::knowing(&[&certificate]), vec![]);
+
+    let mut first = input(1, 0);
+    first.action = SigningAction::ChangeSigningRules;
+    let started = try_request(&w, &admin, &first).await.unwrap();
+    assert_eq!(started.expected_revision, 1);
+    let id = started.summary.id;
+    w.sign(&services, &admin, id, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    // Sent again from revision 0, it is not the change that was signed.
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &first, id).await),
+        "conflict"
+    );
+    let bound = SaveRuleInput {
+        expected_revision: started.expected_revision,
+        ..first
+    };
+    assert_eq!(apply_signed(&w, &admin, &bound, id).await.unwrap(), 2);
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Executed);
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &bound, id).await),
+        "conflict"
+    );
 }

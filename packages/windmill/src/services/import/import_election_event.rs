@@ -26,11 +26,12 @@ use crate::services::keycloak::{read_realm_config_from_s3, require_enrollment_wi
 use crate::services::reports::template_renderer::EReportEncryption;
 use crate::services::reports_vault::get_report_key_pair;
 use crate::services::tasks_execution::update_fail;
-use crate::tasks::insert_election_event::CreateElectionEventInput;
+use crate::tasks::insert_election_event::{normalized_external_id, CreateElectionEventInput};
 use crate::types::documents::ETallyDocuments;
 use ::keycloak::types::{
-    ComponentExportRepresentation, GroupRepresentation, IdentityProviderMapperRepresentation,
-    ProtocolMapperRepresentation, RealmRepresentation,
+    ComponentExportRepresentation, Composites, GroupRepresentation,
+    IdentityProviderMapperRepresentation, ProtocolMapperRepresentation, RealmRepresentation,
+    RoleRepresentation,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use chrono::format;
@@ -47,6 +48,7 @@ use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::VotingPeriodDates;
 use sequent_core::ballot::VotingStatus;
 use sequent_core::ballot::{AllowTallyStatus, LanguageDetectionPolicy};
+use sequent_core::election_config::design::DesignDigestAlgorithm;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::connection;
@@ -125,7 +127,7 @@ use sequent_core::types::keycloak::{
     CERTIFICATES_IDP_ALIAS, DEFAULT_IVR_SERVICE_CLIENT_ID, IVR_VOTING_CLIENT_ID,
 };
 use sequent_core::types::scheduled_event::*;
-use sequent_core::util::temp_path::{generate_temp_file, get_file_size};
+use sequent_core::util::temp_path::get_file_size;
 // The bundle schema now lives in sequent_core::election_config, so that the tools
 // which write an import describe it the same way this importer reads it.
 // Re-exported because windmill refers to it by this path throughout.
@@ -169,9 +171,19 @@ pub async fn ensure_election_audit_boards(
             .map(|id| get_election_board(tenant_id, id, &slug)),
     );
     for identity in identities {
-        let existing = client.has_board(&identity).await?;
         client.create_board(&identity).await?;
-        if !existing && !dont_auto_generate_keys {
+        // Keys are made for any board that has none, also an existing board
+        // whose earlier creation failed: a keyless board is repaired, never
+        // left to be skipped.
+        if !dont_auto_generate_keys
+            && !crate::services::electoral_log_board::board_has_key(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                &identity,
+            )
+            .await?
+        {
             create_protocol_manager_keys(
                 hasura_transaction,
                 tenant_id,
@@ -202,6 +214,8 @@ pub async fn read_default_election_event_realm() -> Result<RealmRepresentation> 
 const HASURA_CLAIM_NAMESPACE: &str = "https://hasura.io/jwt/claims";
 /// Protocol-mapper config key holding the claim a mapper writes.
 const PROTOCOL_MAPPER_CLAIM_NAME_KEY: &str = "claim.name";
+/// Protocol mappers that add or rename a token's roles without naming a claim.
+const ROLE_CHANGING_MAPPERS: [&str; 2] = ["oidc-hardcoded-role-mapper", "oidc-role-name-mapper"];
 /// Prefix of the per-realm composite role Keycloak generates for every realm.
 const DEFAULT_REALM_ROLE_PREFIX: &str = "default-roles-";
 /// How an uploaded election-event realm's token-claim authority (realm roles,
@@ -221,13 +235,14 @@ pub enum ImportedRealmReconciliation {
     RejectForeignClaims,
 }
 
-/// True when a protocol mapper writes a Hasura session variable or runs a
-/// script, i.e. it can set the roles or tenant a token carries.
+/// True when a protocol mapper writes a Hasura session variable, runs a script
+/// or changes the token's roles, i.e. it can set the roles or tenant a token
+/// carries.
 fn is_claim_authority_mapper(mapper: &ProtocolMapperRepresentation) -> bool {
     if mapper
         .protocol_mapper
         .as_deref()
-        .is_some_and(|kind| kind.contains("script"))
+        .is_some_and(|kind| kind.contains("script") || ROLE_CHANGING_MAPPERS.contains(&kind))
     {
         return true;
     }
@@ -263,6 +278,85 @@ fn claim_mapper_key(
 /// defines it, or it is the realm's own default composite.
 fn realm_role_allowed(name: &str, allowed: &HashSet<String>) -> bool {
     allowed.contains(name)
+}
+
+/// Records the members of `composites` that `allowed` doesn't have.
+fn record_foreign_composites(
+    composites: Option<&Composites>,
+    allowed: Option<&Composites>,
+    role: &str,
+    discarded: &mut Vec<String>,
+) {
+    let Some(composites) = composites else {
+        return;
+    };
+    let allowed_realm_roles = allowed.and_then(|allowed| allowed.realm.as_ref());
+    for name in composites.realm.iter().flatten() {
+        if !allowed_realm_roles.is_some_and(|roles| roles.contains(name)) {
+            discarded.push(format!("realm role '{name}' composed into role '{role}'"));
+        }
+    }
+    let allowed_client_roles = allowed.and_then(|allowed| allowed.client.as_ref());
+    for (client_id, names) in composites.client.iter().flatten() {
+        let allowed_names = allowed_client_roles.and_then(|clients| clients.get(client_id));
+        for name in names {
+            if !allowed_names.is_some_and(|roles| roles.contains(name)) {
+                discarded.push(format!(
+                    "client role '{name}' of client '{client_id}' composed into role '{role}'"
+                ));
+            }
+        }
+    }
+}
+
+/// The realm and client role names a realm defines.
+struct DefinedRoles {
+    realm: HashSet<String>,
+    client: HashMap<String, HashSet<String>>,
+}
+
+impl DefinedRoles {
+    fn of(realm: &RealmRepresentation) -> Self {
+        let names = |roles: &Vec<RoleRepresentation>| -> HashSet<String> {
+            roles.iter().filter_map(|role| role.name.clone()).collect()
+        };
+        let roles = realm.roles.as_ref();
+        DefinedRoles {
+            realm: roles
+                .and_then(|roles| roles.realm.as_ref())
+                .map(names)
+                .unwrap_or_default(),
+            client: roles
+                .and_then(|roles| roles.client.as_ref())
+                .map(|clients| {
+                    clients
+                        .iter()
+                        .map(|(client_id, roles)| (client_id.clone(), names(roles)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Keeps the members of `composites` that the realm defines. Keycloak
+    /// refuses a realm whose role composes a role it doesn't define, which a
+    /// template from a newer Keycloak would otherwise cause: an export from
+    /// before Keycloak 26.7 has no organization roles for `realm-admin`.
+    fn retain_defined(&self, composites: Option<Composites>) -> Option<Composites> {
+        composites.map(|mut composites| {
+            if let Some(names) = composites.realm.as_mut() {
+                names.retain(|name| self.realm.contains(name));
+            }
+            if let Some(clients) = composites.client.as_mut() {
+                clients.retain(|client_id, names| {
+                    let defined = self.client.get(client_id);
+                    names.retain(|name| defined.is_some_and(|defined| defined.contains(name)));
+                    !names.is_empty()
+                });
+            }
+            composites
+        })
+    }
 }
 
 /// Client-role assignments of a user or group, keyed by client id.
@@ -405,10 +499,154 @@ fn idp_mapper_key(
     )
 }
 
+/// Keycloak component holding a realm's declarative user profile.
+const USER_PROFILE_PROVIDER_COMPONENT: &str = "org.keycloak.userprofile.UserProfileProvider";
+/// Config key under which that component stores the profile as one JSON document.
+const USER_PROFILE_CONFIG_KEY: &str = "kc.user.profile.config";
+/// User-profile setting that lets users edit attributes the profile doesn't declare.
+const UNMANAGED_ATTRIBUTE_POLICY_KEY: &str = "unmanagedAttributePolicy";
+
+/// A realm's user-profile component, if it has one.
+fn user_profile_component(realm: &RealmRepresentation) -> Option<&ComponentExportRepresentation> {
+    realm
+        .components
+        .as_ref()?
+        .get(USER_PROFILE_PROVIDER_COMPONENT)?
+        .first()
+}
+
+/// The user profile a component stores, parsed. `None` when it is missing or
+/// isn't a profile (no `attributes` list). Keycloak keeps it as a single value.
+fn user_profile_config(component: &ComponentExportRepresentation) -> Option<serde_json::Value> {
+    let raw = component
+        .config
+        .as_ref()?
+        .get(USER_PROFILE_CONFIG_KEY)?
+        .first()?;
+    let profile: serde_json::Value = serde_json::from_str(raw).ok()?;
+    profile.get("attributes")?.as_array()?;
+    Some(profile)
+}
+
+/// Reconcile the uploaded realm's declarative user profile with the template's.
+/// Token claims come from user attributes (`tenant-id`, `area-id`,
+/// `authorized-election-ids`), so a profile that lets users edit them lets a
+/// voter choose the tenant or elections of their own tokens. Every attribute
+/// the template declares therefore gets the template's permissions, a template
+/// attribute missing from the upload is restored, and the template's
+/// unmanaged-attribute policy applies, since enabling it would make an
+/// undeclared attribute editable. Attributes only the upload declares stay:
+/// the claim mappers are already reduced to the template's, which read
+/// template attributes only. A missing or unreadable profile is replaced with
+/// the template's. A template without a readable profile fails the import,
+/// since it is the baseline the uploaded permissions are checked against.
+fn reconcile_user_profile(
+    realm: &mut RealmRepresentation,
+    template: &RealmRepresentation,
+    discarded: &mut Vec<String>,
+) -> Result<()> {
+    let Some((template_component, template_profile)) = user_profile_component(template)
+        .and_then(|component| Some((component, user_profile_config(component)?)))
+    else {
+        return Err(anyhow!(
+            "The realm template has no readable user profile, so the imported realm's \
+             user-profile permissions can't be checked"
+        ));
+    };
+
+    let Some(mut profile) = user_profile_component(realm).and_then(user_profile_config) else {
+        let mut component = template_component.clone();
+        component.id = None;
+        realm
+            .components
+            .get_or_insert_with(HashMap::new)
+            .insert(USER_PROFILE_PROVIDER_COMPONENT.to_string(), vec![component]);
+        discarded
+            .push("user profile (missing or unreadable, replaced with the template's)".to_string());
+        return Ok(());
+    };
+
+    let template_attributes: Vec<serde_json::Value> = template_profile["attributes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut changed = false;
+    if let Some(attributes) = profile
+        .get_mut("attributes")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for template_attribute in &template_attributes {
+            let Some(name) = template_attribute
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let template_permissions = template_attribute
+                .get("permissions")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            match attributes.iter_mut().find(|attribute| {
+                attribute.get("name").and_then(serde_json::Value::as_str) == Some(name)
+            }) {
+                Some(attribute) => {
+                    if attribute
+                        .get("permissions")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null)
+                        != template_permissions
+                    {
+                        attribute["permissions"] = template_permissions;
+                        discarded.push(format!("user-profile permissions of attribute '{name}'"));
+                        changed = true;
+                    }
+                }
+                None => {
+                    attributes.push(template_attribute.clone());
+                    discarded.push(format!(
+                        "user-profile attribute '{name}' missing (restored)"
+                    ));
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    let template_policy = template_profile
+        .get(UNMANAGED_ATTRIBUTE_POLICY_KEY)
+        .cloned();
+    if profile.get(UNMANAGED_ATTRIBUTE_POLICY_KEY).cloned() != template_policy {
+        if let Some(object) = profile.as_object_mut() {
+            match template_policy {
+                Some(policy) => object.insert(UNMANAGED_ATTRIBUTE_POLICY_KEY.to_string(), policy),
+                None => object.remove(UNMANAGED_ATTRIBUTE_POLICY_KEY),
+            };
+        }
+        discarded.push("user-profile unmanaged-attribute policy".to_string());
+        changed = true;
+    }
+
+    if changed {
+        if let Some(component) = realm
+            .components
+            .as_mut()
+            .and_then(|components| components.get_mut(USER_PROFILE_PROVIDER_COMPONENT))
+            .and_then(|components| components.first_mut())
+        {
+            component.config.get_or_insert_with(HashMap::new).insert(
+                USER_PROFILE_CONFIG_KEY.to_string(),
+                vec![profile.to_string()],
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Reconcile an uploaded election-event realm against the platform template so
 /// that only the template's realm roles, Hasura claim mappers and
-/// identity-provider mappers survive. This prevents an imported realm from
-/// granting roles (such as `service-account` or `admin-user`) or minting
+/// identity-provider mappers survive, and its user profile doesn't let users
+/// edit the attributes token claims come from. This prevents an imported realm
+/// from granting roles (such as `service-account` or `admin-user`) or minting
 /// Hasura claims that the platform never intended an event realm to carry.
 #[instrument(skip(imported, template))]
 fn sanitize_imported_event_realm(
@@ -456,9 +694,17 @@ fn sanitize_imported_event_realm(
                 .collect()
         })
         .unwrap_or_default();
+    // The template's top-level default role only names it: its composites are
+    // on the full definition among the realm roles.
     if let Some(name) = imported_default_role_name {
-        template_composites.insert(name, template_default_role.and_then(|role| role.composites));
+        let composites = default_role_name(template)
+            .and_then(|template_name| template_composites.get(&template_name).cloned())
+            .flatten()
+            .or_else(|| template_default_role.and_then(|role| role.composites));
+        template_composites.insert(name, composites);
     }
+
+    let defined_roles = DefinedRoles::of(&realm);
 
     // 1. Realm roles: keep only the template's roles and the default composite.
     if let Some(roles) = realm.roles.as_mut() {
@@ -473,7 +719,14 @@ fn sanitize_imported_event_realm(
             });
             for role in realm_roles.iter_mut() {
                 let name = role.name.clone().unwrap_or_default();
-                role.composites = template_composites.get(&name).cloned().flatten();
+                let composites = template_composites.get(&name).cloned().flatten();
+                record_foreign_composites(
+                    role.composites.as_ref(),
+                    composites.as_ref(),
+                    &name,
+                    &mut discarded,
+                );
+                role.composites = defined_roles.retain_defined(composites);
             }
         }
     }
@@ -481,7 +734,47 @@ fn sanitize_imported_event_realm(
     // 2. Default role composites.
     if let Some(default_role) = realm.default_role.as_mut() {
         let name = default_role.name.clone().unwrap_or_default();
-        default_role.composites = template_composites.get(&name).cloned().flatten();
+        let composites = template_composites.get(&name).cloned().flatten();
+        record_foreign_composites(
+            default_role.composites.as_ref(),
+            composites.as_ref(),
+            &name,
+            &mut discarded,
+        );
+        default_role.composites = defined_roles.retain_defined(composites);
+    }
+
+    // 3. Client role composites: an allowed role could otherwise inherit
+    //    what the assignment checks below refuse to grant directly.
+    let template_client_composites: HashMap<(&str, &str), &Option<Composites>> = template
+        .roles
+        .iter()
+        .flat_map(|roles| roles.client.iter().flatten())
+        .flat_map(|(client_id, roles)| {
+            roles.iter().filter_map(move |role| {
+                Some((
+                    (client_id.as_str(), role.name.as_deref()?),
+                    &role.composites,
+                ))
+            })
+        })
+        .collect();
+    if let Some(client_roles) = realm.roles.as_mut().and_then(|roles| roles.client.as_mut()) {
+        for (client_id, roles) in client_roles.iter_mut() {
+            for role in roles.iter_mut() {
+                let name = role.name.clone().unwrap_or_default();
+                let composites = template_client_composites
+                    .get(&(client_id.as_str(), name.as_str()))
+                    .and_then(|composites| (*composites).clone());
+                record_foreign_composites(
+                    role.composites.as_ref(),
+                    composites.as_ref(),
+                    &format!("{client_id}/{name}"),
+                    &mut discarded,
+                );
+                role.composites = defined_roles.retain_defined(composites);
+            }
+        }
     }
 
     let template_user_client_roles: HashMap<String, ClientRoleAssignments> = template
@@ -496,7 +789,7 @@ fn sanitize_imported_event_realm(
         &mut template_group_client_roles,
     );
 
-    // 3. Role assignments on users.
+    // 4. Role assignments on users.
     if let Some(users) = realm.users.as_mut() {
         for user in users.iter_mut() {
             let username = user
@@ -522,7 +815,7 @@ fn sanitize_imported_event_realm(
         }
     }
 
-    // 4. Role assignments on groups.
+    // 5. Role assignments on groups.
     if let Some(groups) = realm.groups.as_mut() {
         for group in groups.iter_mut() {
             strip_group_roles(
@@ -534,7 +827,7 @@ fn sanitize_imported_event_realm(
         }
     }
 
-    // 5. Scope mappings that reference dropped roles.
+    // 6. Scope mappings that reference dropped roles.
     if let Some(scope_mappings) = realm.scope_mappings.as_mut() {
         for mapping in scope_mappings.iter_mut() {
             if let Some(roles) = mapping.roles.as_mut() {
@@ -543,7 +836,7 @@ fn sanitize_imported_event_realm(
         }
     }
 
-    // 6. Claim mappers on clients and client scopes: each keeps only the
+    // 7. Claim mappers on clients and client scopes: each keeps only the
     //    template's Hasura mappers for the client or scope of that name.
     let template_client_claim_mappers: HashMap<String, Vec<ProtocolMapperRepresentation>> =
         template
@@ -586,7 +879,7 @@ fn sanitize_imported_event_realm(
         }
     }
 
-    // 7. Identity-provider mappers: only the ones the template defines survive,
+    // 8. Identity-provider mappers: only the ones the template defines survive,
     //    as any of them can grant roles or set attributes the claims carry.
     let template_idp_mapper_keys: HashSet<_> = template
         .identity_provider_mappers
@@ -606,6 +899,10 @@ fn sanitize_imported_event_realm(
             keep
         });
     }
+
+    // 9. User profile: users must not be able to edit the attributes the
+    //    claims come from.
+    reconcile_user_profile(&mut realm, template, &mut discarded)?;
 
     if !discarded.is_empty() {
         match reconciliation {
@@ -857,6 +1154,38 @@ pub async fn ensure_new_election_event(
     Ok(())
 }
 
+/// The election event a create request stores, before its vote privacy is
+/// configured. A blank external ID is stored as none, so it can be set later.
+fn new_election_event(object: &CreateElectionEventInput, election_event_id: &str) -> ElectionEvent {
+    ElectionEvent {
+        id: election_event_id.to_string(),
+        tenant_id: object.tenant_id.clone(),
+        description: object.description.clone(),
+        public_key: object.public_key.clone(),
+        status: object.status.clone(),
+        created_at: None,
+        updated_at: None,
+        labels: object.labels.clone(),
+        annotations: object.annotations.clone(),
+        presentation: object.presentation.clone(),
+        bulletin_board_reference: object.bulletin_board_reference.clone(),
+        is_archived: object.is_archived.unwrap_or(false),
+        voting_channels: object.voting_channels.clone(),
+        user_boards: object.user_boards.clone(),
+        encryption_protocol: object
+            .encryption_protocol
+            .clone()
+            .unwrap_or("WBRAID".to_string()),
+        is_audit: object.is_audit.clone(),
+        audit_election_event_id: object.audit_election_event_id.clone(),
+        statistics: Some(json!({
+            "num_emails_sent": 0,
+            "num_sms_sent": 0
+        })),
+        external_id: normalized_external_id(object.external_id.as_deref()),
+    }
+}
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn insert_election_event_db(
     hasura_transaction: &Transaction<'_>,
@@ -885,33 +1214,7 @@ pub async fn insert_election_event_db(
         return Ok(());
     }
 
-    let mut new_election_input = ElectionEvent {
-        id: election_event_id.clone(),
-        tenant_id: object.tenant_id.clone(),
-        description: object.description.clone(),
-        public_key: object.public_key.clone(),
-        status: object.status.clone(),
-        created_at: None,
-        updated_at: None,
-        labels: object.labels.clone(),
-        annotations: object.annotations.clone(),
-        presentation: object.presentation.clone(),
-        bulletin_board_reference: object.bulletin_board_reference.clone(),
-        is_archived: object.is_archived.unwrap_or(false),
-        voting_channels: object.voting_channels.clone(),
-        user_boards: object.user_boards.clone(),
-        encryption_protocol: object
-            .encryption_protocol
-            .clone()
-            .unwrap_or("WBRAID".to_string()),
-        is_audit: object.is_audit.clone(),
-        audit_election_event_id: object.audit_election_event_id.clone(),
-        statistics: Some(json!({
-            "num_emails_sent": 0,
-            "num_sms_sent": 0
-        })),
-        external_id: None,
-    };
+    let mut new_election_input = new_election_event(object, &election_event_id);
 
     crate::services::vote_privacy::configure_new_event(&mut new_election_input)?;
     insert_election_event(&hasura_transaction, &new_election_input).await?;
@@ -1126,6 +1429,29 @@ pub async fn get_document(
     String,
     Option<Box<VerifiedPackage>>,
 )> {
+    get_document_with_package_snapshot(
+        hasura_transaction,
+        object,
+        election_event_id,
+        None,
+        configuration_package::PackageMember::Standalone,
+    )
+    .await
+}
+
+#[instrument(err, skip_all)]
+async fn get_document_with_package_snapshot(
+    hasura_transaction: &Transaction<'_>,
+    object: ImportElectionEventBody,
+    _election_event_id: Option<String>,
+    package_snapshot: Option<&[u8]>,
+    member: configuration_package::PackageMember,
+) -> Result<(
+    NamedTempFile,
+    Document,
+    String,
+    Option<Box<VerifiedPackage>>,
+)> {
     let document = postgres::document::get_document(
         hasura_transaction,
         &object.tenant_id,
@@ -1138,9 +1464,16 @@ pub async fn get_document(
         &object.document_id
     ))?;
 
-    let mut temp_file = documents::get_document_as_temp_file(&object.tenant_id, &document)
-        .await
-        .map_err(|err| anyhow!("Error trying to get document as temporary file {err}"))?;
+    let mut temp_file = if let Some(bytes) = package_snapshot {
+        let mut file = NamedTempFile::new()?;
+        file.write_all(bytes)?;
+        file.as_file_mut().rewind()?;
+        file
+    } else {
+        documents::get_document_as_temp_file(&object.tenant_id, &document)
+            .await
+            .map_err(|err| anyhow!("Error trying to get document as temporary file {err}"))?
+    };
 
     let document_type = document
         .clone()
@@ -1155,9 +1488,13 @@ pub async fn get_document(
 
     // Before anything in the file is read: a signed configuration package is
     // verified and replaced by its importable archive.
-    let (temp_file, package) =
-        configuration_package::admit_document(hasura_transaction, &object.tenant_id, temp_file)
-            .await?;
+    let (temp_file, package) = configuration_package::admit_document_as(
+        hasura_transaction,
+        &object.tenant_id,
+        temp_file,
+        member,
+    )
+    .await?;
 
     Ok((temp_file, document, document_type, package))
 }
@@ -1259,15 +1596,20 @@ async fn read_election_event_schema(
         event!(Level::WARN, "election event import: {warning}");
         warnings.push(warning);
     }
-    let original_data: ImportElectionEventSchema = deserialize_str(data_str).map_err(|err| {
-        let message = err.to_string();
-        reject(
-            "election event file",
-            import_problems::not_a_bundle(&message),
-        )
-        .context(message)
-    })?;
+    let mut original_data: ImportElectionEventSchema =
+        deserialize_str(data_str).map_err(|err| {
+            let message = err.to_string();
+            reject(
+                "election event file",
+                import_problems::not_a_bundle(&message),
+            )
+            .context(message)
+        })?;
     check_bundle(&original_data)?;
+    for warning in drop_masked_scanovate_settings(&mut original_data) {
+        event!(Level::WARN, "election event import: {warning}");
+        warnings.push(warning);
+    }
     reject_masked_integration_secrets(&original_data)?;
     let (schema, replacement_map) =
         replace_ids(data_str, &original_data, event_id, tenant_id.clone())?;
@@ -1293,12 +1635,32 @@ fn version_warning(imported_version: &str, current_version: &str) -> Result<Opti
     }
 }
 
+/// Leaves out the Scanovate settings, other than the secret, that arrive as
+/// Keycloak's export placeholder, and says which.
+///
+/// Keycloak masks a secret and also every setting the exporting server's
+/// authenticator does not declare, so those settings had no effect there and
+/// their values are not in the file. Installed as text they break the
+/// authenticator (a masked `page-languages` stopped every capture); left out,
+/// this server's defaults apply. The Scanovate settings of the imported realm
+/// are taken from this data after the IDs are rewritten
+/// (`restore_remapped_integration_secrets`), so it is the one place to do it.
+fn drop_masked_scanovate_settings(data: &mut ImportElectionEventSchema) -> Vec<Problem> {
+    let Some(realm) = data.keycloak_event_realm.as_mut() else {
+        return Vec::new();
+    };
+    sequent_core::election_config::scanovate::drop_masked_settings(realm)
+        .iter()
+        .map(|(config, keys)| import_problems::masked_scanovate_settings(config, keys))
+        .collect()
+}
+
 /// Refuses a bundle whose realm would install Keycloak's export placeholder
 /// as a Scanovate `liveness-secret`.
 ///
 /// An export made without integration secrets carries `**********` in their
 /// place, and Keycloak stores an imported realm's authenticator settings as
-/// given. Nothing is stripped or taken from elsewhere: the operator exports
+/// given. The secret is not stripped or taken from elsewhere: the operator exports
 /// the event again with integration secrets included. Names configurations,
 /// never values. Shared provider configurations are refused too: their settings
 /// cannot be preserved as opaque Scanovate data during ID remapping.
@@ -1360,6 +1722,51 @@ fn import_tenancy(document: &str, tenant_id: &str) -> Result<super::realm_channe
     })
 }
 
+/// The event's labels with `display_name_suffix` set, keeping every other
+/// label. Labels that are not an object are replaced.
+pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::String(suffix.to_string()),
+    );
+    Value::Object(labels)
+}
+
+/// The event label the Admin Portal appends to the event's name.
+pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
+
+/// The event label holding, per interface language, the suffix the Admin
+/// Portal appends to a companion event's alias.
+pub const LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix_i18n";
+
+/// The event's labels with `display_name_suffix_i18n` set to `suffixes`,
+/// keeping every other label. Setting the same suffixes again gives the same
+/// labels, so a repeated import never changes them. Labels that are not an
+/// object are replaced.
+pub fn labeled_with_localized_display_suffixes(
+    labels: Option<Value>,
+    suffixes: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::Object(
+            suffixes
+                .iter()
+                .map(|(language, suffix)| (language.clone(), Value::String(suffix.clone())))
+                .collect(),
+        ),
+    );
+    Value::Object(labels)
+}
+
 #[instrument(err, skip_all)]
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
@@ -1369,6 +1776,11 @@ pub async fn process_election_event_file(
     election_event_id: String,
     tenant_id: String,
     is_importing_keys: bool,
+    design_algorithm: DesignDigestAlgorithm,
+    package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    stored_external_id: Option<String>,
+    display_name_suffix: Option<String>,
+    localized_display_suffixes: std::collections::BTreeMap<String, String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1387,6 +1799,15 @@ pub async fn process_election_event_file(
     // In the task's log with the import's other notes, where the operator who
     // started it reads what it did not do.
     notes.extend(warnings.iter().map(ToString::to_string));
+    // A TEST election carries its Post's label (meta#15602): the package
+    // preview reports the same check as a blocker, and the importer refuses
+    // a package that never went through it.
+    let label_problems = super::configuration_package_checks::test_election_label_problems(
+        &serde_json::to_value(&data).context("reading the event's elections")?,
+    );
+    if !label_problems.is_empty() {
+        return Err(anyhow!(label_problems.join("; ")));
+    }
 
     let election_ids: Vec<String> = data
         .elections
@@ -1396,6 +1817,26 @@ pub async fn process_election_event_file(
         .collect();
 
     data.election_event.public_key = None;
+    if let Some(external_id) = stored_external_id {
+        data.election_event.external_id = Some(external_id.clone());
+        // A companion's display name: the suffix its signed declaration
+        // carries (ERT), kept in the event's labels, which no ballot style
+        // and so no signed design digest reads. Never in its presentation.
+        if let Some(suffix) = display_name_suffix {
+            data.election_event.labels = Some(labeled_with_display_suffix(
+                data.election_event.labels.take(),
+                &suffix,
+            ));
+        }
+        // And its localized suffixes (FTL and ERT, en and tl), derived from
+        // its role, in the labels for the same reason.
+        if !localized_display_suffixes.is_empty() {
+            data.election_event.labels = Some(labeled_with_localized_display_suffixes(
+                data.election_event.labels.take(),
+                &localized_display_suffixes,
+            ));
+        }
+    }
     data.election_event.statistics = Some(
         serde_json::to_value(ElectionEventStatistics::default())
             .with_context(|| "Error serializing election event statistics")?,
@@ -1479,6 +1920,54 @@ pub async fn process_election_event_file(
     .await?;
 
     ensure_new_election_event(hasura_transaction, &election_event_id).await?;
+
+    // This is a server-owned projection, not replacement bytes for the
+    // signed event. Apply receipt validation runs under the import's own
+    // transaction; old UUID accounts never enter the portable-only path.
+    let resolved_ids = HashMap::new();
+    let mut messaging_readiness = crate::services::messaging::config::ProviderReadiness::REQUIRED;
+    let config_replacements = if let Some(portable) = package_messaging {
+        let config = data
+            .messaging_config
+            .as_ref()
+            .context("The signed event has no messaging references for its declared accounts")?;
+        let prepared = portable
+            .import_event(
+                hasura_transaction,
+                Uuid::parse_str(&tenant_id).context("Error parsing the tenant id")?,
+                config,
+                &replacement_map,
+                &election_ids,
+            )
+            .await?;
+        if !prepared.pending.is_empty() {
+            notes.push(super::configuration_package_messaging::pending_note(
+                &prepared.pending,
+            ));
+        }
+        data.messaging_config = Some(prepared.config);
+        messaging_readiness = prepared.readiness;
+        &resolved_ids
+    } else {
+        &replacement_map
+    };
+
+    if design_algorithm == DesignDigestAlgorithm::V2 {
+        if let Some(config) = data.messaging_config.as_ref() {
+            // Refuse bad or out-of-tenant bindings before external writes.
+            // The actual save still enforces all ordinary checks.
+            crate::services::messaging::config::preflight_import_event_messaging_config(
+                hasura_transaction,
+                &Uuid::parse_str(&tenant_id).context("Error parsing the tenant id")?,
+                &election_ids,
+                config,
+                config_replacements,
+                object.messaging_config_permission,
+                &messaging_readiness,
+            )
+            .await?;
+        }
+    }
 
     upsert_keycloak_realm(
         tenant_id.as_str(),
@@ -1632,8 +2121,9 @@ pub async fn process_election_event_file(
             &Uuid::parse_str(&election_event_id)
                 .with_context(|| "Error parsing the election event id")?,
             config,
-            &replacement_map,
+            config_replacements,
             object.messaging_config_permission,
+            &messaging_readiness,
         )
         .await
         .with_context(|| "Error importing the messaging configuration")?;
@@ -1651,6 +2141,11 @@ pub async fn process_election_event_file(
                 .with_context(|| "Error publishing the messaging channels to the event's realm")?;
             }
             ImportOutcome::NotImported(reason) => {
+                // V2 omits these settings from the *ballot* digest, not
+                // from package validation. Refuse a signed V2 import that
+                // cannot store its declared settings in the target tenant,
+                // rather than proceeding with an unconfigured event.
+                ensure!(design_algorithm == DesignDigestAlgorithm::V1, "{reason}");
                 warn!(%tenant_id, %election_event_id, "{reason}");
                 notes.push(reason);
             }
@@ -1784,7 +2279,7 @@ async fn process_voters_file(
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
     privileges: ImportUsersPrivileges,
-) -> Result<()> {
+) -> Result<super::import_users::ImportedUsersSummary> {
     let separator = if file_name.ends_with(".tsv") {
         b'\t'
     } else {
@@ -1803,9 +2298,91 @@ async fn process_voters_file(
         privileges,
     )
     .await
-    .map_err(|err| anyhow!("Error importing users file: {err}"))?;
+    .map_err(|err| anyhow!("Error importing users file: {err}"))
+}
 
-    Ok(())
+/// The certified receipt of a census imported from a package member.
+pub fn package_census_receipt(
+    document_id: &str,
+    file_name: &str,
+    sha256: String,
+    declared_sha256: Option<String>,
+    counts_by_area: std::collections::BTreeMap<String, u64>,
+) -> sequent_core::types::voter_import::VotersImportedEvidence {
+    sequent_core::types::voter_import::VotersImportedEvidence {
+        import_id: String::new(),
+        document_id: document_id.to_string(),
+        file_name: file_name.to_string(),
+        sha256,
+        declared_sha256,
+        counts_by_area,
+        imported_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+/// A census the event import read from a verified package's event zip.
+pub struct PackageCensus<'a> {
+    pub member: configuration_package::PackageMember,
+    pub manifest: &'a sequent_core::election_config::manifest::Manifest,
+    pub manifest_sha256: &'a str,
+    pub document_id: &'a str,
+    pub file_name: &'a str,
+    /// The SHA-256 of the census bytes read.
+    pub sha256: String,
+    pub counts_by_area: BTreeMap<String, u64>,
+}
+
+/// Certifies the census an event import loaded from a verified package,
+/// with the signed package's declared SHA-256 of that census. Called only
+/// after the Keycloak transaction committed, as `record_voter_import`.
+///
+/// The official event, its final test and a package imported on its own get
+/// the receipt a voter import task writes, which readiness reads as the
+/// event's certified census. The ERT companion's is rehearsal-only, bound in
+/// the signed statement to the event, its class, the exact package and the
+/// roster read: only the read-only Official vs ERT rehearsal reads it.
+pub async fn certify_package_census(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    actor: Option<&crate::services::audit_log::AuditActor>,
+    census: PackageCensus<'_>,
+) -> Result<sequent_core::types::voter_import::VotersImportedEvidence> {
+    use configuration_package::PackageMember;
+    use sequent_core::election_config::companion::CompanionRole;
+    let declared_sha256 = configuration_package::declared_census_sha256(
+        census.member,
+        census.manifest,
+        census.file_name,
+    );
+    let rehearsal = match census.member {
+        PackageMember::Companion(CompanionRole::Rehearsal) => {
+            Some(crate::services::readiness::rehearsal_receipt_scope(
+                election_event_id,
+                census.manifest_sha256,
+                census.file_name,
+                declared_sha256.as_deref().unwrap_or_default(),
+            ))
+        }
+        PackageMember::Standalone
+        | PackageMember::Official
+        | PackageMember::Companion(CompanionRole::FinalTest) => None,
+    };
+    crate::postgres::voter_import::stage_voter_import_receipt(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        actor,
+        rehearsal.as_ref(),
+        package_census_receipt(
+            census.document_id,
+            census.file_name,
+            census.sha256,
+            declared_sha256,
+            census.counts_by_area,
+        ),
+    )
+    .await
 }
 
 #[instrument(err, skip_all)]
@@ -2018,27 +2595,39 @@ pub fn replace_ids_in_filename(
         .into_owned()
 }
 
-#[instrument(err, skip(hasura_transaction, temp_file_path, replacement_map))]
+fn stage_import_asset(
+    file_name: &str,
+    data: &mut impl Read,
+) -> Result<(NamedTempFile, &'static str)> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .context("Imported asset is missing its file extension")?;
+
+    // Archive members can have long names. Use the original only for metadata
+    // and let tempfile choose a short, unique filesystem name.
+    let mut temp_file =
+        NamedTempFile::new().context("Failed to create temporary file for imported asset")?;
+    io::copy(data, &mut temp_file).context("Failed to copy imported asset to temporary file")?;
+
+    Ok((temp_file, get_mime_types(extension)[0]))
+}
+
+#[instrument(err, skip(hasura_transaction, data, replacement_map))]
 pub async fn process_s3_file(
     hasura_transaction: &Transaction<'_>,
-    temp_file_path: &NamedTempFile,
+    data: &mut impl Read,
     file_name: &str,
     election_event_id: Option<String>,
     tenant_id: String,
     replacement_map: HashMap<String, String>,
     is_public: bool,
 ) -> Result<()> {
-    let file_path_string = temp_file_path.path().to_string_lossy().to_string();
+    let (temp_file, document_type) = stage_import_asset(file_name, data)?;
+    let file_path_string = temp_file.path().to_string_lossy().to_string();
 
     let file_size = get_file_size(file_path_string.as_str())
         .with_context(|| format!("Error obtaining file size for {}", file_path_string))?;
-
-    let file_suffix = Path::new(&file_path_string)
-        .extension()
-        .ok_or(anyhow!("Empty extension"))?
-        .to_str()
-        .ok_or(anyhow!("Empty file suffix"))?;
-    let document_type = get_mime_types(file_suffix)[0];
 
     let document_uuid = extract_document_uuid(file_name)
         .await
@@ -2262,24 +2851,81 @@ pub async fn process_document(
     object: ImportElectionEventBody,
     election_event_id: String,
     tenant_id: String,
+    package_snapshot: Option<&[u8]>,
+    package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
-    let (mut temp_file_path, document, document_type, package) = get_document(
-        hasura_transaction,
-        object.clone(),
-        Some(election_event_id.clone()),
-    )
-    .await
-    .map_err(|err| {
-        let message = format!("Failed to get document: {err}");
-        err.context(message)
-    })?;
+    let importer_actor = importer.as_ref().map(ElectoralLogAdminContext::audit_actor);
+    let package_document_id = object.document_id.clone();
+    let verified_cast_key =
+        crate::services::cast_vote_seal::verified_publication::selected(&tenant_id)?;
+    if verified_cast_key {
+        anyhow::ensure!(
+            object.tenant_id == tenant_id,
+            "The verified cast vote receiver does not match the import destination"
+        );
+    }
+    let (mut temp_file_path, document, document_type, package) =
+        get_document_with_package_snapshot(
+            hasura_transaction,
+            object.clone(),
+            Some(election_event_id.clone()),
+            package_snapshot,
+            member,
+        )
+        .await
+        .map_err(|err| {
+            let message = format!("Failed to get document: {err}");
+            err.context(message)
+        })?;
+    let stored_external_id = package
+        .as_deref()
+        .map(|verified| member.stored_external_id(&verified.manifest))
+        .transpose()
+        .map_err(|problem| reject("configuration package", problem))?
+        .flatten();
+    let display_name_suffix = package.as_deref().and_then(|verified| {
+        configuration_package::display_name_suffix(member, &verified.manifest)
+    });
+    let localized_display_suffixes = if package.is_some() {
+        configuration_package::localized_display_name_suffixes(member)
+    } else {
+        Default::default()
+    };
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
+    if verified_cast_key {
+        anyhow::ensure!(
+            package
+                .as_deref()
+                .is_some_and(sequent_core::election_config::webauthn_package::is_browser_verified),
+            "This receiver provisions cast vote keys only from a verified security-key package"
+        );
+    }
+    let design_algorithm = package
+        .as_ref()
+        .map(|verified| verified.manifest.content.ballot_design_digest_algorithm)
+        .unwrap_or_default();
+
+    ensure!(
+        package_messaging.is_none()
+            || (package.is_some() && design_algorithm == DesignDigestAlgorithm::V2),
+        "portable messaging requires the same verified V2 package at event import"
+    );
 
     let (zip_entries, spooled_entries, file_election_event_schema) =
         get_zip_entries(temp_file_path, &document_type).await?;
+
+    let file_election_event_schema = configuration_package::project_parameters(
+        file_election_event_schema,
+        &zip_entries,
+        package
+            .as_ref()
+            .map(|verified| verified.manifest.content.companion_events.as_slice()),
+        member,
+    )?;
 
     let is_importing_keys = zip_entries.iter().any(|(file_name, _)| {
         file_name.contains(&format!(
@@ -2288,17 +2934,39 @@ pub async fn process_document(
         ))
     });
 
-    if !is_importing_keys {
+    // Regular exports with protocol-manager keys keep their old parsing path.
+    // A scoped archive needs its inline dates checked before any event is created.
+    let has_inline_schedule = if !is_importing_keys
+        || zip_entries.iter().any(|(name, _)| {
+            sequent_core::election_config::schedule_scope::ScheduleTarget::from_member_name(name)
+                .is_some()
+        }) {
         let schema: ImportElectionEventSchema = deserialize_str(&file_election_event_schema)?;
-        ensure!(
-            schema
-                .protocol_boards
-                .as_deref()
-                .unwrap_or_default()
-                .is_empty(),
-            "Native protocol board import requires protocol manager keys"
-        );
-    }
+        if !is_importing_keys {
+            ensure!(
+                schema
+                    .protocol_boards
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty(),
+                "Native protocol board import requires protocol manager keys"
+            );
+        }
+        !schema
+            .scheduled_events
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+    } else {
+        false
+    };
+    let schedule_member = member
+        .schedule_member(
+            zip_entries.iter().map(|(name, _)| name.as_str()),
+            package.is_some(),
+            has_inline_schedule,
+        )
+        .map_err(configuration_package::schedule_rejection)?;
 
     let election_event_id_clone = election_event_id.clone();
 
@@ -2316,6 +2984,11 @@ pub async fn process_document(
         election_event_id.clone(),
         tenant_id.clone(),
         is_importing_keys,
+        design_algorithm,
+        package_messaging,
+        stored_external_id,
+        display_name_suffix,
+        localized_display_suffixes,
     )
     .await
     .map_err(|err| {
@@ -2345,6 +3018,12 @@ pub async fn process_document(
         (None, Some(_)) => bail!("The export has the electoral-log records but not their manifest"),
     };
 
+    // The census member the ERT companion's signed declaration names, if any.
+    let declared_ert_census: Option<String> = package
+        .as_deref()
+        .and_then(|verified| configuration_package::declared_ert_census(&verified.manifest))
+        .map(str::to_string);
+    let mut census_imported = false;
     let mut publication_entries = Vec::new();
     // Zip file processing
     if document_type == "application/ezip" || matches_mime("zip", &document_type) {
@@ -2383,15 +3062,26 @@ pub async fn process_document(
                 .context("Failed to import activity logs")?;
             }
 
-            // The census rule the configuration package contract shares.
-            if sequent_core::election_config::package_contract::is_census_member(&file_name) {
+            // Each member reads only its own census: the official one for the
+            // official event and its final test, the signed ERT census member
+            // for the ERT event. Never the other's.
+            if configuration_package::is_census_for(
+                member,
+                file_name,
+                declared_ert_census.as_deref(),
+            ) {
+                census_imported = true;
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create activity logs temporary file")?;
                 io::copy(&mut cursor, &mut temp_file)
                     .context("Failed to copy contents of activity logs to temporary file")?;
                 temp_file.as_file_mut().rewind()?;
+                let computed_sha256 =
+                    crate::services::task_audit::file_sha256(temp_file.as_file_mut())?;
+                temp_file.as_file_mut().rewind()?;
 
-                process_voters_file(
+                // Keycloak commits inside, before it returns.
+                let summary = process_voters_file(
                     &hasura_transaction,
                     &temp_file,
                     &file_name,
@@ -2404,6 +3094,26 @@ pub async fn process_document(
                 )
                 .await
                 .context("Failed to import voters")?;
+
+                if let Some(verified) = package.as_deref() {
+                    certify_package_census(
+                        hasura_transaction,
+                        &election_event_schema.tenant_id.to_string(),
+                        &election_event_schema.election_event.id,
+                        importer_actor.as_ref(),
+                        PackageCensus {
+                            member,
+                            manifest: &verified.manifest,
+                            manifest_sha256: &verified.manifest_sha256,
+                            document_id: &package_document_id,
+                            file_name,
+                            sha256: computed_sha256,
+                            counts_by_area: summary.counts_by_area,
+                        },
+                    )
+                    .await
+                    .context("Failed to record the census receipt")?;
+                }
             }
 
             if file_name.contains(&format!("{}", EDocuments::REPORTS.to_file_name())) {
@@ -2432,18 +3142,9 @@ pub async fn process_document(
                     continue;
                 }
 
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     Some(election_event_schema.election_event.id.clone()),
                     election_event_schema.tenant_id.to_string(),
@@ -2454,20 +3155,9 @@ pub async fn process_document(
                 .context("Failed to import S3 files")?;
             }
             if file_name.contains(&format!("{}/", EDocuments::IMAGES.to_file_name())) {
-                let folder_path: Vec<_> = file_name.split("/").collect();
-
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     None,
                     election_event_schema.tenant_id.to_string(),
@@ -2499,7 +3189,7 @@ pub async fn process_document(
                 .context("Failed to import bulletin boards")?;
             }
 
-            if file_name.contains(&format!("{}", EDocuments::SCHEDULED_EVENTS.to_file_name())) {
+            if schedule_member == Some(file_name.as_str()) {
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create scheduled events temporary file")?;
 
@@ -2658,6 +3348,17 @@ pub async fn process_document(
             }
         }
     };
+    // The ERT event is imported with its own synthetic census or not at all:
+    // never with the official roster, never with none.
+    ensure!(
+        census_imported
+            || member
+                != configuration_package::PackageMember::Companion(
+                    sequent_core::election_config::companion::CompanionRole::Rehearsal
+                ),
+        "The ERT event's census member {} is not in the event zip; nothing was imported",
+        declared_ert_census.as_deref().unwrap_or("(none declared)")
+    );
 
     // Parent rows precede children; tally foreign keys have been imported above.
     if let Some(boards) = &election_event_schema.protocol_boards {
@@ -2733,8 +3434,25 @@ pub async fn process_document(
     }
 
     if let Some(package) = package {
-        configuration_package::record(hasura_transaction, &tenant_id, &election_event_id, &package)
+        configuration_package::record_as(
+            hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &package,
+            member,
+        )
+        .await?;
+        if verified_cast_key {
+            // Same transaction as the new event and verified revision. No
+            // worker ever observes this request on preview or rollback.
+            crate::services::cast_vote_seal::verified_publication::authorize_import(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                &package,
+            )
             .await?;
+        }
         configuration_package::log_import(
             hasura_transaction,
             &tenant_id,
@@ -2970,6 +3688,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stages_long_archive_assets_with_their_original_media_type() -> Result<()> {
+        let basename = format!(
+            "document_00000000-0000-4000-8000-000000000000_candidate-photo-{}",
+            "a".repeat(64)
+        );
+        let cases = [
+            (format!("images/{basename}.png"), "image/png"),
+            (
+                format!("export_S3_files/support/{basename}.pdf"),
+                "application/pdf",
+            ),
+        ];
+        let contents = b"asset contents";
+
+        for (file_name, expected_media_type) in cases {
+            let (staged, media_type) = stage_import_asset(&file_name, &mut contents.as_slice())?;
+
+            assert_eq!(media_type, expected_media_type);
+            assert_eq!(std::fs::read(staged.path())?, contents);
+            assert!(!staged.path().to_string_lossy().contains(&basename));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_archive_assets_without_an_extension_before_copying() {
+        let mut contents = b"unread asset contents".as_slice();
+
+        let error = stage_import_asset("images/asset", &mut contents).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Imported asset is missing its file extension"
+        );
+        assert_eq!(contents, b"unread asset contents");
+    }
+
+    #[test]
     fn imported_event_realms_do_not_reenable_raw_network_logging() {
         let raw = RealmRepresentation {
             events_listeners: Some(vec!["jboss-logging".into()]),
@@ -2978,12 +3734,15 @@ mod tests {
             admin_events_details_enabled: Some(true),
             ..Default::default()
         };
-        let clean = sanitize_imported_event_realm(
-            &raw,
-            &RealmRepresentation::default(),
-            ImportedRealmReconciliation::default(),
-        )
+        // An import needs a template with a readable user profile to check
+        // the uploaded permissions against, so use the shipped one.
+        let template: RealmRepresentation = serde_json::from_str(include_str!(
+            "../../../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559.json"
+        ))
         .unwrap();
+        let clean =
+            sanitize_imported_event_realm(&raw, &template, ImportedRealmReconciliation::default())
+                .unwrap();
         assert_eq!(
             clean.events_listeners,
             Some(vec!["custom-event-listener".into()])
@@ -3378,6 +4137,58 @@ mod tests {
         );
     }
 
+    /// Keycloak masks, besides secrets, the settings the exporting server's
+    /// Scanovate authenticator does not declare. Installed as text, a masked
+    /// `page-languages` stopped every capture ("Scanovate configuration
+    /// invalid: component=capture"). They are left out, with a warning that
+    /// names them, and everything else in the configuration is unchanged.
+    #[tokio::test]
+    async fn masked_scanovate_settings_other_than_the_secret_are_left_out() {
+        std::env::set_var(ENV_VAR_APP_VERSION, DEV_APP_VERSION);
+        // Synthetic values only.
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&a_bundle_with_a_dangling_election()).expect("the fixture parses");
+        bundle["contests"][0]["election_id"] =
+            serde_json::json!("e1000000-0000-5000-8000-000000000000");
+        bundle["keycloak_event_realm"] = serde_json::json!({
+            "authenticationFlows": [{"authenticationExecutions": [
+                {"authenticator": "scanovate-authenticator",
+                 "authenticatorConfig": "scanovate-registration"}]}],
+            "authenticatorConfig": [{"alias": "scanovate-registration", "config": {
+                "liveness-url": "https://liveness.example.test/callback",
+                "liveness-secret": "synthetic-liveness-secret-imported",
+                "max-attempts": "5",
+                "page-languages": "**********",
+                "ocr-url": "**********",
+                "capture-sides": "**********"}}]
+        });
+
+        let (schema, _, warnings) =
+            get_election_event_schema(&bundle.to_string(), None, TENANT.to_string())
+                .await
+                .expect("masked settings other than the secret do not stop the import");
+        let realm = schema.keycloak_event_realm.expect("the realm travels");
+        assert_eq!(
+            realm["authenticatorConfig"][0]["config"],
+            serde_json::json!({
+                "liveness-url": "https://liveness.example.test/callback",
+                "liveness-secret": "synthetic-liveness-secret-imported",
+                "max-attempts": "5"})
+        );
+        let warning = warnings
+            .iter()
+            .find(|problem| problem.id.as_deref() == Some("file.masked-scanovate-settings"))
+            .expect("the operator is told");
+        assert_eq!(
+            warning.details.get("config").map(String::as_str),
+            Some("scanovate-registration")
+        );
+        assert_eq!(
+            warning.details.get("settings").map(String::as_str),
+            Some("capture-sides, ocr-url, page-languages")
+        );
+    }
+
     /// An export from before names moved into `presentation` keeps them.
     #[tokio::test]
     async fn an_old_export_keeps_its_names() {
@@ -3475,6 +4286,78 @@ mod tests {
         assert!(spooled.is_empty());
     }
 
+    #[tokio::test]
+    async fn the_importer_routes_only_its_signed_events_schedule() {
+        use configuration_package::PackageMember::{Companion, Official, Standalone};
+        use sequent_core::election_config::companion::CompanionRole::{FinalTest, Rehearsal};
+        const ID: &str = "01010101-0101-4101-8101-010101010101";
+        let names = ["live", "ert", "ftl"].map(|role| format!("scoped_dates_{role}-{ID}.csv"));
+        let entries_for = |legacy: bool| {
+            if legacy {
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    ("export_scheduled_events-e1.csv", b"shared"),
+                ])
+            } else {
+                // Archive order is deliberately not target order.
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    (&names[1], b"rehearsal only"),
+                    (&names[2], b"final test only"),
+                    (&names[0], b"live only"),
+                ])
+            }
+        };
+        let (entries, _, _) = get_zip_entries(entries_for(false), "application/zip")
+            .await
+            .unwrap();
+        for (member, expected) in [
+            (Official, &b"live only"[..]),
+            (Standalone, b"live only"),
+            (Companion(Rehearsal), b"rehearsal only"),
+            (Companion(FinalTest), b"final test only"),
+        ] {
+            let name = member
+                .schedule_member(entries.iter().map(|(s, _)| s.as_str()), true, false)
+                .unwrap()
+                .expect("selected scoped member");
+            assert_eq!(
+                entries
+                    .iter()
+                    .find(|(s, _)| s == name)
+                    .unwrap()
+                    .1
+                    .as_slice(),
+                expected
+            );
+        }
+        assert!(Standalone
+            .schedule_member(entries.iter().map(|(s, _)| s.as_str()), false, false)
+            .is_err());
+        let (legacy, _, _) = get_zip_entries(entries_for(true), "application/zip")
+            .await
+            .unwrap();
+        for member in [
+            Standalone,
+            Official,
+            Companion(Rehearsal),
+            Companion(FinalTest),
+        ] {
+            assert_eq!(
+                member
+                    .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), true, false)
+                    .unwrap(),
+                Some("export_scheduled_events-e1.csv")
+            );
+        }
+        assert_eq!(
+            Standalone
+                .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), false, false)
+                .unwrap(),
+            Some("export_scheduled_events-e1.csv")
+        );
+    }
+
     #[test]
     fn tally_csv_references_are_remapped_without_invalidating_event_json() {
         let event_id = "10101010-1010-4010-8010-101010101010";
@@ -3541,8 +4424,12 @@ mod tests {
         }
         drop((first, second));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
-        // A real encrypted control with a wrong password must clean up partial plaintext too.
-        let error = decrypt_document(Some("wrong password".into()), encrypted(b"native manager"))
+        // Force a trailing partial ciphertext block after valid blocks have been
+        // decrypted. A wrong key with CBC can produce valid padding by chance.
+        let truncated = encrypted(&[b'x'; 64]);
+        let length = truncated.as_file().metadata().unwrap().len();
+        truncated.as_file().set_len(length - 1).unwrap();
+        let error = decrypt_document(Some(password.into()), truncated)
             .await
             .unwrap_err();
         assert_eq!(problem_id(&error).as_deref(), Some("file.cannot-decrypt"));
@@ -4035,8 +4922,7 @@ mod import_scope_tests {
 mod imported_realm_sanitization_tests {
     use super::*;
     use ::keycloak::types::{
-        ClientRepresentation, ClientScopeRepresentation, Composites, RoleRepresentation,
-        UserRepresentation,
+        ClientRepresentation, ClientScopeRepresentation, RoleRepresentation, UserRepresentation,
     };
 
     const EVENT_REALM_TEMPLATE: &str = include_str!(
@@ -4248,6 +5134,165 @@ mod imported_realm_sanitization_tests {
         .is_err());
     }
 
+    fn user_profile(realm: &RealmRepresentation) -> serde_json::Value {
+        user_profile_component(realm)
+            .and_then(user_profile_config)
+            .expect("realm has a user profile")
+    }
+
+    fn profile_attribute<'a>(
+        profile: &'a serde_json::Value,
+        name: &str,
+    ) -> Option<&'a serde_json::Value> {
+        profile["attributes"]
+            .as_array()?
+            .iter()
+            .find(|attribute| attribute["name"] == name)
+    }
+
+    /// The template with its user profile edited as an uploaded export could be.
+    fn with_user_profile(edit: impl FnOnce(&mut serde_json::Value)) -> RealmRepresentation {
+        let mut realm = template_realm();
+        let mut profile = user_profile(&realm);
+        edit(&mut profile);
+        realm
+            .components
+            .as_mut()
+            .and_then(|components| components.get_mut(USER_PROFILE_PROVIDER_COMPONENT))
+            .and_then(|components| components.first_mut())
+            .and_then(|component| component.config.as_mut())
+            .expect("template has a user-profile config")
+            .insert(
+                USER_PROFILE_CONFIG_KEY.to_string(),
+                vec![profile.to_string()],
+            );
+        realm
+    }
+
+    #[test]
+    fn aligning_resets_user_profile_permissions_the_template_defines() {
+        let tampered = with_user_profile(|profile| {
+            for attribute in profile["attributes"].as_array_mut().unwrap() {
+                if attribute["name"] == "tenant-id" || attribute["name"] == "area-id" {
+                    attribute["permissions"]["edit"] = serde_json::json!(["admin", "user"]);
+                }
+            }
+        });
+
+        let profile = user_profile(&sanitize(&tampered));
+        let template_profile = user_profile(&template_realm());
+        for name in ["tenant-id", "area-id"] {
+            assert_eq!(
+                profile_attribute(&profile, name).expect("attribute kept")["permissions"],
+                profile_attribute(&template_profile, name).expect("template attribute")
+                    ["permissions"],
+                "{name} must have the template's permissions",
+            );
+        }
+
+        let error = sanitize_imported_event_realm(
+            &tampered,
+            &template_realm(),
+            ImportedRealmReconciliation::RejectForeignClaims,
+        )
+        .expect_err("a user-editable tenant-id is reported");
+        assert!(error
+            .to_string()
+            .contains("user-profile permissions of attribute 'tenant-id'"));
+    }
+
+    #[test]
+    fn aligning_restores_a_removed_attribute_and_the_unmanaged_policy() {
+        let tampered = with_user_profile(|profile| {
+            profile["attributes"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|attribute| attribute["name"] != "tenant-id");
+            profile[UNMANAGED_ATTRIBUTE_POLICY_KEY] = serde_json::json!("ENABLED");
+        });
+
+        let profile = user_profile(&sanitize(&tampered));
+        let template_profile = user_profile(&template_realm());
+        assert_eq!(
+            profile_attribute(&profile, "tenant-id"),
+            profile_attribute(&template_profile, "tenant-id"),
+        );
+        assert_eq!(
+            profile.get(UNMANAGED_ATTRIBUTE_POLICY_KEY),
+            template_profile.get(UNMANAGED_ATTRIBUTE_POLICY_KEY),
+        );
+    }
+
+    #[test]
+    fn aligning_keeps_an_attribute_only_the_upload_declares() {
+        let tampered = with_user_profile(|profile| {
+            profile["attributes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "name": "c31-extra",
+                    "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]}
+                }));
+        });
+
+        let profile = user_profile(&sanitize(&tampered));
+        assert!(profile_attribute(&profile, "c31-extra").is_some());
+    }
+
+    #[test]
+    fn aligning_replaces_a_missing_user_profile_with_the_template() {
+        let mut realm = template_realm();
+        realm
+            .components
+            .as_mut()
+            .unwrap()
+            .remove(USER_PROFILE_PROVIDER_COMPONENT);
+
+        assert_eq!(
+            user_profile(&sanitize(&realm)),
+            user_profile(&template_realm())
+        );
+    }
+
+    #[test]
+    fn a_template_without_a_readable_user_profile_fails_the_import() {
+        let tampered = with_user_profile(|profile| {
+            for attribute in profile["attributes"].as_array_mut().unwrap() {
+                if attribute["name"] == "tenant-id" {
+                    attribute["permissions"]["edit"] = serde_json::json!(["admin", "user"]);
+                }
+            }
+        });
+        let mut without_profile = template_realm();
+        without_profile
+            .components
+            .as_mut()
+            .unwrap()
+            .remove(USER_PROFILE_PROVIDER_COMPONENT);
+        let mut unreadable_profile = template_realm();
+        unreadable_profile
+            .components
+            .as_mut()
+            .and_then(|components| components.get_mut(USER_PROFILE_PROVIDER_COMPONENT))
+            .and_then(|components| components.first_mut())
+            .and_then(|component| component.config.as_mut())
+            .expect("template has a user-profile config")
+            .insert(
+                USER_PROFILE_CONFIG_KEY.to_string(),
+                vec!["not a profile".to_string()],
+            );
+
+        for template in [without_profile, unreadable_profile] {
+            let error = sanitize_imported_event_realm(
+                &tampered,
+                &template,
+                ImportedRealmReconciliation::AlignWithTemplate,
+            )
+            .expect_err("the uploaded permissions can't be checked without the template's");
+            assert!(error.to_string().contains("no readable user profile"));
+        }
+    }
+
     const REALM_ADMIN_CLIENT: &str = "realm-management";
     const REALM_ADMIN_ROLE: &str = "realm-admin";
 
@@ -4350,6 +5395,184 @@ mod imported_realm_sanitization_tests {
         assert_eq!(composites_of(&sanitized), composites_of(&template));
     }
 
+    fn default_role_composites(realm: &RealmRepresentation) -> Option<Composites> {
+        realm
+            .roles
+            .iter()
+            .flat_map(|roles| roles.realm.iter().flatten())
+            .find(|role| {
+                role.name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with(DEFAULT_REALM_ROLE_PREFIX))
+            })
+            .and_then(|role| role.composites.clone())
+    }
+
+    fn realm_admin_composites() -> Composites {
+        Composites {
+            client: Some(HashMap::from([(
+                REALM_ADMIN_CLIENT.to_string(),
+                vec![REALM_ADMIN_ROLE.to_string()],
+            )])),
+            ..Default::default()
+        }
+    }
+
+    fn reject(imported: &RealmRepresentation) -> Result<RealmRepresentation> {
+        sanitize_imported_event_realm(
+            imported,
+            &template_realm(),
+            ImportedRealmReconciliation::RejectForeignClaims,
+        )
+    }
+
+    #[test]
+    fn aligning_the_template_keeps_the_default_role_composites() {
+        let template = template_realm();
+        assert!(default_role_composites(&template).is_some());
+        assert_eq!(
+            default_role_composites(&sanitize(&template)),
+            default_role_composites(&template)
+        );
+    }
+
+    #[test]
+    fn aligning_the_template_does_not_duplicate_its_mappers() {
+        let mapper_names = |mappers: &Option<Vec<ProtocolMapperRepresentation>>| {
+            let mut names: Vec<_> = mappers
+                .iter()
+                .flatten()
+                .filter_map(|mapper| mapper.name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        let template = template_realm();
+        let sanitized = sanitize(&template);
+        for (sanitized_client, client) in sanitized
+            .clients
+            .iter()
+            .flatten()
+            .zip(template.clients.iter().flatten())
+        {
+            assert_eq!(
+                mapper_names(&sanitized_client.protocol_mappers),
+                mapper_names(&client.protocol_mappers)
+            );
+        }
+        for (sanitized_scope, scope) in sanitized
+            .client_scopes
+            .iter()
+            .flatten()
+            .zip(template.client_scopes.iter().flatten())
+        {
+            assert_eq!(
+                mapper_names(&sanitized_scope.protocol_mappers),
+                mapper_names(&scope.protocol_mappers)
+            );
+        }
+    }
+
+    #[test]
+    fn a_mapper_adding_a_role_to_the_token_is_claim_authority() {
+        let mut realm = template_realm();
+        let mapper = ProtocolMapperRepresentation {
+            name: Some("grant-realm-admin".to_string()),
+            protocol: Some("openid-connect".to_string()),
+            protocol_mapper: Some("oidc-hardcoded-role-mapper".to_string()),
+            config: Some(HashMap::from([(
+                "role".to_string(),
+                format!("{REALM_ADMIN_CLIENT}.{REALM_ADMIN_ROLE}"),
+            )])),
+            ..Default::default()
+        };
+        realm
+            .clients
+            .iter_mut()
+            .flatten()
+            .find(|client| client.client_id.as_deref() == Some("voting-portal"))
+            .expect("template has the voting portal")
+            .protocol_mappers
+            .get_or_insert_with(Vec::new)
+            .push(mapper);
+
+        assert!(reject(&realm).is_err());
+        let sanitized = sanitize(&realm);
+        assert!(!client(&sanitized, "voting-portal")
+            .protocol_mappers
+            .iter()
+            .flatten()
+            .any(|mapper| mapper.name.as_deref() == Some("grant-realm-admin")));
+    }
+
+    #[test]
+    fn a_foreign_composite_on_an_allowed_realm_role_is_reported() {
+        let mut realm = template_realm();
+        let allowed_role = realm_role_names(&realm)
+            .into_iter()
+            .find(|name| !name.starts_with(DEFAULT_REALM_ROLE_PREFIX))
+            .expect("template has a realm role");
+        for role in realm
+            .roles
+            .iter_mut()
+            .flat_map(|roles| roles.realm.iter_mut().flatten())
+        {
+            if role.name.as_deref() == Some(allowed_role.as_str()) {
+                role.composites = Some(realm_admin_composites());
+            }
+        }
+
+        let error = reject(&realm).expect_err("the composite is foreign");
+        assert!(error.to_string().contains(REALM_ADMIN_ROLE), "{error}");
+    }
+
+    #[test]
+    fn a_foreign_composite_on_the_default_role_is_reported() {
+        let mut realm = template_realm();
+        realm
+            .default_role
+            .as_mut()
+            .expect("template has a default role")
+            .composites = Some(realm_admin_composites());
+
+        let error = reject(&realm).expect_err("the composite is foreign");
+        assert!(error.to_string().contains(REALM_ADMIN_ROLE), "{error}");
+    }
+
+    #[test]
+    fn a_client_role_cannot_inherit_what_it_cannot_be_assigned() {
+        let mut realm = template_realm();
+        let manage_account = realm
+            .roles
+            .iter_mut()
+            .flat_map(|roles| roles.client.iter_mut().flatten())
+            .find(|(client_id, _)| client_id.as_str() == "account")
+            .expect("template has account roles")
+            .1
+            .iter_mut()
+            .find(|role| role.name.as_deref() == Some("manage-account"))
+            .expect("template has manage-account");
+        manage_account.composites = Some(realm_admin_composites());
+
+        let error = reject(&realm).expect_err("the composite is foreign");
+        assert!(error.to_string().contains(REALM_ADMIN_ROLE), "{error}");
+
+        let composites_of = |realm: &RealmRepresentation| {
+            realm
+                .roles
+                .iter()
+                .flat_map(|roles| roles.client.iter().flatten())
+                .filter(|(client_id, _)| client_id.as_str() == "account")
+                .flat_map(|(_, roles)| roles.iter())
+                .find(|role| role.name.as_deref() == Some("manage-account"))
+                .and_then(|role| role.composites.clone())
+        };
+        assert_eq!(
+            composites_of(&sanitize(&realm)),
+            composites_of(&template_realm())
+        );
+    }
+
     #[test]
     fn aligning_only_allows_the_realms_own_default_role() {
         let mut realm = template_realm();
@@ -4441,5 +5664,230 @@ mod imported_realm_sanitization_tests {
             .as_deref()
             .unwrap_or_default()
             .is_empty());
+    }
+
+    #[test]
+    fn aligning_restores_a_missing_template_claim_mapper() {
+        let mut realm = template_realm();
+        realm
+            .clients
+            .iter_mut()
+            .flatten()
+            .find(|client| client.client_id.as_deref() == Some("voting-portal"))
+            .and_then(|client| client.protocol_mappers.as_mut())
+            .expect("voting-portal mappers present")
+            .retain(|mapper| mapper.name.as_deref() != Some("x-hasura-tenant-id"));
+
+        let sanitized = sanitize(&realm);
+
+        assert_eq!(
+            client_claim_mapper_count(&sanitized, "voting-portal"),
+            client_claim_mapper_count(&template_realm(), "voting-portal"),
+        );
+    }
+
+    #[test]
+    fn aligning_leaves_other_mappers_as_uploaded() {
+        let mut realm = template_realm();
+        realm
+            .client_scopes
+            .iter_mut()
+            .flatten()
+            .find(|scope| scope.name.as_deref() == Some("email"))
+            .and_then(|scope| scope.protocol_mappers.as_mut())
+            .expect("email scope mappers present")
+            .retain(|mapper| mapper.name.as_deref() != Some("email verified"));
+
+        let sanitized = sanitize(&realm);
+
+        let names: Vec<_> = sanitized
+            .client_scopes
+            .iter()
+            .flatten()
+            .find(|scope| scope.name.as_deref() == Some("email"))
+            .and_then(|scope| scope.protocol_mappers.as_deref())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|mapper| mapper.name.as_deref())
+            .collect();
+        assert_eq!(names, vec!["email"]);
+    }
+
+    /// Composite members that name a role the realm does not define, which
+    /// Keycloak refuses when it creates the realm.
+    fn undefined_composite_members(realm: &RealmRepresentation) -> Vec<String> {
+        let realm_roles = realm_role_names(realm);
+        let client_roles: HashMap<String, HashSet<String>> = realm
+            .roles
+            .iter()
+            .flat_map(|roles| roles.client.iter().flatten())
+            .map(|(client_id, roles)| {
+                let names = roles.iter().filter_map(|role| role.name.clone()).collect();
+                (client_id.clone(), names)
+            })
+            .collect();
+        let roles = realm.roles.iter().flat_map(|roles| {
+            roles
+                .realm
+                .iter()
+                .flatten()
+                .chain(roles.client.iter().flatten().flat_map(|(_, roles)| roles))
+        });
+        let mut undefined = Vec::new();
+        for composites in roles.filter_map(|role| role.composites.as_ref()) {
+            for name in composites.realm.iter().flatten() {
+                if !realm_roles.contains(name) {
+                    undefined.push(name.clone());
+                }
+            }
+            for (client_id, names) in composites.client.iter().flatten() {
+                for name in names {
+                    if !client_roles
+                        .get(client_id)
+                        .is_some_and(|defined| defined.contains(name))
+                    {
+                        undefined.push(format!("{client_id}/{name}"));
+                    }
+                }
+            }
+        }
+        undefined
+    }
+
+    #[test]
+    fn aligning_keeps_only_the_composites_the_upload_defines() {
+        // Exports from before Keycloak 26.7 have no organization roles, which
+        // the template's realm-admin composes.
+        let organization_roles = [
+            "manage-organizations",
+            "query-organizations",
+            "view-organizations",
+        ];
+        let mut realm = template_realm();
+        let realm_management = realm
+            .roles
+            .as_mut()
+            .and_then(|roles| roles.client.as_mut())
+            .and_then(|clients| clients.get_mut(REALM_ADMIN_CLIENT))
+            .expect("template defines realm-management roles");
+        realm_management.retain(|role| {
+            !role
+                .name
+                .as_deref()
+                .is_some_and(|name| organization_roles.contains(&name))
+        });
+        for role in realm_management.iter_mut() {
+            if let Some(names) = role
+                .composites
+                .as_mut()
+                .and_then(|composites| composites.client.as_mut())
+                .and_then(|clients| clients.get_mut(REALM_ADMIN_CLIENT))
+            {
+                names.retain(|name| !organization_roles.contains(&name.as_str()));
+            }
+        }
+        assert!(undefined_composite_members(&realm).is_empty());
+
+        let sanitized = sanitize(&realm);
+
+        assert_eq!(
+            undefined_composite_members(&sanitized),
+            Vec::<String>::new()
+        );
+        let realm_admin_members = sanitized
+            .roles
+            .iter()
+            .flat_map(|roles| roles.client.iter().flatten())
+            .filter(|(client_id, _)| client_id.as_str() == REALM_ADMIN_CLIENT)
+            .flat_map(|(_, roles)| roles)
+            .find(|role| role.name.as_deref() == Some(REALM_ADMIN_ROLE))
+            .and_then(|role| role.composites.as_ref())
+            .and_then(|composites| composites.client.as_ref())
+            .and_then(|clients| clients.get(REALM_ADMIN_CLIENT))
+            .cloned()
+            .unwrap_or_default();
+        assert!(realm_admin_members.contains(&"manage-users".to_string()));
+    }
+
+    #[test]
+    fn aligning_keeps_the_kiosk_client_claim_mappers() {
+        let template = template_realm();
+        let kiosk_mappers = client_claim_mapper_count(&template, "voting-portal-kiosk");
+
+        assert_eq!(
+            kiosk_mappers,
+            client_claim_mapper_count(&template, "voting-portal")
+        );
+        assert_eq!(
+            client_claim_mapper_count(&sanitize(&template), "voting-portal-kiosk"),
+            kiosk_mappers
+        );
+    }
+}
+
+#[cfg(test)]
+mod created_event_external_id_tests {
+    use super::*;
+
+    fn created(external_id: serde_json::Value) -> ElectionEvent {
+        let input: CreateElectionEventInput = serde_json::from_value(serde_json::json!({
+            "tenant_id": "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61",
+            "name": "Council 2026",
+            "external_id": external_id,
+        }))
+        .unwrap();
+        new_election_event(&input, "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43")
+    }
+
+    #[test]
+    fn a_created_event_keeps_the_external_id_it_was_given() {
+        assert_eq!(
+            created(serde_json::json!("council-2026")).external_id,
+            Some("council-2026".to_string())
+        );
+    }
+
+    #[test]
+    fn a_created_event_stores_its_external_id_without_surrounding_blanks() {
+        assert_eq!(
+            created(serde_json::json!("  council 2026 \n")).external_id,
+            Some("council 2026".to_string())
+        );
+    }
+
+    #[test]
+    fn a_created_event_without_an_external_id_stores_none() {
+        // Absent, null, empty and blank all leave the column empty, so the
+        // Data tab still lets an administrator set it later.
+        for external_id in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("   "),
+        ] {
+            assert_eq!(
+                created(external_id.clone()).external_id,
+                None,
+                "{external_id}"
+            );
+        }
+        let input: CreateElectionEventInput = serde_json::from_value(serde_json::json!({
+            "tenant_id": "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61",
+            "name": "Council 2026",
+        }))
+        .unwrap();
+        assert_eq!(new_election_event(&input, "event").external_id, None);
+    }
+
+    #[test]
+    fn a_created_event_keeps_the_rest_of_its_input() {
+        let event = created(serde_json::json!("council-2026"));
+        assert_eq!(event.id, "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43");
+        assert_eq!(event.tenant_id, "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61");
+        assert_eq!(event.encryption_protocol, "WBRAID");
+        assert!(!event.is_archived);
+        assert_eq!(
+            event.statistics,
+            Some(serde_json::json!({"num_emails_sent": 0, "num_sms_sent": 0}))
+        );
     }
 }

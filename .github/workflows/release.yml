@@ -201,7 +201,7 @@ jobs:
           exit 1
         fi
         # release-it silently skips a version older than the latest tag on the branch
-        latestTag=$(git describe --tags --abbrev=0 2>/dev/null || true)
+        latestTag=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null || true)
         if ! python3 - "${tag#v}" "${latestTag#v}" <<'EOF'
         import re, sys
         def key(version):
@@ -234,7 +234,7 @@ jobs:
             latestTag=$(git -c "versionsort.suffix=-" for-each-ref --count=1 --sort=-v:refname --format="%(refname:short)" refs/tags/v[0-9]*.[0-9]*.[0-9]*)
           else
             # On release branches, use the latest tag reachable from current branch
-            latestTag=$(git describe --tags --abbrev=0)
+            latestTag=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0)
           fi
           if [[ $latestTag == *-* ]]; then
             echo "Latest tag is a pre-release, will increment pre-release version."
@@ -344,23 +344,12 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       AWS_ACCESS_KEY_ID_GLOBALDOT: ${{ secrets.AWS_ACCESS_KEY_ID_GLOBALDOT }}
       AWS_SECRET_ACCESS_KEY_GLOBALDOT: ${{ secrets.AWS_SECRET_ACCESS_KEY_GLOBALDOT }}
-    with:
-      tag: ${{ needs.release.outputs.VERSION }}
-      push: true
-
-  # Root account (581718213778): build/push to ca-central-1 ECR; other regions replicate.
-  build-and-push-root-account:
-    if: ${{ github.event.inputs.infra_only == 'false' }}
-    uses: ./.github/workflows/reusable_build_push_root.yml
-    needs: release
-    secrets:
-      PAT: ${{ secrets.PAT }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
     with:
       tag: ${{ needs.release.outputs.VERSION }}
       push: true
+      push_root: true
 
   trigger-beyond-release:
     needs: [release]
@@ -373,7 +362,7 @@ jobs:
       with:
         repo: 'sequentech/beyond'
         ref: ${{ github.ref }}
-        workflow: 'Automated Release Process'
+        workflow: 'release.yml'
         token: ${{ secrets.PAT }}
         inputs: '{"createMajorReleaseBranch":${{ github.event.inputs.createMajorReleaseBranch }}, "createMinorReleaseBranch":${{ github.event.inputs.createMinorReleaseBranch }}, "preRelease":${{ github.event.inputs.preRelease }}, "version":"${{ needs.release.outputs.VERSION }}"}'
         wait-for-completion: true

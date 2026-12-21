@@ -33,6 +33,7 @@ export const READINESS_FINDING_CODES = [
     "seal_at_close_off",
     "no_expected_boxes",
     "boxes_unsealed",
+    "no_election_voted",
 ] as const
 
 export const READINESS_CERTIFICATION_REASONS = [
@@ -43,7 +44,7 @@ export const READINESS_CERTIFICATION_REASONS = [
     "invalid_sha256",
 ] as const
 
-const EVENT_ROLES = ["official", "tested", "both"] as const
+const EVENT_ROLES = ["official", "tested", "both", "ert", "stl"] as const
 
 export interface IReadinessFinding {
     code: string
@@ -91,7 +92,9 @@ export const findingText = (t: TFunction, finding: IReadinessFinding): string =>
         values.status === "NOT_STARTED" &&
         values.dates === "recorded"
             ? "readiness.findings.voting_dates_recorded"
-            : `readiness.findings.${finding.code}`
+            : finding.code === "status_missing" && values.lifecycle === "unverifiable"
+              ? "readiness.findings.lifecycle_unverifiable"
+              : `readiness.findings.${finding.code}`
     return String(
         t(key, {
             ...values,

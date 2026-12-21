@@ -13,6 +13,7 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use rocket::local::asynchronous::Client;
 use sequent_core::monitoring::cadence::Cadence;
+use sequent_core::monitoring::sources::PendingProducer;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -324,12 +325,17 @@ async fn a_post_outside_the_viewers_labels_is_refused_before_any_snapshot_is_rea
     assert_eq!(body["state"], "RENDERED", "{body}");
 }
 
+/// Every source has a producer in this release, so a run that recorded its
+/// source as not connected stands in for one that has none.
 #[rocket::async_test]
-async fn a_widget_whose_source_has_no_producer_is_not_connected_and_not_drawn()
-{
+async fn a_widget_whose_source_is_not_connected_is_not_drawn() {
+    let reason = PendingProducer::HelpdeskIntegration;
     let services = Services::on_test_database()
         .await
-        .with_monitoring_snapshots(MemorySnapshots::at(7, ScopeRead::Empty));
+        .with_monitoring_snapshots(MemorySnapshots::at(
+            7,
+            ScopeRead::NotConnected { reason },
+        ));
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
     configure(&client, &event).await;
@@ -344,17 +350,9 @@ async fn a_widget_whose_source_has_no_producer_is_not_connected_and_not_drawn()
     .await;
     assert_eq!(status, Status::Ok, "{body}");
     assert_eq!(body["state"], "NOT_CONNECTED", "{body}");
+    assert_eq!(body["reason"], reason.to_string(), "{body}");
     assert!(body.get("svg").is_none(), "{body}");
     assert_eq!(services.monitoring_renderer.renders(), 0);
-    assert!(
-        !services
-            .monitoring_snapshots
-            .calls()
-            .iter()
-            .any(|call| call.starts_with("read_scope")),
-        "{:?}",
-        services.monitoring_snapshots.calls()
-    );
 }
 
 #[rocket::async_test]
@@ -577,6 +575,207 @@ async fn the_figures_windmill_counted_are_drawn_for_exactly_the_viewers_election
     assert_eq!(body["state"], "RENDERED", "{body}");
     assert_eq!(first(&body, "registered"), 2, "{body}");
     assert_eq!(first(&body, "voted"), 1, "{body}");
+}
+
+/// The `group_key` of every row of a drawn by-group widget, sorted.
+fn group_keys(body: &Value) -> Vec<String> {
+    let columns = body["table"]["columns"].as_array().unwrap();
+    let at = columns
+        .iter()
+        .position(|c| c["name"] == "group_key" || c == "group_key")
+        .unwrap_or_else(|| panic!("no group_key in {body}"));
+    let mut keys: Vec<String> = body["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[at].as_str().unwrap().to_string())
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// Two Posts, north (Luzon) and south (Mindanao), each with a voter who
+/// voted, on the COMELEC preset, counted once.
+async fn two_counted_posts(
+    services: &Services,
+    client: &Client,
+    event: &Event,
+) -> (String, String) {
+    let luzon = post_in(services, event, "Manila", "Luzon", "north").await;
+    let mindanao = post_in(services, event, "Davao", "Mindanao", "south").await;
+    configure(client, event).await;
+    voter_of(services, event, &luzon, "v1", "Luzon", true).await;
+    voter_of(services, event, &mindanao, "v2", "Mindanao", true).await;
+    count(services, event).await;
+    (luzon, mindanao)
+}
+
+#[rocket::async_test]
+async fn a_post_scoped_viewer_draws_only_its_own_post_and_an_admin_every_post()
+{
+    let services = Services::on_test_database().await.with_live_snapshots();
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let (luzon, mindanao) = two_counted_posts(&services, &client, &event).await;
+    // turnout-by-post on the COMELEC dashboard of SW-F-0259.
+    let on_0259 = json!({"dashboard_id": "req-0259"});
+
+    let (status, body) = render(
+        &client,
+        &configurator(&event),
+        &event,
+        "turnout-by-post",
+        on_0259.clone(),
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(body["state"], "RENDERED", "{body}");
+    let mut every_post = vec![luzon.clone(), mindanao.clone()];
+    every_post.sort();
+    assert_eq!(group_keys(&body), every_post, "{body}");
+
+    // A viewer of the north only: their set is counted once asked for.
+    let northern = viewer(&event).permission_labels(&["north"]);
+    let (_, body) = render(
+        &client,
+        &northern,
+        &event,
+        "turnout-by-post",
+        on_0259.clone(),
+    )
+    .await;
+    assert_eq!(body["state"], "SCOPE_PENDING", "{body}");
+    count(&services, &event).await;
+    let (status, body) = render(
+        &client,
+        &northern,
+        &event,
+        "turnout-by-post",
+        on_0259.clone(),
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(body["state"], "RENDERED", "{body}");
+    assert_eq!(group_keys(&body), vec![luzon.clone()], "{body}");
+    assert!(!body.to_string().contains(&mindanao), "{body}");
+
+    // The south Post on this dashboard is refused to them.
+    let (status, body) = render(
+        &client,
+        &northern,
+        &event,
+        "turnout-by-post",
+        json!({"dashboard_id": "req-0259", "scope": {"post": mindanao}}),
+    )
+    .await;
+    assert_eq!(status, Status::Forbidden, "{body}");
+    assert_eq!(body["extensions"]["code"], "MONITORING_FORBIDDEN_SCOPE");
+}
+
+/// The `key` of every option of a dashboard's scope selector.
+fn option_keys(options: &Value) -> Vec<String> {
+    options
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["key"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn get_dashboard(
+    client: &Client,
+    claims: &Claims,
+    event: &Event,
+    dashboard_id: &str,
+) -> (Status, Value) {
+    let body = json!({
+        "election_event_id": event.election_event_id,
+        "dashboard_id": dashboard_id,
+    });
+    json(post(client, "/monitoring/get-dashboard", claims, &body).await).await
+}
+
+#[rocket::async_test]
+async fn a_post_scoped_viewer_is_offered_its_own_post_and_opens_every_dashboard(
+) {
+    let services = Services::on_test_database().await.with_live_snapshots();
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let (luzon, mindanao) = two_counted_posts(&services, &client, &event).await;
+    let northern = viewer(&event).permission_labels(&["north"]);
+    // Asking for the north set gets it counted by the next pass.
+    let (_, body) =
+        render(&client, &northern, &event, "turnout-summary", json!({})).await;
+    assert_eq!(body["state"], "SCOPE_PENDING", "{body}");
+    count(&services, &event).await;
+
+    let (status, body) =
+        get_dashboard(&client, &northern, &event, "req-0259").await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(body["restricted"], true, "{body}");
+    assert_eq!(
+        option_keys(&body["scope_options"]["posts"]),
+        [luzon.clone()],
+        "{body}"
+    );
+    assert_eq!(
+        option_keys(&body["scope_options"]["regions"]),
+        ["Luzon"],
+        "{body}"
+    );
+
+    let (status, body) =
+        get_dashboard(&client, &configurator(&event), &event, "req-0259").await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(body["restricted"], false, "{body}");
+    assert_eq!(
+        option_keys(&body["scope_options"]["posts"]).len(),
+        2,
+        "{body}"
+    );
+    assert_eq!(
+        option_keys(&body["scope_options"]["regions"]),
+        ["Luzon", "Mindanao"],
+        "{body}"
+    );
+
+    // Every dashboard the north viewer is listed opens with all its widgets.
+    let (status, list) = json(
+        post(
+            &client,
+            "/monitoring/list-dashboards",
+            &northern,
+            &json!({"election_event_id": event.election_event_id}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{list}");
+    let ids: Vec<String> = list["dashboards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|summary| summary["id"].as_str().unwrap().to_string())
+        .collect();
+    for id in ["overview", "req-0249", "req-0259", "req-0283"] {
+        assert!(ids.iter().any(|listed| listed == id), "{id}: {list}");
+    }
+    for id in ids {
+        let (status, body) =
+            get_dashboard(&client, &northern, &event, &id).await;
+        assert_eq!(status, Status::Ok, "{id}: {body}");
+        assert_eq!(body["restricted"], true, "{id}: {body}");
+        assert_eq!(
+            option_keys(&body["scope_options"]["posts"]),
+            [luzon.clone()],
+            "{id}: {body}"
+        );
+        assert!(!body.to_string().contains(&mindanao), "{id}: {body}");
+        for item in body["dashboard"]["layout"].as_array().unwrap() {
+            let widget = item["widget"].as_str().unwrap();
+            assert!(body["widgets"].get(widget).is_some(), "{id}: {body}");
+        }
+    }
 }
 
 /// Saves the `kind` document `key` with `from` replaced by `to`, as a
@@ -1120,7 +1319,7 @@ async fn a_drawn_widget_returns_every_querys_table_in_its_order() {
     );
 }
 
-const MONITORING_ROUTES: [&str; 11] = [
+const MONITORING_ROUTES: [&str; 14] = [
     "/monitoring/list-dashboards",
     "/monitoring/get-dashboard",
     "/monitoring/render-widget",
@@ -1132,6 +1331,9 @@ const MONITORING_ROUTES: [&str; 11] = [
     "/monitoring/list-config",
     "/monitoring/get-config",
     "/monitoring/export",
+    "/monitoring/helpdesk/list-issues",
+    "/monitoring/helpdesk/record-issues",
+    "/monitoring/helpdesk/set-issue-status",
 ];
 
 /// POSTs `body` as it is, JSON or not.
@@ -1162,6 +1364,7 @@ async fn a_malformed_request_is_refused_as_every_monitoring_refusal_is() {
             Permissions::MONITORING_VIEW,
             Permissions::MONITORING_CONFIGURE,
             Permissions::ELECTION_EVENT_WRITE,
+            Permissions::MONITORING_HELPDESK_WRITE,
         ]);
     for path in MONITORING_ROUTES {
         let mut malformed = vec![

@@ -20,6 +20,7 @@ use crate::election_config::plan_from_workbook::plan_from_workbook;
 use crate::election_config::problem::{Code, Problem, Report};
 use crate::election_config::sources::Sources;
 use crate::election_config::xlsx::read_xlsx;
+use crate::election_config::xlsx_password::unlock_workbook;
 
 /// What the bytes turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -149,6 +150,9 @@ fn looks_like_an_event(document: &serde_json::Value) -> bool {
 /// opens depends on it, so a renamed file still opens as what it is.
 pub fn open_named(bytes: &[u8], name: Option<&str>) -> Result<Opened, Report> {
     if !is_zip(bytes) {
+        // A workbook saved with a password is not a zip until it is
+        // decrypted, which takes the password this door is not given.
+        unlock_workbook(bytes, None).map_err(|error| one(error.problem()))?;
         if looks_encrypted(name) {
             return Err(refuse(
                 "this looks like an encrypted election event export. Its \
@@ -181,11 +185,17 @@ pub fn open_named(bytes: &[u8], name: Option<&str>) -> Result<Opened, Report> {
         // though it were current. It was not, and a version 2 plan opened here
         // kept its area *names* in the field the builder reads as identifiers.
         let read = super::architect::read_plan(text).map_err(|problem| {
-            refuse(format!(
-                "this is not a plan file. If you have the delivery .zip, open \
-                 that instead. ({})",
-                problem.message
-            ))
+            // Consumers rely on the typed credentials/version refusal to
+            // give safe, actionable diagnostics without reflecting details.
+            if matches!(problem.code, Code::NotApproved | Code::IncompatibleVersion) {
+                Report::from_problem(problem)
+            } else {
+                refuse(format!(
+                    "this is not a plan file. If you have the delivery .zip, open \
+                     that instead. ({})",
+                    problem.message
+                ))
+            }
         })?;
         return Ok(Opened {
             plan: read.plan,
@@ -329,8 +339,17 @@ fn open_delivery(bytes: &[u8], names: &[String]) -> Result<Opened, Report> {
         serde_json::from_slice(&raw).map_err(|error| {
             refuse(format!("the plan in this zip could not be read: {error}"))
         })?;
-    let read = super::architect::read_plan_value(document)
-        .map_err(|problem| refuse(problem.message))?;
+    let read =
+        super::architect::read_plan_value(document).map_err(|problem| {
+            if matches!(
+                problem.code,
+                Code::NotApproved | Code::IncompatibleVersion
+            ) {
+                Report::from_problem(problem)
+            } else {
+                refuse(problem.message)
+            }
+        })?;
     let plan = read.plan;
 
     let mut report = Report::default();

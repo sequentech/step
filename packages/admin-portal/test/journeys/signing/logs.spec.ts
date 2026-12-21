@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
+import {EVENT_LOG_STATEMENT_KINDS} from "../../../src/components/logs/logScope"
 import {test, expect} from "../fixtures"
 import {EVENT_ID, EVENT_URL, JOSE, MARIA, mockSigningEvent, type Person} from "./data"
 
@@ -139,5 +140,155 @@ test("Election Event > Logs lists each signing step as a USER and a SYSTEM entry
     expect(portal.graphql.callsTo("listElectoralLog")[0].variables).toMatchObject({
         election_event_id: EVENT_ID,
         order_by: {id: "desc"},
+    })
+})
+
+test("event log details show the complete HSM approver fingerprint, separate from the log signature", async ({
+    page,
+    portal,
+}) => {
+    mockSigningEvent(portal)
+    // Synthetic rows with the recorded approval shapes, using the entry numbers under review:
+    // the two direct demo HSM proofs and a standard HSM/SoftHSM server-held key (approve.rs).
+    const [system, user] = entries().filter(
+        (entry) => entry.statement_kind === "SigningRequestSigned"
+    )
+    const systemSignature = "f0".repeat(32)
+    const certificate = "3c".repeat(32)
+    const fixtures = [
+        {
+            id: 106,
+            entry: system,
+            details: {proof_kind: "direct-action-demo-pkcs11-v2", spki_sha256: "1e".repeat(32)},
+            fingerprint: "1e".repeat(32),
+        },
+        {
+            id: 59,
+            entry: user,
+            details: {proof_kind: "initialize-voting-demo-pkcs11", spki_sha256: "2f".repeat(32)},
+            fingerprint: "2f".repeat(32),
+        },
+        {
+            id: 60,
+            entry: user,
+            details: {
+                server_held_key: {
+                    certificate_fingerprint_sha256: certificate,
+                    spki_sha256: "4d".repeat(32),
+                },
+                signature: "MEUCIQDsignature",
+            },
+            fingerprint: "4d".repeat(32),
+        },
+        {
+            id: 58,
+            entry: system,
+            details: {proof_kind: "direct-action-demo-pkcs11-v2", spki_sha256: "invalid"},
+            fingerprint: null,
+        },
+        {
+            id: 61,
+            entry: system,
+            details: {
+                proof_kind: "direct-action-demo-pkcs11-v2",
+                server_held_key: {spki_sha256: "5e".repeat(32)},
+            },
+            fingerprint: null,
+        },
+        {
+            id: 57,
+            entry: user,
+            details: {certificate: {spki_sha256: "00".repeat(32)}},
+            fingerprint: null,
+        },
+    ]
+    const items = fixtures.map(({id, entry, details}) => {
+        const message = JSON.parse(entry.message)
+        message.system_signature = systemSignature
+        message.statement.body.Signing.details_json = JSON.stringify(details)
+        return {...entry, id, message: JSON.stringify(message)}
+    })
+    portal.graphql.on("listElectoralLog", () => ({
+        data: {listElectoralLog: {items, total: {aggregate: {count: items.length}}}},
+    }))
+    await page.goto(`${portal.origin}${EVENT_URL}?lang=en`)
+    await page.getByRole("tab", {name: "Logs", exact: true}).click()
+    const label = "Approver's public key fingerprint (SHA-256)"
+    await expect(page.getByText(label, {exact: true})).toHaveCount(0)
+
+    for (const {id, fingerprint} of fixtures) {
+        await page.getByRole("cell", {name: String(id), exact: true}).click()
+        const dialog = page.getByRole("dialog", {name: `Log entry ${id}`, exact: true})
+        await expect(dialog.getByText("System signature", {exact: true})).toBeVisible()
+        await expect(dialog.getByTitle(systemSignature, {exact: true})).toBeVisible()
+        const field = dialog.getByText(label, {exact: true})
+        await expect(dialog.getByText(certificate, {exact: true})).toHaveCount(0)
+        if (fingerprint) {
+            await expect(field).toBeVisible()
+            const value = dialog.getByText(fingerprint, {exact: true})
+            await expect(value).toBeVisible()
+            await value.dblclick()
+            await expect
+                .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+                .toBe(fingerprint)
+        } else {
+            await expect(field).toHaveCount(0)
+        }
+        await dialog.getByRole("button", {name: "Close", exact: true}).click()
+        await expect(dialog).toBeHidden()
+    }
+})
+
+test("Election Event > Logs filters by any statement kind under Add filter", async ({
+    page,
+    portal,
+}) => {
+    mockSigningEvent(portal)
+    const items = entries()
+    portal.graphql.on("listElectoralLog", ({variables}) => {
+        const kind = (variables.filter as {statement_kind?: string} | undefined)?.statement_kind
+        const listed = kind ? items.filter((item) => item.statement_kind === kind) : items
+        return {
+            data: {listElectoralLog: {items: listed, total: {aggregate: {count: listed.length}}}},
+        }
+    })
+    await page.goto(`${portal.origin}${EVENT_URL}?lang=en`)
+    await page.getByRole("tab", {name: "Logs", exact: true}).click()
+    const rows = page.getByRole("row").filter({has: page.getByRole("cell")})
+    await expect(rows).toHaveCount(items.length)
+
+    // No shortcut for one family of kinds: every kind is under Add filter.
+    await expect(page.getByRole("button", {name: "Signing activity"})).toHaveCount(0)
+    await page.getByRole("button", {name: "Add filter", exact: true}).click()
+    await page.getByRole("menuitemcheckbox", {name: "Statement kind", exact: true}).click()
+    await page.getByRole("combobox", {name: "Statement kind", exact: true}).click()
+    const options = page.getByRole("option").filter({hasText: /\w/})
+    // The UI registry is independently checked against the backend StatementType.
+    await expect(options).toHaveCount(EVENT_LOG_STATEMENT_KINDS.length)
+    await expect(
+        page.getByRole("option", {name: "Cast ballot encryption key published", exact: true})
+    ).toHaveCount(1)
+    await expect(page.getByRole("option", {name: "Lockdown changed", exact: true})).toHaveCount(1)
+    await expect(page.getByRole("option", {name: "SigningActionExecuted"})).toHaveCount(0)
+    await page.getByRole("option", {name: "Approval threshold reached", exact: true}).click()
+
+    // The server filters by the exact kind; the page shows what it answers.
+    await expect(rows).toHaveCount(2)
+    await expect(rows.filter({hasText: "SigningRequestCompleted"})).toHaveCount(2)
+    expect(portal.graphql.callsTo("listElectoralLog").at(-1)?.variables).toMatchObject({
+        election_event_id: EVENT_ID,
+        filter: {statement_kind: "SigningRequestCompleted"},
+    })
+
+    // The signed request's option, named with the kind the list prints, filters by that raw kind.
+    // Once a kind is chosen, the combobox is also named by its value.
+    await page.getByRole("combobox", {name: /^Statement kind/}).click()
+    const signed = {name: "Signing request signed (SigningRequestSigned)", exact: true}
+    await page.getByRole("option", signed).click()
+    await expect(rows).toHaveCount(4)
+    await expect(rows.filter({hasText: "SigningRequestSigned"})).toHaveCount(4)
+    expect(portal.graphql.callsTo("listElectoralLog").at(-1)?.variables).toMatchObject({
+        election_event_id: EVENT_ID,
+        filter: {statement_kind: "SigningRequestSigned"},
     })
 })

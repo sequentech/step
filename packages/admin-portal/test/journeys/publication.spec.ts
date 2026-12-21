@@ -6,6 +6,12 @@ import type {PortalServices} from "@sequentech/ui-test-kit/adapters/playwright"
 import {FIXED_TIME, IDS} from "@sequentech/ui-test-kit/fixtures"
 import {test, expect, TENANT_ID} from "./fixtures"
 
+declare global {
+    interface Window {
+        waitForEventRefreshBeforeGold(): Promise<void>
+    }
+}
+
 const PUBLICATION_ID = "88888888-8888-4888-8888-888888888888"
 const TASK_ID = "99999999-9999-4999-8999-999999999999"
 const roles = [
@@ -73,6 +79,7 @@ function publicationWorkflow(portal: PortalServices) {
         executed_by_user: IDS.voter,
     })
     portal.settings.QUERY_POLL_INTERVAL_MS = 100
+    portal.settings.QUERY_FAST_POLL_INTERVAL_MS = 100
     portal.graphql.on("sequent_backend_election_event", () => ({
         data: {
             sequent_backend_election_event: [event()],
@@ -83,6 +90,13 @@ function publicationWorkflow(portal: PortalServices) {
         data: {sequent_backend_election_event: [event()]},
     }))
     portal.graphql.on("election_tree", () => ({data: {sequent_backend_election: []}}))
+    // An event-wide Start or Stop lists the event's elections (Seal at close): none here.
+    portal.graphql.on("sequent_backend_election", () => ({
+        data: {
+            sequent_backend_election: [],
+            sequent_backend_election_aggregate: {aggregate: {count: 0}},
+        },
+    }))
     portal.graphql.on("sequent_backend_ballot_publication", () => ({
         data: {
             sequent_backend_ballot_publication: started ? [publication()] : [],
@@ -155,7 +169,23 @@ test("generates and publishes after gold login, then starts, pauses and closes o
         order_by: {created_at: "desc"},
     })
     expect(portal.graphql.callsTo("GenerateBallotPublication")).toHaveLength(0)
+    // Let the old, non-gold tab refresh while the browser makes the step-up's
+    // real PKCE challenge. Do not change its input, result, or OIDC handling.
+    await page.exposeFunction("waitForEventRefreshBeforeGold", async () => {
+        const reads = () => portal.graphql.callsTo("sequent_backend_election_event").length
+        const before = reads()
+        await expect.poll(reads).toBeGreaterThan(before + 1)
+    })
+    await page.evaluate(() => {
+        const digest = crypto.subtle.digest.bind(crypto.subtle)
+        crypto.subtle.digest = async (...args) => {
+            crypto.subtle.digest = digest
+            await window.waitForEventRefreshBeforeGold()
+            return digest(...args)
+        }
+    })
     await page.getByRole("button", {name: "Generate Publication", exact: true}).click()
+    await expect.poll(() => portal.graphql.callsTo("GenerateBallotPublication").length).toBe(1)
     await expect.poll(() => portal.graphql.callsTo("GetTaskById").length).toBeGreaterThan(0)
     expect(portal.graphql.callsTo("GetBallotPublicationChange")).toHaveLength(0)
     expect(portal.graphql.callsTo("PublishBallot")).toHaveLength(0)

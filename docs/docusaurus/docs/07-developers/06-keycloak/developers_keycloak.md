@@ -296,11 +296,13 @@ localization overrides. It does not expose the realm attribute map. Standard
 username/password login, the username-first page (`login-username.ftl`, with
 identity-provider buttons) and the custom message OTP page render in React.
 Their header keeps the native language selector and the inherited theme's
-`systemVersion`/`systemHash` values (`APP_VERSION`/`APP_HASH`), with server-resolved
-labels. The build information wraps on narrow screens. A Keycloak without
-`APP_VERSION` or `APP_HASH` in its environment resolves the property to an empty
-value (`${env.APP_VERSION:}`) and the header leaves that line out; it never shows
-an unresolved `${...}` reference.
+`systemVersion`/`systemHash` values, with server-resolved labels. `systemVersion`
+is the installed release (`APP_RELEASE`, e.g. `v11.0.0-rc.33`, which deployments
+set from the installed release's metadata), falling back to `APP_VERSION`;
+`systemHash` stays `APP_HASH`, on its own line. The build information wraps on
+narrow screens. A Keycloak without these variables in its environment resolves
+the property to an empty value (`${env.APP_RELEASE,env.APP_VERSION:}`) and the
+header leaves that line out; it never shows an unresolved `${...}` reference.
 The registration form (`register.ftl`) and the pages that end an enrollment
 (`registration-finish.ftl`, `registration-manual-finish.ftl`,
 `registration-rejected-finish.ftl` and `message-finish.ftl`) render in React
@@ -406,8 +408,16 @@ its configured client secrets and roles. The development stack imports the templ
 as it is, so its `admin` also starts without a password; `step-dev scenario` and the
 backend journeys set the one in `ADMIN_PORTAL_TEST_PASSWORD`.
 
+The template's `api-user` is disabled: it belongs to the admin group and nothing
+signs in with it. Enable it only after giving it a password of its own.
+
 The remote deployment configuration script also removes user credentials from its
-prepared realm JSON while continuing to generate client secrets. Updating templates
+prepared realm JSON while continuing to generate client secrets. It also generates
+`TRUSTEE1_PASSWORD` and `TRUSTEE2_PASSWORD`, and the air-gap bundle's `up`
+generates `TRUSTEE1_PASSWORD` to `TRUSTEE3_PASSWORD` on its first run. The
+unattended trustee runners sign in with these values, so set each one as the
+matching trustee account's password during its first login. Never set a trustee's
+password to its username. Updating templates
 or configuration files does not rotate existing deployed accounts. For existing
 realms, replace passwords for the seeded human accounts or disable unused accounts,
 terminate their sessions and inspect their login events. Coordinate changes with
@@ -420,6 +430,19 @@ Run the focused Windmill `realm_user_credentials` and `tenant_bootstrap_admin`
 regressions. The source-only configuration regression runs with
 `python3 scripts/test_tenant_bootstrap_configuration.py` against an isolated tree
 with synthetic accounts and credentials.
+
+## Manual verification links
+
+Windmill requests manual verification QR links from Keycloak over
+`KEYCLOAK_URL` and accepts only links on its `KEYCLOAK_PUBLIC_URL` (or
+`KEYCLOAK_URL` when unset), including any `/auth` prefix. Keycloak builds the
+link and the token issuer from its frontend URL (`KC_HOSTNAME` or the realm
+frontend URL). When Keycloak's hostname is dynamic and Windmill reaches it on
+an internal URL, set the optional Keycloak server environment variable
+`MANUAL_VERIFICATION_KEYCLOAK_PUBLIC_URL` to the same value as Windmill's
+`KEYCLOAK_PUBLIC_URL`. It is used only for these links and must be an HTTP(S)
+base URL without credentials, query or fragment; an invalid value makes
+issuance fail.
 
 ## Harvest request authentication
 

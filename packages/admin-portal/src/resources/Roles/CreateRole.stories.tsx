@@ -9,6 +9,7 @@ import {i18n} from "@sequentech/ui-core"
 import {AdminStoryProvider, TENANT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {storyId} from "@/__stories__/fixtures"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
+import {IPermissions} from "@/types/keycloak"
 import {CreateRole} from "./CreateRole"
 import {permissionRecords, signingPermissionRecords} from "./__stories__/RolesFixture"
 
@@ -192,11 +193,20 @@ export const SearchFindsSigningPermissions: Story = {
         await waitFor(() =>
             expect(listedPermissions(canvasElement)).toEqual(signingLabels("Sign:"))
         )
-        expect(signingLabels("Sign:")).toHaveLength(2)
+        expect(signingLabels("Sign:")).toHaveLength(3)
         await search(canvasElement, "Signatures")
         await waitFor(() =>
             expect(listedPermissions(canvasElement)).toEqual(signingLabels("Signatures"))
         )
+
+        const protectedActionsLabel = permissionName(IPermissions.SIGN_CHANGE_SIGNING_RULES)
+        for (const query of ["SIGN-CHANGE-SIGNING-RULES", "pRoTeCtEd AcTiOnS"]) {
+            await search(canvasElement, query)
+            await waitFor(() =>
+                expect(listedPermissions(canvasElement)).toEqual([protectedActionsLabel])
+            )
+        }
+        expect(boundary.calls).toEqual([])
     },
 }
 

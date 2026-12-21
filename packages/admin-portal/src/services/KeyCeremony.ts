@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {ETrusteeKeysCustody} from "@/types/ceremonies"
+
 export enum IKeysCeremonyExecutionStatus {
     USER_CONFIGURATION = "USER_CONFIGURATION",
     STARTED = "STARTED",
@@ -33,6 +35,7 @@ export const isKeysCeremonyTerminal = (status: IKeysCeremonyExecutionStatus): bo
 export interface IKeysCeremonyTrustee {
     name: string
     status: IKeysCeremonyTrusteeStatus
+    keys_custody?: ETrusteeKeysCustody
 }
 
 export interface IExecutionStatus {
@@ -75,4 +78,14 @@ export const hasGeneratedCeremonyKeys = (status: IExecutionStatus): boolean =>
             IKeysCeremonyTrusteeStatus.CUSTODY_REQUEST_RETRIEVED,
             IKeysCeremonyTrusteeStatus.CUSTODY_CONFIRMED,
         ].includes(trustee.status)
+    )
+
+/** Whether the platform's HSM keeps the trustee's keys sealed in this ceremony. */
+export const isTrusteeKeysSealed = (
+    status: IExecutionStatus | null | undefined,
+    trustee: string | null | undefined
+): boolean =>
+    !!trustee &&
+    (status?.trustees ?? []).some(
+        (item) => item.name === trustee && item.keys_custody === ETrusteeKeysCustody.HSM_SEALED
     )

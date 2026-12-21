@@ -6,6 +6,7 @@
 pub mod ballot;
 pub mod hash;
 pub mod signing;
+pub mod voter_key;
 
 pub use cryptography::context::{Context, RistrettoCtx};
 pub use cryptography::utils::error::Error as CryptoError;

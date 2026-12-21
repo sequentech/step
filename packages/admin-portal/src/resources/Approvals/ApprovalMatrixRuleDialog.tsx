@@ -45,6 +45,7 @@ const NEVER_ALLOWED = [
     EMatrixError.ACCEPTS_ALREADY_ENROLLED,
     EMatrixError.ACCEPTS_WITHOUT_VOTER,
     EMatrixError.OTHERWISE_ACCEPTS,
+    EMatrixError.REASON_NEEDS_REVIEW,
 ]
 
 const Panel = styled("div")({

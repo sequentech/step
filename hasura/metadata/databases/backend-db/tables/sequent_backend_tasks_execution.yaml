@@ -2,22 +2,49 @@ table:
     name: tasks_execution
     schema: sequent_backend
 object_relationships:
+    - name: election
+      using:
+          manual_configuration:
+              column_mapping:
+                  election_event_id: election_event_id
+                  election_id: id
+                  tenant_id: tenant_id
+              insertion_order: null
+              remote_table:
+                  name: election
+                  schema: sequent_backend
     - name: tenant
       using:
           foreign_key_constraint_on: tenant_id
 insert_permissions:
     - comment: ""
       permission:
-          check: {}
+          check:
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
           columns: []
       role: admin-user
     - comment: ""
       permission:
-          check: {}
+          # Package application and preview receipts are issued by Harvest and Windmill.
+          check:
+              type:
+                  _neq: APPLY_CONFIGURATION_PACKAGE
           columns:
               - annotations
               - created_at
               - election_event_id
+              - election_id
               - end_at
               - executed_by_user
               - id
@@ -44,21 +71,95 @@ select_permissions:
               - end_at
               - start_at
               - election_event_id
+              - election_id
               - executed_by_user
               - id
               - tenant_id
           filter:
-              tenant_id:
-                  _eq: X-Hasura-Tenant-Id
-              type:
-                  _neq: CREATE_BALLOT_RECEIPT
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - type:
+                        _neq: CREATE_BALLOT_RECEIPT
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
       role: admin-user
+    - comment: ""
+      permission:
+          columns:
+              - logs
+              - annotations
+              - executed_by_user
+              - execution_status
+              - type
+              - end_at
+              - start_at
+              - election_event_id
+              - election_id
+              - id
+              - tenant_id
+          filter:
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - type:
+                        _in:
+                            - EXPORT_BALLOT_PUBLICATION
+                            - GENERATE_BALLOT_PUBLICATION
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
+      role: publish-read
+    - comment: ""
+      permission:
+          columns:
+              - logs
+              - annotations
+              - executed_by_user
+              - execution_status
+              - type
+              - end_at
+              - start_at
+              - election_event_id
+              - election_id
+              - id
+              - tenant_id
+          filter:
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - type:
+                        _eq: PUBLISH_RESULTS_WEBSITE
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
+      role: publish-results-read
     - comment: ""
       permission:
           columns:
               - annotations
               - created_at
               - election_event_id
+              - election_id
               - end_at
               - executed_by_user
               - id
@@ -86,13 +187,24 @@ select_permissions:
               - end_at
               - start_at
               - election_event_id
+              - election_id
               - id
               - tenant_id
           filter:
-              tenant_id:
-                  _eq: X-Hasura-Tenant-Id
-              type:
-                  _neq: CREATE_BALLOT_RECEIPT
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - type:
+                        _neq: CREATE_BALLOT_RECEIPT
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
       role: tasks-export
     - comment: ""
       permission:
@@ -109,22 +221,37 @@ select_permissions:
               - end_at
               - start_at
               - election_event_id
+              - election_id
               - id
               - tenant_id
           filter:
-              tenant_id:
-                  _eq: X-Hasura-Tenant-Id
-              type:
-                  _neq: CREATE_BALLOT_RECEIPT
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - type:
+                        _neq: CREATE_BALLOT_RECEIPT
+                  - _or:
+                        - election_id:
+                              _is_null: true
+                        - election:
+                              _or:
+                                  - permission_label:
+                                        _is_null: true
+                                  - permission_label:
+                                        _in: X-Hasura-Permission-Labels
       role: tasks-read
 update_permissions:
     - comment: ""
       permission:
-          check: null
+          # Package application and preview receipts are issued by Harvest and Windmill.
+          check:
+              type:
+                  _neq: APPLY_CONFIGURATION_PACKAGE
           columns:
               - annotations
               - created_at
               - election_event_id
+              - election_id
               - end_at
               - executed_by_user
               - id
@@ -135,5 +262,7 @@ update_permissions:
               - execution_status
               - tenant_id
               - type
-          filter: {}
+          filter:
+              type:
+                  _neq: APPLY_CONFIGURATION_PACKAGE
       role: service-account

@@ -15,6 +15,7 @@ import {
 import {CastBallotMutation} from "../gql/graphql"
 import {CAST_BALLOT} from "../queries/CastBallot"
 import {provideBallotService} from "../services/BallotService"
+import {holdsBrowserVoterKey, signCastWithBrowserVoterKey} from "../services/BrowserVoterKey"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {CastBallotsErrorType} from "../services/VotingPortalError"
 import {addCastVotes} from "../store/castVotes/castVotesSlice"
@@ -31,20 +32,24 @@ export interface IReceivedCast {
     castSignature: string
 }
 
-// Signs "cast this Ballot ID" with the key that signed the ballot at review.
-// Throws when the page no longer holds that key.
-export const signReceivedCast = (
+// Signs "cast this Ballot ID" with the key that signed the ballot at review,
+// the browser's or the page's. Throws when the page no longer holds that key.
+export const signReceivedCast = async (
     receivedBallot: IReceivedBallot,
     ballotBoxKey: IBallotBoxKey
-): IReceivedCast => ({
-    receivedBallot,
-    ballotBoxKey,
-    castSignature: provideBallotService().signBallotCast(
-        receivedBallot.election_id,
-        receivedBallot.voter_signing_pk,
-        receivedBallot.ballot_id
-    ),
-})
+): Promise<IReceivedCast> => {
+    const {election_id, voter_signing_pk, ballot_id} = receivedBallot
+    const ballotService = provideBallotService()
+    const castSignature = (await holdsBrowserVoterKey(election_id, voter_signing_pk))
+        ? await signCastWithBrowserVoterKey(
+              election_id,
+              voter_signing_pk,
+              ballot_id,
+              ballotService.castStatementBytes(election_id, ballot_id)
+          )
+        : ballotService.signBallotCast(election_id, voter_signing_pk, ballot_id)
+    return {receivedBallot, ballotBoxKey, castSignature}
+}
 
 /**
  * Casts a received ballot. The cast counts as done only once this device has

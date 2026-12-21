@@ -290,6 +290,7 @@ mod tests {
             id: "ms-1".to_string(),
             channel: MessageChannel::MESSENGER,
             sender: AccountSender::MESSENGER_SEND_API {
+                provider_endpoint: Default::default(),
                 page_id: "page-1".to_string(),
                 page_name: Some("COMELEC".to_string()),
                 page_username: None,
@@ -325,6 +326,7 @@ mod tests {
                 code: None,
             },
             provider_template: None,
+            template_buttons: None,
             idempotency_key: "k".to_string(),
             expires_at: None,
             last_inbound_at: Some(Utc::now()),
@@ -359,6 +361,7 @@ mod tests {
                 code: None,
             },
             provider_template: Some("enrollment_approved".to_string()),
+            template_buttons: None,
             idempotency_key: "k".to_string(),
             expires_at: None,
             last_inbound_at,

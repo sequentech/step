@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use voting_crypto::hash::{hash_sha256, hash_to_array};
 use voting_crypto::signing::{Signature, SigningKey, VerificationKey};
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 
 const RECEIVED_STATEMENT_DOMAIN: &str = "step/ballot-received/v1";
 const BALLOT_ID_DOMAIN: &str = "step/ballot-id/v1";
@@ -96,7 +97,7 @@ fn extend_with_field(bytes: &mut Vec<u8>, field: &[u8]) {
 fn voter_key_bytes(
     statement: &ReceivedStatement,
 ) -> Result<Vec<u8>, BallotReceiptError> {
-    VerificationKey::from_b64_string(&statement.voter_signing_pk)
+    VoterVerificationKey::from_b64_string(&statement.voter_signing_pk)
         .and_then(|key| key.to_der())
         .map_err(malformed("voter_signing_pk"))
 }
@@ -104,7 +105,7 @@ fn voter_key_bytes(
 fn voter_signature_bytes(
     statement: &ReceivedStatement,
 ) -> Result<[u8; 64], BallotReceiptError> {
-    Signature::from_b64_string(&statement.voter_ballot_signature)
+    VoterSignature::from_b64_string(&statement.voter_ballot_signature)
         .map(|signature| signature.to_bytes())
         .map_err(malformed("voter_ballot_signature"))
 }
@@ -274,7 +275,7 @@ fn signing_public_key(
 }
 
 /// What the voter signs to cast a ballot the ballot box has received.
-fn cast_statement_bytes(election_id: &str, ballot_id: &str) -> Vec<u8> {
+pub fn cast_statement_bytes(election_id: &str, ballot_id: &str) -> Vec<u8> {
     let mut bytes = vec![];
     extend_with_field(&mut bytes, CAST_STATEMENT_DOMAIN.as_bytes());
     extend_with_field(&mut bytes, election_id.as_bytes());
@@ -301,12 +302,15 @@ pub fn verify_cast_signature(
     ballot_id: &str,
     cast_signature: &str,
 ) -> Result<(), BallotReceiptError> {
-    let public_key = VerificationKey::from_b64_string(voter_signing_pk)
+    let public_key = VoterVerificationKey::from_b64_string(voter_signing_pk)
         .map_err(malformed("voter_signing_pk"))?;
-    let signature = Signature::from_b64_string(cast_signature)
+    VoterSignature::from_b64_string(cast_signature)
         .map_err(malformed("cast_signature"))?;
     public_key
-        .verify(&signature, &cast_statement_bytes(election_id, ballot_id))
+        .verify_b64(
+            cast_signature,
+            &cast_statement_bytes(election_id, ballot_id),
+        )
         .map_err(|_| BallotReceiptError::InvalidCastSignature)
 }
 
@@ -335,8 +339,9 @@ pub struct CastReceipt {
 
 impl CastReceiptStatement {
     pub fn bytes_for_signing(&self) -> Result<Vec<u8>, BallotReceiptError> {
-        let cast_signature = Signature::from_b64_string(&self.cast_signature)
-            .map_err(malformed("cast_signature"))?;
+        let cast_signature =
+            VoterSignature::from_b64_string(&self.cast_signature)
+                .map_err(malformed("cast_signature"))?;
         let cast_signature_digest = hash_sha256(&cast_signature.to_bytes())
             .map_err(malformed("cast_signature"))?;
 

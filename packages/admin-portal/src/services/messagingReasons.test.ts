@@ -41,10 +41,12 @@ const backendReasons = (): string[] => {
         ...preflight,
         constant("windmill/src/postgres/messaging.rs", "ENDPOINT_CREDENTIALS_REASON"),
         constant("windmill/src/postgres/messaging.rs", "ENDPOINT_HTTPS_REASON"),
+        constant("messaging/src/providers/mod.rs", "FAKE_PROVIDER_NOT_CONFIGURED"),
         constant("windmill/src/services/messaging/accounts.rs", "CALLBACK_NOT_CONFIGURED"),
         constant("windmill/src/services/messaging/accounts.rs", "REPORT_CREDENTIALS_MISSING"),
         constant("windmill/src/services/messaging/accounts.rs", "CALLBACK_NOT_HTTPS"),
         constant("windmill/src/services/messaging/accounts.rs", "CANDIDATE_REFUSED_REASON"),
+        constant("windmill/src/services/messaging/accounts.rs", "REAL_CREDENTIALS_CHECK_REASON"),
         constant("windmill/src/services/messaging/accounts.rs", "ACCOUNT_IN_USE_REASON"),
         constant("windmill/src/services/messaging/accounts.rs", "NUMBER_CHANGED_REASON"),
         constant("windmill/src/postgres/messaging.rs", "IDENTITY_CHANGED_REASON"),
@@ -103,6 +105,12 @@ const keyOnly = ((key: string, options?: {code?: string}) =>
     options?.code ? `${key}(${options.code})` : key) as unknown as TFunction
 
 describe("backend reasons (R4-06)", () => {
+    it("uses the same translated local-provider error for older backends", () => {
+        expect(reasonText(keyOnly, "This deployment has no fake provider")).toBe(
+            reasonText(keyOnly, "This deployment has no local provider")
+        )
+    })
+
     it("knows every reason the backend writes", () => {
         const reasons = backendReasons()
         expect(reasons.length).toBeGreaterThan(20)

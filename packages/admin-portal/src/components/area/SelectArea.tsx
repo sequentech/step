@@ -42,7 +42,6 @@ const SelectArea = ({
                 election_event_id: electionEventId,
             }}
             perPage={100} // // Setting initial larger records size of areas
-            enableGetChoices={({q}) => q && q.length >= 3}
             label={label}
         >
             <AutocompleteInput

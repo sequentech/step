@@ -53,6 +53,7 @@ enum StepCommands {
     CreateVoter(commands::create_voter::CreateVoter),
     DeleteElectionEvent(commands::delete_election_event::DeleteElectionEventCLI),
     DeleteTenant(commands::delete_tenant::DeleteTenantCLI),
+    EmbedImage(commands::embed_image::EmbedImage),
     ExportCastVotes(commands::export_cast_votes::ExportCastVotes),
     ExportElectionEvent(commands::export_election_event::ExportElectionEventCommand),
     UpdateVoter(commands::update_voter::UpdateVoter),
@@ -93,6 +94,7 @@ enum StepCommands {
     MigrateRealmPermissions(commands::migrate_realm_permissions::MigrateRealmPermissions),
     MigrateRegistrationFlows(commands::migrate_registration_flows::MigrateRegistrationFlows),
     VerifyBallotBoxSeal(commands::verify_ballot_box_seal::VerifyBallotBoxSeal),
+    VerifyBallotDatabaseSeal(commands::verify_ballot_database_seal::VerifyBallotDatabaseSeal),
     VerifyPackage(commands::verify_package::VerifyPackage),
     ReadinessCheck(commands::readiness_check::ReadinessCheck),
     ResolveVoterPseudonym(commands::resolve_voter_pseudonym::ResolveVoterPseudonym),
@@ -117,6 +119,7 @@ fn main() {
         }
         MainCommand::Step(step_cmd) => match step_cmd {
             StepCommands::BuildElectionEvent(cmd) => cmd.run(),
+            StepCommands::EmbedImage(cmd) => cmd.run(),
             StepCommands::CompilePlan(cmd) => cmd.run(),
             StepCommands::Config(cmd) => cmd.run(),
             StepCommands::AuditElectoralLog(audit) => exit_on_error(audit.run()),
@@ -187,6 +190,9 @@ fn main() {
                 exit_on_error(migrate.run().map_err(|error| format!("{error:#}")))
             }
             StepCommands::VerifyBallotBoxSeal(verify) => {
+                exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
+            }
+            StepCommands::VerifyBallotDatabaseSeal(verify) => {
                 exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
             }
             StepCommands::VerifyPackage(cmd) => cmd.run(),

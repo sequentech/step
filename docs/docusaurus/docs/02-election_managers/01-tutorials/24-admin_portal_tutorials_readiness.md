@@ -90,6 +90,14 @@ events. The operator must run the readiness check again when lockdown starts.
    counts against the transmittal. A pending or failed import is not evidence of
    a completed certified registry.
 
+When the official event and its final test are imported from a signed
+configuration package whose event archive carries the voter file, the package
+import loads that file into both events and records a `VotersImported` entry for
+each, with the SHA-256 the signed manifest declares for the file as the declared
+hash. Skip step 3 for those events; retain each entry as in step 4 and confirm
+its counts against the transmittal. The ERT event's entry from its package is
+valid only for the read-only ERT rehearsal comparison.
+
 A `FAILED` task is terminal. Correct the cause and submit a new task; do not retry
 the old task. If voter commit or receipt persistence failed, reconcile the
 current registry, area counts and log evidence against the transmittal before

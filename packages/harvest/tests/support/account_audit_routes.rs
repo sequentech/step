@@ -198,7 +198,7 @@ async fn a_bulk_deletion_that_deletes_nothing_leaves_no_entry() {
     let services = base.with_identity(keycloak(&peer));
     let client = services.client().await;
 
-    let (status, _) = text(
+    let (status, _) = json(
         post(
             &client,
             "/delete-users",

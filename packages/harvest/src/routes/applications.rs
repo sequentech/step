@@ -35,7 +35,8 @@ use windmill::services::application::{
 };
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::signing::actions::voter::{
-    cancel_for_rejection, gate_voter_approval,
+    cancel_for_rejection, cancel_waiting_decisions, gate_voter_approval,
+    gate_voter_decision, VoterDecision,
 };
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::users::check_is_user_verified;
@@ -297,6 +298,24 @@ fn internal(message: String) -> JsonError {
     ))
 }
 
+/// Commits a decision that waits for signatures and answers its request.
+async fn answer_waiting(
+    hasura_transaction: deadpool_postgres::Transaction<'_>,
+    signing_request: SigningRequestSummary,
+) -> Result<Json<ApplicationChangeStatusOutput>, JsonError> {
+    hasura_transaction
+        .commit()
+        .await
+        .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
+    kick_signing_log_outbox();
+    kick_audit_log_outbox();
+    Ok(Json(ApplicationChangeStatusOutput {
+        message: None,
+        error: None,
+        signing_request: Some(signing_request),
+    }))
+}
+
 async fn group_names_of(
     tenant_id: &str,
     user_id: &str,
@@ -359,9 +378,53 @@ pub async fn change_application_status(
         .clone()
         .unwrap_or_else(|| claims.hasura_claims.user_id.clone());
 
+    let mut keycloak_db_client: DbClient = services
+        .databases
+        .keycloak()
+        .await
+        .get()
+        .await
+        .map_err(|e| {
+            ErrorResponse::new(
+                Status::InternalServerError,
+                &format!("{:?}", e),
+                ErrorCode::GetTransactionFailed,
+            )
+        })?;
+    let keycloak_transaction =
+        keycloak_db_client.transaction().await.map_err(|e| {
+            ErrorResponse::new(
+                Status::InternalServerError,
+                &format!("{:?}", e),
+                ErrorCode::GetTransactionFailed,
+            )
+        })?;
+
     // Determine the action: Confirm or Reject
     if input.rejection_reason.is_some() {
-        // A rejected application's approval no longer waits for signatures.
+        // Rejecting by hand is the same protected action as approving: it
+        // may need the same signatures first (sequentech/meta#15551).
+        let decision = VoterDecision::Reject {
+            reason: input.rejection_reason.clone(),
+            message: input.rejection_message.clone(),
+        };
+        let outcome = gate_voter_decision(
+            &hasura_transaction,
+            &keycloak_transaction,
+            &caller(&claims),
+            &input.tenant_id,
+            &input.election_event_id,
+            &input.id,
+            &input.user_id,
+            &decision,
+        )
+        .await?;
+        if let Some(signing_request) = waiting(outcome) {
+            return answer_waiting(hasura_transaction, signing_request)
+                .await
+                .map_err(Into::into);
+        }
+        // Rejected without signatures: no waiting decision may run later.
         cancel_for_rejection(
             &hasura_transaction,
             &caller(&claims),
@@ -393,28 +456,6 @@ pub async fn change_application_status(
             )
         })?;
     } else {
-        let mut keycloak_db_client: DbClient = services
-            .databases
-            .keycloak()
-            .await
-            .get()
-            .await
-            .map_err(|e| {
-                ErrorResponse::new(
-                    Status::InternalServerError,
-                    &format!("{:?}", e),
-                    ErrorCode::GetTransactionFailed,
-                )
-            })?;
-        let keycloak_transaction =
-            keycloak_db_client.transaction().await.map_err(|e| {
-                ErrorResponse::new(
-                    Status::InternalServerError,
-                    &format!("{:?}", e),
-                    ErrorCode::GetTransactionFailed,
-                )
-            })?;
-
         let realm = get_event_realm(&input.tenant_id, &input.election_event_id);
 
         let is_user_verified = check_is_user_verified(
@@ -451,18 +492,20 @@ pub async fn change_application_status(
         )
         .await?;
         if let Some(signing_request) = waiting(outcome) {
-            hasura_transaction
-                .commit()
+            return answer_waiting(hasura_transaction, signing_request)
                 .await
-                .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
-            kick_signing_log_outbox();
-            kick_audit_log_outbox();
-            return Ok(Json(ApplicationChangeStatusOutput {
-                message: None,
-                error: None,
-                signing_request: Some(signing_request),
-            }));
+                .map_err(Into::into);
         }
+        // Approved without signatures: a waiting rejection never runs.
+        cancel_waiting_decisions(
+            &hasura_transaction,
+            &caller(&claims),
+            &input.tenant_id,
+            &input.election_event_id,
+            &input.id,
+            "The application was approved.",
+        )
+        .await?;
 
         let group_names = group_names_of(&input.tenant_id, user_id).await?;
         //Confirmation logic

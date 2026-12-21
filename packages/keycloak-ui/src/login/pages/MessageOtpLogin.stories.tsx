@@ -12,6 +12,7 @@ import {
 } from "../KcContext"
 import KcPage from "../KcPage"
 import {expectStickyActions} from "../scanovate/stickyActions"
+import {atViewport} from "../../../../test-support/storybook/viewport"
 
 const {KcPageStory} = createKcPageStory({pageId: "message-otp.login.ftl"})
 
@@ -209,6 +210,90 @@ export const ResendCountdown: Story = {
             within(canvasElement).getByRole("button", {name: /Resend code in \d+ seconds/})
         ).toBeDisabled()
     },
+}
+
+const LONG_EMAIL_CODE = {
+    courier: MessageCourier.Chosen,
+    channel: MessageChannel.Email,
+    address: "maria.clara.delos.santos.ibarra@example.com",
+    codeJustSent: true,
+}
+
+/**
+ * The address line renders once, in its final form. No countdown tick, typed digit or re-render
+ * writes it again: a phone browser would detect the address anew each time and underline it a
+ * moment later, re-wrapping the line. It stays inside the card at every width, and a font that
+ * arrives late never swaps in after the first paint.
+ */
+const expectAddressLineStays = async (canvasElement: HTMLElement) => {
+    const canvas = within(canvasElement)
+    const line = (await canvas.findByText(/^We sent a code to your Email, /)).closest("p")!
+    const resend = canvas.getByRole("button", {name: /Resend code in \d+ seconds/})
+    await document.fonts.ready
+    const writes: string[] = []
+    const observer = new MutationObserver((records) =>
+        writes.push(...records.map((record) => record.type))
+    )
+    observer.observe(line, {subtree: true, childList: true, characterData: true, attributes: true})
+    const sample = () => {
+        const {x, y, width, height} = line.getBoundingClientRect()
+        return {x, y, width, height, text: line.textContent}
+    }
+    const first = sample()
+    const samples = [first]
+    const countdown = resend.textContent
+    for (let tick = 0; tick < 22; tick++) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        samples.push(sample())
+    }
+    await expect(resend.textContent).not.toBe(countdown)
+    await userEvent.type(canvas.getByLabelText("Digit 1 of 6"), "123")
+    samples.push(sample())
+    observer.disconnect()
+    await expect(writes).toEqual([])
+    await expect(
+        samples.filter((other) => JSON.stringify(other) !== JSON.stringify(first))
+    ).toEqual([])
+    await expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth)
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth)
+    const brandFonts = [...document.fonts].filter((font) => font.family.includes("Sequent Sans"))
+    await expect(brandFonts).not.toHaveLength(0)
+    await expect(brandFonts.map((font) => font.display)).toEqual(brandFonts.map(() => "optional"))
+}
+
+export const AddressLineRendersOnce: Story = {
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
+}
+
+export const AddressLineRendersOnceAt320: Story = {
+    ...atViewport(320),
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
+}
+
+export const AddressLineRendersOnceAt360: Story = {
+    ...atViewport(360),
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
+}
+
+export const AddressLineRendersOnceAt390: Story = {
+    ...atViewport(390),
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
+}
+
+export const AddressLineRendersOnceAt412: Story = {
+    ...atViewport(412),
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
+}
+
+export const AddressLineRendersOnceOnIPad: Story = {
+    ...atViewport(820),
+    args: {kcContext: LONG_EMAIL_CODE},
+    play: async ({canvasElement}) => expectAddressLineStays(canvasElement),
 }
 
 export const Spanish: Story = {
@@ -436,8 +521,46 @@ export const FailedDelivery: Story = {
         await expect(canvas.getByRole("alert")).toHaveTextContent(
             "We could not send the code to your WhatsApp."
         )
+        // Nothing was sent: the page says what to do next, not where to find the code.
+        await expect(canvas.getByText(/problem on our side, not with your details/)).toBeVisible()
+        await expect(canvas.queryByText(/Open WhatsApp/)).not.toBeInTheDocument()
         await expect(canvas.getByRole("button", {name: /Resend code/})).toBeVisible()
         await expectOneChannel(canvas)
+    },
+}
+
+/**
+ * A step that names no channel (email, SMS or both), such as the code that ends an enrollment:
+ * a code that could not be sent says so, never "We sent a code", and offers the resend.
+ */
+export const FailedDeliveryWithoutAChannel: Story = {
+    args: {
+        kcContext: {
+            courier: MessageCourier.Email,
+            deliveryState: DeliveryState.Failed,
+            codeJustSent: false,
+            resendTimerStarted: true,
+        },
+    },
+    beforeEach: () => {
+        localStorage.removeItem("resendOtpEndTime")
+        return () => localStorage.removeItem("resendOtpEndTime")
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await expect(canvas.getByRole("alert")).toHaveTextContent("We could not send your code.")
+        await expect(
+            canvas.getByText(
+                "This is a problem on our side, not with your details. You do not need to start again: send the code again when the button is ready."
+            )
+        ).toBeVisible()
+        await expect(canvas.queryByText(/We sent a code/)).not.toBeInTheDocument()
+        await expect(canvas.queryByText(/Enter the code we sent/)).not.toBeInTheDocument()
+        await expect(
+            canvas.getByRole("button", {name: /Resend code in \d+ seconds/})
+        ).toBeDisabled()
+        await expect(canvas.getByRole("group", {name: "Verification code"})).toBeVisible()
     },
 }
 

@@ -70,6 +70,12 @@ export const Muted = styled("span")({
     lineHeight: "20px",
 })
 
+/** The first line of a cell of the queue. */
+export const CellTitle = styled("div")({
+    fontWeight: 600,
+    lineHeight: "22px",
+})
+
 /** A small capital heading, as over each group of the example. */
 export const Overline = styled("div")({
     margin: "16px 0 8px",

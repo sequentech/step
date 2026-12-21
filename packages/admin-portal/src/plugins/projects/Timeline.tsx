@@ -1,20 +1,69 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useEffect, useLayoutEffect, useRef, useState} from "react"
-import {Box, Chip, Paper, Popper, Stack, Typography} from "@mui/material"
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react"
+import {Box, Button, Chip, Paper, Popper, Stack, Typography} from "@mui/material"
+import AddIcon from "@mui/icons-material/Add"
+import FlagOutlinedIcon from "@mui/icons-material/FlagOutlined"
 import moment from "moment-timezone"
 import {useTranslation} from "react-i18next"
-import {DAY, Saved, Task, TaskKind, TaskStatus, duration, formatDate, formatOffset} from "./model"
+import {
+    DAY,
+    Edge,
+    MAX_TITLE,
+    Saved,
+    Task,
+    TaskKind,
+    TaskStatus,
+    adjustTask,
+    clampDays,
+    duration,
+    effectiveEdge,
+    formatDate,
+    formatOffset,
+} from "./model"
+
+/** The row ID of a new task's unsaved draft. */
+export const NEW_ID = "__new__"
 
 interface Props {
     tasks: Saved<Task>[]
     timezone: string
+    /** The open task, or `NEW_ID` for a new task's draft. */
     selected: string | null
     editable: boolean
     /** Tasks with a write in progress; they cannot move again until it returns. */
     pending: string[]
     onSelect: (task: Saved<Task>) => void
-    onMove: (task: Saved<Task>, days: number, resize: boolean) => void
+    /** Moves a task, or one of its ends, by whole days. */
+    onAdjust: (task: Saved<Task>, edge: Edge, days: number) => void
+    /** The open draft: its bar shows the draft's title, marked while unsaved. */
+    draft?: {id: string; title: string; dirty: boolean} | null
+    /** A new task's draft, shown as a ghost row after the saved tasks. */
+    ghost?: Task | null
+    /** The open task's details, mounted once, right under its row. */
+    details?: React.ReactNode
+    /** The panel is saving or deleting; adding waits. */
+    busy?: boolean
+    /** The row whose title is being edited in place. */
+    renaming?: string | null
+    onRename?: (task: Saved<Task>) => void
+    onRenameChange?: (title: string) => void
+    onRenameCommit?: () => void
+    onRenameCancel?: () => void
+    onRenameBlur?: () => void
+    onAdd?: (kind: TaskKind) => void
+}
+
+/** A pointer press on a bar, before and during a drag. */
+interface Gesture {
+    id: string
+    version: number
+    pointerId: number
+    x: number
+    scrollLeft: number
+    edge: Edge
+    moved: boolean
+    element: HTMLElement
 }
 
 const ROW_HEIGHT = 44
@@ -25,12 +74,18 @@ const LABEL_PADDING = 16
 const LABEL_GAP = 6
 /** A pointer must travel this far before a press becomes a drag. */
 const DRAG_THRESHOLD = 6
+/** Bars narrower than this have no resize handles; the editor's dates still work. */
+const HANDLE_MIN_BAR = 32
+const HANDLE_WIDTH = 8
+const TOUCH_HANDLE_WIDTH = 24
+const RENAME_MIN_WIDTH = 200
 export const STATUS_COLORS: Record<TaskStatus, string> = {
     [TaskStatus.NotStarted]: "#64748B",
     [TaskStatus.InProgress]: "#292F99",
     [TaskStatus.Done]: "#0EB048",
 }
 export const MILESTONE_COLOR = "#837032"
+const UNSAVED_OUTLINE = "2px dashed #0F054C"
 
 const labelWidth = (text: string) => text.length * LABEL_CHAR_WIDTH + LABEL_PADDING
 
@@ -51,6 +106,10 @@ const focusVisible = (element: Element): boolean => {
         return true
     }
 }
+
+/** Modifiers the timeline gives no meaning; the browser and OS keep those keys. */
+const foreignModifier = (event: React.KeyboardEvent) =>
+    event.altKey || event.ctrlKey || event.metaKey
 
 const useWidth = () => {
     const ref = useRef<HTMLDivElement>(null)
@@ -74,22 +133,104 @@ export const Timeline: React.FC<Props> = ({
     editable,
     pending,
     onSelect,
-    onMove,
+    onAdjust,
+    draft = null,
+    ghost = null,
+    details = null,
+    busy = false,
+    renaming = null,
+    onRename,
+    onRenameChange,
+    onRenameCommit,
+    onRenameCancel,
+    onRenameBlur,
+    onAdd,
 }) => {
     const {t} = useTranslation()
     const [container, width] = useWidth()
     const [preview, setPreview] = useState<{id: string; anchor: HTMLElement} | null>(null)
-    const [drag, setDrag] = useState<{id: string; dx: number} | null>(null)
-    const pointer = useRef<{id: string; x: number; moved: boolean} | null>(null)
+    const [drag, setDrag] = useState<{
+        id: string
+        edge: Edge
+        days: number
+        anchor: HTMLElement
+    } | null>(null)
+    const gesture = useRef<Gesture | null>(null)
+    /** Removes the window listeners that a press adds. */
+    const detach = useRef<(() => void) | null>(null)
     const suppressClick = useRef(false)
     const buttons = useRef<Map<string, HTMLButtonElement>>(new Map())
+    /** Repositions the live readout as the dragged bar changes. */
+    const popper = useRef<{update: () => unknown} | null>(null)
     const touch = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches
 
-    useEffect(() => {
-        if (preview && !tasks.some((task) => task.id === preview.id)) setPreview(null)
-    }, [preview, tasks])
+    const rows: Saved<Task>[] = ghost
+        ? [
+              ...tasks,
+              {
+                  id: NEW_ID,
+                  version: 0,
+                  updated_at: "",
+                  updated_by: "",
+                  updated_by_name: "",
+                  data: ghost,
+              },
+          ]
+        : tasks
 
-    const instants = tasks.flatMap((task) => [
+    useEffect(() => {
+        if (preview && !rows.some((task) => task.id === preview.id)) setPreview(null)
+    }, [preview, rows])
+
+    /** Ends a press or drag without saving anything. */
+    const cancelDrag = useCallback(() => {
+        const current = gesture.current
+        gesture.current = null
+        detach.current?.()
+        detach.current = null
+        setDrag(null)
+        if (!current) return
+        // The release that may follow is not a click on the bar.
+        if (current.moved) suppressClick.current = true
+        try {
+            if (current.element.hasPointerCapture?.(current.pointerId))
+                current.element.releasePointerCapture(current.pointerId)
+        } catch {
+            // The pointer is already gone.
+        }
+    }, [])
+
+    /** Ends a press that its pointerup completes. */
+    const endDrag = () => {
+        gesture.current = null
+        detach.current?.()
+        detach.current = null
+        setDrag(null)
+    }
+
+    useEffect(() => () => detach.current?.(), [])
+
+    // A drag is abandoned when its task disappears, is changed by anyone else,
+    // starts saving, is being renamed, or the timeline stops being editable.
+    useEffect(() => {
+        const current = gesture.current
+        if (!current) return
+        const task = rows.find((row) => row.id === current.id)
+        if (
+            !editable ||
+            !task ||
+            task.version !== current.version ||
+            pending.includes(current.id) ||
+            renaming === current.id
+        )
+            cancelDrag()
+    })
+
+    useLayoutEffect(() => {
+        void popper.current?.update()
+    }, [drag?.days, drag?.id])
+
+    const instants = rows.flatMap((task) => [
         Date.parse(task.data.start),
         Date.parse(task.data.end ?? task.data.start),
     ])
@@ -122,27 +263,57 @@ export const Timeline: React.FC<Props> = ({
     }
     const showWeekNumbers = dayWidth * 7 >= 22
 
-    const taskLabel = (task: Saved<Task>) =>
-        task.data.type === TaskKind.Milestone
+    const titleOf = (task: Saved<Task>) => (draft?.id === task.id ? draft.title : task.data.title)
+    const unsavedRow = (task: Saved<Task>) =>
+        task.id === NEW_ID || (draft?.id === task.id && draft.dirty)
+
+    const describe = (data: Task, title: string) =>
+        data.type === TaskKind.Milestone
             ? t("projects.timeline.milestoneLabel", {
-                  title: task.data.title,
-                  at: formatDate(task.data.start, timezone),
-                  status: t(`projects.status.${task.data.status}`),
+                  title,
+                  at: formatDate(data.start, timezone),
+                  status: t(`projects.status.${data.status}`),
               })
             : t("projects.timeline.taskLabel", {
-                  title: task.data.title,
-                  start: formatDate(task.data.start, timezone),
-                  end: formatDate(task.data.end ?? task.data.start, timezone),
-                  status: t(`projects.status.${task.data.status}`),
+                  title,
+                  start: formatDate(data.start, timezone),
+                  end: formatDate(data.end ?? data.start, timezone),
+                  status: t(`projects.status.${data.status}`),
               })
 
+    /** The saved title stays in the name, so the bar is found by what was saved. */
+    const taskLabel = (task: Saved<Task>) => {
+        const shown = titleOf(task) || t("projects.timeline.untitled")
+        if (task.id === NEW_ID)
+            return t("projects.timeline.unsavedLabel", {
+                label: describe(task.data, shown),
+                title: shown,
+            })
+        const label = describe(task.data, task.data.title)
+        return unsavedRow(task) ? t("projects.timeline.unsavedLabel", {label, title: shown}) : label
+    }
+
     const focusSibling = (index: number) => {
-        const target = tasks[Math.max(0, Math.min(tasks.length - 1, index))]
+        const target = rows[Math.max(0, Math.min(rows.length - 1, index))]
         if (target) buttons.current.get(target.id)?.focus()
     }
 
-    const previewTask = preview ? tasks.find((task) => task.id === preview.id) : undefined
+    /** Whole days a pointer has travelled, including any scrolling of the timeline. */
+    const travelled = (event: React.PointerEvent, origin: Gesture) => {
+        const scroll = (container.current?.scrollLeft ?? 0) - origin.scrollLeft
+        return event.clientX - origin.x + scroll
+    }
+
+    const dragTask = drag ? rows.find((task) => task.id === drag.id) : undefined
+    const readout =
+        drag && dragTask
+            ? {...dragTask, data: adjustTask(dragTask.data, drag.edge, drag.days, timezone)}
+            : undefined
+    const previewTask =
+        readout ?? (preview ? rows.find((task) => task.id === preview.id) : undefined)
+    const previewAnchor = drag?.anchor ?? preview?.anchor
     const previewDuration = previewTask ? duration(previewTask.data) : null
+    const renameEnabled = editable && Boolean(onRename)
 
     return (
         <Box component="section" aria-label={t("projects.timeline.title")}>
@@ -197,6 +368,26 @@ export const Timeline: React.FC<Props> = ({
                     )}
                 </Typography>
             </Stack>
+            {editable && onAdd && (
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{mb: 1}}>
+                    <Button
+                        size="small"
+                        startIcon={<AddIcon />}
+                        disabled={busy}
+                        onClick={() => onAdd(TaskKind.Task)}
+                    >
+                        {t("projects.timeline.addTask")}
+                    </Button>
+                    <Button
+                        size="small"
+                        startIcon={<FlagOutlinedIcon />}
+                        disabled={busy}
+                        onClick={() => onAdd(TaskKind.Milestone)}
+                    >
+                        {t("projects.timeline.addMilestone")}
+                    </Button>
+                </Stack>
+            )}
             <Box
                 ref={container}
                 sx={{
@@ -291,16 +482,28 @@ export const Timeline: React.FC<Props> = ({
                         role="list"
                         aria-label={t("projects.timeline.tasks", {count: tasks.length})}
                     >
-                        {tasks.map((task, index) => {
-                            const left = x(task.data.start)
-                            const milestone = task.data.type === TaskKind.Milestone
+                        {rows.map((task, index) => {
+                            const isGhost = task.id === NEW_ID
+                            const dragged = drag?.id === task.id
+                            // While dragging, the bar is drawn where it will be saved.
+                            const data =
+                                drag && drag.id === task.id
+                                    ? adjustTask(task.data, drag.edge, drag.days, timezone)
+                                    : task.data
+                            const title = titleOf(task)
+                            const unsaved = unsavedRow(task)
+                            const left = x(data.start)
+                            const milestone = data.type === TaskKind.Milestone
                             const barWidth = milestone
                                 ? 0
-                                : Math.max(8, x(task.data.end ?? task.data.start) - left)
-                            const inside = !milestone && barWidth >= labelWidth(task.data.title)
+                                : Math.max(8, x(data.end ?? data.start) - left)
+                            const shownTitle = unsaved
+                                ? `${title || t("projects.timeline.untitled")} · ${t("projects.timeline.unsaved")}`
+                                : title
+                            const inside = !milestone && barWidth >= labelWidth(shownTitle)
                             const outsideText = milestone
-                                ? `${task.data.title} · ${moment(task.data.start).tz(timezone).format("HH:mm")}`
-                                : task.data.title
+                                ? `${shownTitle} · ${moment(data.start).tz(timezone).format("HH:mm")}`
+                                : shownTitle
                             const outside = inside
                                 ? null
                                 : sideLabel(
@@ -310,14 +513,25 @@ export const Timeline: React.FC<Props> = ({
                                       total
                                   )
                             const isSelected = selected === task.id
-                            const offset = drag?.id === task.id ? drag.dx : 0
+                            const isPending = pending.includes(task.id)
+                            const isRenaming = editable && renaming === task.id
+                            const showHandles =
+                                editable &&
+                                !milestone &&
+                                !isPending &&
+                                (touch
+                                    ? isSelected && barWidth >= TOUCH_HANDLE_WIDTH * 2 + 8
+                                    : barWidth >= HANDLE_MIN_BAR)
+                            const handleWidth = touch ? TOUCH_HANDLE_WIDTH : HANDLE_WIDTH
+                            const renameWidth = Math.max(barWidth, RENAME_MIN_WIDTH)
+                            const showDetails = Boolean(details) && isSelected
                             return (
                                 <Box
                                     key={task.id}
                                     role="listitem"
                                     sx={{
                                         position: "relative",
-                                        height: ROW_HEIGHT,
+                                        minHeight: ROW_HEIGHT,
                                         borderBottom: 1,
                                         borderColor: "divider",
                                         bgcolor: isSelected
@@ -325,162 +539,355 @@ export const Timeline: React.FC<Props> = ({
                                             : "transparent",
                                     }}
                                 >
-                                    <Box
-                                        component="button"
-                                        type="button"
-                                        ref={(element: HTMLButtonElement | null) => {
-                                            if (element) buttons.current.set(task.id, element)
-                                            else buttons.current.delete(task.id)
-                                        }}
-                                        data-task={task.id}
-                                        aria-label={taskLabel(task)}
-                                        aria-describedby="projects-timeline-help"
-                                        aria-current={isSelected ? "true" : undefined}
-                                        aria-busy={pending.includes(task.id) || undefined}
-                                        aria-keyshortcuts={
-                                            editable
-                                                ? "ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
-                                                : undefined
-                                        }
-                                        onPointerEnter={(
-                                            event: React.PointerEvent<HTMLButtonElement>
-                                        ) => {
-                                            if (event.pointerType !== "touch")
-                                                setPreview({
-                                                    id: task.id,
-                                                    anchor: event.currentTarget,
-                                                })
-                                        }}
-                                        onPointerLeave={() => setPreview(null)}
-                                        onFocus={(event: React.FocusEvent<HTMLButtonElement>) => {
-                                            if (focusVisible(event.currentTarget))
-                                                setPreview({
-                                                    id: task.id,
-                                                    anchor: event.currentTarget,
-                                                })
-                                        }}
-                                        onBlur={() => setPreview(null)}
-                                        onClick={() => {
-                                            if (suppressClick.current) {
-                                                suppressClick.current = false
-                                                return
+                                    {isRenaming ? (
+                                        <Box
+                                            component="input"
+                                            type="text"
+                                            autoFocus
+                                            data-rename={task.id}
+                                            aria-label={t("projects.timeline.renameLabel", {
+                                                title:
+                                                    task.data.title ||
+                                                    t("projects.timeline.untitled"),
+                                            })}
+                                            value={title}
+                                            maxLength={MAX_TITLE}
+                                            onChange={(
+                                                event: React.ChangeEvent<HTMLInputElement>
+                                            ) => onRenameChange?.(event.target.value)}
+                                            onKeyDown={(
+                                                event: React.KeyboardEvent<HTMLInputElement>
+                                            ) => {
+                                                if (event.nativeEvent.isComposing) return
+                                                if (event.key === "Enter") {
+                                                    event.preventDefault()
+                                                    onRenameCommit?.()
+                                                } else if (event.key === "Escape") {
+                                                    event.preventDefault()
+                                                    event.stopPropagation()
+                                                    onRenameCancel?.()
+                                                }
+                                            }}
+                                            onBlur={() => onRenameBlur?.()}
+                                            sx={{
+                                                position: "absolute",
+                                                top: (ROW_HEIGHT - 28) / 2,
+                                                left: Math.max(
+                                                    0,
+                                                    Math.min(
+                                                        milestone ? left - 9 : left,
+                                                        total - renameWidth
+                                                    )
+                                                ),
+                                                width: renameWidth,
+                                                height: 28,
+                                                boxSizing: "border-box",
+                                                px: 1,
+                                                font: "inherit",
+                                                fontSize: 13,
+                                                border: "2px solid #0F054C",
+                                                borderRadius: 1,
+                                                bgcolor: "background.paper",
+                                                color: "text.primary",
+                                                zIndex: 2,
+                                            }}
+                                        />
+                                    ) : (
+                                        <Box
+                                            component="button"
+                                            type="button"
+                                            ref={(element: HTMLButtonElement | null) => {
+                                                if (element) buttons.current.set(task.id, element)
+                                                else buttons.current.delete(task.id)
+                                            }}
+                                            data-task={task.id}
+                                            aria-label={taskLabel(task)}
+                                            aria-describedby="projects-timeline-help"
+                                            aria-current={isSelected ? "true" : undefined}
+                                            aria-busy={isPending || undefined}
+                                            aria-keyshortcuts={
+                                                editable
+                                                    ? `ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight${renameEnabled ? " F2" : ""}`
+                                                    : undefined
                                             }
-                                            setPreview(null)
-                                            onSelect(task)
-                                        }}
-                                        onKeyDown={(
-                                            event: React.KeyboardEvent<HTMLButtonElement>
-                                        ) => {
-                                            if (event.key === "Escape" && preview) {
-                                                event.stopPropagation()
+                                            onPointerEnter={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                if (
+                                                    event.pointerType !== "touch" &&
+                                                    !gesture.current
+                                                )
+                                                    setPreview({
+                                                        id: task.id,
+                                                        anchor: event.currentTarget,
+                                                    })
+                                            }}
+                                            onPointerLeave={() => setPreview(null)}
+                                            onFocus={(
+                                                event: React.FocusEvent<HTMLButtonElement>
+                                            ) => {
+                                                if (focusVisible(event.currentTarget))
+                                                    setPreview({
+                                                        id: task.id,
+                                                        anchor: event.currentTarget,
+                                                    })
+                                            }}
+                                            onBlur={() => setPreview(null)}
+                                            onClick={() => {
+                                                if (suppressClick.current) {
+                                                    suppressClick.current = false
+                                                    return
+                                                }
                                                 setPreview(null)
-                                            } else if (
-                                                event.key === "ArrowDown" ||
-                                                event.key === "ArrowUp"
-                                            ) {
-                                                event.preventDefault()
-                                                focusSibling(
-                                                    index + (event.key === "ArrowDown" ? 1 : -1)
+                                                onSelect(task)
+                                            }}
+                                            onDoubleClick={() => {
+                                                if (renameEnabled && !isPending) onRename?.(task)
+                                            }}
+                                            onKeyDown={(
+                                                event: React.KeyboardEvent<HTMLButtonElement>
+                                            ) => {
+                                                // A key press is never the end of a drag.
+                                                suppressClick.current = false
+                                                if (event.key === "Escape") {
+                                                    if (gesture.current) {
+                                                        event.stopPropagation()
+                                                        cancelDrag()
+                                                    } else if (preview) {
+                                                        event.stopPropagation()
+                                                        setPreview(null)
+                                                    }
+                                                    return
+                                                }
+                                                if (foreignModifier(event)) return
+                                                if (
+                                                    event.key === "ArrowDown" ||
+                                                    event.key === "ArrowUp"
+                                                ) {
+                                                    event.preventDefault()
+                                                    focusSibling(
+                                                        index + (event.key === "ArrowDown" ? 1 : -1)
+                                                    )
+                                                } else if (
+                                                    renameEnabled &&
+                                                    event.key === "F2" &&
+                                                    !event.shiftKey
+                                                ) {
+                                                    event.preventDefault()
+                                                    if (!isPending) onRename?.(task)
+                                                } else if (
+                                                    editable &&
+                                                    (event.key === "ArrowLeft" ||
+                                                        event.key === "ArrowRight")
+                                                ) {
+                                                    event.preventDefault()
+                                                    if (isPending) return
+                                                    onAdjust(
+                                                        task,
+                                                        event.shiftKey ? "end" : "move",
+                                                        event.key === "ArrowLeft" ? -1 : 1
+                                                    )
+                                                }
+                                            }}
+                                            onPointerDown={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                suppressClick.current = false
+                                                if (
+                                                    !editable ||
+                                                    event.button !== 0 ||
+                                                    event.isPrimary === false ||
+                                                    isPending ||
+                                                    gesture.current
                                                 )
-                                            } else if (
-                                                editable &&
-                                                (event.key === "ArrowLeft" ||
-                                                    event.key === "ArrowRight")
-                                            ) {
-                                                event.preventDefault()
-                                                if (pending.includes(task.id)) return
-                                                onMove(
-                                                    task,
-                                                    event.key === "ArrowLeft" ? -1 : 1,
-                                                    event.shiftKey
+                                                    return
+                                                const handle = (
+                                                    event.target as HTMLElement
+                                                ).closest?.("[data-edge]")
+                                                const requested =
+                                                    (handle?.getAttribute("data-edge") as
+                                                        | Edge
+                                                        | null
+                                                        | undefined) ??
+                                                    (event.shiftKey ? "end" : "move")
+                                                gesture.current = {
+                                                    id: task.id,
+                                                    version: task.version,
+                                                    pointerId: event.pointerId,
+                                                    x: event.clientX,
+                                                    scrollLeft: container.current?.scrollLeft ?? 0,
+                                                    edge: effectiveEdge(task.data, requested),
+                                                    moved: false,
+                                                    element: event.currentTarget,
+                                                }
+                                                const onKey = (key: KeyboardEvent) => {
+                                                    if (key.key !== "Escape") return
+                                                    key.preventDefault()
+                                                    key.stopPropagation()
+                                                    cancelDrag()
+                                                }
+                                                window.addEventListener("keydown", onKey, true)
+                                                window.addEventListener("blur", cancelDrag)
+                                                detach.current?.()
+                                                detach.current = () => {
+                                                    window.removeEventListener(
+                                                        "keydown",
+                                                        onKey,
+                                                        true
+                                                    )
+                                                    window.removeEventListener("blur", cancelDrag)
+                                                }
+                                                event.currentTarget.setPointerCapture?.(
+                                                    event.pointerId
                                                 )
-                                            }
-                                        }}
-                                        onPointerDown={(
-                                            event: React.PointerEvent<HTMLButtonElement>
-                                        ) => {
-                                            if (
-                                                !editable ||
-                                                event.button !== 0 ||
-                                                pending.includes(task.id)
-                                            )
-                                                return
-                                            pointer.current = {
-                                                id: task.id,
-                                                x: event.clientX,
-                                                moved: false,
-                                            }
-                                            event.currentTarget.setPointerCapture?.(event.pointerId)
-                                        }}
-                                        onPointerMove={(
-                                            event: React.PointerEvent<HTMLButtonElement>
-                                        ) => {
-                                            const origin = pointer.current
-                                            if (!origin || origin.id !== task.id) return
-                                            const dx = event.clientX - origin.x
-                                            if (!origin.moved && Math.abs(dx) < DRAG_THRESHOLD)
-                                                return
-                                            origin.moved = true
-                                            setPreview(null)
-                                            setDrag({
-                                                id: task.id,
-                                                dx: Math.round(dx / dayWidth) * dayWidth,
-                                            })
-                                        }}
-                                        onPointerCancel={() => {
-                                            pointer.current = null
-                                            setDrag(null)
-                                        }}
-                                        onPointerUp={(
-                                            event: React.PointerEvent<HTMLButtonElement>
-                                        ) => {
-                                            const origin = pointer.current
-                                            pointer.current = null
-                                            setDrag(null)
-                                            if (!origin?.moved) return
-                                            suppressClick.current = true
-                                            const moved = Math.round(
-                                                (event.clientX - origin.x) / dayWidth
-                                            )
-                                            if (moved) onMove(task, moved, event.shiftKey)
-                                        }}
-                                        sx={{
-                                            "position": "absolute",
-                                            "top": milestone ? 13 : (ROW_HEIGHT - BAR_HEIGHT) / 2,
-                                            "left": milestone ? left - 9 : left,
-                                            "width": milestone ? 18 : barWidth,
-                                            "height": milestone ? 18 : BAR_HEIGHT,
-                                            "transform": `translateX(${offset}px)${milestone ? " rotate(45deg)" : ""}`,
-                                            "p": 0,
-                                            "px": inside ? 1 : 0,
-                                            "border": 0,
-                                            "borderRadius": milestone ? "2px" : 1,
-                                            "bgcolor": milestone
-                                                ? MILESTONE_COLOR
-                                                : STATUS_COLORS[task.data.status],
-                                            "color": "common.white",
-                                            "font": "inherit",
-                                            "fontSize": 12,
-                                            "lineHeight": `${BAR_HEIGHT}px`,
-                                            "textAlign": "left",
-                                            "whiteSpace": "nowrap",
-                                            "overflow": "hidden",
-                                            "textOverflow": "ellipsis",
-                                            "cursor": editable ? "grab" : "pointer",
-                                            "touchAction": editable ? "none" : "auto",
-                                            "boxShadow": isSelected
-                                                ? "0 0 0 2px #fff, 0 0 0 4px #0F054C"
-                                                : "none",
-                                            "opacity": drag?.id === task.id ? 0.85 : 1,
-                                            "&:focus-visible": {
-                                                outline: "3px solid #43E3A1",
-                                                outlineOffset: 2,
-                                            },
-                                        }}
-                                    >
-                                        {inside ? task.data.title : null}
-                                    </Box>
-                                    {outside && (
+                                            }}
+                                            onPointerMove={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                const origin = gesture.current
+                                                if (
+                                                    !origin ||
+                                                    origin.id !== task.id ||
+                                                    origin.pointerId !== event.pointerId
+                                                )
+                                                    return
+                                                const dx = travelled(event, origin)
+                                                if (!origin.moved && Math.abs(dx) < DRAG_THRESHOLD)
+                                                    return
+                                                origin.moved = true
+                                                setPreview(null)
+                                                const shift = clampDays(
+                                                    task.data,
+                                                    origin.edge,
+                                                    Math.round(dx / dayWidth)
+                                                )
+                                                setDrag((previous) =>
+                                                    previous?.id === task.id &&
+                                                    previous.days === shift
+                                                        ? previous
+                                                        : {
+                                                              id: task.id,
+                                                              edge: origin.edge,
+                                                              days: shift,
+                                                              anchor: origin.element,
+                                                          }
+                                                )
+                                            }}
+                                            onPointerCancel={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                if (gesture.current?.pointerId === event.pointerId)
+                                                    cancelDrag()
+                                            }}
+                                            onLostPointerCapture={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                // Capture lost without a pointerup: never save.
+                                                if (gesture.current?.pointerId === event.pointerId)
+                                                    cancelDrag()
+                                            }}
+                                            onPointerUp={(
+                                                event: React.PointerEvent<HTMLButtonElement>
+                                            ) => {
+                                                const origin = gesture.current
+                                                if (
+                                                    !origin ||
+                                                    origin.id !== task.id ||
+                                                    origin.pointerId !== event.pointerId
+                                                )
+                                                    return
+                                                endDrag()
+                                                if (!origin.moved) return
+                                                suppressClick.current = true
+                                                const shift = clampDays(
+                                                    task.data,
+                                                    origin.edge,
+                                                    Math.round(travelled(event, origin) / dayWidth)
+                                                )
+                                                if (shift) onAdjust(task, origin.edge, shift)
+                                            }}
+                                            sx={{
+                                                "position": "absolute",
+                                                "top": milestone
+                                                    ? 13
+                                                    : (ROW_HEIGHT - BAR_HEIGHT) / 2,
+                                                "left": milestone ? left - 9 : left,
+                                                "width": milestone ? 18 : barWidth,
+                                                "height": milestone ? 18 : BAR_HEIGHT,
+                                                "transform": milestone ? "rotate(45deg)" : "none",
+                                                "p": 0,
+                                                "px": inside ? 1 : 0,
+                                                "border": 0,
+                                                "borderRadius": milestone ? "2px" : 1,
+                                                "bgcolor": milestone
+                                                    ? MILESTONE_COLOR
+                                                    : STATUS_COLORS[data.status],
+                                                "color": "common.white",
+                                                "font": "inherit",
+                                                "fontSize": 12,
+                                                "lineHeight": `${BAR_HEIGHT}px`,
+                                                "textAlign": "left",
+                                                "whiteSpace": "nowrap",
+                                                "overflow": "hidden",
+                                                "textOverflow": "ellipsis",
+                                                "cursor": editable ? "grab" : "pointer",
+                                                "touchAction": editable ? "pan-y" : "auto",
+                                                "outline": unsaved ? UNSAVED_OUTLINE : "none",
+                                                "outlineOffset": unsaved ? 1 : 0,
+                                                "boxShadow": isSelected
+                                                    ? "0 0 0 2px #fff, 0 0 0 4px #0F054C"
+                                                    : "none",
+                                                "opacity": dragged || isGhost ? 0.85 : 1,
+                                                "&:focus-visible": {
+                                                    outline: "3px solid #43E3A1",
+                                                    outlineOffset: 2,
+                                                },
+                                                "& [data-edge]": {
+                                                    opacity: touch ? 1 : 0,
+                                                },
+                                                "&:hover [data-edge], &:focus-visible [data-edge]":
+                                                    {opacity: 1},
+                                            }}
+                                        >
+                                            {showHandles &&
+                                                (["start", "end"] as const).map((edge) => (
+                                                    <Box
+                                                        key={edge}
+                                                        component="span"
+                                                        aria-hidden
+                                                        data-edge={edge}
+                                                        title={t(
+                                                            edge === "start"
+                                                                ? "projects.timeline.resizeStart"
+                                                                : "projects.timeline.resizeEnd"
+                                                        )}
+                                                        sx={{
+                                                            "position": "absolute",
+                                                            "top": 0,
+                                                            "bottom": 0,
+                                                            [edge === "start" ? "left" : "right"]:
+                                                                0,
+                                                            "width": handleWidth,
+                                                            "cursor": "ew-resize",
+                                                            "touchAction": "none",
+                                                            "&::after": {
+                                                                content: '""',
+                                                                position: "absolute",
+                                                                top: 5,
+                                                                bottom: 5,
+                                                                left: "50%",
+                                                                width: 2,
+                                                                ml: "-1px",
+                                                                borderRadius: 1,
+                                                                bgcolor: "rgba(255,255,255,0.8)",
+                                                            },
+                                                        }}
+                                                    />
+                                                ))}
+                                            {inside ? shownTitle : null}
+                                        </Box>
+                                    )}
+                                    {outside && !isRenaming && (
                                         <Typography
                                             aria-hidden
                                             variant="caption"
@@ -493,17 +900,60 @@ export const Timeline: React.FC<Props> = ({
                                                 overflow: "hidden",
                                                 textOverflow: "ellipsis",
                                                 pointerEvents: "none",
-                                                transform: `translateX(${offset}px)`,
+                                                fontStyle: unsaved ? "italic" : "normal",
                                             }}
                                         >
                                             {outsideText}
                                         </Typography>
                                     )}
+                                    {showDetails && (
+                                        <>
+                                            <Box aria-hidden sx={{height: ROW_HEIGHT}} />
+                                            <Box
+                                                data-testid="projects-anchored-details"
+                                                sx={{
+                                                    // Stays in view while the chart scrolls sideways.
+                                                    position: "sticky",
+                                                    left: 0,
+                                                    width: width || "100%",
+                                                    maxWidth: "100%",
+                                                    boxSizing: "border-box",
+                                                    zIndex: 1,
+                                                    p: {xs: 1, md: 1.5},
+                                                    bgcolor: "background.default",
+                                                    borderTop: 1,
+                                                    borderColor: "divider",
+                                                }}
+                                            >
+                                                {details}
+                                            </Box>
+                                        </>
+                                    )}
                                 </Box>
                             )
                         })}
                     </Box>
-                    {!tasks.length && (
+                    {details && !rows.some((task) => task.id === selected) && (
+                        // The open task is gone (deleted elsewhere): its draft and any
+                        // guard stay visible here, still the one details section.
+                        <Box
+                            data-testid="projects-anchored-details"
+                            sx={{
+                                position: "sticky",
+                                left: 0,
+                                width: width || "100%",
+                                maxWidth: "100%",
+                                boxSizing: "border-box",
+                                p: {xs: 1, md: 1.5},
+                                bgcolor: "background.default",
+                                borderBottom: 1,
+                                borderColor: "divider",
+                            }}
+                        >
+                            {details}
+                        </Box>
+                    )}
+                    {!rows.length && (
                         <Typography sx={{p: 3}} color="text.secondary">
                             {t("projects.timeline.empty")}
                         </Typography>
@@ -511,8 +961,11 @@ export const Timeline: React.FC<Props> = ({
                 </Box>
             </Box>
             <Popper
-                open={Boolean(previewTask && preview)}
-                anchorEl={preview?.anchor}
+                open={Boolean(previewTask && previewAnchor)}
+                anchorEl={previewAnchor}
+                popperRef={(instance: {update: () => unknown} | null) => {
+                    popper.current = instance
+                }}
                 placement="bottom-start"
                 sx={{zIndex: 1300, pointerEvents: "none"}}
                 aria-hidden
@@ -524,13 +977,27 @@ export const Timeline: React.FC<Props> = ({
                         data-testid="projects-task-preview"
                     >
                         <Typography variant="subtitle2" color="primary">
-                            {previewTask.data.title}
+                            {titleOf(previewTask) || t("projects.timeline.untitled")}
                         </Typography>
-                        <Stack direction="row" spacing={1} alignItems="center" sx={{my: 0.75}}>
+                        <Stack
+                            direction="row"
+                            spacing={1}
+                            alignItems="center"
+                            flexWrap="wrap"
+                            useFlexGap
+                            sx={{my: 0.75}}
+                        >
                             <Chip
                                 size="small"
                                 label={t(`projects.status.${previewTask.data.status}`)}
                             />
+                            {previewTask.data.source && (
+                                <Chip
+                                    size="small"
+                                    variant="outlined"
+                                    label={t("projects.timeline.fromSchedule")}
+                                />
+                            )}
                             <Typography variant="caption" color="text.secondary">
                                 {previewDuration
                                     ? (["days", "hours", "minutes"] as const)
@@ -563,9 +1030,11 @@ export const Timeline: React.FC<Props> = ({
                             sx={{display: "block", mt: 0.75}}
                         >
                             {t(
-                                editable
-                                    ? "projects.timeline.previewEdit"
-                                    : "projects.timeline.previewView"
+                                readout
+                                    ? "projects.timeline.dragReadout"
+                                    : editable
+                                      ? "projects.timeline.previewEdit"
+                                      : "projects.timeline.previewView"
                             )}
                         </Typography>
                     </Paper>

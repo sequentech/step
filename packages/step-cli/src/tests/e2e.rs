@@ -115,12 +115,12 @@ fn run_e2e() -> Result<(), Box<dyn Error>> {
         &tenant_id,
     )?;
 
-    // Step 3: Start Election - Update Status
+    // Step 3: Create Publication
+    publish_changes(&election_event_id, None)?;
+
+    // Step 3.5: Start Election - Update Status
     let status = VotingStatus::OPEN;
     update_event_voting_status(&election_event_id, &status, &None)?;
-
-    // Step 3.5 : Create Publication
-    publish_changes(&election_event_id, None)?;
 
     // Step 4: Create + Run Loadero Test
     let voting_portal_domain = std::env::var("VOTING_PORTAL_DOMAIN")?;

@@ -38,6 +38,9 @@ pub const SHEET_CANDIDATES: &str = "candidates";
 pub const SHEET_AREAS: &str = "areas";
 pub const SHEET_AREA_CONTESTS: &str = "areacontests";
 pub const SHEET_VOTERS: &str = "voters";
+/// The ERT event's synthetic test voters, written by the historical build
+/// from the Voters rows flagged `ert`. Never the official census.
+pub const SHEET_ERT_VOTERS: &str = "ertvoters";
 pub const SHEET_SCHEDULED_EVENTS: &str = "scheduledevents";
 pub const SHEET_PARAMETERS: &str = "parameters";
 pub const SHEET_ADMIN_USERS: &str = "adminusers";
@@ -66,6 +69,10 @@ pub const SHEET_MILESTONES: &str = "milestones";
 pub const SHEET_MESSAGES: &str = "messages";
 pub const SHEET_NOTES: &str = "notes";
 
+/// The tenant's message templates, one row per template, channel and language.
+/// See `message_templates`.
+pub const SHEET_MESSAGE_TEMPLATES: &str = "messagetemplates";
+
 /// Every sheet that carries meaning. Anything else is reported as unread, which
 /// is how a renamed or misspelled tab gets noticed instead of silently ignored.
 pub const KNOWN_SHEETS: &[&str] = &[
@@ -76,6 +83,7 @@ pub const KNOWN_SHEETS: &[&str] = &[
     SHEET_AREAS,
     SHEET_AREA_CONTESTS,
     SHEET_VOTERS,
+    SHEET_ERT_VOTERS,
     SHEET_SCHEDULED_EVENTS,
     SHEET_PARAMETERS,
     SHEET_ADMIN_USERS,
@@ -89,10 +97,12 @@ pub const KNOWN_SHEETS: &[&str] = &[
     SHEET_MILESTONES,
     SHEET_MESSAGES,
     SHEET_NOTES,
+    SHEET_MESSAGE_TEMPLATES,
     super::signing_sheet::SHEET_SIGNING_RULES,
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
+    super::project_tasks::SHEET_PROJECT_TASKS,
 ];
 
 /// Columns whose cells hold `||`-separated lists, for one sheet.
@@ -104,13 +114,38 @@ pub const KNOWN_SHEETS: &[&str] = &[
 /// deserialization — which is exactly the bug this shape prevents.
 pub fn multi_value_columns(sheet_key: &str) -> &'static [&'static str] {
     match sheet_key {
-        SHEET_VOTERS => &["authorized-election-ids"],
+        SHEET_VOTERS | SHEET_ERT_VOTERS => &["authorized-election-ids"],
         SHEET_ADMIN_USERS => &["permission_labels", "authorized-election-ids"],
         SHEET_REPORTS => &["permission_label"],
         // A reminder's days are a list in one cell, the same way a voter's
         // authorised elections are.
         SHEET_MESSAGES => &["weekly"],
         _ => &[],
+    }
+}
+
+/// Whether an `authorized-election-ids` value is a blank cell: no explicit
+/// restriction, so the voter's area decides (the rule step#4768 set).
+///
+/// Blank is an empty or whitespace-only string, or a non-empty list whose every
+/// member is one. The list form is how a blank cell arrives once a sheet is
+/// patched and re-imported (`"".split("||")` is `[""]`), and it carries no
+/// identifier at all. Null, an empty list and malformed members stay refused
+/// by [`voter_election_keys`]: they are not blank, and accepting them would
+/// widen a voter to area-based access by accident.
+#[cfg(any(
+    feature = "election_config_templates",
+    all(feature = "election_config_xlsx", feature = "election_config_archive")
+))]
+pub(crate) fn voter_restriction_is_blank(value: &Value) -> bool {
+    let blank_text =
+        |item: &Value| item.as_str().is_some_and(|text| text.trim().is_empty());
+    match value {
+        Value::String(_) => blank_text(value),
+        Value::Array(items) => {
+            !items.is_empty() && items.iter().all(blank_text)
+        }
+        _ => false,
     }
 }
 
@@ -123,9 +158,24 @@ pub fn multi_value_columns(sheet_key: &str) -> &'static [&'static str] {
 pub(crate) fn voter_election_keys(
     value: &Value,
 ) -> Result<Vec<&str>, &'static str> {
+    if voter_restriction_is_blank(value) {
+        return Ok(Vec::new());
+    }
+    explicit_voter_election_keys(value)
+}
+
+/// The strict half of [`voter_election_keys`]: every member must be a
+/// nonempty identifier. Census text uses it directly, because there a cell of
+/// only separators (`||`) is malformed rather than blank.
+#[cfg(any(
+    feature = "election_config_templates",
+    all(feature = "election_config_xlsx", feature = "election_config_archive")
+))]
+fn explicit_voter_election_keys(
+    value: &Value,
+) -> Result<Vec<&str>, &'static str> {
     const INVALID: &str = "an explicit voter restriction needs nonempty election identifiers; null, empty lists and malformed members are not blank restrictions";
     let items = match value {
-        Value::String(text) if text.trim().is_empty() => return Ok(Vec::new()),
         Value::String(_) => std::slice::from_ref(value),
         Value::Array(items) if !items.is_empty() => items.as_slice(),
         _ => return Err(INVALID),
@@ -161,10 +211,8 @@ pub(crate) fn voter_restriction_text(
             .map(super::paths::coerce_scalar)
             .collect(),
     );
-    Ok(
-        voter_election_keys(&members)?
-            .join(super::paths::MULTI_VALUE_SEPARATOR),
-    )
+    Ok(explicit_voter_election_keys(&members)?
+        .join(super::paths::MULTI_VALUE_SEPARATOR))
 }
 
 /// `"Admin Users"` -> `"adminusers"`.
@@ -376,11 +424,107 @@ impl Sheet {
 
         let (headers, continues) = read_headers(&name, header_cells)?;
         let multi_value = multi_value_columns(&key);
+        let project_text = key == super::project_tasks::SHEET_PROJECT_TASKS;
+        if project_text && continues.iter().any(Option::is_some) {
+            let origin = Origin::sheet(&name);
+            return Err(Problem::error(
+                Code::InvalidValue,
+                origin.to_string(),
+                "ProjectTasks does not support continuation columns",
+            )
+            .at(&origin));
+        }
 
+        // A historical portrait may continue across adjacent image_data_url+
+        // columns. Each physical Excel cell, including a hand-written XLSX,
+        // must still fit the format's string limit before they are joined.
+        let photo_columns: Vec<usize> = if key == "candidates" {
+            headers
+                .iter()
+                .enumerate()
+                .filter(|(i, header)| {
+                    header.as_str() == "image_data_url"
+                        || continues[*i].is_some_and(|base| {
+                            headers[base] == "image_data_url"
+                        })
+                })
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut rows = Vec::new();
         for (offset, cells) in grid.iter().skip(1).enumerate() {
             // +1 for the header row, +1 because spreadsheets count from one.
             let number = offset + 2;
+            // A planning task's identifiers and timestamps are author-supplied
+            // text. The general workbook coercion would trim a title, collapse
+            // a numeric-looking id, or invent UTC for a native Excel date.
+            if project_text {
+                for (index, cell) in cells.iter().enumerate() {
+                    let header =
+                        headers.get(index).filter(|header| !header.is_empty());
+                    let Some(header) = header else {
+                        if !matches!(cell, Cell::Blank)
+                            && !matches!(cell, Cell::Text(text) if text.is_empty())
+                        {
+                            let origin = Origin {
+                                sheet: name.clone(),
+                                row: number,
+                                column: None,
+                            };
+                            return Err(Problem::error(
+                                Code::InvalidValue,
+                                origin.to_string(),
+                                format!("ProjectTasks contains data without a header in column {}", index + 1),
+                            )
+                            .at(&origin)
+                            .id("project-tasks.unheaded-data"));
+                        }
+                        continue;
+                    };
+                    if !matches!(cell, Cell::Text(_) | Cell::Blank) {
+                        let origin = Origin {
+                            sheet: name.clone(),
+                            row: number,
+                            column: Some(header.clone()),
+                        };
+                        return Err(Problem::error(
+                            Code::InvalidValue,
+                            origin.to_string(),
+                            "ProjectTasks values must be text; write dates as ISO timestamps with offsets",
+                        )
+                        .at(&origin)
+                        .id("project-tasks.text-required"));
+                    }
+                }
+            }
+            let mut joined_photo_bytes = 0usize;
+            for &i in &photo_columns {
+                if let Some(Cell::Text(s)) = cells.get(i) {
+                    joined_photo_bytes =
+                        joined_photo_bytes.saturating_add(s.len());
+                    let reason = if s.len() > 32_767 {
+                        "each photo cell may contain at most 32,767 ASCII characters; use adjacent image_data_url+ continuation columns"
+                    } else if joined_photo_bytes > MAX_PHOTO_URL {
+                        "continued photo cells exceed the 128 KiB decoded input limit"
+                    } else {
+                        continue;
+                    };
+                    let origin = Origin {
+                        sheet: name.clone(),
+                        row: number,
+                        column: Some("image_data_url".into()),
+                    };
+                    return Err(Problem::error(
+                        Code::InvalidValue,
+                        origin.to_string(),
+                        reason,
+                    )
+                    .at(&origin)
+                    .id("candidate.inline-photo"));
+                }
+            }
             if let Some(row) = read_row(
                 &name,
                 number,
@@ -388,6 +532,7 @@ impl Sheet {
                 &continues,
                 cells,
                 multi_value,
+                project_text,
             ) {
                 rows.push(row);
             }
@@ -418,6 +563,10 @@ impl Sheet {
         self.rows.len()
     }
 }
+
+// Longest permitted joined portrait data URL (128 KiB, canonical base64).
+pub(super) const MAX_PHOTO_URL: usize =
+    "data:image/jpeg;base64,".len() + (128_usize * 1024).div_ceil(3) * 4;
 
 /// The headers, and for each one the column it continues, if any.
 ///
@@ -490,6 +639,7 @@ fn read_row(
     continues: &[Option<usize>],
     cells: &[Cell],
     multi_value: &[&str],
+    project_text: bool,
 ) -> Option<Row> {
     let mut values: Vec<(String, Value)> = Vec::new();
 
@@ -518,9 +668,15 @@ fn read_row(
         if header.is_empty() || cell.is_blank() {
             continue;
         }
-        if let Some(value) =
+        let value = if project_text {
+            match cell {
+                Cell::Text(text) => Some(Value::String(text.clone())),
+                _ => None,
+            }
+        } else {
             coerce_cell(cell, multi_value.contains(&header.as_str()))
-        {
+        };
+        if let Some(value) = value {
             values.push((header.clone(), value));
         }
     }
@@ -585,6 +741,15 @@ impl Workbook {
         self.sheets.iter().find(|sheet| sheet.key == key)
     }
 
+    #[cfg(all(
+        feature = "election_config_xlsx",
+        feature = "election_config_archive"
+    ))]
+    pub(super) fn take_sheet(&mut self, key: &str) -> Option<Sheet> {
+        let index = self.sheets.iter().position(|sheet| sheet.key == key)?;
+        Some(self.sheets.remove(index))
+    }
+
     /// The sheet's rows, or none.
     ///
     /// Absent and empty are the same thing to every caller: a document with no
@@ -626,6 +791,72 @@ impl Workbook {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// meta#15701: a blank `authorized-election-ids` cell is no restriction
+    /// however it arrives; a malformed non-empty value is still refused.
+    #[cfg(any(
+        feature = "election_config_templates",
+        all(
+            feature = "election_config_xlsx",
+            feature = "election_config_archive"
+        )
+    ))]
+    #[test]
+    fn a_blank_voter_restriction_is_no_restriction_but_malformed_is_refused() {
+        for blank in [
+            json!(""),
+            json!("   "),
+            json!("\t \u{a0}"),
+            json!([""]),
+            json!(["  "]),
+            json!(["", " \t"]),
+        ] {
+            assert!(voter_restriction_is_blank(&blank), "{blank}");
+            assert_eq!(
+                voter_election_keys(&blank),
+                Ok(Vec::new()),
+                "blank {blank} must mean no restriction"
+            );
+        }
+        for malformed in [
+            Value::Null,
+            json!([]),
+            json!([null]),
+            json!(["e1", ""]),
+            json!(["e1", null]),
+            json!(["a|b"]),
+            json!("a|b"),
+            json!([7]),
+            json!(7),
+            json!(false),
+            json!({}),
+        ] {
+            assert!(!voter_restriction_is_blank(&malformed), "{malformed}");
+            assert!(
+                voter_election_keys(&malformed).is_err(),
+                "malformed {malformed} must stay refused"
+            );
+        }
+        assert_eq!(
+            voter_election_keys(&json!([" e1 ", "e2"])),
+            Ok(vec!["e1", "e2"])
+        );
+        assert_eq!(voter_election_keys(&json!("e1")), Ok(vec!["e1"]));
+    }
+
+    /// Census text: a blank cell is no restriction, but a cell of only
+    /// separators is malformed, not blank.
+    #[cfg(feature = "election_config_templates")]
+    #[test]
+    fn census_restriction_text_blank_is_none_but_separators_are_refused() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(voter_restriction_text(blank), Ok(String::new()));
+        }
+        for malformed in ["||", "|", "e1|", "null", "[]"] {
+            assert!(voter_restriction_text(malformed).is_err(), "{malformed}");
+        }
+        assert_eq!(voter_restriction_text("e1|e2"), Ok("e1||e2".to_string()));
+    }
 
     fn text(value: &str) -> Cell {
         Cell::text(value)

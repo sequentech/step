@@ -212,7 +212,11 @@ async fn channel_enablement_and_pause_are_rechecked_from_the_writer() {
     let mut client = test_client().await;
     let transaction = client.transaction().await.unwrap();
     let fixture = ElectionFixture::create(&transaction).await;
-    let event = super::election_event(None);
+    // The fixture's own event: with no seal policy it seals at close (#4445),
+    // and the cast check then reads the box's seal deadline by these ids.
+    let mut event = super::election_event(None);
+    event.id = fixture.event.to_string();
+    event.tenant_id = fixture.tenant.to_string();
     let auth_time = Some(ISO8601::now().timestamp());
     for (channel, key, status_key) in [
         (VotingStatusChannel::ONLINE, "online", "voting_status"),
