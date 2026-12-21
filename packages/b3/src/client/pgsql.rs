@@ -1025,6 +1025,8 @@ async fn insert(client: &mut Client, board_name: &str, messages: &[B3MessageRow]
     transaction.commit().await?;
 
     // We do not care if any of these operations fail, they are statistics
+    // The count is added to, as counting the table takes longer the larger the
+    // board is, and every insert waits for it.
     if let Some(last) = messages.last() {
         let Ok(transaction) = client.transaction().await else {
             return Ok(());
@@ -1035,16 +1037,24 @@ async fn insert(client: &mut Client, board_name: &str, messages: &[B3MessageRow]
            UPDATE {}
            SET
            last_message_kind = $1,
-           message_count = (SELECT COUNT(*) FROM {}),
+           message_count = COALESCE(message_count, 0) + $4,
            batch_count = batch_count + $2,
            last_updated = localtimestamp
            WHERE board_name = $3
         "#,
-            INDEX_TABLE, board_name,
+            INDEX_TABLE,
         );
 
         let Ok(_) = transaction
-            .execute(&message_sql, &[&last.statement_kind, &batches, &board_name])
+            .execute(
+                &message_sql,
+                &[
+                    &last.statement_kind,
+                    &batches,
+                    &board_name,
+                    &(messages.len() as i32),
+                ],
+            )
             .await
         else {
             return Ok(());
@@ -1129,16 +1139,16 @@ cfg_if::cfg_if! { if #[cfg(feature = "sqlcopy")] {
             UPDATE {}
             SET
             last_message_kind = $1,
-            message_count = (SELECT COUNT(*) FROM {}),
+            message_count = COALESCE(message_count, 0) + $4,
             batch_count = batch_count + $2,
             last_updated = localtimestamp
             WHERE board_name = $3
             "#,
-                INDEX_TABLE, board_name,
+                INDEX_TABLE,
             );
 
             let Ok(_) = transaction
-                .execute(&message_sql, &[&last.statement_kind, &batches, &board_name])
+                .execute(&message_sql, &[&last.statement_kind, &batches, &board_name, &(messages.len() as i32)])
                 .await
             else {
                 return Ok(());
@@ -1265,6 +1275,53 @@ pub(crate) mod tests {
         assert_eq!(msg.statement_kind, board_message.statement_kind);
         assert_eq!(msg.message, board_message.message);
         assert_eq!(msg.version, board_message.version);
+    }
+
+    /// Each insert adds its own messages to the board's statistics. Counting
+    /// the board again would make posting quadratic in its size.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_inserts_add_to_the_message_count() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        let ballots = |batch: i32| B3MessageRow {
+            id: 0,
+            created: crate::timestamp(),
+            sender_pk: "".to_string(),
+            statement_timestamp: crate::timestamp(),
+            statement_kind: StatementType::Ballots.to_string(),
+            batch,
+            mix_number: 0,
+            message: vec![],
+            version: "".to_string(),
+        };
+
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(1), ballots(2)])
+            .await
+            .unwrap();
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(3)])
+            .await
+            .unwrap();
+        let board = client.get_board(TEST_BOARD).await.unwrap().unwrap();
+        assert_eq!((board.message_count, board.batch_count), (3, 3));
+
+        client
+            .client
+            .execute(
+                &format!("UPDATE {INDEX_TABLE} SET message_count = 100"),
+                &[],
+            )
+            .await
+            .unwrap();
+        client
+            .insert_messages(TEST_BOARD, &vec![ballots(4), ballots(5)])
+            .await
+            .unwrap();
+        let board = client.get_board(TEST_BOARD).await.unwrap().unwrap();
+        assert_eq!((board.message_count, board.batch_count), (102, 5));
     }
 
     /// More messages than fit in a page, read back whole and in order, also
