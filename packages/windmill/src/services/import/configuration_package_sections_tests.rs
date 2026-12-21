@@ -865,13 +865,14 @@ fn admin_roster_supported_attributes_survive_and_secrets_are_rejected() {
 #[test]
 fn admin_roster_existing_attributes_and_privileges_are_checked() {
     use super::super::import_users::{
-        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
     };
     let rows = read_admin_rows(b"username,group_name,permission_labels,trustee,title\none,admin,label-a,native-trustee,Officer\n").unwrap();
     let denied = ImportUsersPrivileges::default();
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
     };
     assert!(
         !admin_detail_problems(&rows, &BTreeMap::new(), &BTreeSet::new(), &denied, false)
@@ -912,6 +913,39 @@ fn admin_roster_existing_attributes_and_privileges_are_checked() {
 }
 
 #[test]
+fn a_new_administrators_trustee_needs_trustee_write() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
+    };
+    let rows =
+        read_admin_rows(b"username,group_name,trustee\nOne,trustee,native-trustee\n").unwrap();
+    let registered = set(&["native-trustee"]);
+    let all_but_trustee = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Forbidden,
+    };
+    assert_eq!(
+        admin_detail_problems(&rows, &BTreeMap::new(), &registered, &all_but_trustee, true),
+        ["administrator 'One' trustee requires trustee-write"]
+    );
+    let allowed = ImportUsersPrivileges {
+        trustee: TrusteePolicy::Allowed,
+        ..all_but_trustee
+    };
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &registered, &allowed, true).is_empty());
+    // The package leaves an existing administrator's trustee as it is.
+    let current = BTreeMap::from([(
+        "one".to_string(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["native-trustee"]))]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &registered, &all_but_trustee, true).is_empty());
+}
+
+#[test]
 fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     use super::super::import_users::{
         GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
@@ -923,6 +957,7 @@ fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     let privileges = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let mut current = BTreeMap::from([(
         "one".into(),
@@ -964,6 +999,7 @@ fn admin_roster_permission_labels_are_reconciled_not_blocked() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, false).is_empty());
 }
@@ -976,6 +1012,7 @@ fn admin_label_reconciliation_is_exact_idempotent_and_privileged() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let denied = ImportUsersPrivileges {
         permission_labels: PermissionLabelPolicy::Forbidden,
@@ -1041,6 +1078,7 @@ fn verified_existing_admin_email_is_advisory_and_other_conflicts_still_block() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let rows = read_admin_rows(b"username,group_name,email,email_verified,enabled\nAdmin,admin,new@example.test,true,true\n").unwrap();
     let members = BTreeMap::from([("admin".into(), set(&["admin"]))]);
@@ -1172,6 +1210,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let denied = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(!profile_write_stamped(&denied));
     assert_eq!(
@@ -1181,6 +1220,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, true).is_empty());
@@ -1194,10 +1234,12 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let restricted = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(!profile_write_stamped(&restricted));
@@ -1286,7 +1328,7 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
 
 #[test]
 fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let rows = [AdminRow {
         username: "trustee1".into(),
         group: "trustee".into(),
@@ -1294,6 +1336,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
     }];
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let trustees = set(&["trustee1"]);
@@ -1335,7 +1378,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
 
 #[test]
 fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let members = ["sbei-bangkok-3", "sbei-tokyo-3"];
     let rows = members.map(|username| AdminRow {
         username: username.into(),
@@ -1344,6 +1387,7 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     });
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let registered = set(&["trustee1", "trustee3"]);
@@ -1379,11 +1423,12 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
 #[test]
 fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
     use super::super::import_users::{
-        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
     };
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
     };
     let restricted = ImportUsersPrivileges::default();
     // The deselected member proposes the genuine trustee and a new one.
@@ -1437,8 +1482,9 @@ fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
     let new = read_admin_rows(b"username,group_name,trustee\nsbei-lima-3,sbei,trustee3\n").unwrap();
     assert!(admin_detail_problems(&new, &BTreeMap::new(), &skipped, &allowed, true).is_empty());
     let problems = admin_detail_problems(&new, &BTreeMap::new(), &skipped, &restricted, true);
-    assert_eq!(problems.len(), 1);
+    assert_eq!(problems.len(), 2);
     assert!(problems[0].contains("requires user-write and role-write"));
+    assert!(problems[1].contains("requires trustee-write"));
 
     // A trustee only the deselected member proposes is not registered: the
     // genuine-key blocker, for a new and for an existing administrator.
