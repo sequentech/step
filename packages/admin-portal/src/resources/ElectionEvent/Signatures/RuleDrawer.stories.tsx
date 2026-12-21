@@ -7,9 +7,15 @@ import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {i18n} from "@sequentech/ui-core"
 import {EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {RequesterSigning, SigningAction, SigningRequirement} from "@/lib/signing/types"
+import {
+    RequesterSigning,
+    SigningAction,
+    SigningRequirement,
+    type ISigningRule,
+} from "@/lib/signing/types"
 import {IPermissions} from "@/types/keycloak"
-import {RuleDrawer} from "./RuleDrawer"
+import type {Operation} from "@apollo/client"
+import {RuleDrawer, type IRuleDrawerProps} from "./RuleDrawer"
 import {ruleOf, signaturesAccess} from "./signingSettings"
 import {
     Organization,
@@ -18,6 +24,7 @@ import {
     applyOverrides,
     capacityOf,
     councilText,
+    refusal,
     organizationOf,
     roleId,
     signingHandlers,
@@ -35,8 +42,111 @@ interface Scenario {
     refuse?: Record<string, unknown>
     /** The Posts the save reports as short of signers. */
     shortPosts?: Array<{election_id: string; name: string; count: number}>
+    /**
+     * The answers successive saves get from the settings gate
+     * (sequentech/meta#15516): a new request, a refusal of the apply, or the save.
+     */
+    gate?: GateAnswer[]
+    /**
+     * What a reload after a stale refusal finds: the rule changed meanwhile, one
+     * revision on (sequentech/meta#15516).
+     */
+    changedMeanwhile?: Partial<ISigningRule>
     onClose: () => void
     onSaved: () => void
+}
+
+type GateAnswer = "request" | "waiting" | "expired" | "conflict" | "forbidden" | "saved"
+
+/** The ids of the settings-change requests the gate starts, in turn. */
+const GATE_REQUESTS = [
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7a01",
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7a02",
+]
+
+/** A rule save behind the settings gate: each call takes the next answer. */
+function gateHandler(answers: GateAnswer[]) {
+    let started = 0
+    return ({variables}: Operation) => {
+        const answer = answers.shift()
+        const expected = Number(variables.expected_revision)
+        const none = {
+            revision: null,
+            cancelled: null,
+            rule: null,
+            short_posts: null,
+            warnings: null,
+            applies: null,
+            outcome_changes: null,
+            signing_request: null,
+            expected_revision: null,
+        }
+        switch (answer) {
+            case "request":
+                return {
+                    data: {
+                        signingPutRule: {
+                            ...none,
+                            signing_request: {
+                                id: GATE_REQUESTS[started++],
+                                code: "GATE-1",
+                                required: 1,
+                                expires_at: null,
+                            },
+                            expected_revision: expected,
+                        },
+                    },
+                }
+            case "waiting":
+            case "expired":
+                return refusal({code: "request-closed", status: answer})
+            case "conflict":
+            case "forbidden":
+                return refusal({code: answer})
+            case "saved":
+                return {
+                    data: {
+                        signingPutRule: {
+                            ...none,
+                            revision: expected + 1,
+                            cancelled: [],
+                            rule: {...variables, revision: expected + 1},
+                            short_posts: [],
+                            warnings: [],
+                        },
+                    },
+                }
+            default:
+                throw new Error("No more gate answers")
+        }
+    }
+}
+
+/**
+ * The drawer as its tab gives it: after a stale save the tab reopens it, fresh,
+ * on the rule as it changed meanwhile (ProtectedActionsTab's stories cover the
+ * reads themselves).
+ */
+function ReloadingDrawer({
+    changedMeanwhile,
+    rule,
+    ...props
+}: IRuleDrawerProps & {changedMeanwhile?: Partial<ISigningRule>}) {
+    const [shown, setShown] = React.useState({rule, opened: 0})
+    const reopen = () =>
+        setShown(({rule: current, opened}) => ({
+            rule: {...current, ...changedMeanwhile, revision: current.revision + 1},
+            opened: opened + 1,
+        }))
+    return (
+        <RuleDrawer
+            key={shown.opened}
+            {...props}
+            rule={shown.rule}
+            refreshed={shown.opened > 0}
+            onStale={changedMeanwhile && reopen}
+        />
+    )
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
@@ -60,26 +170,28 @@ const meta = {
     },
     beforeEach: ({args}) => {
         const organization = organizationOf(args.organization)
+        const handlers = signingHandlers(organization, {
+            failWrites: args.failWrites,
+            refuse: args.refuse ? {SigningPutRule: args.refuse} : {},
+            shortPosts: args.shortPosts,
+        })
         graphql = graphqlBoundary(
-            signingHandlers(organization, {
-                failWrites: args.failWrites,
-                refuse: args.refuse ? {SigningPutRule: args.refuse} : {},
-                shortPosts: args.shortPosts,
-            })
+            args.gate ? {...handlers, SigningPutRule: gateHandler([...args.gate])} : handlers
         )
         data = signingRecords(organization)
         return applyOverrides(organization)
     },
-    render: ({organization: name, role, action, onClose, onSaved}) => {
+    render: ({organization: name, role, action, changedMeanwhile, onClose, onSaved}) => {
         const organization = organizationOf(name)
         const roles = new Set<string>(SIGNING_ROLES[role])
         return (
             <SignaturesStory boundary={graphql} data={data} role={role}>
-                <RuleDrawer
+                <ReloadingDrawer
                     electionEventId={EVENT_ID}
                     rule={ruleOf(action, organization.rules)}
                     capacity={capacityOf(organization, action)}
                     access={signaturesAccess((permission) => roles.has(permission))}
+                    changedMeanwhile={changedMeanwhile}
                     onClose={onClose}
                     onSaved={onSaved}
                 />
@@ -517,4 +629,156 @@ export const AutomaticTallyStepRefused: Story = {
         refuse: {code: "invalid", reason: "automated-ceremonies"},
     },
     play: automatedCeremoniesRefusal,
+}
+
+const applyButton = (panel: ReturnType<typeof within>) =>
+    panel.getByRole("button", {name: label("rule.applySigned")})
+
+/** The settings-change request ids the saves sent, in order (none: a new request). */
+const sentRequests = () => savedRule().map(({variables}) => variables.signing_request_id ?? null)
+
+/**
+ * A save the gate answers with a request opens that request's signing panel
+ * over the drawer, which hides the drawer from assistive technology until the
+ * panel closes. The panel's request never loads here; the user closes it to
+ * come back to the drawer.
+ */
+async function closeSigningPanel() {
+    const signing = within(
+        await within(document.body).findByRole("dialog", {name: label("widget.loading")})
+    )
+    await userEvent.click(signing.getByRole("button", {name: label("widget.panel.close")}))
+}
+
+/** Saves the change the gate answers with a request, and comes back to "Apply". */
+async function saveForSignature(panel: ReturnType<typeof within>) {
+    await userEvent.click(saveButton(panel))
+    await closeSigningPanel()
+    await expect(await panel.findByText(label("rule.signatureNeeded"))).toBeVisible()
+    await expect(await panel.findByRole("button", {name: label("rule.applySigned")})).toBeEnabled()
+}
+
+/** Changes the number of signatures and saves: the gate answers a request. */
+async function startSignedChange(panel: ReturnType<typeof within>) {
+    await userEvent.clear(signaturesField(panel))
+    await userEvent.type(signaturesField(panel), "2")
+    await saveForSignature(panel)
+}
+
+/**
+ * sequentech/meta#15516: a request still waiting for its signature stays
+ * behind "Apply signed change", and applies the same change once signed.
+ */
+export const SignedChangeWaitsForItsSignature: Story = {
+    args: {gate: ["request", "waiting", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.notSignedYet"))).toBeVisible()
+        // Still the same request.
+        await expect(applyButton(panel)).toBeEnabled()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        await userEvent.click(applyButton(panel))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], GATE_REQUESTS[0]])
+        // The change is applied with the revision the request binds.
+        expect(savedRule()[2].variables).toMatchObject({signatures: 2, expected_revision: 3})
+    },
+}
+
+/**
+ * sequentech/meta#15516: a request that ended (here, expired) is dropped
+ * instead of kept behind "Apply": the next save starts a new one.
+ */
+export const EndedSignedChangeStartsAgain: Story = {
+    args: {gate: ["request", "expired", "request", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
+        await expect(saveButton(panel)).toBeEnabled()
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
+    },
+}
+
+/**
+ * sequentech/meta#15516: applying against a rule that changed meanwhile (stale
+ * revision) drops the request and reloads the rule. The form shows the rule as
+ * it is now, for review, and nothing is saved; the next save starts a new
+ * request bound to the new revision, which then applies.
+ */
+export const StaleSignedChangeStartsAgain: Story = {
+    args: {
+        gate: ["request", "conflict", "request", "saved"],
+        changedMeanwhile: {signatures: 1},
+    },
+    play: async ({args}) => {
+        const first = await drawer()
+        await startSignedChange(first)
+        await userEvent.click(applyButton(first))
+        // The rule as it is now, shown for review instead of the draft, in the
+        // drawer the tab opens again.
+        const notice = await within(document.body).findByText(label("rule.refreshed"))
+        await expect(notice).toBeVisible()
+        const panel = within(notice.closest("section") as HTMLElement)
+        await expect(signaturesField(panel)).toHaveValue(1)
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        expect(savedRule()).toHaveLength(2)
+
+        await userEvent.clear(signaturesField(panel))
+        await userEvent.type(signaturesField(panel), "2")
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
+        // The first attempt bound revision 3; the second binds the reloaded 4.
+        expect(savedRule().map(({variables}) => variables.expected_revision)).toEqual([3, 3, 4, 4])
+        expect(savedRule()[3].variables).toMatchObject({signatures: 2})
+    },
+}
+
+/**
+ * sequentech/meta#15516: an apply the server refuses as not allowed drops
+ * the request and saves nothing.
+ */
+export const UnauthorizedSignedChangeSavesNothing: Story = {
+    args: {gate: ["request", "forbidden"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await expect(saveButton(panel)).toBeEnabled()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0]])
+    },
+}
+
+/**
+ * sequentech/meta#15516: a request covers only the change it was started
+ * for. Editing the draft afterwards drops it, and saving starts a new one
+ * for the edited change.
+ */
+export const EditedSignedChangeStartsAgain: Story = {
+    args: {gate: ["request", "request", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.clear(signaturesField(panel))
+        await userEvent.type(signaturesField(panel), "1")
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, null, GATE_REQUESTS[1]])
+        expect(savedRule()[2].variables).toMatchObject({signatures: 1})
+    },
 }

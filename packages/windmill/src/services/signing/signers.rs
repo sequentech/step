@@ -28,6 +28,9 @@ use tracing::instrument;
 pub const PERMISSION_LABELS_ATTRIBUTE: &str = "permission_labels";
 /// The optional user attribute with a signer's title ("Chairperson").
 pub const TITLE_ATTRIBUTE: &str = "title";
+/// The user attribute naming the trustee a person acts for: their token's
+/// `trustee` claim.
+pub const TRUSTEE_ATTRIBUTE: &str = "trustee";
 
 /// Whether a person with `labels` signs for a Post labelled `post_label`:
 /// for a labelled Post, one of their labels is its label; an unlabelled
@@ -54,6 +57,8 @@ pub struct Signer {
     pub labels: Vec<String>,
     /// The groups that grant the permission, by name.
     pub groups: Vec<String>,
+    /// The trustee they act for ([`TRUSTEE_ATTRIBUTE`]).
+    pub trustee: Option<String>,
 }
 
 impl Signer {
@@ -205,6 +210,11 @@ pub async fn list_signers(
                 WHERE ua.user_id = u.id AND ua.name = $6 AND ua.value <> ''
                 ORDER BY ua.value LIMIT 1
             ) AS title,
+            (
+                SELECT ua.value FROM user_attribute ua
+                WHERE ua.user_id = u.id AND ua.name = $7 AND ua.value <> ''
+                ORDER BY ua.value LIMIT 1
+            ) AS trustee,
             ARRAY(
                 SELECT DISTINCT g.name FROM grants gr
                 JOIN keycloak_group g ON g.id = gr.group_id
@@ -227,6 +237,7 @@ pub async fn list_signers(
                 &change.remove,
                 &PERMISSION_LABELS_ATTRIBUTE,
                 &TITLE_ATTRIBUTE,
+                &TRUSTEE_ATTRIBUTE,
             ],
         )
         .await
@@ -249,6 +260,7 @@ pub async fn list_signers(
                 title: title.or_else(|| groups.first().cloned()),
                 labels,
                 groups,
+                trustee: row.try_get("trustee")?,
             })
         })
         .collect()

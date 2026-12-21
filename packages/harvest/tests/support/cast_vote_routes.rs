@@ -413,6 +413,12 @@ fn error_answers() -> Vec<(CastVoteError, Status, &'static str, &'static str)> {
             "PokValidationFailed",
         ),
         (
+            DemoPublication,
+            Status::Conflict,
+            "DemoPublication",
+            "DemoPublication",
+        ),
+        (
             UuidParseFailed(detail(), detail()),
             Status::BadRequest,
             "UuidParseFailed",
@@ -429,6 +435,12 @@ fn error_answers() -> Vec<(CastVoteError, Status, &'static str, &'static str)> {
             Status::BadRequest,
             "hash mismatch",
             "BallotIdMismatch",
+        ),
+        (
+            BallotSealFailed(detail()),
+            Status::InternalServerError,
+            "InternalServerError",
+            "InternalServerError",
         ),
     ]
 }

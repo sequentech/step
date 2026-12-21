@@ -420,6 +420,15 @@ pub fn is_ca(certificate: &X509Ref) -> Result<bool> {
 
 // Signatures
 
+/// The algorithms the platform's own signing flow verifies and stores in its
+/// signing tables (whose CHECK constraints allow exactly these). RSA-PSS is
+/// in [`SignatureAlgorithm`] for format-2 configuration packages only, which
+/// sequent-core's package verifier checks; it never reaches these tables.
+pub const PLATFORM_SIGNING_ALGORITHMS: [SignatureAlgorithm; 2] = [
+    SignatureAlgorithm::RsaPkcs1Sha256,
+    SignatureAlgorithm::EcdsaP256Sha256,
+];
+
 /// Whether `signature` is a signature of `data` by `certificate`'s key with
 /// `algorithm`. An algorithm that doesn't fit the key, or a malformed
 /// signature, is not a valid signature.
@@ -429,6 +438,9 @@ pub fn verify_signature(
     data: &[u8],
     signature: &[u8],
 ) -> Result<bool> {
+    if !PLATFORM_SIGNING_ALGORITHMS.contains(&algorithm) {
+        return Ok(false);
+    }
     let key = certificate.public_key()?;
     if key_algorithm(&key) != Some(algorithm) {
         return Ok(false);
@@ -675,6 +687,59 @@ fn revocation_check(
             RevocationStatus::Unchecked,
         ),
     })
+}
+
+/// Positive operational proof cannot inherit the legacy "accept unchecked"
+/// setting. Every non-anchor requires a correctly signed complete CRL with
+/// an explicit NextUpdate and no accepted indication of revocation. Missing,
+/// future, delta, malformed and expired lists provide no positive proof.
+pub fn operational_revocation_until(
+    path: &[X509],
+    crls: &[StoredCrl],
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if path.len() < 2 {
+        return None;
+    }
+    let lists: Vec<StoredList> = crls
+        .iter()
+        .filter_map(|stored| {
+            let der = stored.der.as_deref()?;
+            Some(StoredList {
+                crl: X509Crl::from_der(der).ok()?,
+                scope: list_scope(der).ok()?,
+                url: stored.url.clone(),
+                fetched_at: stored.fetched_at,
+            })
+        })
+        .collect();
+    // Evidence is used immediately at the fenced hardware boundary, not as
+    // a general-purpose certificate-authentication or trust assertion.
+    let mut until = now.checked_add_signed(chrono::TimeDelta::seconds(30))?;
+    for pair in path.windows(2) {
+        let (certificate, issuer) = (&pair[0], &pair[1]);
+        let points = distribution_points(certificate);
+        let usable: Vec<_> = lists_for(&lists, certificate, issuer)
+            .into_iter()
+            .filter(|list| list.scope.points.is_empty() || !points.is_empty())
+            .collect();
+        if usable
+            .iter()
+            .any(|list| matches!(list.crl.get_by_cert(certificate), CrlStatus::Revoked(_)))
+        {
+            return None;
+        }
+        // Revocation completeness is based on authenticated list contents.
+        // Stored fetch time is only a supplemental sanity check.
+        let proof = usable
+            .iter()
+            .filter(|list| list.scope.this_update <= now && list.fetched_at <= now)
+            .filter_map(|list| list.scope.next_update)
+            .filter(|next| *next > now)
+            .max()?;
+        until = until.min(proof);
+    }
+    (until > now).then_some(until)
 }
 
 /// `valid-now` over every certificate of the path.
@@ -1012,11 +1077,13 @@ fn evaluate_readable(
     let signed = context.approvals.iter().find_map(|approval| {
         if approval.user_id == *signer {
             Some("you already signed this request")
-        } else if approval.fingerprint_sha256 == identity.fingerprint_sha256 {
+        } else if approval.fingerprint_sha256.as_deref()
+            == Some(identity.fingerprint_sha256.as_str())
+        {
             Some("this certificate already signed this request")
         } else if approval.spki_sha256 == identity.spki_sha256 {
             Some("this key already signed this request")
-        } else if approval.holder_sha256 == identity.holder_sha256 {
+        } else if approval.holder_sha256.as_deref() == Some(identity.holder_sha256.as_str()) {
             Some("this certificate's holder already signed this request")
         } else {
             None

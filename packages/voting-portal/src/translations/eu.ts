@@ -5,7 +5,116 @@ import englishTranslation, {TranslationType} from "./en"
 
 const basqueTranslation: TranslationType = {
     translations: {
-        ballotPrivacy: englishTranslation.translations.ballotPrivacy,
+        ballotPrivacy: {
+            title: "Hautestontziaren erregistroa",
+            subtitle:
+                "Hauteskunde honetan emandako boto-txartel guztiak, hauteslearen izenaren ordez ezizen batekin zerrendatuta.",
+            private: "Hautesleak ezizen gisa baino ez dira agertzen",
+            signed: "Hauteskunde-agintaritzak eta hautestontziak sinatua",
+            device: "Zure gailuan egiaztatua",
+            own: "Zure boto-txartela hautestontzian dago",
+            listedAs: "Honela zerrendatua:",
+            check: "Egiaztatu nire boto-txartela",
+            copy: "Kopiatu Bozketa IDa",
+            ballotIdHelp: "Zure Bozketa IDari buruz",
+            castTime: "Noiz eman zen: {{time}}",
+            timesIn: "Ordu-eremua: {{zone}}",
+            signedEntries: "Erregistroko sarrera sinatuak ({{count}})",
+            noMatchHelp:
+                "Egiaztatu idazketa-akatsik ez dagoela. Kodeek 0tik 9ra bitarteko digituak eta letra larriak erabiltzen dituzte, I, L, O eta U gabe.",
+            helpSections: {
+                pseudonyms: {
+                    title: "Ezizenak",
+                    text: "Hautesle bakoitza ezizen batekin zerrendatzen da, 7QKM-2HXD bezalako kode batekin. Erregistroak ez du inoiz esaten nor den hauteslea.",
+                },
+                signatures: {
+                    title: "Sinadurak",
+                    text: "Hauteskunde-agintaritzak sinatzen du ezizen bakoitzak zein hautesle-gako erabiltzen duen. Hautestontziak jasotzen duen boto-txartel bakoitza eta emate bakoitza sinatzen ditu.",
+                },
+                checks: {
+                    title: "Zure gailuko egiaztapenak",
+                    text: "Ireki boto-txartel bat bere sinadurak nabigatzaile honetan egiaztatzeko. Edonork deskarga ditzake bere sarrera sinatuak eta berriro egiaztatu.",
+                },
+            },
+            copied: "Bozketa IDa kopiatu da",
+            copyFailed: "Ezin izan da Bozketa IDa kopiatu. Hautatu kodea kopiatzeko.",
+            search: "Bilatu Bozketa ID bat edo ezizen bat",
+            placeholder: "Bozketa IDa edo ezizena",
+            clear: "Garbitu bilaketa",
+            ballots_one: "{{count}} boto-txartel",
+            ballots_other: "{{count}} boto-txartel",
+            matches: "{{total}} boto-txarteletatik {{count}} bat datoz",
+            capped: "{{total}} boto-txarteletatik {{count}} baino gehiago bat datoz; idatzi kodearen zati gehiago",
+            ballotId: "Bozketa IDa",
+            pseudonym: "Ezizena",
+            castAt: "Noiz emana",
+            channel: "Kanala",
+            yours: "Zurea",
+            channels: {
+                online: "Linean",
+                kiosk: "Kioskoa",
+                telephone: "Telefonoa",
+            },
+            previous: "Aurrekoa",
+            next: "Hurrengoa",
+            rows: "Errenkadak orriko",
+            noMatch: "Ez dago honela hasten den Bozketa IDrik edo ezizenik: {{prefix}}",
+            noBallots: "Oraindik ez da boto-txartelik eman.",
+            invalidPrefix:
+                "Kodeek 0tik 9ra bitarteko digituak eta letra larriak erabiltzen dituzte, I, L, O eta U gabe. Idatzi gehienez zortzi karaktere.",
+            loadError: "Ezin izan da hautestontziaren erregistroa kargatu. Saiatu berriro.",
+            retry: "Saiatu berriro",
+            help: "Hautestontziaren erregistroari buruz",
+            helpText:
+                "Hautesle bakoitza ezizen batekin zerrendatzen da, 7QKM-2HXD bezalako kode batekin. Erregistroak ez du inoiz esaten nor den hauteslea. Hauteskunde-agintaritzak sinatzen du ezizen bakoitzak zein hautesle-gako erabiltzen duen. Ireki boto-txartel bat bere sinadurak nabigatzaile honetan egiaztatzeko.",
+            detailTitle: "{{ballotId}} boto-txartela",
+            checking: "Sinadurak egiaztatzen…",
+            passed: "Lau egiaztapenak gainditu dira",
+            verified: "Gailu honetan egiaztatua, argitaratutako gakoekin.",
+            failed: "Egiaztapen batek huts egin du",
+            failedHelp: "Ez fidatu sarrera honetaz.",
+            pending: "Erregistroan gehitzen ari da oraindik",
+            pendingHelp:
+                "Sarrera sinatuak boto-txartela eman ondoren ager daitezke. Egiaztatu berriro geroago.",
+            proofError:
+                "Ezin izan dira sarrera sinatuak edo argitaratutako gakoak kargatu. Saiatu berriro.",
+            checkLabels: {
+                binding: "Hautesle-gakoa erregistratua",
+                received: "Boto-txartela jasoa",
+                ballotId: "Bozketa IDa",
+                cast: "Boto-txartela emana",
+            },
+            checkDescriptions: {
+                binding:
+                    "Hauteskunde-agintaritzak sinatu zuen ezizen honek zein hautesle-gako erabiltzen duen.",
+                received:
+                    "Hautestontziak hautesle-gako horrekin sinatutako boto-txartel bat jaso zuen.",
+                ballotId: "Bozketa IDa sinatutako boto-txartel horretatik kalkulatzen da.",
+                cast: "Gako berak eman zuen boto-txartela, eta hautestontziak ematea berretsi zuen.",
+            },
+            states: {
+                passed: "Gainditua",
+                failed: "Ez dator bat.",
+                pending: "Oraindik ez dago erregistroan.",
+            },
+            neverPublished:
+                "Inoiz ez da argitaratzen: hauteslearen izena, erabiltzaile-izena, IP helbidea, herrialdea edo gailua.",
+            download: "Deskargatu erregistroko sarrera sinatuak",
+            downloadAction: "Deskargatu",
+            close: "Itxi",
+            systemKey: "Hauteskunde gertaeraren erregistro-gakoa",
+            boxKey: "Hautestontziaren gakoa",
+            userLogs:
+                "Hautesle baten sarrera propioak: saio-hasierak eta mezuak. Bere boto-txartelak ezizen batekin daude erregistroan, beraz ez dira inoiz hemen agertzen; erregistratutako ebazpen batek bakarrik lotzen ditu biak.",
+            ballotSection: "Boto-txartela eta ezizena",
+            resolution: "Ezizenaren ebazpena",
+            resolutionHelp:
+                "Erantzuna eskatu zuen pertsonari bakarrik bidali zitzaion. Hauteslea ez da inoiz erregistro honetan izendatzen.",
+            reason: "Emandako arrazoia",
+            // Admin portal strings; the voting portal never renders them.
+            settings: englishTranslation.translations.ballotPrivacy.settings,
+            forensic: englishTranslation.translations.ballotPrivacy.forensic,
+        },
         startup: {
             error: "Ezin izan da bozketa-ataria abiarazi. Saiatu berriro.",
             retry: "Saiatu berriro",
@@ -42,7 +151,27 @@ const basqueTranslation: TranslationType = {
                     "Orri honetan botoa ematen laguntzen dizuten dokumentuak agertzen dira. Erabili Tabulazio tekla haien artean mugitzeko eta sakatu Sartu dokumentu baten botoian hura irekitzeko. Erabili atzera egiteko botoia hauteskundeen zerrendara itzultzeko.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Zure botoa sekretua da",
+                text: "Ez egin zure boto-paperaren pantaila-argazkirik, pantaila-grabaziorik, argazkirik edo inprimaketarik, eta ez erakutsi inori.",
+            },
+            reminders: {
+                screenshot:
+                    "Mesedez, ez egin zure boto-paperaren pantaila-argazkirik. Sekretua da: ez kapturatu eta ez erakutsi inori.",
+                print: "Ezin da zure boto-papera inprimatu. Sekretua da: ez kapturatu eta ez erakutsi inori.",
+                return: "Ongi etorri berriro. Gogoratu zure boto-papera sekretua dela: ez kapturatu, ez atera argazkirik eta ez erakutsi inori.",
+            },
+            close: "Itxi",
+            watermark: "Boto sekretua · ez kapturatu",
+            cover: {
+                title: "Zure boto-papera ezkutatuta dago",
+                text: "Ezkutatuta dago leiho hau erabiltzen ari ez zaren bitartean, eta berriro agertuko da itzultzen zarenean.",
+            },
+            printBlocked: "Ezin da boto-papera inprimatu.",
+        },
         a11y: {
+            loading: "Kargatzen…",
             skipToContent: "Joan eduki nagusira",
             helpAbout: "{{topic}} atalari buruzko laguntza",
             previewMaterial: "{{title}} aurrebista",
@@ -175,6 +304,8 @@ const basqueTranslation: TranslationType = {
             copyBallotId: "Kopiatu bozketa IDa",
             ballotIdCopied: "Bozketa IDa kopiatu da",
             ballotIdCopyError: "Ezin izan da bozketa IDa kopiatu",
+            copyBallotIdShort: "Kopiatu",
+            ballotIdCopiedShort: "Kopiatu da",
             reviewScreenHelpDialog: {
                 title: "Berrikuspena pantailari buruz",
                 content:
@@ -436,7 +567,7 @@ const basqueTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Ez dago bozkatu dezakezun hauteskunderik. Hau eremua ez duelako galdera asoziaturik ez duelako izan daiteke. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
+                    "Oraindik ez dago bozkatu dezakezun hauteskunderik. Zure hauteskundeek ez dute oraindik argitaratutako botorik. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
                 electionEventNotPublished:
                     "Hauteskunde gertaera ez da argitaratu oraindik. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
             },
@@ -446,6 +577,7 @@ const basqueTranslation: TranslationType = {
             },
             votingClosedAt: "Bozketa itxi zen: {{close}} ({{localClose}}).",
             votingClosedOn: "Bozketa itxi zen: {{close}}.",
+            votingNotOpen: "Boto-txartel honetarako bozketa ez dago irekita une honetan.",
         },
         errors: {
             encoding: {
@@ -559,6 +691,8 @@ const basqueTranslation: TranslationType = {
             ambiguous:
                 "Zure boto bat baino gehiago dator bat {{ballotId}} identifikatzailearekin. Erabili boto-identifikatzaile osoa.",
             contentDesc: "Hau da zure Bozketa edukia: ",
+            contentSealed:
+                "Zure boto-papera zigilatuta gordeta dago; horregatik, haren edukia ez da hemen erakusten.",
             wrongFormatBallotId: "Bozketa IDaren formatu okerra",
             ballotIdNotFoundAtFilter:
                 "Ez da aurkitu. Egiaztatu zure bozketa IDa zuzena dela eta erabiltzaile honi dagokiola.",
@@ -578,7 +712,7 @@ const basqueTranslation: TranslationType = {
                 ok: "Ados",
             },
             tabs: {
-                logs: "Logs",
+                logs: "Erregistroak",
                 ballotLocator: "Bozketa Bilatzaile",
             },
             column: {

@@ -5,6 +5,8 @@
 //! changes), the signing panel, cancelling, handing over, certificate files
 //! that didn't open and the export of an event's requests.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -20,9 +22,13 @@ use signing::*;
 use std::sync::Arc;
 use uuid::Uuid;
 use windmill::services::signing::approve::NoDocumentSigner;
+use windmill::services::signing::eligibility::{
+    Completion, ServerHeldAvailability, SignerEligibility,
+};
 use windmill::services::signing::guard::{GuardOutcome, GuardRequest, SigningDocument};
 use windmill::services::signing::requests::{
-    cancel, export_requests, get_panel, handover, report_open_failure, ExportFilter, SignerStatus,
+    cancel, export_requests, get_panel, get_panel_for, handover, report_open_failure,
+    waiting_requests, ExportFilter, SignerStatus,
 };
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 
@@ -230,6 +236,86 @@ async fn keycloak_directory(tx: &Transaction<'_>, realm: &str, label: &str) {
 }
 
 #[tokio::test]
+async fn the_panel_shows_who_signed_with_their_server_held_key() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 3, RequesterSigning::Allowed, None).await;
+    let services = services_taking_documents(
+        FakeVerifier::knowing(&[]),
+        vec![Arc::new(FakeExecutor::new(
+            ACTION,
+            FakeBehaviour::Succeed(json!({})),
+        ))],
+    );
+    let keys = member_keys::FakeKeys::default();
+    let maria = w.signer("maria", ACTION);
+    // The document the services hold is the one the request names.
+    let request = summary(
+        w.guard_request(&maria, &returns(&w, "document", None), at(0))
+            .await
+            .unwrap(),
+    );
+    member_keys::sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        request.id,
+        member_keys::signed_in(10, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    let key = w.approvals(request.id).await[0].member_key_id;
+    assert!(key.is_some());
+
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    keycloak_directory(&ktx, &format!("tenant-{}", w.tenant), "madrid-pe").await;
+    let jose = w.signer("jose", ACTION);
+    let panel = get_panel(&htx, &ktx, &NoDocumentSigner, &jose, w.tenant, request.id)
+        .await
+        .unwrap();
+    // Who, their status, their key, and their certificate's subject and CN.
+    type Signer<'a> = (
+        &'a str,
+        SignerStatus,
+        Option<Uuid>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let signers: Vec<Signer> = panel
+        .signers
+        .iter()
+        .map(|s| {
+            (
+                s.username.as_str(),
+                s.status,
+                s.member_key_id,
+                s.certificate_subject.as_deref(),
+                s.certificate_cn.as_deref(),
+            )
+        })
+        .collect();
+    // Maria's key signed the document with the certificate it was issued.
+    assert_eq!(
+        signers,
+        [
+            ("ana", SignerStatus::NotSigned, None, None, None),
+            ("jose", SignerStatus::NotSigned, None, None, None),
+            (
+                "maria",
+                SignerStatus::Signed,
+                key,
+                Some("CN=maria display, serialNumber=maria"),
+                Some("maria display")
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_panel_shows_who_signed_with_which_certificate_and_who_is_next() {
     for label in ["madrid-pe", "faculty-of-science"] {
         let w = world(label).await;
@@ -372,6 +458,99 @@ async fn the_panel_shows_who_signed_with_which_certificate_and_who_is_next() {
             Err(SigningError::NotFound(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn whoever_may_not_sign_a_certified_report_is_not_waited_on_or_counted() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 2, RequesterSigning::Allowed, None).await;
+    let maria = SigningCaller {
+        trustee: Some("trustee-1".into()),
+        ..w.signer("maria", ACTION)
+    };
+    let request = summary(
+        w.guard_request(&maria, &returns(&w, "er", None), at(0))
+            .await
+            .unwrap(),
+    );
+
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    keycloak_directory(&ktx, &format!("tenant-{}", w.tenant), "madrid-pe").await;
+    ktx.batch_execute("INSERT INTO user_attribute VALUES ('trustee', 'trustee-1', 'maria')")
+        .await
+        .unwrap();
+    // Jose carries the Post's label but no trustee, so the signing service
+    // can't certify a key of his for the report.
+    let jose = w.signer("jose", ACTION);
+
+    let waiting = |who: &SigningCaller, server_held| {
+        let (htx, who) = (&htx, who.clone());
+        async move {
+            waiting_requests(htx, &who, w.tenant, w.event, server_held)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|waiting| (waiting.id, waiting.required, waiting.approvals.len()))
+                .collect::<Vec<_>>()
+        }
+    };
+    let available = ServerHeldAvailability::Available;
+    assert_eq!(waiting(&maria, available).await, [(request.id, 2, 0)]);
+    assert!(waiting(&jose, available).await.is_empty());
+    // Signers who hold their own certificates keep today's rule.
+    let not_configured = ServerHeldAvailability::NotConfigured;
+    assert_eq!(waiting(&jose, not_configured).await, [(request.id, 2, 0)]);
+    // Without the permission, or outside the Post, nothing waits for them.
+    let outside = caller("elsewhere", &[ACTION.sign_permission()], &["another-post"]);
+    assert!(waiting(&outside, available).await.is_empty());
+    let unpermitted = caller("ana", &[], &["madrid-pe"]);
+    assert!(waiting(&unpermitted, available).await.is_empty());
+
+    // Jose still reads the request, but not as one of its signers, and it
+    // still needs both signatures with only Maria able to give one.
+    let panel = get_panel_for(
+        &htx,
+        &ktx,
+        &NoDocumentSigner,
+        &jose,
+        w.tenant,
+        request.id,
+        available,
+    )
+    .await
+    .unwrap();
+    assert_eq!(panel.viewer_eligibility, SignerEligibility::NoTrusteeLink);
+    assert_eq!(panel.required, 2);
+    assert_eq!(
+        panel.completion,
+        Completion::CannotComplete {
+            needed: 2,
+            available: 1
+        }
+    );
+    let signers: Vec<(&str, SignerStatus)> = panel
+        .signers
+        .iter()
+        .map(|s| (s.username.as_str(), s.status))
+        .collect();
+    assert_eq!(signers, [("maria", SignerStatus::NotSigned)]);
+
+    let panel = get_panel_for(
+        &htx,
+        &ktx,
+        &NoDocumentSigner,
+        &maria,
+        w.tenant,
+        request.id,
+        available,
+    )
+    .await
+    .unwrap();
+    assert_eq!(panel.viewer_eligibility, SignerEligibility::Eligible);
+    assert_eq!(panel.signers.len(), 1);
 }
 
 async fn in_tx<T>(

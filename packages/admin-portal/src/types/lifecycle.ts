@@ -169,8 +169,12 @@ export interface IRetainedSignedClose {
     fingerprint: string
     /** The immutable signed UTC instant; current zone labels only convert its display. */
     scheduled_at: string
-    /** Channels still covered now; these do not describe historical changes. */
-    channels: Array<string>
+    /**
+     * The channels the signed close still covers: its signed channels less any
+     * a later signed opening took over. Unset means every channel the Post
+     * enables. The notice lists only those the Post enables and hasn't closed.
+     */
+    channels?: Array<string> | null
     authorized_by: NonNullable<IScheduledOutcomeExplanation["authorized_by"]>
     /** Processing was recorded; this alone does not prove a voting state changed. */
     fired_at?: string | null

@@ -18,8 +18,17 @@ import {
 
 interface Scenario {
     /** The record in context: the election event, or one of its elections. */
-    scope: "event" | "election"
+    scope: "event" | "election" | "post"
 }
+
+const POST_EXTERNAL_ID = "center:1:context:POST:test"
+
+const scopeRecord = (scope: Scenario["scope"]) =>
+    scope === "event"
+        ? eventRecord()
+        : scope === "post"
+          ? electionRecord(undefined, {external_id: POST_EXTERNAL_ID})
+          : electionRecord()
 
 let graphql: ReturnType<typeof graphqlBoundary>
 let data: ReturnType<typeof recordsOrPending>
@@ -33,7 +42,7 @@ function Fixture({scope}: Scenario) {
             role={permissions}
             tenant={tenant}
         >
-            <RecordContextProvider value={scope === "event" ? eventRecord() : electionRecord()}>
+            <RecordContextProvider value={scopeRecord(scope)}>
                 <EditElectionEventUsers />
             </RecordContextProvider>
         </AdminStoryProvider>
@@ -45,7 +54,7 @@ const meta = {
     title: "Admin/Election event/EditElectionEventUsers",
     component: EditElectionEventUsers,
     args: {scope: "event"},
-    argTypes: {scope: {control: "inline-radio", options: ["event", "election"]}},
+    argTypes: {scope: {control: "inline-radio", options: ["event", "election", "post"]}},
     beforeEach: async () => {
         data = recordsOrPending()
         graphql = graphqlBoundary(answerOrPending(), {schema: true})
@@ -72,9 +81,13 @@ export const Populated: Story = {
         const filter = await userFilter()
         expect(filter).toMatchObject({tenant_id: STORY_IDS.tenant, election_event_id: EVENT_ID})
         expect(filter.election_id).toBeUndefined()
+        // The event-level list is not narrowed to one Post's eligible voters.
+        expect(filter.authorized_to_election_alias).toBeUndefined()
+        expect(filter.enabled).toBeUndefined()
     },
 }
 
+/** Without an external_id, eligibility is keyed on the election id. */
 export const ElectionVoters: Story = {
     args: {scope: "election"},
     globals: {permissions: EStoryPermissions.ADMIN},
@@ -82,6 +95,25 @@ export const ElectionVoters: Story = {
         await expect(await userFilter()).toMatchObject({
             election_event_id: EVENT_ID,
             election_id: STORY_IDS.election,
+            authorized_to_election_alias: STORY_IDS.election,
+            enabled: true,
+        })
+    },
+}
+
+/**
+ * A Post lists the voters the dashboard counts as eligible: enabled, in a
+ * linked area, and authorized for the Post's external_id (or unrestricted).
+ */
+export const PostEligibleVoters: Story = {
+    args: {scope: "post"},
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async () => {
+        await expect(await userFilter()).toMatchObject({
+            election_event_id: EVENT_ID,
+            election_id: STORY_IDS.election,
+            authorized_to_election_alias: POST_EXTERNAL_ID,
+            enabled: true,
         })
     },
 }

@@ -11,19 +11,21 @@
 
 use std::fmt;
 
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{anyhow, ensure, Context as _, Result};
 use cryptography::context::Context as _;
 use cryptography::cryptosystem::elgamal::KeyPair;
 use cryptography::traits::groups::GroupElement as _;
 use cryptography::utils::signatures::SignatureScheme;
 use serde::{Deserialize, Serialize};
 use wbraid::messages::artifact::Configuration;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::encoding::{
     encode_share_encryption_public_key, encode_share_encryption_secret,
     encode_signing_key, encode_signing_public_key,
     parse_share_encryption_secret, parse_signing_key,
 };
+use crate::sealed_keys::MAX_TRUSTEE_KEYS_BYTES;
 use crate::{Ctx, Rng, Scheme, Signer, VerifyingKey};
 
 /// The keys file's fields, as errors name them.
@@ -36,6 +38,30 @@ const SHARE_ENCRYPTION_KEY_FIELD: &str = "share_encryption_key";
 struct KeysFile {
     signing_key: String,
     share_encryption_key: String,
+}
+
+impl Drop for KeysFile {
+    fn drop(&mut self) {
+        self.signing_key.zeroize();
+        self.share_encryption_key.zeroize();
+    }
+}
+
+/// A keys file as it is sealed to the HSM, overwritten when it is dropped.
+pub struct SealableKeys(Zeroizing<Vec<u8>>);
+
+impl SealableKeys {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SealableKeys {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SealableKeys")
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a trustee signs its board messages with, and the key pair its peers
@@ -91,6 +117,31 @@ impl TrusteeSecrets {
         };
         toml::to_string(&file)
             .context("Failed encoding into the trustee keys file")
+    }
+
+    /// What is sealed to the HSM for these secrets: their keys file, as
+    /// [`TrusteeSecrets::to_toml`] writes it.
+    pub fn to_sealable(&self) -> Result<SealableKeys> {
+        let keys = Zeroizing::new(self.to_toml()?.into_bytes());
+        ensure!(
+            keys.len() <= MAX_TRUSTEE_KEYS_BYTES,
+            "the trustee keys file is longer than the HSM seals"
+        );
+        Ok(SealableKeys(keys))
+    }
+
+    /// The secrets of a keys file opened from the HSM, read as
+    /// [`TrusteeSecrets::parse`] reads it. Bytes that are longer than
+    /// [`MAX_TRUSTEE_KEYS_BYTES`], not text, or not a keys file are refused
+    /// without being quoted.
+    pub fn from_opened(keys: &[u8]) -> Result<TrusteeSecrets> {
+        ensure!(
+            keys.len() <= MAX_TRUSTEE_KEYS_BYTES,
+            "the opened trustee keys are longer than the HSM seals"
+        );
+        let text = std::str::from_utf8(keys)
+            .map_err(|_| anyhow!("the opened trustee keys are not text"))?;
+        TrusteeSecrets::parse(text)
     }
 
     /// The public parts as an administrator registers them.
@@ -248,5 +299,81 @@ mod tests {
             format!("{:?}", TrusteeSecrets::generate()),
             "TrusteeSecrets { .. }"
         );
+    }
+
+    #[test]
+    fn sealable_keys_open_as_the_same_secrets() {
+        let secrets = TrusteeSecrets::generate();
+        let sealable = secrets.to_sealable().unwrap();
+        let opened = TrusteeSecrets::from_opened(sealable.as_bytes()).unwrap();
+
+        assert_eq!(
+            opened.public_keys().unwrap(),
+            secrets.public_keys().unwrap()
+        );
+        assert_eq!(opened.into_parts(), secrets.into_parts());
+    }
+
+    #[test]
+    fn the_sealable_keys_are_the_keys_file_a_self_held_trustee_keeps() {
+        let secrets = TrusteeSecrets::generate();
+        let sealable = secrets.to_sealable().unwrap();
+        let text = std::str::from_utf8(sealable.as_bytes()).unwrap();
+
+        assert_eq!(text, secrets.to_toml().unwrap());
+        let read = TrusteeSecrets::parse(text).unwrap();
+        assert_eq!(read.public_keys().unwrap(), secrets.public_keys().unwrap());
+        assert!(sealable.as_bytes().len() <= MAX_TRUSTEE_KEYS_BYTES);
+    }
+
+    #[test]
+    fn opened_keys_in_another_layout_not_text_or_too_long_are_refused_unquoted()
+    {
+        let (file, signing_key, share_encryption_key) = written();
+        // The keys file, made `length` bytes long by a comment.
+        let padded = |length: usize| {
+            let mut text = format!("{file}#");
+            while text.len() < length {
+                text.push('x');
+            }
+            text
+        };
+        let at_limit = padded(MAX_TRUSTEE_KEYS_BYTES);
+        assert_eq!(at_limit.len(), MAX_TRUSTEE_KEYS_BYTES);
+        assert!(TrusteeSecrets::from_opened(at_limit.as_bytes()).is_ok());
+
+        let as_json = format!(
+            "{{\"{SIGNING_KEY_FIELD}\": \"{signing_key}\", \
+             \"{SHARE_ENCRYPTION_KEY_FIELD}\": \"{share_encryption_key}\"}}"
+        );
+        let raw = [
+            STANDARD.decode(&signing_key).unwrap(),
+            STANDARD.decode(&share_encryption_key).unwrap(),
+        ]
+        .concat();
+        let mut not_text = file.clone().into_bytes();
+        not_text.push(0xff);
+        for bad in [
+            as_json.into_bytes(),
+            raw,
+            not_text,
+            padded(MAX_TRUSTEE_KEYS_BYTES + 1).into_bytes(),
+            Vec::new(),
+        ] {
+            let error = match TrusteeSecrets::from_opened(&bad) {
+                Ok(_) => {
+                    panic!("opened keys were accepted: {} bytes", bad.len())
+                }
+                Err(err) => format!("{err:#}"),
+            };
+            assert!(!error.contains(&signing_key), "{error}");
+            assert!(!error.contains(&share_encryption_key), "{error}");
+        }
+    }
+
+    #[test]
+    fn debugging_sealable_keys_prints_none_of_them() {
+        let sealable = TrusteeSecrets::generate().to_sealable().unwrap();
+        assert_eq!(format!("{sealable:?}"), "SealableKeys { .. }");
     }
 }

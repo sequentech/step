@@ -1,11 +1,11 @@
 {
   "video_ocr": {
     "background": {
-      "color": "#173449"
+      "color": "#000000"
     },
     "title": {
       "color": "white",
-      "background_color": "transparent",
+      "background_color": "rgba(23,52,73,0.88)",
       "font_family": "Roboto-Bold, Roboto, Arial, sans-serif",
       "font_size": "25px",
       "font_weight": "bold",
@@ -14,7 +14,7 @@
     },
     "instruction": {
       "color": "white",
-      "background_color": "rgba(13,121,106,0.85)",
+      "background_color": "rgba(13,121,106,0.95)",
       "font_family": "Roboto-Regular, Roboto, Arial, sans-serif",
       "font_size": "25px",
       "font_weight": "normal",

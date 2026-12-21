@@ -18,6 +18,10 @@ pub async fn export_tasks_execution(
     tenant_id: String,
     election_event_id: String,
     document_id: String,
+    // The requester's permission labels: the export holds the tasks Hasura
+    // shows them (meta#15628). Missing (a message queued before the field)
+    // is no labels, so only tasks of no Post or of unlabelled Posts.
+    permission_labels: Option<Vec<String>>,
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = match get_hasura_pool().await.get().await {
         Ok(client) => client,
@@ -38,7 +42,14 @@ pub async fn export_tasks_execution(
         }
     };
 
-    match process_export(&tenant_id, &election_event_id, &document_id).await {
+    match process_export(
+        &tenant_id,
+        &election_event_id,
+        &document_id,
+        &permission_labels.unwrap_or_default(),
+    )
+    .await
+    {
         Ok(_) => (),
         Err(err) => {
             return Err(Error::String(format!(

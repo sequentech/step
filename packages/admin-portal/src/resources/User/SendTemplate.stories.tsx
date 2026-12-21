@@ -147,7 +147,12 @@ const electionEvent = eventRecord()
 
 // Reads the event's messaging configuration and safe account columns.
 const ROLES = [IPermissions.MESSAGING_CONFIG_READ]
-const READS = ["GetEventMessagingConfig", "GetMessagingAccountSummaries"]
+// The deployment's callback status says which channels are simulated (#4441).
+const READS = [
+    "GetEventMessagingConfig",
+    "GetMessagingAccountSummaries",
+    "GetMessagingCallbackStatus",
+]
 // The audience preview is read once the channels are known; asserted on its own.
 const PREVIEW = "GetMessagingAudiencePreview"
 const callNames = () =>
@@ -196,6 +201,16 @@ const meta = {
             {
                 GetMessagingAccountSummaries: () => ({
                     data: {sequent_backend_messaging_account: accounts},
+                }),
+                GetMessagingCallbackStatus: () => ({
+                    data: {
+                        messaging_callback_status: {
+                            fake_provider_available: true,
+                            provider_policy: "ANY",
+                            simulated_channels: [],
+                            accounts: [],
+                        },
+                    },
                 }),
                 GetEventMessagingConfig: () => ({
                     data: {

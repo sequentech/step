@@ -10,25 +10,29 @@ const mockChartOptions: ApexOptions[] = []
 
 jest.mock("./ChartPanel", () => {
     const react = jest.requireActual<typeof import("react")>("react")
+    const {pieChartOptions} = jest.requireActual<typeof import("./ChartPanel")>("./ChartPanel")
+    const {TALLY_RESULTS_PIE_COLORS, TALLY_RESULTS_PIE_HEIGHT} =
+        jest.requireActual<typeof import("./constants")>("./constants")
 
     return {
-        Chart: ({
+        PieChart: ({
             className,
-            height,
-            options,
+            labels,
             series,
+            colors = TALLY_RESULTS_PIE_COLORS,
         }: {
             className?: string
-            height?: number | string
-            options?: ApexOptions
-            series?: number[]
+            labels: string[]
+            series: number[]
+            colors?: string[]
         }) => {
-            mockChartOptions.push(options ?? {})
+            const options = pieChartOptions(labels, colors)
+            mockChartOptions.push(options)
             return react.createElement("div", {
                 className,
-                "data-height": height,
-                "data-labels": JSON.stringify(options?.labels ?? []),
-                "data-series": JSON.stringify(series ?? []),
+                "data-height": TALLY_RESULTS_PIE_HEIGHT,
+                "data-labels": JSON.stringify(options.labels ?? []),
+                "data-series": JSON.stringify(series),
             })
         },
         ChartPanel: ({
@@ -116,7 +120,7 @@ describe("ParticipationSummaryChart", () => {
 
         expect(markup).toContain("seq-tally-results-participation-chart")
         expect(markup).toContain("seq-tally-results-participation-chart__chart")
-        expect(markup).toContain('data-height="170"')
+        expect(markup).toContain('data-height="200"')
         expect(markup).toContain("Non voters")
         expect(markup).toContain('data-series="[100]"')
         expect(markup).not.toContain("No results")
@@ -169,7 +173,7 @@ describe("ParticipationByChannel", () => {
         expect(markup).not.toContain("Postal")
         expect(markup).toContain("seq-tally-results-participation-by-channel-chart")
         expect(markup).toContain('aria-label="Election - Contest"')
-        expect(markup).toContain('data-height="170"')
+        expect(markup).toContain('data-height="200"')
         expect(markup).toContain('data-series="[5,3,2]"')
     })
 

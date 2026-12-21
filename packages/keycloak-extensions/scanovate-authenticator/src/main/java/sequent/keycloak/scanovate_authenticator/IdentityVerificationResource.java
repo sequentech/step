@@ -42,6 +42,7 @@ public class IdentityVerificationResource implements RealmResourceProvider {
   static final String CALLBACK_PATH = "{service}/callback";
   static final String SECRET_QUERY_PARAM = "secret";
   static final String HOLDING_PATH = "capture/holding";
+  static final String LIVENESS_RESULT_PATH = "capture/liveness";
   static final String CAPTURE_TOKEN_HEADER = "X-Capture-Token";
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -98,6 +99,28 @@ public class IdentityVerificationResource implements RealmResourceProvider {
   }
 
   /**
+   * Whether the voter's face check passed, asked by the capture page right after it with the
+   * Liveness Plus token of its page in the {@value #CAPTURE_TOKEN_HEADER} header: {@code passed},
+   * {@code failed}, or {@code pending} while the result is not in (or for an unknown token). Only
+   * the page that holds the token learns its own verdict; the attempt is still only counted when
+   * the form is submitted, as before.
+   */
+  @GET
+  @Path(LIVENESS_RESULT_PATH)
+  public Response livenessResult(@HeaderParam(CAPTURE_TOKEN_HEADER) String token) {
+    String result =
+        sessionsFactory
+            .apply(OnPremService.LIVENESS, session)
+            .verdict(token)
+            .map(passed -> passed ? "passed" : "failed")
+            .orElse("pending");
+    return Response.ok("{\"result\":\"" + result + "\"}")
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .header("Cache-Control", "no-store")
+        .build();
+  }
+
+  /**
    * Token verification of a service ({@code onprem.token_verification_url}): 200 lets the voter
    * start a session, 401 rejects it.
    */
@@ -145,8 +168,15 @@ public class IdentityVerificationResource implements RealmResourceProvider {
       JsonNode bodyToken = json.at("/onprem_params/token");
       token = bodyToken.isTextual() ? bodyToken.asText() : null;
     }
-    return switch (sessionsFactory.apply(service.get(), session).record(token, secret, json)) {
-      case RECORDED, IGNORED -> json(Response.Status.OK);
+    OnPremSessions sessions = sessionsFactory.apply(service.get(), session);
+    return switch (sessions.record(token, secret, json)) {
+      case RECORDED -> {
+        if (service.get() == OnPremService.OCR) {
+          startEarlyRead(sessions, token);
+        }
+        yield json(Response.Status.OK);
+      }
+      case IGNORED -> json(Response.Status.OK);
       case UNAUTHORIZED -> {
         log.warnv("callback: rejected an unauthorized {0} callback", service.get().path());
         yield json(Response.Status.UNAUTHORIZED);
@@ -156,6 +186,24 @@ public class IdentityVerificationResource implements RealmResourceProvider {
         yield json(Response.Status.BAD_REQUEST);
       }
     };
+  }
+
+  /**
+   * Starts the viz-ocr read of the document an OCR result just brought, if its capture page asked
+   * for it on this node, so the voter doesn't wait for it at the end. Never fails the callback.
+   */
+  private static void startEarlyRead(OnPremSessions sessions, String token) {
+    try {
+      sessions
+          .awaitResult(token, 0)
+          .filter(OnPremSessions.SessionResult::passed)
+          .ifPresent(
+              result ->
+                  EarlyVizReads.SHARED.start(
+                      token, result.document().orElseThrow(), result.reading().orElseThrow()));
+    } catch (RuntimeException e) {
+      log.warnv("callback: early viz-ocr read not started: {0}", e.getClass().getSimpleName());
+    }
   }
 
   /**

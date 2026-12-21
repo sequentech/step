@@ -23,8 +23,13 @@ jest.mock("../store/hooks", () => ({
 jest.mock("@apollo/client/react", () => ({
     useMutation: () => [mockCastBallot],
 }))
+jest.mock("../services/BrowserVoterKey", () => ({
+    holdsBrowserVoterKey: (...args: unknown[]) => mockHoldsBrowserVoterKey(...args),
+    signCastWithBrowserVoterKey: (...args: unknown[]) => mockSignCastWithBrowserVoterKey(...args),
+}))
 jest.mock("../services/BallotService", () => ({
     provideBallotService: () => ({
+        castStatementBytes: (...args: unknown[]) => mockCastStatementBytes(...args),
         signBallotCast: (...args: unknown[]) => mockSignBallotCast(...args),
         verifyCastReceipt: (...args: unknown[]) => mockVerifyCastReceipt(...args),
         forgetVoterSigningKey: (...args: unknown[]) => mockForgetVoterSigningKey(...args),
@@ -34,6 +39,9 @@ jest.mock("../services/BallotService", () => ({
 const mockDispatch = jest.fn()
 const mockCastBallot = jest.fn()
 const mockSignBallotCast = jest.fn()
+const mockHoldsBrowserVoterKey = jest.fn()
+const mockSignCastWithBrowserVoterKey = jest.fn()
+const mockCastStatementBytes = jest.fn()
 const mockVerifyCastReceipt = jest.fn()
 const mockForgetVoterSigningKey = jest.fn()
 const setErrorMsg = jest.fn()
@@ -76,23 +84,42 @@ beforeEach(() => {
     jest.spyOn(console, "error").mockImplementation(() => undefined)
     mockCastBallot.mockResolvedValue({data: {cast_ballot: ANSWER}})
     mockVerifyCastReceipt.mockReturnValue(true)
+    mockHoldsBrowserVoterKey.mockResolvedValue(false)
 })
 afterEach(() => jest.restoreAllMocks())
 
-it("signs the cast of the Ballot ID with the key that signed the ballot", () => {
+it("signs the cast of the Ballot ID with the key that signed the ballot", async () => {
     mockSignBallotCast.mockReturnValue("cast-signature")
 
-    expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).toEqual(CAST)
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).resolves.toEqual(CAST)
     expect(mockSignBallotCast).toHaveBeenCalledWith("election-1", "voter-key", "FTBE-MHRX")
+    expect(mockSignCastWithBrowserVoterKey).not.toHaveBeenCalled()
 })
 
-it("does not make up a cast when the key that signed the ballot is gone", () => {
+it("signs the cast with the browser's key when that key signed the ballot", async () => {
+    mockHoldsBrowserVoterKey.mockResolvedValue(true)
+    mockCastStatementBytes.mockReturnValue("Y2FzdA==")
+    mockSignCastWithBrowserVoterKey.mockResolvedValue("cast-signature")
+
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).resolves.toEqual(CAST)
+    expect(mockHoldsBrowserVoterKey).toHaveBeenCalledWith("election-1", "voter-key")
+    expect(mockCastStatementBytes).toHaveBeenCalledWith("election-1", "FTBE-MHRX")
+    expect(mockSignCastWithBrowserVoterKey).toHaveBeenCalledWith(
+        "election-1",
+        "voter-key",
+        "FTBE-MHRX",
+        "Y2FzdA=="
+    )
+    expect(mockSignBallotCast).not.toHaveBeenCalled()
+})
+
+it("does not make up a cast when the key that signed the ballot is gone", async () => {
     const gone = new Error("The key that signed the ballot is no longer in memory")
     mockSignBallotCast.mockImplementation(() => {
         throw gone
     })
 
-    expect(() => signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).toThrow(gone)
+    await expect(signReceivedCast(RECEIVED, BALLOT_BOX_KEY)).rejects.toThrow(gone)
 })
 
 it("casts by the Ballot ID and the signature, without sending the ballot again", async () => {

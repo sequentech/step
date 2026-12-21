@@ -52,6 +52,7 @@ import {
     selectConfirmationScreenData,
 } from "../store/castVotes/confirmationScreenDataSlice"
 import {selectReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
+import {offBallotBoxBallotId} from "../services/sampleBallotId"
 
 /*
  * The spinner and the printer were here, with the row they belonged to.
@@ -171,11 +172,15 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     const retryInterval = globalSettings.QUERY_POLL_INTERVAL_MS
 
     async function printBallotReceiptReport() {
-        setIsHitPrint(true)
+        // One receipt at a time: a second press while it is made does nothing.
+        if (isHitPrint) return
         if (isDemo) {
+            // A demo vote has no receipt, only the dialog that says so; Print must not
+            // stay busy behind it.
             setOpenPrintDemoModal(true)
             return
         }
+        setIsHitPrint(true)
         try {
             setErrorDialog(false)
             if (!documentId) {
@@ -326,6 +331,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 const ConfirmationScreen: React.FC = () => {
     const {isKiosk} = useContext(AuthContext)
+    const {globalSettings} = useContext(SettingsContext)
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {electionId} = useParams<{electionId?: string}>()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
@@ -376,13 +382,17 @@ const ConfirmationScreen: React.FC = () => {
                 ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : hashBallot(auditableBallot as IAuditableSingleBallot)
             const ballotHashStored = (auditableBallot && hashableBallot) || undefined
+            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
             // A ballot the ballot box received at review is known by the
-            // Ballot ID the ballot box signed for it.
+            // Ballot ID the ballot box signed for it. One that never reaches
+            // the ballot box (a preview, a demo vote) shows a sample in the
+            // same format.
             const ballotIdStored =
                 receivedBallot && receivedBallot.ballot_hash === ballotHashStored
                     ? receivedBallot.ballot_id
-                    : ballotHashStored
-            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
+                    : ballotHashStored && (isDemoStored || globalSettings.DISABLE_AUTH)
+                      ? offBallotBoxBallotId(electionBallotStyle, ballotHashStored)
+                      : ballotHashStored
             return {ballotIdStored, ballotHashStored, isDemoStored}
         }
     }
@@ -449,7 +459,6 @@ const ConfirmationScreen: React.FC = () => {
             isFullyAcclaimed={isFullyAcclaimed}
             isBlankBallot={isBlankBallot}
             ballotId={ballotId.current ?? ""}
-            ballotIdOnPhone={t("ballotHash", {ballotId: ballotId.current})}
             ballotIdHref={isDemo ? undefined : ballotTrackerUrl}
             ballotIdTarget={isKiosk() ? null : "_blank"}
             onBallotIdClick={handleBallotIdLinkClick}
@@ -460,6 +469,10 @@ const ConfirmationScreen: React.FC = () => {
                           copy: t("reviewScreen.copyBallotId"),
                           copied: t("reviewScreen.ballotIdCopied"),
                           error: t("reviewScreen.ballotIdCopyError"),
+                          short: {
+                              copy: t("reviewScreen.copyBallotIdShort"),
+                              copied: t("reviewScreen.ballotIdCopiedShort"),
+                          },
                       }
                     : undefined
             }

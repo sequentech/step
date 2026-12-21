@@ -33,6 +33,7 @@ use sequent_core::types::hasura::core::{
     Election, ElectionEvent, KeysCeremony,
 };
 use sequent_core::types::scheduled_event::ScheduledEvent;
+use sequent_core::voter_credential::VoterCredentialIssuer;
 use serde::{Deserialize, Serialize};
 
 use std::collections::{HashMap, HashSet};
@@ -95,6 +96,7 @@ pub async fn create_ballot_style_postgres(
     scheduled_events: &Vec<ScheduledEvent>,
     keys_ceremonies_map: &HashMap<String, KeysCeremony>,
     ballot_box_key: Option<&BallotBoxKey>,
+    voter_credential_issuer: Option<&VoterCredentialIssuer>,
 ) -> Result<()> {
     let election_contest_map = get_elections_contests_map_for_area(
         area,
@@ -180,6 +182,7 @@ pub async fn create_ballot_style_postgres(
             published.configuration_id = Some(dkg.configuration.configuration_id()?.to_string());
         }
         election_dto.ballot_box_key = ballot_box_key.cloned();
+        election_dto.voter_credential_issuer = voter_credential_issuer.cloned();
 
         let is_multi_contest = election_dto
             .election_event_presentation
@@ -419,6 +422,9 @@ async fn generate_election_event_ballot_styles(
         .await?;
     }
 
+    let voter_credential_issuer =
+        crate::services::voter_credentials::issuer_for_publication(&election_event).await?;
+
     for area in &areas {
         create_ballot_style_postgres(
             &transaction,
@@ -434,9 +440,17 @@ async fn generate_election_event_ballot_styles(
             &scheduled_events,
             &keys_ceremonies_map,
             ballot_box_key.as_ref(),
+            voter_credential_issuer.as_ref(),
         )
         .await?;
     }
+    super::ballot_publication::validate_generated_started_election_keys(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        &ballot_publication,
+    )
+    .await?;
     let data = publication_files::publication_data(
         &transaction,
         tenant_id,

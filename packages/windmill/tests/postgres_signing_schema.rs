@@ -414,7 +414,7 @@ async fn a_person_fills_one_slot_of_a_request() {
         .await
         .unwrap();
     assert_eq!(signed.algorithm, SignatureAlgorithm::RsaPkcs1Sha256);
-    assert_eq!(signed.revocation_status, RevocationStatus::Checked);
+    assert_eq!(signed.revocation_status, Some(RevocationStatus::Checked));
     assert_eq!(signed.display_name.as_deref(), Some("alice Display"));
 
     // Each attempt starts from Bob's valid approval and shares one identity
@@ -932,6 +932,56 @@ async fn an_outbox_entry_is_a_user_or_a_system_entry() {
     }
 }
 
+/// Putting either Enrollment rule neither creates nor changes the other one.
+#[tokio::test]
+async fn enrollment_and_manual_verification_have_independent_rules() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let s = scope(&tx, line!()).await;
+    let application = SigningAction::ApproveVoter;
+    let manual = SigningAction::AuthorizeManualVerification;
+    let required = |action, signatures| SigningRule {
+        requirement: SigningRequirement::Required,
+        signatures,
+        ..SigningRule::default_for(action)
+    };
+    upsert_signing_rule(
+        &tx,
+        s.tenant,
+        s.event,
+        &required(application, 2),
+        0,
+        "officer",
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(get_signing_rule(&tx, s.tenant, s.event, manual)
+        .await
+        .unwrap()
+        .is_none());
+    upsert_signing_rule(
+        &tx,
+        s.tenant,
+        s.event,
+        &required(manual, 3),
+        0,
+        "officer",
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for (action, expected) in [(application, 2), (manual, 3)] {
+        let saved = get_signing_rule(&tx, s.tenant, s.event, action)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.rule.required(), expected);
+    }
+}
+
 #[tokio::test]
 async fn rules_and_checks_are_saved_from_the_revision_read() {
     let mut client = schema::pool().await.get().await.unwrap();
@@ -1326,16 +1376,27 @@ async fn the_tables_accept_exactly_the_enum_texts() {
         .unwrap()
         .get(0);
 
+    // Design Publish applies Publish's rule: it has no rule row of its own.
     accepts_exactly(
         &mut tx,
         "signing_rule",
         "action",
         &rule.id,
-        SigningAction::iter(),
+        SigningAction::iter().filter(|action| action.rule_action() == *action),
         "signing_rule_action_known",
         "",
     )
     .await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            "UPDATE sequent_backend.signing_rule SET action = $2 WHERE id = $1",
+            &[&rule.id, &SigningAction::PublishDesign.to_string()],
+        )
+        .await,
+        Err("signing_rule_action_known".to_owned()),
+        "signing_rule accepts publish-design"
+    );
     accepts_exactly(
         &mut tx,
         "signing_rule",
@@ -1470,11 +1531,23 @@ async fn the_tables_accept_exactly_the_enum_texts() {
         "signing_approval",
         "algorithm",
         &approval.id,
-        SignatureAlgorithm::iter(),
+        windmill::services::signing::certificates::PLATFORM_SIGNING_ALGORITHMS,
         "signing_approval_algorithm_known",
         "",
     )
     .await;
+    // RSA-PSS is a configuration-package algorithm only: the platform's own
+    // approvals table refuses it.
+    assert_eq!(
+        attempt(
+            &mut tx,
+            "UPDATE sequent_backend.signing_approval SET algorithm = $2 WHERE id = $1",
+            &[&approval.id, &"rsa-pss-sha256"],
+        )
+        .await,
+        Err("signing_approval_algorithm_known".to_string()),
+        "signing_approval.algorithm accepts rsa-pss-sha256"
+    );
     accepts_exactly(
         &mut tx,
         "signing_approval",

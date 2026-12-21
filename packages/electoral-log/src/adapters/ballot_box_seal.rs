@@ -366,6 +366,27 @@ impl PostgresStore {
             .collect()
     }
 
+    /// How many ballots, in any status, each box of an election event holds, as
+    /// `(election, area, ballots)` by election and area. Boxes without ballots
+    /// aren't listed.
+    pub async fn ballot_counts(
+        &self,
+        election_event_id: &str,
+    ) -> Result<Vec<(String, String, i64)>> {
+        self.client()
+            .await?
+            .query(
+                "SELECT election_id::text, area_id::text, count(*) FROM ballot_box_ballot \
+                 WHERE election_event_id = $1::text::uuid GROUP BY 1, 2 ORDER BY 1, 2",
+                &[&election_event_id],
+            )
+            .await
+            .context("Error counting the ballots of the boxes")?
+            .iter()
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+            .collect()
+    }
+
     /// Whether any box of an election event has a seal.
     pub async fn has_ballot_box_seals(&self, election_event_id: &str) -> Result<bool> {
         Ok(self

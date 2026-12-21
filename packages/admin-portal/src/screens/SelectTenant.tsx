@@ -15,7 +15,7 @@ import {
     Stack,
 } from "@mui/material"
 import {styled} from "@mui/system"
-import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {SettingsContext, displayedAppVersion} from "@/providers/SettingsContextProvider"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useNavigate} from "react-router-dom"
 import {adminTheme, Header} from "@sequentech/ui-essentials"
@@ -341,7 +341,7 @@ export const SelectTenant = () => {
             ) : (
                 <StyledApp css={css} className="select-tenant">
                     <Header
-                        appVersion={{main: globalSettings.APP_VERSION}}
+                        appVersion={{main: displayedAppVersion(globalSettings)}}
                         appHash={{main: globalSettings.APP_HASH}}
                         logoUrl={logoImg}
                     />

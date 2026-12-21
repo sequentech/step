@@ -49,6 +49,16 @@ const meta = {
                 GetMessagingAccountSummaries: () => ({
                     data: {sequent_backend_messaging_account: secondOrgAccounts()},
                 }),
+                GetMessagingCallbackStatus: () => ({
+                    data: {
+                        messaging_callback_status: {
+                            fake_provider_available: true,
+                            provider_policy: "ANY",
+                            simulated_channels: [],
+                            accounts: [],
+                        },
+                    },
+                }),
                 GetEventMessagingConfig: () => ({
                     data: {
                         sequent_backend_messaging_event_config: [

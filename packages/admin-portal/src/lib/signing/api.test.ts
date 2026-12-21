@@ -7,6 +7,7 @@ import {ApolloClient, ApolloLink, InMemoryCache, Observable} from "@apollo/clien
 import {IPermissions} from "@/types/keycloak"
 import {
     type ISigningApi,
+    ServerHeldSigningAvailability,
     SigningApiError,
     SigningApiErrorKind,
     createSigningApi,
@@ -323,9 +324,123 @@ describe("createSigningApi roles", () => {
         expect(roles.map(([, role]) => role)).toEqual(Array(5).fill(IPermissions.ADMIN_USER))
     })
 
+    it("asks and signs with a server-held key under the request's sign permission", async () => {
+        const {client, roles} = recordingClient()
+        const api = createSigningApi(client, undefined, {
+            holds: holding(IPermissions.SIGN_CLOSE_VOTING),
+        })
+        await api.serverHeldSigning?.()
+        await api.getRequest("req-1")
+        await api.approveServerHeld?.("req-1")
+        expect(roles).toEqual([
+            ["SigningServerHeldSigning", IPermissions.SIGN_CLOSE_VOTING],
+            ["SigningGetRequest", IPermissions.SIGN_CLOSE_VOTING],
+            ["SigningApproveServerHeld", IPermissions.SIGN_CLOSE_VOTING],
+        ])
+    })
+
     it("names no role without a permission check", async () => {
         const {client, roles} = recordingClient()
         await run(createSigningApi(client))
         expect(roles.map(([, role]) => role)).toEqual(Array(5).fill(undefined))
+    })
+})
+
+describe("server-held signing", () => {
+    const UNKNOWN_FIELD = "field 'signingServerHeldSigning' not found in type: 'query_root'"
+    /** What Hasura answers before it has the action, or for a role it doesn't serve it to. */
+    const unknownField = {
+        message: UNKNOWN_FIELD,
+        graphQLErrors: [
+            {
+                message: UNKNOWN_FIELD,
+                extensions: {
+                    code: "validation-failed",
+                    path: "$.selectionSet.signingServerHeldSigning",
+                },
+            },
+        ],
+    }
+    const client = (availability: unknown = "available") => ({
+        query: jest.fn(async (_options: {query: DocumentNode}) => ({
+            data: {signingServerHeldSigning: {availability}},
+        })),
+        mutate: jest.fn(async (_options: {mutation: DocumentNode; variables?: object}) => ({
+            data: {signingApproveServerHeld: {status: "waiting", count: 1, required: 2}},
+        })),
+    })
+
+    it("asks once and keeps the answer", async () => {
+        const fake = client()
+        const api = createSigningApi(fake as never)
+        await expect(api.serverHeldSigning?.()).resolves.toBe(
+            ServerHeldSigningAvailability.Available
+        )
+        await expect(api.serverHeldSigning?.()).resolves.toBe(
+            ServerHeldSigningAvailability.Available
+        )
+        expect(fake.query).toHaveBeenCalledTimes(1)
+        expect(operationName(fake.query.mock.calls[0][0].query)).toBe("SigningServerHeldSigning")
+    })
+
+    it.each([["not-configured"], ["unknown"], [null]])(
+        "reads an availability of %s as not configured",
+        async (availability) => {
+            await expect(
+                createSigningApi(client(availability) as never).serverHeldSigning?.()
+            ).resolves.toBe(ServerHeldSigningAvailability.NotConfigured)
+        }
+    )
+
+    it("reads a Hasura without the action as not configured", async () => {
+        const fake = client()
+        fake.query.mockRejectedValueOnce(unknownField)
+        await expect(createSigningApi(fake as never).serverHeldSigning?.()).resolves.toBe(
+            ServerHeldSigningAvailability.NotConfigured
+        )
+    })
+
+    it("asks again after a failed answer", async () => {
+        const fake = client()
+        fake.query.mockRejectedValueOnce(new Error("Failed to fetch"))
+        const api = createSigningApi(fake as never)
+        await expect(api.serverHeldSigning?.()).resolves.toBe(
+            ServerHeldSigningAvailability.NotConfigured
+        )
+        await expect(api.serverHeldSigning?.()).resolves.toBe(
+            ServerHeldSigningAvailability.Available
+        )
+        expect(fake.query).toHaveBeenCalledTimes(2)
+    })
+
+    it("signs with the request id alone", async () => {
+        const fake = client()
+        await expect(createSigningApi(fake as never).approveServerHeld?.("req-1")).resolves.toEqual(
+            {status: "waiting", count: 1, required: 2}
+        )
+        const [{mutation, variables}] = fake.mutate.mock.calls[0]
+        expect(operationName(mutation)).toBe("SigningApproveServerHeld")
+        expect(variables).toEqual({request_id: "req-1"})
+    })
+
+    it.each([
+        ["a stale sign-in", codedError("invalid", {reason: "fresh-login"}, 400), "fresh-login"],
+        [
+            "a stale sign-in left in the body",
+            actionError(
+                400,
+                '{"message":"x","extensions":{"code":"invalid","reason":"fresh-login"}}'
+            ),
+            "fresh-login",
+        ],
+        ["a document action", codedError("invalid", {reason: "document"}, 400), "other"],
+        ["a server without the keys", codedError("forbidden", {}, 403), "forbidden"],
+        ["a second signature", codedError("already-signed", {}, 422), "already-signed"],
+    ])("classifies %s", async (_label, error, kind) => {
+        const fake = client()
+        fake.mutate.mockRejectedValueOnce(error)
+        await expect(
+            createSigningApi(fake as never).approveServerHeld?.("req-1")
+        ).rejects.toMatchObject({kind})
     })
 })

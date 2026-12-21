@@ -202,16 +202,19 @@ services:
       - KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY=${KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY}
     entrypoint: /scripts/entrypoint.sh
 
-  # S3 emulator for the wbraid dev loop (packages/wbraid): its b4v6 bulletin
-  # board keeps every message body in S3. Opt-in profile — not started with the
-  # base stack; packages/wbraid/localstack.sh brings it up by name, which
-  # auto-enables the profile.
-  # The image is pinned to the 4.x line: from the 2026 calendar releases on,
-  # localstack/localstack:latest exits at startup without an auth token.
+  # S3 storage for wbraid (packages/wbraid): its b4v6 bulletin board keeps
+  # every message body in the wbraid-messages bucket, while postgres-b4v6 keeps
+  # only the rows that point at them. The bodies must outlive a restart, so this
+  # is MinIO with a named volume: LocalStack keeps no state across restarts
+  # without a paid license (meta#15323). The service keeps the name and address
+  # LocalStack had (port 4566, alias localhost.localstack.cloud), which the
+  # modes, forwarded ports, signed URLs and scripts already use.
+  # Removed only on purpose, e.g. with `docker compose down -v`.
   localstack:
     profiles: ["full", "base", "wbraid"]
     container_name: ${DEVCONTAINER_NAME_PREFIX:-}localstack
-    image: "localstack/localstack:4@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a"
+    image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
+    restart: unless-stopped
     ports:
       - "4566:4566"
     networks:
@@ -221,35 +224,40 @@ services:
           # and this service inside Compose, without host-file changes.
           - localhost.localstack.cloud
     environment:
-      - HOSTNAME_EXTERNAL=localhost
-      - S3_HOSTNAME=localhost:4566
+      # Dev-only credentials, shared with b4v6 and configure-localstack. MinIO
+      # refuses a root password shorter than 8 characters.
+      - MINIO_ROOT_USER=wbraid-dev
+      - MINIO_ROOT_PASSWORD=wbraid-dev-storage
+    # MinIO allows browsers' CORS requests from any origin by default.
+    command: server --address :4566 /data
+    volumes:
+      - wbraid_storage:/data
     healthcheck:
-      test: [ "CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health" ]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4566/minio/health/live"]
       interval: 5s
       timeout: 10s
       retries: 25
       start_period: 5s
 
-  # Creates the wbraid-messages bucket and applies its CORS rules — the twin of
-  # what localstack.ps1 does inline on Windows.
+  # Creates the wbraid-messages bucket when it is missing — the twin of what
+  # localstack.sh and localstack.ps1 do outside Compose.
   configure-localstack:
     profiles: ["full", "base", "wbraid"]
     container_name: ${DEVCONTAINER_NAME_PREFIX:-}configure-localstack
     image: amazon/aws-cli
-    volumes:
-      - "${LOCAL_WORKSPACE_FOLDER:-..}/packages/wbraid/s3-cors.json:/aws/s3-cors.json:ro,z"
     depends_on:
       localstack:
         condition: service_healthy
     environment:
-      - AWS_ACCESS_KEY_ID=test
-      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_ACCESS_KEY_ID=wbraid-dev
+      - AWS_SECRET_ACCESS_KEY=wbraid-dev-storage
       - AWS_DEFAULT_REGION=us-east-1
+      - AWS_ENDPOINT_URL=http://localstack:4566
     entrypoint: /bin/sh
     command: >-
-      -c "aws --endpoint-url=http://localstack:4566 s3 mb s3://wbraid-messages 2>/dev/null;
-      aws --endpoint-url=http://localstack:4566 s3api put-bucket-cors
-      --bucket wbraid-messages --cors-configuration file:///aws/s3-cors.json"
+      -c "aws s3api head-bucket --bucket wbraid-messages 2>/dev/null ||
+      aws s3api create-bucket --bucket wbraid-messages >/dev/null ||
+      aws s3api head-bucket --bucket wbraid-messages"
 
   postgres-b4v6:
     profiles: ["full", "base", "wbraid"]
@@ -277,8 +285,9 @@ services:
 
   # The supplied wbraid board server stores protocol rows in PostgreSQL.
   # AWS_ENDPOINT_URL is embedded in presigned URLs fetched by workers and
-  # trustees, so it must be reachable from those clients. LocalStack's loopback
-  # DNS hostname has a Compose alias above for container clients.
+  # trustees, so it must be reachable from those clients. The loopback DNS
+  # hostname localhost.localstack.cloud has a Compose alias above for container
+  # clients.
   b4v6:
     profiles: ["full", "base", "wbraid"]
     image: sequentech.local/cargo-packages
@@ -324,8 +333,8 @@ services:
       WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
       DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
       AWS_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
+      AWS_ACCESS_KEY_ID: wbraid-dev
+      AWS_SECRET_ACCESS_KEY: wbraid-dev-storage
       AWS_REGION: us-east-1
       S3_BUCKET_NAME: wbraid-messages
     healthcheck:
@@ -381,6 +390,14 @@ services:
     ]
 
   graphql-engine:
+    healthcheck:
+      # The cli-migrations entrypoint applies metadata and migrations before it
+      # serves on 8080, so healthy means the schema Harvest/Windmill check exists.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+      start_period: 30s
     profiles: ["full", "base"]
     image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
     container_name: ${DEVCONTAINER_NAME_PREFIX:-}hasura
@@ -610,11 +627,13 @@ services:
     ports:
       - ${SCANOVATE_LIVENESS_PORT}:5050
     # Keycloak's token verification and result callback, which carry a secret
-    # the voter's browser never sees, and Sequent's theme of the capture page.
+    # the voter's browser never sees, Sequent's theme of the capture page and
+    # its texts in Filipino, next to the image's English and Hebrew ones.
     # The other configuration files are the image's own.
     volumes:
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/service_config.json:/app/config/service_config.json:ro,z
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/sequent_ui.json:/app/config/sequent_ui.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/locales/tl.json:/app/config/locales/default/tl.json:ro,z
     depends_on:
       - scanovate-presentation-detection
       - scanovate-injection-detection
@@ -654,7 +673,7 @@ services:
   scanovate-ocr:
     profiles: ["scanovate"]
     container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-ocr
-    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/ocr:version_3.9.0_aefa131_285
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/ocr:version_3.9.0_bec7df8_295
     restart: unless-stopped
     environment:
       MODE: onprem
@@ -663,13 +682,41 @@ services:
     ports:
       - ${SCANOVATE_OCR_PORT}:5040
     # Keycloak's token verification and result callback, as for Liveness Plus,
-    # Sequent's theme of the capture page, and the image's own page with the
-    # preview unmirrored on desktop browsers too (scripts/dev/test_scanovate_ocr_page.py).
+    # Sequent's theme of the capture page and its camera settings per device
+    # (sequent_video.json), and its texts in Filipino. The page itself is the
+    # image's own (scripts/dev/test_scanovate_ocr_page.py).
     volumes:
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/service_config.json:/app/config/service_config.json:ro,z
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/sequent_ui.json:/app/config/sequent_ui.json:ro,z
-      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/video_config_no_mirror.json:/app/config/video_config_no_mirror.json:ro,z
-      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/index.html:/app/static/index.html:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/sequent_video.json:/app/config/sequent_video.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/locales/tl.json:/app/config/locales/default/tl.json:ro,z
+
+  # viz-ocr (packages/viz-ocr-service): reads the passport's printed middle
+  # name for Keycloak, which calls it at http://viz-ocr:5080 after liveness
+  # and face match (VIZ_OCR_URL). Stateless and CPU only, non-root and
+  # read-only, as in the server (beyond airgap/kubernetes/viz-ocr). With the
+  # Scanovate services, whose OCR image it reads; without it Keycloak keeps
+  # today's flow (tier C).
+  viz-ocr:
+    profiles: ["scanovate"]
+    image: sequentech.local/viz-ocr
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}viz-ocr
+    build:
+      context: ../packages/viz-ocr-service
+    restart: unless-stopped
+    environment:
+      VIZ_OCR_UPSIDE_DOWN: ${VIZ_OCR_UPSIDE_DOWN:-search_again}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2
+    mem_limit: 1g
+    # No healthcheck: the image may have no shell or curl, and nothing waits
+    # on it. The server probes its GET /healthz.
 
   harvest-edge:
     profiles: ["full", "base"]
@@ -694,6 +741,8 @@ services:
     volumes_from:
       - devcontainer
     depends_on:
+      graphql-engine:
+        condition: service_healthy
       devcontainer:
         condition: service_started
       task-queues-setup:
@@ -719,11 +768,26 @@ services:
       MONITORING_VOTER_FULL_PASS_SECONDS: ${MONITORING_VOTER_FULL_PASS_SECONDS:-300}
       RUST_BACKTRACE: ${RUST_BACKTRACE}
       SUPER_ADMIN_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+      # Signers' server-held keys: the signing service and the client
+      # certificate Harvest presents to it. Blank: no server-held keys.
+      SIGNING_HSM_URL: ${SIGNING_HSM_URL:-}
+      SIGNING_HSM_CA: ${SIGNING_HSM_CA:-}
+      SIGNING_HSM_CLIENT_CERT: ${SIGNING_HSM_CLIENT_CERT:-}
+      SIGNING_HSM_CLIENT_KEY: ${SIGNING_HSM_CLIENT_KEY:-}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
       # The OVCS's identity, as the ER transmission packages it re-seals name it.
-      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-}
-      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-}
-      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-}
-      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-}
+      # A blank local value falls back to .env.development's demo identity
+      # (kept equal by scripts/dev/test_compose_environment.py); set a
+      # non-blank one to override.
+      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-SQUNT420535311}
+      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-SEQ-NT-52706782}
+      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-192.168.1.67}
+      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-3C:7E:5A:89:4D:2F}
       WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS: ${WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS:-86400}
       LOG_LEVEL: ${LOG_LEVEL}
       ROCKET_ADDRESS: ${ROCKET_ADDRESS}
@@ -844,9 +908,9 @@ services:
       MESSAGING_FAKE_PROVIDER_ROUTES: ${MESSAGING_FAKE_PROVIDER_ROUTES:-}
       # Provider API addresses; the development .env points them at the
       # fake provider routes. Unset or blank leaves each account's own.
-      MESSAGING_META_GRAPH_URL: ${MESSAGING_META_GRAPH_URL:-}
-      MESSAGING_INFOBIP_URL: ${MESSAGING_INFOBIP_URL:-}
-      MESSAGING_AWS_ENDPOINT_URL: ${MESSAGING_AWS_ENDPOINT_URL:-}
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
     networks:
       - default
       - monitoring-renderer
@@ -1169,6 +1233,8 @@ services:
     volumes_from:
       - devcontainer
     depends_on:
+      graphql-engine:
+        condition: service_healthy
       devcontainer:
         condition: service_started
       postgres-keycloak:
@@ -1193,6 +1259,12 @@ services:
       HASURA_ENDPOINT: ${HASURA_ENDPOINT}
       KEYCLOAK_URL: ${KEYCLOAK_URL}
       KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS: ${KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS:-30}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
       ELECTORAL_LOG_PG_HOST: ${ELECTORAL_LOG_PG_HOST}
       ELECTORAL_LOG_PG_PORT: ${ELECTORAL_LOG_PG_PORT}
       ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
@@ -1208,6 +1280,7 @@ services:
       # Granted read access to each election event's database when it is created.
       ELECTORAL_LOG_PG_READER_USER: ${ELECTORAL_LOG_PG_READER_USER:-electoral_log_reader}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_TENANT_SIGNER_POLICY: ${ELECTORAL_LOG_TENANT_SIGNER_POLICY:-software}
       ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
       AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
       AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}
@@ -1236,9 +1309,9 @@ services:
       # Provider API addresses, the same as harvest's: the development .env
       # points them at harvest's fake provider routes. Unset or blank leaves
       # each account's own.
-      MESSAGING_META_GRAPH_URL: ${MESSAGING_META_GRAPH_URL:-}
-      MESSAGING_INFOBIP_URL: ${MESSAGING_INFOBIP_URL:-}
-      MESSAGING_AWS_ENDPOINT_URL: ${MESSAGING_AWS_ENDPOINT_URL:-}
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
 
       KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY: ${KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY}
       KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY: ${KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY}
@@ -1255,10 +1328,13 @@ services:
       KIOSK_VOTING_PORTAL_URL: ${KIOSK_VOTING_PORTAL_URL:-}
       RESULTS_PORTAL_URL: ${RESULTS_PORTAL_URL}
       # The OVCS's identity, as its ER transmission packages name it.
-      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-}
-      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-}
-      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-}
-      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-}
+      # A blank local value falls back to .env.development's demo identity
+      # (kept equal by scripts/dev/test_compose_environment.py); set a
+      # non-blank one to override.
+      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-SQUNT420535311}
+      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-SEQ-NT-52706782}
+      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-192.168.1.67}
+      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-3C:7E:5A:89:4D:2F}
       KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL}
       SMS_TRANSPORT_NAME: ${SMS_TRANSPORT_NAME}
       AWS_SNS_ATTRIBUTES: ${AWS_SNS_ATTRIBUTES}
@@ -1305,6 +1381,17 @@ services:
       WBRAID_B4_URL: http://b4v6:3005
       WBRAID_BOARD_DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
       WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      # b4's message bodies (its S3_BUCKET_NAME, AWS_ENDPOINT_URL and keys),
+      # which a tenant reset deletes with the tenant's boards.
+      WBRAID_B4_S3_BUCKET: wbraid-messages
+      WBRAID_B4_S3_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
+      WBRAID_B4_S3_ACCESS_KEY_ID: wbraid-dev
+      WBRAID_B4_S3_SECRET_ACCESS_KEY: wbraid-dev-storage
+      # Custom URLs, which deleting an election event or resetting a tenant
+      # removes (harvest creates them with the same settings).
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
+      CUSTOM_URLS_IP_DNS_CONTENT: ${CUSTOM_URLS_IP_DNS_CONTENT}
       DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
       BALLOT_VERIFIER_URL: ${BALLOT_VERIFIER_URL}
       ENV_SLUG: ${ENV_SLUG}
@@ -1371,9 +1458,9 @@ services:
       QUEUE_ARCHIVE_PURGE_INTERVAL_SECS: ${QUEUE_ARCHIVE_PURGE_INTERVAL_SECS:-3600}
       # Messaging, the same values as harvest and windmill.
       MESSAGING_WEBHOOKS_PUBLIC_URL: ${MESSAGING_WEBHOOKS_PUBLIC_URL}
-      MESSAGING_META_GRAPH_URL: ${MESSAGING_META_GRAPH_URL:-}
-      MESSAGING_INFOBIP_URL: ${MESSAGING_INFOBIP_URL:-}
-      MESSAGING_AWS_ENDPOINT_URL: ${MESSAGING_AWS_ENDPOINT_URL:-}
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
 
 networks:
   # Harvest and the monitoring renderer only; no route out.
@@ -1392,6 +1479,7 @@ volumes:
   b4v6_data:
   b4v6_db_data:
   b4v6_db_logs:
+  wbraid_storage:
   # Created by initialize-command.sh and never removed by Compose, not even by
   # `down --volumes`.
   devcontainer-nix:

@@ -171,6 +171,22 @@ If you save a label that your own user does not carry, the Admin Portal first sh
 
 Once an Election carries a label, admin users without that label no longer see it, or its contests, candidates and results, in the Admin Portal. This includes admin users with no labels at all, so make sure at least one admin user carries every label in use.
 
+### TEST Elections Carry Their Post's Label
+
+A Post (area) that has both an official Election and its TEST Election uses **one** permission label for both. The TEST Election carries exactly the same label as the official Election of its area, for example `BANGKOK` and not `BANGKOK-TEST`. There are no separate TEST labels to grant: an admin user who holds the Post's label sees both Elections. Voters are enrolled into the area only, never into a particular Election, so an enrolled voter can vote in both.
+
+The rule is enforced in three places:
+
+- **Configuration package preview**: a TEST Election whose label differs from its Post's is a blocker.
+- **Importer**: such an event is refused.
+- **Database**: when a change is committed, it is refused with **the TEST election … must carry the same permission label as its Post's official election**. This covers editing a label in the Admin Portal and adding an area link later. To relabel a Post, change the label of the official Election and of the TEST Election in the same save or transaction.
+
+To find Elections on a server whose label differs from another Election of the same area, run this query against the backend database. Areas that legitimately serve more than one Post are listed too.
+
+```sql
+SELECT DISTINCT e.tenant_id, e.election_event_id, ac.area_id, e.id, e.alias, e.permission_label FROM sequent_backend.election e JOIN sequent_backend.contest c ON c.election_id = e.id JOIN sequent_backend.area_contest ac ON ac.contest_id = c.id WHERE ac.area_id IN (SELECT ac2.area_id FROM sequent_backend.area_contest ac2 JOIN sequent_backend.contest c2 ON c2.id = ac2.contest_id JOIN sequent_backend.election e2 ON e2.id = c2.election_id GROUP BY ac2.area_id HAVING count(DISTINCT coalesce(btrim(e2.permission_label), '')) > 1) ORDER BY 1, 2, 3, 6;
+```
+
 ### Notes & Best Practices
 
 - Many settings here depend on or inherit from Election Event configurations (e.g., available languages, global voting channels). Always verify consistency between the Election Event and individual Election settings.

@@ -13,9 +13,11 @@ const mockOtherMutation = jest.fn()
 const mockNotify = jest.fn()
 const mockRefetch = jest.fn()
 const mockRefresh = jest.fn()
+const mockUseQuery = jest.fn()
+const mockUseGetOne = jest.fn()
 const mockRecord = {id: "event", status: {}, presentation: {}}
 const mockT = (key: string) => key
-let mockPublication: {id: string; is_generated: boolean} | undefined
+let mockPublication: {id: string; is_generated: boolean; annotations?: unknown} | undefined
 let mockTask: {id: string; execution_status: string; logs: Array<{log_text: string}>} | undefined
 
 jest.mock("@apollo/client", () => ({
@@ -28,17 +30,23 @@ jest.mock("@apollo/client", () => ({
               : mockOtherMutation,
         {},
     ],
-    useQuery: (_query: string, options: {skip?: boolean}) => ({
-        data: options.skip
-            ? undefined
-            : {sequent_backend_tasks_execution: mockTask ? [mockTask] : []},
-    }),
+    useQuery: (query: string, options: {skip?: boolean}) => {
+        mockUseQuery(query, options)
+        return {
+            data: options.skip
+                ? undefined
+                : {sequent_backend_tasks_execution: mockTask ? [mockTask] : []},
+        }
+    },
 }))
 jest.mock("react-admin", () => ({
     useNotify: () => mockNotify,
     useRefresh: () => mockRefresh,
     useRecordContext: () => mockRecord,
-    useGetOne: () => ({refetch: mockRefetch, data: mockPublication}),
+    useGetOne: (...args: unknown[]) => {
+        mockUseGetOne(...args)
+        return {refetch: mockRefetch, data: mockPublication}
+    },
 }))
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT})}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
@@ -50,7 +58,7 @@ jest.mock("@/providers/AuthContextProvider", () => ({
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_POLL_INTERVAL_MS: 100},
+        globalSettings: {QUERY_POLL_INTERVAL_MS: 100, QUERY_FAST_POLL_INTERVAL_MS: 20},
     }),
 }))
 jest.mock("@/lib/helpers", () => ({convertToNumber: () => undefined}))
@@ -61,11 +69,26 @@ jest.mock("@sequentech/ui-core", () => ({
     EInitializeReportPolicy: {REQUIRED: "required"},
 }))
 jest.mock("./PublishList", () => ({
-    PublishList: ({onGenerate}: {onGenerate: () => void}) =>
-        require("react").createElement("button", {onClick: onGenerate}, "Publish changes"),
+    PublishList: ({
+        onGenerate,
+        setBallotPublicationId,
+    }: {
+        onGenerate: () => void
+        setBallotPublicationId: (id: string) => void
+    }) =>
+        require("react").createElement(
+            "div",
+            null,
+            require("react").createElement("button", {onClick: onGenerate}, "Publish changes"),
+            require("react").createElement(
+                "button",
+                {onClick: () => setBallotPublicationId("publication")},
+                "View publication"
+            )
+        ),
 }))
 jest.mock("./PublishGenerate", () => ({
-    PublishGenerate: ({onPublish, onGenerate, onBack, status, data}: any) =>
+    PublishGenerate: ({onPublish, onGenerate, onBack, status, data, skippedElections}: any) =>
         require("react").createElement(
             "div",
             null,
@@ -76,6 +99,15 @@ jest.mock("./PublishGenerate", () => ({
                 "span",
                 {"data-testid": "detail-state"},
                 `${status}/${data?.current?.ballot_publication_id ?? "empty"}`
+            ),
+            require("react").createElement(
+                "span",
+                {"data-testid": "skipped-elections"},
+                (skippedElections ?? [])
+                    .map(({election_id, reason}: {election_id: string; reason: string}) =>
+                        [election_id, reason].join(":")
+                    )
+                    .join(",")
             )
         ),
 }))
@@ -83,7 +115,10 @@ jest.mock("./EditPreview", () => ({EditPreview: () => null}))
 jest.mock("./FiredTransitions", () => ({FiredTransitions: () => null}))
 jest.mock("./SkippedElectionsAlert", () => ({SkippedElectionsAlert: () => null}))
 jest.mock("./InitializationCountryDialog", () => ({InitializationCountryDialog: () => null}))
-jest.mock("@/hooks/useSignedAction", () => ({useSignedAction: () => () => false}))
+jest.mock("@/hooks/useSignedAction", () => ({
+    useSignedAction: () => () => false,
+    useOptionalSigningRequest: () => null,
+}))
 jest.mock("@/components/FormDialog", () => ({__esModule: true, default: () => null}))
 
 const props = {electionEventId: "event", type: EPublishType.Event}
@@ -102,6 +137,42 @@ beforeEach(() => {
             },
         },
     })
+})
+
+it("polls a running generation at the fast interval", async () => {
+    render(React.createElement(Publish, props))
+    await act(async () => fireEvent.click(screen.getByText("Publish changes")))
+    await screen.findByText("Publish ballot")
+    const taskQueries = mockUseQuery.mock.calls.filter(([query]) =>
+        query.includes("query GetTaskById(")
+    )
+    expect(taskQueries.at(-1)?.[1]).toMatchObject({
+        variables: {task_id: "task"},
+        skip: false,
+        pollInterval: 20,
+    })
+})
+
+it("polls the election's record only on the election's Publish tab", () => {
+    const view = render(
+        React.createElement(Publish, {
+            ...props,
+            electionId: "election",
+            type: EPublishType.Election,
+        })
+    )
+    expect(mockUseGetOne).toHaveBeenCalledWith(
+        "sequent_backend_election",
+        {id: "election"},
+        {enabled: true, refetchInterval: 100}
+    )
+    mockUseGetOne.mockClear()
+    view.rerender(React.createElement(Publish, props))
+    expect(mockUseGetOne).toHaveBeenCalledWith(
+        "sequent_backend_election",
+        {id: undefined},
+        {enabled: false, refetchInterval: 100}
+    )
 })
 
 it("keeps an asynchronous generation failure visible on the publication details", async () => {
@@ -226,4 +297,63 @@ it("keeps a generated publication ready to retry after publishing fails", async 
     const readyState = screen.getByTestId("detail-state").textContent
     await act(async () => fireEvent.click(screen.getByText("Publish ballot")))
     expect(screen.getByTestId("detail-state").textContent).toEqual(readyState)
+})
+
+describe("elections an event publication leaves out", () => {
+    const skipped = [
+        {election_id: "madrid", election_name: "Madrid Post", reason: "keys-ceremony-missing"},
+        {election_id: "lisbon", election_name: null, reason: "keys-ceremony-unfinished"},
+    ]
+    const generated = (skippedElections: unknown) => ({
+        data: {
+            generate_ballot_publication: {
+                ballot_publication_id: "publication",
+                task_execution: {id: "task"},
+                skipped_elections: skippedElections,
+            },
+        },
+    })
+
+    it("lists the ones an event-level Generate left out", async () => {
+        mockGenerate.mockResolvedValueOnce(generated(skipped))
+        render(React.createElement(Publish, props))
+        await act(async () => fireEvent.click(screen.getByText("Publish changes")))
+        expect(screen.getByTestId("skipped-elections").textContent).toBe(
+            "madrid:keys-ceremony-missing,lisbon:keys-ceremony-unfinished"
+        )
+    })
+
+    it("lists them again from the publication when it is opened", async () => {
+        mockPublication = {
+            id: "publication",
+            is_generated: false,
+            annotations: {skipped_elections: [skipped[0], {election_name: "No id"}]},
+        }
+        render(React.createElement(Publish, props))
+        await act(async () => fireEvent.click(screen.getByText("View publication")))
+        expect(screen.getByTestId("skipped-elections").textContent).toBe(
+            "madrid:keys-ceremony-missing"
+        )
+    })
+
+    it("lists none on a Post's Publish tab", async () => {
+        mockGenerate.mockResolvedValueOnce(generated(skipped))
+        mockPublication = {
+            id: "publication",
+            is_generated: false,
+            annotations: {skipped_elections: skipped},
+        }
+        render(
+            React.createElement(Publish, {
+                ...props,
+                electionId: "election",
+                type: EPublishType.Election,
+            })
+        )
+        await act(async () => fireEvent.click(screen.getByText("Publish changes")))
+        expect(screen.getByTestId("skipped-elections").textContent).toBe("")
+        await act(async () => fireEvent.click(screen.getByText("Back")))
+        await act(async () => fireEvent.click(screen.getByText("View publication")))
+        expect(screen.getByTestId("skipped-elections").textContent).toBe("")
+    })
 })

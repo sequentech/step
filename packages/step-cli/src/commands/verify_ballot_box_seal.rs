@@ -29,7 +29,7 @@ use std::fs::File;
 use std::path::Path;
 
 /// Width of the check name column.
-const LABEL_WIDTH: usize = 18;
+pub(crate) const LABEL_WIDTH: usize = 18;
 /// Characters of the close request id shown.
 const REQUEST_ID_SHOWN: usize = 8;
 /// Ballot IDs listed per CastVote difference.
@@ -68,14 +68,14 @@ pub struct VerifyBallotBoxSeal {
 
 /// A line's mark.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mark {
+pub(crate) enum Mark {
     Pass,
     Fail,
     Warn,
     NotChecked,
 }
 
-fn line(mark: Mark, label: &str, detail: &str) {
+pub(crate) fn line(mark: Mark, label: &str, detail: &str) {
     let mark = match mark {
         Mark::Pass => "✓".green(),
         Mark::Fail => "✗".red(),
@@ -85,7 +85,7 @@ fn line(mark: Mark, label: &str, detail: &str) {
     println!("{mark} {label:<LABEL_WIDTH$} {detail}");
 }
 
-fn header(label: &str, detail: &str) {
+pub(crate) fn header(label: &str, detail: &str) {
     println!("{label:<HEADER_WIDTH$}{detail}");
 }
 
@@ -244,7 +244,7 @@ impl VerifyBallotBoxSeal {
 /// The record's election and area names are not signed on their own, but
 /// the signed statement's description holds them: they are verified when
 /// the record's names give back that exact description.
-fn names_are_signed(record: &SealRecord, check: &SealCheck) -> bool {
+pub(crate) fn names_are_signed(record: &SealRecord, check: &SealCheck) -> bool {
     ballot_box_sealed_description(
         &record.election.name,
         &record.area.name,
@@ -304,7 +304,7 @@ fn print_header(record: &SealRecord, check: &SealCheck, names_signed: bool) {
 }
 
 /// Unix seconds as `2028-05-08 11:01:14 UTC`.
-fn readable_time(unix_seconds: u64) -> String {
+pub(crate) fn readable_time(unix_seconds: u64) -> String {
     i64::try_from(unix_seconds)
         .ok()
         .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
@@ -330,7 +330,7 @@ fn step_label(step: SealCheckStep) -> &'static str {
 
 /// The verification stops at the first failure, and its checks do not run
 /// in a fixed order, so only the failed one is reported.
-fn print_failure(error: &SealCheckError) {
+pub(crate) fn print_failure(error: &SealCheckError) {
     line(Mark::Fail, step_label(error.step), &error.reason);
     line(
         Mark::NotChecked,
@@ -461,7 +461,7 @@ fn print_checks(
 /// Where the record says the seal's entry is: its leaf in the event's log,
 /// which copies of the log keep, or the entry id in the database that stored
 /// it for a record written before leaves were recorded.
-fn log_entry_text(entry: &SealRecordLogEntry) -> String {
+pub(crate) fn log_entry_text(entry: &SealRecordLogEntry) -> String {
     match (&entry.log_uid, entry.leaf_index) {
         (Some(log_uid), Some(leaf_index)) => format!("leaf {leaf_index} of log {log_uid}"),
         _ => format!("#{}", entry.id),
@@ -599,7 +599,7 @@ fn print_cast_votes(check: &SealCheck, path: &str) -> Result<bool> {
 }
 
 /// `1342` as `1,342`.
-fn thousands(value: u64) -> String {
+pub(crate) fn thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {

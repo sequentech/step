@@ -101,8 +101,9 @@ hasura migrate status --database-name backend-db --endpoint http://graphql-engin
 cd ..
 ```
 
-Expect `metadata is consistent`, and `create_monitoring_tables` and
-`monitoring_snapshot_indexes` `Present` in both columns. From the host, use
+Expect `metadata is consistent`, and every monitoring migration, from
+`create_monitoring_tables` to `monitoring_helpdesk_issue`, `Present` in both
+columns. From the host, use
 `http://127.0.0.1:8080` instead of `http://graphql-engine:8080`.
 
 ### Permissions
@@ -111,12 +112,13 @@ Expect `metadata is consistent`, and `create_monitoring_tables` and
 |---|---|---|
 | `monitoring-view` | See the dashboards, View data, export. | `admin`, `admin-light` |
 | `monitoring-configure` | Configure widget, Edit dashboard, theme, Duplicate, Reset to preset, set mode. Also needs `election-event-write`. | `admin` |
+| `monitoring-helpdesk-write` | **Helpdesk issues**: list issues, log them and change their status. | `admin` |
 
 The event's Dashboard tab also needs `admin-dashboard-view`, and an
 election's needs `election-dashboard-tab` (`admin` has both; `admin-light`
 lacks `election-dashboard-tab`). Keycloak imports the realm only when it does
-not exist yet: on an older dev volume, add the two roles to the groups by
-hand in the Keycloak console (http://127.0.0.1:8090, `admin` / `admin`).
+not exist yet: on an older dev volume, add the roles to the groups by hand
+in the Keycloak console (http://127.0.0.1:8090, `admin` / `admin`).
 
 ### A scenario event
 
@@ -128,7 +130,7 @@ scripts/dev/step-dev scenario urls completed-ceremony
 
 `completed-ceremony` imports a synthetic event with keys, published ballots
 and online voting open (`messaging` and `messaging-second-organization` add
-messaging on the fake provider; see
+messaging on the local provider; see
 [Messaging development](../14-messaging/03-messaging-development.md#scenarios)). Its main election has areas A (4 voters) and B (2);
 its grace election has area C (2). `urls` prints the voting and admin links,
 the voter usernames and their shared password, and the administrator
@@ -288,9 +290,10 @@ the write protocols.
    gql 'mutation ($event: uuid!) { monitoringResetToPreset(election_event_id: $event, preset_id: "comelec") { generation warnings { code path message } } }' \
      "{\"event\": \"$EVENT\"}"
    ```
-   *Expect* a `generation`, and `CONFIGURED`, `comelec`, version 2 in
-   `monitoring_event`. On an event that already shows monitoring, **Edit
-   dashboard → Reset to preset** does the same from the portal.
+   *Expect* a `generation`, and `CONFIGURED`, `comelec` and the `version`
+   of the preset's `preset.yaml` in `monitoring_event`. On an event that
+   already shows monitoring, **Edit dashboard → Reset to preset** does the
+   same from the portal.
 3. **First snapshot.** Within about 30 seconds a `COMPLETE` run appears and
    `live_snapshot_revision` points at it; the Windmill log shows
    `Monitoring snapshot pass, outcome=Completed { revision: …, figures_written: … }`.
@@ -328,11 +331,42 @@ the write protocols.
    ```
    An unknown username counts as `UNREGISTERED`, for the whole event only,
    and the widget says so.
-8. **Not connected sources.** *Expect* **Helpdesk issues** on the Overview
-   to show "Not connected · no helpdesk system is connected" and "Nothing is
-   shown until it is.", never a zero; the same for test voting, voting
-   credentials, final testing and lockdown and attack detections on their
-   dashboards. `monitoring_snapshot_source` records them:
+8. **Interim sources.** Helpdesk and attack detections are counted by
+   interim rules, and their widgets say so under the chart.
+   - **Helpdesk.** Choose **Helpdesk issues** in the dashboard header and
+     log an issue for the main election, with a category such as
+     `Sign-in`. *Expect* it under **Pending**. After the next pass,
+     **Helpdesk issues** (on the Overview and the **Helpdesk** dashboard)
+     shows Issues reported 1 and Still open 100.0%, **Pending issues by
+     Post** shows the main election with 1, and both show "Interim figures:
+     issues recorded in Step until a helpdesk system is connected." Mark
+     the issue **Resolved**. *Expect* it under **Resolved** at once, and
+     after the next pass Still open 0.0%, Issues reported still 1, and the
+     election's pending count at 0. The same list through GraphQL, where
+     `resolved_at` is set exactly when `status` is `RESOLVED`:
+     ```sh
+     gql 'query ($event: uuid!) { monitoringListHelpdeskIssues(election_event_id: $event) { total issues { post category status reported_at resolved_at } } }' \
+       "{\"event\": \"$EVENT\"}"
+     ```
+   - **Attack detections.** Sign in to the voting link with a username
+     that matches no account 20 times (the default
+     `credential_stuffing_failures`), all within one quarter hour of UTC.
+     Or fail one voter's password until Keycloak locks the account; the
+     event realm's brute-force detection (Keycloak console, **Realm
+     settings** > **Security defenses**) says after how many failures.
+     *Expect*, after the next pass, **Attack detections** on its dashboard
+     to count 1 detection, under **Credential stuffing** or **Brute
+     force**, with "Interim figures: detections are counted from sign-in
+     events by Step's own rules until …'s attack detection feed is
+     connected." naming the owner the comelec preset sets. In
+     `monitoring_login_counter` (the query of step 7) the failures are one
+     `bucket_start` with 20 or more `LOGIN_ERROR` `UNREGISTERED` attempts,
+     and the lockout a `USER_DISABLED_BY_TEMPORARY_LOCKOUT` row.
+
+   Test voting and final testing and lockdown are counted too: with no ERT
+   test election and no closed final testing window they show zero test
+   votes and every Post **Not tested**. `monitoring_snapshot_source`
+   records each source's state; *expect* every source `CONNECTED`:
    ```sh
    psql_dev -c "SELECT s.source, s.election_set_key, s.producer_status, s.reason
      FROM sequent_backend.monitoring_snapshot_source s

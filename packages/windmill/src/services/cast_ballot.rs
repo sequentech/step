@@ -31,7 +31,8 @@ use sequent_core::types::hasura::core::ElectionEvent;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
-use voting_crypto::signing::{Signature, SigningKey};
+use voting_crypto::signing::SigningKey;
+use voting_crypto::voter_key::VoterSignature;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CastBallotInput {
@@ -115,8 +116,8 @@ fn check_cast_signature(
         cast_signature,
     )
     .map_err(|error| refused(&error))?;
-    Signature::from_b64_string(cast_signature)
-        .and_then(|signature| signature.to_b64_string())
+    VoterSignature::from_b64_string(cast_signature)
+        .map(|signature| signature.to_b64_string())
         .map_err(|error| refused(&error))
 }
 

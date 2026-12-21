@@ -32,7 +32,8 @@
 
 use sequent_core::types::ceremonies::{
     CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyFailure,
-    KeysCeremonyFailureReason, KeysCeremonyStatus, Log, Trustee, TrusteeStatus,
+    KeysCeremonyFailureReason, KeysCeremonyStatus, Log, Trustee,
+    TrusteeKeysCustody, TrusteeStatus,
 };
 
 use crate::committee::Committee;
@@ -79,6 +80,7 @@ pub fn initial_trustees(committee: &Committee) -> Vec<Trustee> {
         .map(|member| Trustee {
             name: member.name.clone(),
             status: TrusteeStatus::WAITING,
+            keys_custody: TrusteeKeysCustody::default(),
         })
         .collect()
 }
@@ -325,6 +327,7 @@ mod tests {
                     .map(|name| Trustee {
                         name: name.to_string(),
                         status: TrusteeStatus::WAITING,
+                        keys_custody: TrusteeKeysCustody::default(),
                     })
                     .collect(),
             },

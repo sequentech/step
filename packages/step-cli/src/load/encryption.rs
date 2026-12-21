@@ -47,7 +47,10 @@ pub fn encrypt_to(
         .unwrap_or_default();
     let multi =
         presentation.contest_encryption_policy == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
-    let sign = presentation.voter_signing_policy == Some(VoterSigningPolicy::WITH_SIGNATURE);
+    let sign = presentation
+        .voter_signing_policy
+        .as_ref()
+        .is_some_and(VoterSigningPolicy::signs_ballots);
     let ctx = RistrettoCtx;
     let mut output = BufWriter::new(output);
     for _ in 0..count {

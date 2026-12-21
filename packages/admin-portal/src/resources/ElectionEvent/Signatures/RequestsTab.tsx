@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {useHeldReportTitles} from "@/resources/Reports/heldReportRequests"
 import React, {useState} from "react"
 import {useTranslation} from "react-i18next"
 import {useEventZonedFormat} from "@/hooks/useZonedFormat"
@@ -29,13 +30,21 @@ import {requestStatusKey} from "@/lib/signing/status"
 import {SigningRequestStatus, type ISigningRequestListRow} from "@/lib/signing/types"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
 import {useSigningRequest} from "@/components/signing/SigningProvider"
-import {filterRequests, lastSignature, personName, requestStatus} from "./signingSettings"
+import {
+    RequestsView,
+    filterRequests,
+    isArchived,
+    lastSignature,
+    personName,
+    requestStatus,
+} from "./signingSettings"
 import {
     useExportRequests,
     useScopeNames,
     useSigningRequests,
     useWriteError,
 } from "./useSigningSettings"
+import {ArchiveRequestButton} from "./ArchiveRequestButton"
 import type {ISignaturesSubTabProps} from "./ProtectedActionsTab"
 
 const ALL = "all"
@@ -57,7 +66,10 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     const panel = useSigningRequest()
     const {requests, loading, error} = useSigningRequests(electionEventId)
     const {postName, countryName} = useScopeNames(electionEventId, true)
+    // A held report's request says which report it holds.
+    const heldTitle = useHeldReportTitles(electionEventId)
     const [status, setStatus] = useState<SigningRequestStatus | null>(null)
+    const [view, setView] = useState<RequestsView>(RequestsView.Active)
     const [exported, setExported] = useState<string | null>(null)
     const [exportRequests, {loading: exporting}] = useExportRequests()
     const time = useEventZonedFormat(electionEventId).format
@@ -89,8 +101,9 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     }
 
     const now = new Date()
-    const shown = filterRequests(requests, status, now)
+    const shown = filterRequests(requests, status, now, view)
     const title = (request: ISigningRequestListRow) =>
+        heldTitle(request.id) ??
         [
             t(`signing.actions.${request.action}.short`),
             request.election_id ? postName(request.election_id) : null,
@@ -137,6 +150,21 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                         ))}
                     </Select>
                 </FormControl>
+                <FormControl size="small" sx={{minWidth: 180}}>
+                    <InputLabel id="signing-request-view">{t("signing.requests.view")}</InputLabel>
+                    <Select
+                        labelId="signing-request-view"
+                        label={t("signing.requests.view")}
+                        value={view}
+                        onChange={(event) => setView(event.target.value as RequestsView)}
+                    >
+                        {Object.values(RequestsView).map((value) => (
+                            <MenuItem key={value} value={value}>
+                                {t(`signing.requests.views.${value}`)}
+                            </MenuItem>
+                        ))}
+                    </Select>
+                </FormControl>
                 <Box sx={{flex: 1}} />
                 {!access.requestsCancel && (
                     <Chip size="small" variant="outlined" label={t("signing.readOnly.chip")} />
@@ -167,7 +195,13 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                     <TableBody>
                         {shown.length === 0 && (
                             <TableRow>
-                                <TableCell colSpan={6}>{t("signing.requests.empty")}</TableCell>
+                                <TableCell colSpan={6}>
+                                    {t(
+                                        view === RequestsView.Archived
+                                            ? "signing.requests.emptyArchived"
+                                            : "signing.requests.empty"
+                                    )}
+                                </TableCell>
                             </TableRow>
                         )}
                         {shown.map((request) => {
@@ -227,6 +261,19 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                                                     )
                                                   : null}
                                         </Typography>
+                                        {isArchived(request) && request.archived_at && (
+                                            <Typography variant="body2" color="text.secondary">
+                                                {t("signing.requests.archivedOn", {
+                                                    time: time(request.archived_at),
+                                                })}
+                                            </Typography>
+                                        )}
+                                        {access.requestsCancel && (
+                                            <ArchiveRequestButton
+                                                electionEventId={electionEventId}
+                                                request={request}
+                                            />
+                                        )}
                                     </TableCell>
                                     <TableCell>{time(request.created_at)}</TableCell>
                                     <TableCell>
@@ -245,6 +292,11 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                                                   time: time(last.signed_at),
                                               })
                                             : "–"}
+                                        {last?.member_key_id ? (
+                                            <Typography variant="body2" color="text.secondary">
+                                                {t("signing.requests.serverHeldKey")}
+                                            </Typography>
+                                        ) : null}
                                     </TableCell>
                                     <TableCell sx={{fontFamily: "monospace"}}>
                                         {request.code}

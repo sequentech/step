@@ -93,7 +93,7 @@ impl SealEnvironment for TestEnvironment {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey> {
+    ) -> Result<electoral_log::signer::SharedSigner> {
         ProductionSealEnvironment
             .signing_key(hasura_transaction, tenant_id, election_event_id, board)
             .await
@@ -128,6 +128,7 @@ fn ballot(seed: &str) -> (String, String) {
         ballot_style_hash: seed.to_string(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     })
     .unwrap();
     let ballot_id = computed_ballot_id(&content, event_database::FORMAT).unwrap();

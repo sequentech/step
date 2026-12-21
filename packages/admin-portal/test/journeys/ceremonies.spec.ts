@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
-import {test, expect, TENANT_ID} from "./fixtures"
+import {test, expect, TENANT_ID, publishedBallotBoxes} from "./fixtures"
 import type {AdminPortal} from "./fixtures"
 import type {Page} from "@playwright/test"
 import {readFile} from "node:fs/promises"
@@ -264,6 +264,14 @@ async function completedTally(page: Page, portal: AdminPortal, returnedElectionI
     }
     table(portal, "sequent_backend_election", () => [election])
     table(portal, "sequent_backend_contest", () => [contest])
+    // The closed election's ballot box is sealed and on the board (Seal at close).
+    publishedBallotBoxes(portal, EVENT_ID, [
+        {
+            electionId: ELECTION_ID,
+            areaId: "80000000-0000-4000-8000-000000000001",
+            areaName: "Council area",
+        },
+    ])
     let created = false
     const session = {
         id: TALLY_ID,
