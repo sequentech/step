@@ -312,8 +312,13 @@ async fn discard_voter_ballots(
             .await?
             .store
     };
-    reject_voter_ballots_outside_sealed_boxes(&store, election_event_id, voter_id).await
+    let signer =
+        crate::services::ballot_box::ballot_box_signer(tenant_id, election_event_id).await?;
+    reject_voter_ballots_outside_sealed_boxes(&store, election_event_id, voter_id, &signer).await
 }
+
+/// Why a disabled Datafix voter's ballots are rejected, in their records.
+const DISCARD_REASON: &str = "The voter was disabled";
 
 /// Rejects the voter's pending and valid ballots, except those in sealed ballot
 /// boxes. Returns `false` when the voter has ballots in a sealed box, or one
@@ -322,16 +327,17 @@ async fn reject_voter_ballots_outside_sealed_boxes(
     store: &PostgresStore,
     election_event_id: &str,
     voter_id: &str,
+    signer: &electoral_log::signer::SharedSigner,
 ) -> anyhow::Result<bool> {
     let sealed = store
         .voter_sealed_boxes(election_event_id, voter_id)
         .await?;
     let discarded = if sealed.is_empty() {
         store
-            .reject_voter_ballots(election_event_id, voter_id)
+            .reject_voter_ballots(election_event_id, voter_id, DISCARD_REASON, signer)
             .await
     } else {
-        reject_unsealed_ballots(store, election_event_id, voter_id, &sealed).await
+        reject_unsealed_ballots(store, election_event_id, voter_id, &sealed, signer).await
     };
     let discarded = match discarded {
         Ok(discarded) => discarded,
@@ -366,6 +372,7 @@ async fn reject_unsealed_ballots(
     election_event_id: &str,
     voter_id: &str,
     sealed: &[(String, String)],
+    signer: &electoral_log::signer::SharedSigner,
 ) -> anyhow::Result<i64> {
     let mut rejected = 0;
     for ballot in store.voter_ballots(election_event_id, voter_id).await? {
@@ -382,6 +389,8 @@ async fn reject_unsealed_ballots(
                 &ballot.id,
                 ballot.status,
                 BallotStatus::Rejected,
+                DISCARD_REASON,
+                signer,
             )
             .await?
         {
@@ -880,24 +889,29 @@ mod postgres_wiring_tests {
             let format = BallotFormat::HashableBallot.to_string();
             let ballot_id = Uuid::new_v4().simple().to_string();
             let outcome = store
-                .accept_ballot(&AcceptBallot {
-                    election_event_id: event,
-                    election_id: &self.election,
-                    area_id: &self.area,
-                    voter_id: voter,
-                    ballot_id: &ballot_id,
-                    format: &format,
-                    content: "ciphertext",
-                    voter_signature: None,
-                    pseudonym_hash: &[0; 64],
-                    ballot_hash: &[0; 64],
-                    voting_channel: "ONLINE",
-                    status: BallotStatus::Valid,
-                    voter_ip: None,
-                    voter_country: None,
-                    username: None,
-                    allowed_votes: 0,
-                })
+                .accept_ballot(
+                    &AcceptBallot {
+                        election_event_id: event,
+                        election_id: &self.election,
+                        area_id: &self.area,
+                        voter_id: voter,
+                        ballot_id: &ballot_id,
+                        format: &format,
+                        content: "ciphertext",
+                        voter_signature: None,
+                        pseudonym_hash: &[0; 64],
+                        ballot_hash: &[0; 64],
+                        voting_channel: "ONLINE",
+                        status: BallotStatus::Valid,
+                        voter_ip: None,
+                        voter_country: None,
+                        username: None,
+                        allowed_votes: 0,
+                    },
+                    &electoral_log::signer::software(
+                        voting_crypto::signing::SigningKey::generate().unwrap(),
+                    ),
+                )
                 .await
                 .unwrap();
             match outcome {
@@ -956,11 +970,16 @@ mod postgres_wiring_tests {
         let other_voter = open.accept(&store, &event, "other-voter").await;
         sealed.seal(&store, &event).await;
 
-        assert!(
-            !reject_voter_ballots_outside_sealed_boxes(&store, &event, "voter")
-                .await
-                .unwrap()
-        );
+        assert!(!reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &event,
+            "voter",
+            &electoral_log::signer::software(
+                voting_crypto::signing::SigningKey::generate().unwrap()
+            )
+        )
+        .await
+        .unwrap());
         assert_eq!(
             status(&store, &event, "voter", &kept).await,
             BallotStatus::Valid
@@ -974,11 +993,16 @@ mod postgres_wiring_tests {
             BallotStatus::Valid
         );
 
-        assert!(
-            reject_voter_ballots_outside_sealed_boxes(&store, &event, "other-voter")
-                .await
-                .unwrap()
-        );
+        assert!(reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &event,
+            "other-voter",
+            &electoral_log::signer::software(
+                voting_crypto::signing::SigningKey::generate().unwrap()
+            )
+        )
+        .await
+        .unwrap());
         assert_eq!(
             status(&store, &event, "other-voter", &other_voter).await,
             BallotStatus::Rejected

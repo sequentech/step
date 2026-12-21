@@ -1243,6 +1243,7 @@ const frenchTranslation: TranslationType = {
                 ForensicRead: "Lecture forensique",
                 CastVoteSealKeyPublished: "Publication de la clé de chiffrement des votes exprimés",
                 BallotDatabaseSealed: "Base de données des bulletins scellée",
+                BallotStatusChanged: "Statut du bulletin modifié",
             },
             signingActivity: {
                 row: {
@@ -8089,7 +8090,7 @@ const frenchTranslation: TranslationType = {
                 loadError: "L'entrée n'a pas pu être lue.",
             },
             query: {
-                help: "Les requêtes s'exécutent sur la base de données du journal électoral de l'événement électoral dans une transaction en lecture seule. Ses tables sont electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending et ballot_box_sequencer ; trellis_logs décrit ses journaux Merkle.",
+                help: "Les requêtes s'exécutent sur la base de données du journal électoral de l'événement électoral dans une transaction en lecture seule. Ses tables sont electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board et ballot_box_sequencer ; trellis_logs décrit ses journaux Merkle.",
                 scope: "Chaque événement électoral a sa propre base de données : une requête lit un seul événement.",
                 chooseEvent: "Choisissez l'événement électoral à interroger.",
                 placeholder: "SELECT …",

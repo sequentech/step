@@ -16,7 +16,9 @@ use crate::services::insert_cast_vote::{
 use crate::services::receive_ballot::{format_signed_time, truncate_to_milliseconds};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
-use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, AcceptReceived};
+use electoral_log::adapters::ballot_box::{
+    AcceptBallot, AcceptOutcome, AcceptReceived, SignedCast,
+};
 use electoral_log::adapters::ballot_box_reads::BallotIdMatch;
 use electoral_log::adapters::ballot_box_received::{ReceivedBallot, ReceivedStatus};
 use electoral_log::adapters::events::ActivityMark;
@@ -306,14 +308,62 @@ pub fn sign_receipt(
 pub(crate) async fn accept_received_cast(
     accept: &AcceptBallot<'_>,
     received_cast: &ReceivedCast,
+    signing: &CastSigner<'_>,
 ) -> Result<(AcceptOutcome, DateTime<Utc>, CastReceipt), CastVoteError> {
-    accept_received_cast_with_network(accept, received_cast, None).await
+    accept_received_cast_with_network(accept, received_cast, None, signing).await
+}
+
+/// Who signs the records of a cast, and how.
+pub(crate) struct CastSigner<'a> {
+    pub tenant_id: &'a str,
+    /// The signer of the event's ballot box.
+    pub signer: &'a electoral_log::signer::SharedSigner,
+    /// A pseudonymous event's cast is recorded as its evidence, after the binding
+    /// of its received ballot, instead of the plain cast-vote record.
+    pub private: bool,
+}
+
+/// The records of a pseudonymous cast: the binding of its received ballot, then
+/// its evidence, with the receipt the ballot box signs for it.
+pub(crate) fn private_cast_records(
+    signing: &CastSigner<'_>,
+    accept: &AcceptBallot<'_>,
+    received: &ReceivedBallot,
+    cast_at: DateTime<Utc>,
+    cast_signature: &str,
+    receipt: &CastReceipt,
+) -> anyhow::Result<SignedCast> {
+    let mut cast = received.clone();
+    cast.status = ReceivedStatus::Cast;
+    cast.cast_at = Some(cast_at);
+    cast.cast_signature = Some(cast_signature.to_string());
+    cast.cast_receipt_signature = Some(receipt.cast_receipt_signature.clone());
+    let binding = crate::services::vote_privacy::received_log_entry(
+        signing.tenant_id,
+        &electoral_log::adapters::privacy::PendingReceivedBallot {
+            id: 0,
+            queued_at: received.received_at,
+            kind: electoral_log::adapters::privacy::ReceivedEvidenceKind::Received,
+            ballot: received.clone(),
+        },
+        signing.signer,
+    )?;
+    Ok(SignedCast {
+        cast: crate::services::vote_privacy::cast_record(
+            &cast,
+            signing.tenant_id,
+            accept.voting_channel,
+            signing.signer,
+        )?,
+        preceding: vec![binding],
+    })
 }
 
 pub(crate) async fn accept_received_cast_with_network(
     accept: &AcceptBallot<'_>,
     received_cast: &ReceivedCast,
     network: Option<(&str, Option<&str>, Option<&str>)>,
+    signing: &CastSigner<'_>,
 ) -> Result<(AcceptOutcome, DateTime<Utc>, CastReceipt), CastVoteError> {
     let (cast_at, receipt) = sign_receipt(received_cast)?;
     let received = &received_cast.received_ballot;
@@ -333,29 +383,52 @@ pub(crate) async fn accept_received_cast_with_network(
         cast_receipt_signature: &receipt.cast_receipt_signature,
     };
     let delivery_id = format!("cast:{}:{}", received.election_event_id, received.ballot_id);
-    let outcome = match network {
-        Some((ip, country, user_agent)) => {
-            store
-                .accept_received_ballot_with_forensics(
-                    accept,
-                    &accepted,
-                    &electoral_log::adapters::privacy::ForensicNetworkRecord {
-                        election_event_id: accept.election_event_id,
-                        election_id: Some(accept.election_id),
-                        area_id: Some(accept.area_id),
-                        event_kind: "cast",
-                        delivery_id: &delivery_id,
-                        pseudonym: accept.voter_id,
-                        ballot_id: Some(&received.ballot_id),
-                        ip,
-                        country,
-                        user_agent,
-                        recorded_at: cast_at,
-                    },
-                )
-                .await
+    let forensic = network.map(|(ip, country, user_agent)| {
+        electoral_log::adapters::privacy::ForensicNetworkRecord {
+            election_event_id: accept.election_event_id,
+            election_id: Some(accept.election_id),
+            area_id: Some(accept.area_id),
+            event_kind: "cast",
+            delivery_id: &delivery_id,
+            pseudonym: accept.voter_id,
+            ballot_id: Some(&received.ballot_id),
+            ip,
+            country,
+            user_agent,
+            recorded_at: cast_at,
         }
-        None => store.accept_received_ballot(accept, &accepted).await,
+    });
+    let outcome = if signing.private {
+        let signed = private_cast_records(
+            signing,
+            accept,
+            received,
+            cast_at,
+            &received_cast.cast_signature,
+            &receipt,
+        )
+        .map_err(|e| CastVoteError::BallotSignFailed(format!("{e:#}")))?;
+        store
+            .accept_received_ballot_signed(accept, &accepted, forensic.as_ref(), signed)
+            .await
+    } else {
+        match &forensic {
+            Some(forensic) => {
+                store
+                    .accept_received_ballot_with_forensics(
+                        accept,
+                        &accepted,
+                        forensic,
+                        signing.signer,
+                    )
+                    .await
+            }
+            None => {
+                store
+                    .accept_received_ballot(accept, &accepted, signing.signer)
+                    .await
+            }
+        }
     }
     .map_err(store_error)?;
     if outcome != AcceptOutcome::NotReceivable {
@@ -659,6 +732,11 @@ mod postgres_wiring_tests {
                     allowed_votes: 0,
                 },
                 received_cast,
+                &CastSigner {
+                    tenant_id: &uuid::Uuid::nil().to_string(),
+                    signer: &electoral_log::signer::software(SigningKey::generate().unwrap()),
+                    private: false,
+                },
             )
             .await
         }

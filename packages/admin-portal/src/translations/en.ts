@@ -1821,6 +1821,7 @@ const englishTranslation = {
                 ForensicRead: "Forensic read",
                 CastVoteSealKeyPublished: "Cast ballot encryption key published",
                 BallotDatabaseSealed: "Ballot database sealed",
+                BallotStatusChanged: "Ballot status changed",
             },
             signingActivity: {
                 row: {
@@ -8603,7 +8604,7 @@ const englishTranslation = {
                 loadError: "The record could not be read.",
             },
             query: {
-                help: "Queries run on the election event's electoral-log database in a read-only transaction. Its tables are electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending and ballot_box_sequencer; trellis_logs describes its Merkle logs.",
+                help: "Queries run on the election event's electoral-log database in a read-only transaction. Its tables are electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board and ballot_box_sequencer; trellis_logs describes its Merkle logs.",
                 scope: "Each election event has a database of its own, so a query reads one event.",
                 chooseEvent: "Choose the election event to query.",
                 placeholder: "SELECT …",

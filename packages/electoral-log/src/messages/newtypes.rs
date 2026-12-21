@@ -876,3 +876,26 @@ pub struct ElectoralLogContinuation {
     /// Hex-encoded SHA-256 root of the previous log.
     pub root: String,
 }
+
+/// The status a `BallotStatusChanged` record gives a cast ballot from then on. The
+/// name is the ballot's status, as its cast-vote record and the tally write it.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Deserialize,
+    Serialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Debug,
+    Display,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum BallotStatusChange {
+    /// An external confirmation, such as Datafix's, accepted a pending ballot.
+    Valid,
+    /// The ballot no longer counts as cast.
+    Rejected,
+}

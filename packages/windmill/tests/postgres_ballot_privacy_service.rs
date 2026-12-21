@@ -244,7 +244,14 @@ async fn real_services_match_cast_query_counts_and_report_receive_cast_cost() ->
             "service cast mode={mode} statements={} SQL={queries:?}",
             queries.len()
         );
-        counts.push(queries.len());
+        // Trellis reads and stores the subtrees an append needs and completes,
+        // which depends on the board's size, not on privacy.
+        counts.push(
+            queries
+                .iter()
+                .filter(|sql| !sql.contains("trellis_nodes"))
+                .count(),
+        );
     }
     assert_eq!(
         counts,
@@ -289,7 +296,7 @@ async fn real_services_match_cast_query_counts_and_report_receive_cast_cost() ->
             .client()
             .await?
             .query_one(
-                "SELECT count(*) FROM ballot_box_ballot WHERE election_event_id=$1::text::uuid",
+                "SELECT count(*) FROM cast_vote_records WHERE election_event_id=$1::text::uuid",
                 &[&fixture.event],
             )
             .await?

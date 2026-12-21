@@ -26,17 +26,19 @@ refusal uses SQLSTATE `42501`.
 
 | Trigger | Table | Refuses |
 | --- | --- | --- |
-| `ballot_box_seal_guard` | `ballot_box_ballot` (cloned to each event's partition) | Any insert, update or delete of a ballot whose ballot box (the old or new election and area) has a seal, sealed or failed: `ballot_box_sealed`. It also refuses writes from a transaction that is not at READ COMMITTED: `ballot_box_seal_requires_read_committed`. A stricter isolation level could read a snapshot older than the seal. |
-| `ballot_box_seal_guard_truncate` | `ballot_box_ballot` and each event's partition | A truncate while the table (or the event) holds a sealed box. |
+| `ballot_box_seal_guard_insert`, `_update`, `_delete` | `electoral_log_messages` | Any insert, update or delete of a record of a ballot board, a cast vote or a status change, whose ballot box (for an update, the old or new election and area) has a seal, sealed or failed: `ballot_box_sealed`. They run once per statement, so a batch of votes is checked once. They also refuse writes from a transaction that is not at READ COMMITTED: `ballot_box_seal_requires_read_committed`. A stricter isolation level could read a snapshot older than the seal. |
+| `ballot_box_seal_guard_truncate` | `electoral_log_messages` | A truncate while any box is sealed. |
 | `ballot_box_seal_permanence` | `ballot_box_seal` | Any update or delete of a seal: `ballot_box_seal_permanent`. |
 | `ballot_box_seal_permanence_truncate` | `ballot_box_seal` | Any truncate. |
 
 A write of a ballot takes the box's seal lock shared before it checks for a
 seal; the sealer takes the same lock exclusively, without waiting. So a write
 either commits before the sealer reads the box and is in the seal, or waits for
-the seal and is refused. The voters' table (`ballot_box_voter`) is changed only
-in the same statements as `ballot_box_ballot`, so guarding the ballots guards
-the whole box.
+the seal and is refused. The appender that accepts votes takes the locks and
+refuses a sealed box's votes itself, with an answer for each voter; the triggers
+refuse any other write. The voters' table (`ballot_box_voter`) is changed only
+in the transactions that append the box's records, so guarding the records
+guards the whole box.
 
 A seal and its `BallotBoxSealed` record (or, for a failed seal, its
 `BallotBoxSealFailed` record) are written to the event's database in one
@@ -86,9 +88,12 @@ PostgreSQL lets two kinds of role get past a trigger:
 The electoral-log application role owns every event database, and Harvest and
 windmill connect to the event databases as that role. Whoever holds that role's
 credentials, which every Harvest and windmill instance has, can disable
-`ballot_box_seal_guard`, change or delete the ballots of a sealed box, and
-enable the guard again. The guard stops application paths and mistakes; it
-does not stop someone who controls a service or its configuration. A separate
+the `ballot_box_seal_guard_*` triggers, change or delete the records of a
+sealed box, and enable them again. The guard stops application paths and
+mistakes; it does not stop someone who controls a service or its
+configuration. Each record's ballot is part of its leaf hash, so such a change
+also breaks the board's Merkle log, which a verifier of the board's checkpoints
+detects. A separate
 role that may only read and write the rows, while another role owns the
 schema, is a planned follow-up.
 
@@ -140,12 +145,12 @@ In an event's electoral-log database (named after the base database and the
 event's ID without hyphens):
 
 ```sql
--- Are the guards enabled? ('O' means enabled; ballot_box_seal_guard shows on the
--- partitioned table and on each event's partition.)
+-- Are the guards enabled? ('O' means enabled.)
 SELECT tgrelid::regclass AS table_name, tgname, tgenabled
 FROM pg_trigger
 WHERE tgname IN (
-  'ballot_box_seal_guard', 'ballot_box_seal_guard_truncate',
+  'ballot_box_seal_guard_insert', 'ballot_box_seal_guard_update',
+  'ballot_box_seal_guard_delete', 'ballot_box_seal_guard_truncate',
   'ballot_box_seal_permanence', 'ballot_box_seal_permanence_truncate'
 )
 ORDER BY 1, 2;

@@ -29,7 +29,7 @@ const AUDIT_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Pause between attempts to start an audit while another one runs.
 const AUDIT_LOCK_RETRY: Duration = Duration::from_secs(2);
 
-pub(crate) const COLUMNS: &str = "id, created, sender_pk, statement_timestamp, statement_kind, message, version, user_id, username, election_id, area_id, ballot_id";
+pub(crate) const COLUMNS: &str = "id, created, sender_pk, statement_timestamp, statement_kind, message, version, user_id, username, election_id, area_id, ballot_id, ballot_format, ballot_content, voter_signature, voting_channel, ballot_status";
 
 /// Role that may only read the election events' databases, for the super-admin
 /// tenant's console queries.
@@ -234,6 +234,8 @@ impl PostgresConnection {
 #[derive(Clone)]
 pub struct PostgresStore {
     pool: Pool,
+    /// The ballot boards' appenders of this process, shared by the store's clones.
+    appenders: super::ballot_box::Appenders,
 }
 
 impl PostgresStore {
@@ -246,7 +248,18 @@ impl PostgresStore {
         let pool = Pool::builder(Manager::new(config, tls))
             .max_size(pool_size)
             .build()?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            appenders: Default::default(),
+        })
+    }
+
+    pub(crate) fn appenders(&self) -> &super::ballot_box::Appenders {
+        &self.appenders
+    }
+
+    pub(crate) fn clone_pool(&self) -> Pool {
+        self.pool.clone()
     }
 
     /// The store of the database of `ELECTORAL_LOG_PG_DATABASE`.
@@ -636,19 +649,39 @@ pub(crate) async fn insert_records(
         .iter()
         .map(|head| head.as_ref().map(|(_, log_type)| log_type.as_str()))
         .collect();
+    let ballot = |field: fn(&BallotColumns) -> Option<&str>| -> Vec<Option<&str>> {
+        pending
+            .iter()
+            .map(|entry| entry.message.ballot.as_ref().and_then(field))
+            .collect()
+    };
+    let voter_signatures: Vec<Option<&[u8]>> = pending
+        .iter()
+        .map(|entry| {
+            entry
+                .message
+                .ballot
+                .as_ref()
+                .and_then(|ballot| ballot.voter_signature.as_deref())
+        })
+        .collect();
     let rows = tx
         .query(
             "INSERT INTO electoral_log_messages (board_name, delivery_id, created, sender_pk, \
              statement_timestamp, statement_kind, message, version, user_id, username, \
-             election_id, area_id, ballot_id, event_type, log_type) \
+             election_id, area_id, ballot_id, event_type, log_type, ballot_format, \
+             ballot_content, voter_signature, voting_channel, ballot_status) \
              SELECT $1, delivery_id, created, sender_pk, statement_timestamp, statement_kind, \
              message, version, user_id, username, election_id, area_id, ballot_id, \
-             event_type, log_type \
+             event_type, log_type, ballot_format, ballot_content, voter_signature, \
+             voting_channel, ballot_status \
              FROM UNNEST($2::TEXT[], $3::BIGINT[], $4::TEXT[], $5::BIGINT[], $6::TEXT[], \
              $7::BYTEA[], $8::TEXT[], $9::TEXT[], $10::TEXT[], $11::TEXT[], $12::TEXT[], \
-             $13::TEXT[], $14::TEXT[], $15::TEXT[]) WITH ORDINALITY AS r(delivery_id, created, \
+             $13::TEXT[], $14::TEXT[], $15::TEXT[], $16::TEXT[], $17::TEXT[], $18::BYTEA[], \
+             $19::TEXT[], $20::TEXT[]) WITH ORDINALITY AS r(delivery_id, created, \
              sender_pk, statement_timestamp, statement_kind, message, version, user_id, \
-             username, election_id, area_id, ballot_id, event_type, log_type, position) \
+             username, election_id, area_id, ballot_id, event_type, log_type, ballot_format, \
+             ballot_content, voter_signature, voting_channel, ballot_status, position) \
              ORDER BY position \
              ON CONFLICT (board_name, delivery_id) DO NOTHING RETURNING id, delivery_id",
             &[
@@ -667,6 +700,11 @@ pub(crate) async fn insert_records(
                 &optional(|m| &m.ballot_id),
                 &event_types,
                 &log_types,
+                &ballot(|b| b.format.as_deref()),
+                &ballot(|b| b.content.as_deref()),
+                &voter_signatures,
+                &ballot(|b| b.voting_channel.as_deref()),
+                &ballot(|b| Some(b.status.as_str())),
             ],
         )
         .await?;
@@ -745,7 +783,30 @@ pub(crate) fn decode(row: Row) -> Result<ElectoralLogMessage> {
         election_id: row.try_get("election_id")?,
         area_id: row.try_get("area_id")?,
         ballot_id: row.try_get("ballot_id")?,
+        ballot: ballot_columns(&row)?,
     })
+}
+
+/// The ballot columns of a record row, when the query read them and the record has
+/// them.
+fn ballot_columns(row: &Row) -> Result<Option<BallotColumns>> {
+    if !row
+        .columns()
+        .iter()
+        .any(|column| column.name() == "ballot_status")
+    {
+        return Ok(None);
+    }
+    let Some(status) = row.try_get::<_, Option<String>>("ballot_status")? else {
+        return Ok(None);
+    };
+    Ok(Some(BallotColumns {
+        format: row.try_get("ballot_format")?,
+        content: row.try_get("ballot_content")?,
+        voter_signature: row.try_get("voter_signature")?,
+        voting_channel: row.try_get("voting_channel")?,
+        status,
+    }))
 }
 
 /// Maximum IDs listed per audit finding.
@@ -1355,6 +1416,7 @@ mod tests {
                     election_id: None,
                     area_id: None,
                     ballot_id: None,
+                    ballot: None,
                 },
             })
         });

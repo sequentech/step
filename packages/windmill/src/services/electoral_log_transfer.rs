@@ -182,6 +182,20 @@ fn main_board_uid(manifest: &ExportManifest) -> Result<uuid::Uuid> {
     Ok(uid)
 }
 
+/// Whether a legacy archive of `election_event_id` may hold `board` open: the
+/// event's board, an election's audit board, or one of the event's ballot
+/// boards.
+fn legacy_open_board(election_event_id: &str, board: &str) -> bool {
+    event_of_board(board).ok().as_deref() == Some(election_event_id)
+        || board
+            .rsplit_once("election")
+            .is_some_and(|(_, id)| id.len() == 32 && uuid::Uuid::parse_str(id).is_ok())
+        || (0..electoral_log::adapters::ballot_box::BALLOT_BOARDS).any(|index| {
+            electoral_log::adapters::ballot_box::ballot_board_name(election_event_id, index)
+                .is_ok_and(|name| name == board)
+        })
+}
+
 /// What an import stored.
 #[derive(Debug)]
 pub struct ImportedElectoralLog {
@@ -221,17 +235,10 @@ pub async fn import_electoral_log(
                 .logs
                 .iter()
                 .filter(|log| log.state == LogState::Open)
-                .all(|log| {
-                    event_of_board(&log.checkpoint.log_name).ok().as_deref()
-                        == Some(manifest.election_event_id.as_str())
-                        || log
-                            .checkpoint
-                            .log_name
-                            .rsplit_once("election")
-                            .is_some_and(|(_, id)| {
-                                id.len() == 32 && uuid::Uuid::parse_str(id).is_ok()
-                            })
-                }),
+                .all(|log| legacy_open_board(
+                    &manifest.election_event_id,
+                    &log.checkpoint.log_name
+                )),
             "Legacy electoral-log archive has unrelated open event boards"
         );
         manifest.board_log_uid = Some(main_board_uid(&manifest)?);
@@ -336,6 +343,30 @@ mod tests {
     use super::*;
     use electoral_log::messages::newtypes::ElectoralLogCheckpointReason;
     use electoral_log::proofs::Uuid;
+
+    #[test]
+    fn a_legacy_archive_holds_open_only_its_events_boards() {
+        let event = "0d1b2c3d-4e5f-4071-8293-a4b5c6d7e8f9";
+        let other = "1d1b2c3d-4e5f-4071-8293-a4b5c6d7e8f9";
+        let ballots = |event: &str, index| {
+            electoral_log::adapters::ballot_box::ballot_board_name(event, index).unwrap()
+        };
+        assert!(legacy_open_board(
+            event,
+            "devtenant0d1b2c3d4e5f40718293a4b5c6d7e8f9event0d1b2c3d4e5f40718293a4b5c6d7e8f9"
+        ));
+        assert!(legacy_open_board(
+            event,
+            "devtenant0d1b2c3d4e5f40718293a4b5c6d7e8f9election2d1b2c3d4e5f40718293a4b5c6d7e8f9"
+        ));
+        assert!(legacy_open_board(event, &ballots(event, 0)));
+        assert!(legacy_open_board(event, &ballots(event, 3)));
+        assert!(!legacy_open_board(event, &ballots(other, 0)));
+        assert!(!legacy_open_board(
+            event,
+            "devtenant0d1b2c3d4e5f40718293a4b5c6d7e8f9event1d1b2c3d4e5f40718293a4b5c6d7e8f9"
+        ));
+    }
 
     #[test]
     fn export_files_are_told_apart_from_the_activity_logs() {

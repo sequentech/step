@@ -93,7 +93,7 @@ Show that the sealed ballot box no longer changes:
 | Delete the election | The Admin Portal checks for seals first and refuses: "This election has sealed ballot boxes and cannot be deleted. Archive its election event instead." The database refuses it through any other path. |
 | Delete the election event | The Admin Portal checks for seals first and refuses: "This election event has sealed ballot boxes and cannot be deleted. Archive it instead." The server refuses it through any other path, before anything is deleted. |
 | Change the event's contest encryption, delegated or weighted voting policy | Refused by the database: it can't change after voting has opened. |
-| In the event's electoral-log database, `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on the sealed box's rows of `ballot_box_ballot`, or moving a row to another area | Refused: `ERROR: ballot_box_sealed` (SQLSTATE `42501`), "The ballot box of election *id*, area *id* is sealed." The box keeps its rows. |
+| In the event's electoral-log database, `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on the sealed box's records in `electoral_log_messages` (its cast votes and status changes, on the event's ballot boards), or moving a record to another area | Refused: `ERROR: ballot_box_sealed` (SQLSTATE `42501`), "The ballot box of election *id*, area *id* is sealed." The box keeps its rows. |
 
 The database step shows the guard against a direct write. The role that owns
 the event's database, which the services connect as, can still disable the

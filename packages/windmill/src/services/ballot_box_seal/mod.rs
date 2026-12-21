@@ -376,7 +376,7 @@ impl SealEnvironment for ProductionSealEnvironment {
                 .client()
                 .await?
                 .query(
-                    "SELECT DISTINCT voter_id FROM ballot_box_ballot
+                    "SELECT DISTINCT voter_id FROM cast_vote_records
                  WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid
                    AND area_id = $3::text::uuid AND status = 'valid'",
                     &[&election_event.id, &election, &area_id],

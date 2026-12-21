@@ -9,7 +9,7 @@
 //! their records, the close, every `seal_box`, the steps of the largest seal
 //! (read, selection with the Ballot ID check and hashing, manifest build,
 //! signing), the publication of the largest record, and the overhead of the
-//! `ballot_box_seal_guard` trigger on votes (the same votes with the trigger
+//! `ballot_box_seal_guard_insert` trigger on votes (the same votes with the trigger
 //! enabled and disabled).
 //!
 //! Ignored: run it by hand with `HASURA_DB__*` and `ELECTORAL_LOG_PG_*` set
@@ -363,7 +363,7 @@ fn seal_130_boxes_the_largest_with_50k_ballots() {
             let toggle = if enabled { "ENABLE" } else { "DISABLE" };
             event_client
                 .batch_execute(&format!(
-                    "ALTER TABLE ballot_box_ballot {toggle} TRIGGER ballot_box_seal_guard"
+                    "ALTER TABLE electoral_log_messages {toggle} TRIGGER ballot_box_seal_guard_insert"
                 ))
                 .await
                 .unwrap();
@@ -372,7 +372,9 @@ fn seal_130_boxes_the_largest_with_50k_ballots() {
             report.push((enabled, elapsed));
         }
         event_client
-            .batch_execute("ALTER TABLE ballot_box_ballot ENABLE TRIGGER ballot_box_seal_guard")
+            .batch_execute(
+                "ALTER TABLE electoral_log_messages ENABLE TRIGGER ballot_box_seal_guard_insert",
+            )
             .await
             .unwrap();
         for (enabled, elapsed) in &report {

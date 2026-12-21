@@ -435,6 +435,19 @@ impl StatementHead {
                 description: ballot_database_sealed_description(*boxes, *in_database, *counted),
                 ..default_head
             },
+            StatementBody::BallotStatusChanged(election, area, ballot_id, status, reason) => {
+                StatementHead {
+                    kind: StatementType::BallotStatusChanged,
+                    description: ballot_status_changed_description(
+                        election.0.as_deref().unwrap_or_default(),
+                        &area.0,
+                        ballot_id,
+                        *status,
+                        reason,
+                    ),
+                    ..default_head
+                }
+            }
             StatementBody::BallotBoxSealFailed(election, area, reason) => StatementHead {
                 kind: StatementType::BallotBoxSealFailed,
                 log_type: StatementLogType::ERROR,
@@ -595,6 +608,19 @@ pub fn ballot_database_sealed_description(boxes: u64, in_database: u64, counted:
         group_thousands(boxes),
         if boxes == 1 { "box" } else { "boxes" },
         group_thousands(counted),
+    )
+}
+
+pub fn ballot_status_changed_description(
+    election: &str,
+    area: &str,
+    ballot_id: &str,
+    status: BallotStatusChange,
+    reason: &str,
+) -> String {
+    format!(
+        "Ballot {ballot_id} of {election}, {area} is {status}: {}.",
+        reason.trim_end_matches('.')
     )
 }
 
@@ -901,6 +927,16 @@ pub enum StatementBody {
     /// the ballot boxes, the ballots in the database and the ballots
     /// counted. The head's timestamp is the seal time.
     BallotDatabaseSealed(SealHash, u64, u64, u64),
+    /// A cast ballot's status changed: its election, area, Ballot ID, new status
+    /// and why. The record repeats the status in its ballot columns, under its
+    /// leaf; a ballot's status is the one of its latest record.
+    BallotStatusChanged(
+        ElectionIdString,
+        AreaIdString,
+        String,
+        BallotStatusChange,
+        String,
+    ),
 }
 
 // Note: When creating new variants, consider that the length limit STATEMENT_KIND_VARCHAR_LENGTH is 40.
@@ -985,6 +1021,7 @@ pub enum StatementType {
     ForensicRead,
     CastVoteSealKeyPublished,
     BallotDatabaseSealed,
+    BallotStatusChanged,
 }
 
 #[derive(

@@ -17,11 +17,22 @@ use electoral_log::adapters::privacy::{
 };
 use uuid::Uuid;
 
+/// The schema, applied once per test process: applying it while other tests vote
+/// takes locks that can deadlock with theirs.
+static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 #[tokio::test]
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let other_election = Uuid::new_v4().to_string();
@@ -124,6 +135,8 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         1,
         "publication retries retain pending evidence"
     );
+    assert!(store.pending_count(&event).await? >= 1);
+    assert!(store.events_with_pending_ballots().await?.contains(&event));
     let hash = [7u8; 64];
     let ballot = AcceptBallot {
         election_event_id: &event,
@@ -165,7 +178,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     let mut leaking = ballot.clone();
     leaking.voter_ip = Some("192.0.2.10");
     let rejected = store
-        .accept_received_ballot_with_forensics(&leaking, &cast, &record)
+        .accept_received_ballot_with_forensics(&leaking, &cast, &record, &test_signer())
         .await
         .expect_err("network data cannot enter public ballots");
     assert_eq!(
@@ -181,9 +194,10 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         .is_empty());
     let records: i64 = store.client().await?.query_one("SELECT count(*) FROM sequent_backend.forensic_network_record WHERE election_event_id = $1::text::uuid", &[&event]).await?.get(0);
     assert_eq!(records, 0, "failed acceptance creates no forensic record");
+    let signer = test_signer();
     let (first, second) = tokio::join!(
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record),
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &signer),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &signer),
     );
     let outcomes = [first?, second?];
     assert_eq!(
@@ -313,13 +327,69 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     );
     assert_eq!(store.remove_pending_received(&event, &ids).await?, 1);
     assert_eq!(store.remove_pending_received(&event, &ids).await?, 0);
+    // A vote cast directly, not from a received ballot, with its network data
+    // kept apart: the forensic record must name the cast ballot.
+    let direct_voter = "private-test-voter-direct".to_owned();
+    store
+        .allocate_voter_pseudonyms(&event, std::slice::from_ref(&direct_voter))
+        .await?;
+    let direct_pseudonym = store
+        .voter_pseudonym(&event, &direct_voter)
+        .await?
+        .expect("allocated");
+    let direct_ballot_id = Uuid::new_v4().simple().to_string();
+    let direct = AcceptBallot {
+        voter_id: &direct_pseudonym,
+        ballot_id: &direct_ballot_id,
+        username: Some(&direct_pseudonym),
+        ..ballot.clone()
+    };
+    let direct_record = ForensicNetworkRecord {
+        delivery_id: "cast-direct-test",
+        pseudonym: &direct_pseudonym,
+        ballot_id: Some(&direct_ballot_id),
+        ..record.clone()
+    };
+    let elsewhere = ForensicNetworkRecord {
+        ballot_id: Some("another-ballot"),
+        ..direct_record.clone()
+    };
+    assert!(store
+        .accept_ballot_with_forensics(&direct, &elsewhere, &test_signer())
+        .await
+        .is_err());
+    let other_voter = ForensicNetworkRecord {
+        pseudonym: &pseudonym,
+        ..direct_record.clone()
+    };
+    assert!(store
+        .accept_ballot_with_forensics(&direct, &other_voter, &test_signer())
+        .await
+        .is_err());
+    assert!(matches!(
+        store
+            .accept_ballot_with_forensics(&direct, &direct_record, &test_signer())
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    let direct_records: i64 = store
+        .client()
+        .await?
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.forensic_network_record \
+             WHERE election_event_id = $1::text::uuid AND ballot_id = $2",
+            &[&event, &direct_ballot_id],
+        )
+        .await?
+        .get(0);
+    assert_eq!(direct_records, 1);
     assert_eq!(
         store
             .purge_forensic_network(&event, now + Duration::seconds(1), 100)
             .await?,
-        1
+        2
     );
-    assert_eq!(store.purge_voter_pseudonyms(&event).await?, 1);
+    assert_eq!(store.purge_voter_pseudonyms(&event).await?, 2);
     assert_eq!(store.purge_voter_pseudonyms(&event).await?, 0);
     assert!(store.resolve_pseudonym(&event, &pseudonym).await?.is_none());
     assert!(store
@@ -342,7 +412,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader}; SET LOCAL ROLE {reader}"
     ))
     .await?;
-    tx.query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+    tx.query_one("SELECT count(*) FROM cast_vote_records", &[])
         .await?;
     let denied = tx
         .query("SELECT * FROM sequent_backend.voter_pseudonym", &[])
@@ -354,6 +424,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     );
     tx.rollback().await?; // Also removes the test-only role and its grants.
     drop(client);
+
     store.drop_ballot_box(&event).await?;
 
     let allocation_event = Uuid::new_v4().to_string();
@@ -388,7 +459,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
 async fn privacy_delivery_queue_preserves_original_bytes_and_scoped_acknowledgements() -> Result<()>
 {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let other = Uuid::new_v4().to_string();
     store
@@ -466,7 +537,7 @@ async fn privacy_delivery_queue_preserves_original_bytes_and_scoped_acknowledgem
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn private_receipt_documents_require_exact_event_document_and_pseudonym() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let other_event = Uuid::new_v4().to_string();
     let document = Uuid::new_v4().to_string();
@@ -516,7 +587,7 @@ async fn private_receipt_documents_require_exact_event_document_and_pseudonym() 
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let area = Uuid::new_v4().to_string();
@@ -552,24 +623,27 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
         async move {
             let ballot = Uuid::new_v4().simple().to_string();
             match store
-                .accept_ballot(&AcceptBallot {
-                    election_event_id: &event,
-                    election_id: &election,
-                    area_id: &area,
-                    voter_id: &pseudonym,
-                    ballot_id: &ballot,
-                    format: "test",
-                    content: "ciphertext",
-                    voter_signature: None,
-                    pseudonym_hash: &[1; 64],
-                    ballot_hash: &[2; 64],
-                    voting_channel: "ONLINE",
-                    status,
-                    voter_ip: None,
-                    voter_country: None,
-                    username: None,
-                    allowed_votes: 0,
-                })
+                .accept_ballot(
+                    &AcceptBallot {
+                        election_event_id: &event,
+                        election_id: &election,
+                        area_id: &area,
+                        voter_id: &pseudonym,
+                        ballot_id: &ballot,
+                        format: "test",
+                        content: "ciphertext",
+                        voter_signature: None,
+                        pseudonym_hash: &[1; 64],
+                        ballot_hash: &[2; 64],
+                        voting_channel: "ONLINE",
+                        status,
+                        voter_ip: None,
+                        voter_country: None,
+                        username: None,
+                        allowed_votes: 0,
+                    },
+                    &test_signer(),
+                )
                 .await?
             {
                 AcceptOutcome::Accepted { id, .. } => Ok::<_, anyhow::Error>((pseudonym, id)),
@@ -588,7 +662,9 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
                 &later,
                 &id,
                 BallotStatus::Valid,
-                BallotStatus::Rejected
+                BallotStatus::Rejected,
+                "test",
+                &test_signer()
             )
             .await?
     );

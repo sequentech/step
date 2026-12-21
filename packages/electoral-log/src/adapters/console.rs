@@ -176,8 +176,9 @@ fn table_query(table: ConsoleTable) -> TableQuery {
         ConsoleTable::Ballots => TableQuery {
             select: "b.seq, b.id, b.ballot_id, b.election_id, b.area_id, b.voter_id, \
                      b.status, b.voting_channel, b.format, octet_length(b.content) AS content_bytes, \
-                     b.accepted_at, b.username, b.voter_ip, b.voter_country",
-            from: "ballot_box_ballot b",
+                     b.accepted_at, b.username, NULL::text AS voter_ip, \
+                     NULL::text AS voter_country",
+            from: "cast_vote_records b",
             scope: "b.election_event_id = $1::text::uuid",
             key: &[("b.seq", "bigint")],
         },
@@ -187,12 +188,13 @@ fn table_query(table: ConsoleTable) -> TableQuery {
             scope: "v.election_event_id = $1::text::uuid",
             key: &[("v.election_id", "uuid"), ("v.voter_id", "text")],
         },
+        // Ballots no longer wait for a sequencer: a ballot is on its board once
+        // accepted, so the queue is always empty.
         ConsoleTable::Queue => TableQuery {
-            select: "p.seq, b.ballot_id, b.election_id, b.area_id, b.accepted_at",
-            from: "ballot_box_pending p JOIN ballot_box_ballot b \
-                   ON b.election_event_id = p.election_event_id AND b.seq = p.seq",
-            scope: "p.election_event_id = $1::text::uuid",
-            key: &[("p.seq", "bigint")],
+            select: "b.seq, b.ballot_id, b.election_id, b.area_id, b.accepted_at",
+            from: "cast_vote_records b",
+            scope: "b.election_event_id = $1::text::uuid AND false",
+            key: &[("b.seq", "bigint")],
         },
     }
 }
@@ -419,24 +421,21 @@ impl PostgresStore {
                     .await?
                     .get(0));
             }
-            ConsoleTable::Ballots => (
-                partition("ballot_box_ballot"),
-                "SELECT count(*) FROM ballot_box_ballot WHERE election_event_id = $1::text::uuid",
-            ),
-            ConsoleTable::Voters => (
-                partition("ballot_box_voter"),
-                "SELECT count(*) FROM ballot_box_voter WHERE election_event_id = $1::text::uuid",
-            ),
-            ConsoleTable::Queue => {
+            ConsoleTable::Ballots => {
                 return Ok(client
                     .query_one(
-                        "SELECT count(*) FROM ballot_box_pending \
+                        "SELECT count(*) FROM cast_vote_records \
                          WHERE election_event_id = $1::text::uuid",
                         &[&scope],
                     )
                     .await?
                     .get(0));
             }
+            ConsoleTable::Voters => (
+                partition("ballot_box_voter"),
+                "SELECT count(*) FROM ballot_box_voter WHERE election_event_id = $1::text::uuid",
+            ),
+            ConsoleTable::Queue => return Ok(0),
         };
         let estimate: Option<f32> = client
             .query_one(

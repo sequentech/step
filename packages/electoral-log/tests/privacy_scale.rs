@@ -3,7 +3,8 @@
 
 //! Explicit storage smoke benchmark, not an HTTP/cast/cryptographic throughput test.
 //! Run only against an isolated ELECTORAL_LOG_TEST_DATABASE_URL. The registry uses
-//! the production allocator; SQL seeds synthetic ballot rows to exercise read indexes.
+//! the production allocator; SQL seeds synthetic cast-vote records to exercise read
+//! indexes.
 
 use anyhow::Result;
 use electoral_log::adapters::postgres::PostgresStore;
@@ -11,6 +12,10 @@ use electoral_log::adapters::privacy::{BallotIdentity, PrivacyBallotQuery};
 use std::time::Instant;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
+
+/// The schema, applied once per test process: applying it while other tests vote
+/// takes locks that can deadlock with theirs.
+static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
 #[tokio::test]
 #[ignore = "explicit large isolated database smoke benchmark"]
@@ -21,7 +26,7 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
     let elections: i64 = 104;
     let sample_ballots = voters.min(104_000) as i64;
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     store.create_ballot_box(&event).await?;
     store
@@ -89,15 +94,28 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
              'synthetic-encrypted-content','synthetic-key','synthetic-signature',now(),
              'synthetic-key-id','synthetic-receipt','cast',now() FROM privacy_scale_fixture", &[&event, &elections],
     ).await?;
-    let inserted = client.execute(
-        "INSERT INTO ballot_box_ballot
-         (election_event_id,ballot_id,election_id,area_id,voter_id,format,content,pseudonym_hash,ballot_hash,voting_channel,status)
-         SELECT $1::text::uuid,'scale-hash-'||n,md5('scale-election-'||((n-1)%$2)::text)::uuid,
-             md5('scale-area-'||(((n-1)/$2)%$2)::text)::uuid,pseudonym,'hashable-ballot','synthetic-encrypted-content',
-             decode(repeat('00',64),'hex'),decode(repeat('00',64),'hex'),'ONLINE','valid'
-         FROM privacy_scale_fixture", &[&event, &elections],
-    ).await?;
-    client.batch_execute("ANALYZE ballot_box_ballot; ANALYZE ballot_box_received; ANALYZE sequent_backend.voter_pseudonym").await?;
+    // Cast-vote records on the event's ballot boards, written directly: the reads
+    // do not look at their messages.
+    let inserted = client
+        .execute(
+            "INSERT INTO electoral_log_messages
+         (board_name,delivery_id,created,sender_pk,statement_timestamp,statement_kind,message,
+          version,user_id,election_id,area_id,ballot_id,ballot_format,ballot_content,
+          voting_channel,ballot_status)
+         SELECT bb.board_name,'ballot-box:'||$1||':'||gen_random_uuid(),
+             extract(epoch FROM now())::bigint,'scale',extract(epoch FROM now())::bigint,
+             'CastVoteWithChannel','\\x00'::bytea,'3',pseudonym,
+             md5('scale-election-'||((n-1)%$2)::text)::uuid::text,
+             md5('scale-area-'||(((n-1)/$2)%$2)::text)::uuid::text,'scale-hash-'||n,
+             'hashable-ballot','synthetic-encrypted-content','ONLINE','valid'
+         FROM privacy_scale_fixture f
+         JOIN ballot_box_board bb ON bb.election_event_id=$1::text::uuid
+             AND bb.board_index=(f.n % (SELECT count(*) FROM ballot_box_board
+                                        WHERE election_event_id=$1::text::uuid))",
+            &[&event, &elections],
+        )
+        .await?;
+    client.batch_execute("ANALYZE electoral_log_messages; ANALYZE ballot_box_received; ANALYZE sequent_backend.voter_pseudonym").await?;
     println!(
         "synthetic_ballots={inserted} election_scopes={elections} areas={elections} fixture_seconds={:.3}",
         started.elapsed().as_secs_f64()
@@ -194,7 +212,7 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
     // These predicates/projections mirror the production page/search/detail
     // queries. Prepared parameter types and authorized election subsets match
     // the real APIs, so plans include their optional-scope clauses.
-    let join = "ballot_box_ballot b JOIN ballot_box_received r
+    let join = "cast_vote_records b JOIN ballot_box_received r
         ON r.election_event_id=b.election_event_id AND r.ballot_hash=b.ballot_id
         AND r.election_id=b.election_id AND r.voter_id=b.voter_id";
     let scope = "b.election_event_id=$1::text::uuid AND b.area_id=$2::text::uuid
@@ -302,6 +320,7 @@ async fn explain_indexed(
         if large {
             assert!(
                 !line.contains("Seq Scan on ballot_box_")
+                    && !line.contains("Seq Scan on electoral_log_messages")
                     && !line.contains("Seq Scan on voter_pseudonym"),
                 "{label} unexpectedly scans a large storage table: {line}"
             );
@@ -316,7 +335,7 @@ async fn explain_indexed(
 #[ignore = "explicit isolated PostgreSQL address-index regression"]
 async fn forensic_address_lookup_is_indexed_at_large_address_cardinality() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let area = Uuid::new_v4().to_string();

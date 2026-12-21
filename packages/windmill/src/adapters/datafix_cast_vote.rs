@@ -97,13 +97,15 @@ impl DatafixVotes for PgDatafixVotes {
 
     async fn compare_and_set(
         &self,
-        _tenant_id: &str,
+        tenant_id: &str,
         election_event_id: &str,
         voter_id: &str,
         cast_vote_id: &Uuid,
         expected: CastVoteStatus,
         next: CastVoteStatus,
     ) -> anyhow::Result<bool> {
+        let signer =
+            crate::services::ballot_box::ballot_box_signer(tenant_id, election_event_id).await?;
         get_event_store(election_event_id)
             .await?
             .set_ballot_status(
@@ -112,6 +114,8 @@ impl DatafixVotes for PgDatafixVotes {
                 &cast_vote_id.to_string(),
                 ballot_status(expected),
                 ballot_status(next),
+                "Datafix answered the vote",
+                &signer,
             )
             .await
             .map_err(|err| {
@@ -341,26 +345,33 @@ mod postgres_wiring_tests {
             .await
             .unwrap();
         store.create_ballot_box(&event).await.unwrap();
+        let signer = electoral_log::signer::software(
+            voting_crypto::signing::SigningKey::generate().unwrap(),
+        );
+        crate::services::ballot_box::use_ballot_box_signer(&tenant, &event, signer.clone());
         let format = BallotFormat::HashableBallot.to_string();
         let AcceptOutcome::Accepted { id, .. } = store
-            .accept_ballot(&AcceptBallot {
-                election_event_id: &event,
-                election_id: &election,
-                area_id: &area,
-                voter_id: "voter",
-                ballot_id: "0abc12",
-                format: &format,
-                content: "ciphertext",
-                voter_signature: None,
-                pseudonym_hash: &[0; 64],
-                ballot_hash: &[0; 64],
-                voting_channel: "ONLINE",
-                status: BallotStatus::Pending,
-                voter_ip: None,
-                voter_country: None,
-                username: None,
-                allowed_votes: 0,
-            })
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: &event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: "voter",
+                    ballot_id: "0abc12",
+                    format: &format,
+                    content: "ciphertext",
+                    voter_signature: None,
+                    pseudonym_hash: &[0; 64],
+                    ballot_hash: &[0; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Pending,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 0,
+                },
+                &signer,
+            )
             .await
             .unwrap()
         else {

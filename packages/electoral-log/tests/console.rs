@@ -16,9 +16,19 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// A signer for the ballot box's records.
+fn test_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(
+        voting_crypto::signing::SigningKey::generate().expect("a signing key"),
+    )
+}
+
 /// Applying the schema takes locks that deadlock with the appends of tests running
 /// at the same time, so each test binary applies it once.
 static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
+/// Votes are records: the tests that count records and that vote take turns.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn initialized(store: &PostgresStore) -> Result<()> {
     SCHEMA.get_or_try_init(|| store.initialize()).await?;
@@ -48,6 +58,7 @@ fn record(kind: &str, index: i64) -> LogEntry {
             election_id: None,
             area_id: None,
             ballot_id: None,
+            ballot: None,
         },
     }
 }
@@ -80,14 +91,26 @@ fn column(page_columns: &[String], name: &str) -> usize {
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn records_are_paged_newest_first_and_filtered() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     let store = store().await?;
+    // The count of records is the database's: votes of other tests are records too.
+    let before: i64 = store
+        .client()
+        .await?
+        .query_one(
+            "SELECT coalesce(sum(l.size), 0)::bigint FROM trellis_logs l \
+             JOIN electoral_log_boards b ON b.board_name = l.name",
+            &[],
+        )
+        .await?
+        .get(0);
     let board = format!("consoletest{}", Uuid::new_v4().simple());
     store.create_board(&board).await?;
     let kinds = [
-        "CastVote",
+        "ConsoleCastVote",
         "KeycloakUserEvent",
-        "CastVote",
-        "CastVote",
+        "ConsoleCastVote",
+        "ConsoleCastVote",
         "Admin",
     ];
     store
@@ -104,7 +127,7 @@ async fn records_are_paged_newest_first_and_filtered() -> Result<()> {
     let first = store
         .console_page(&request(ConsoleTable::Records, &board, "", &none, None))
         .await?;
-    assert_eq!(first.estimated_rows, 5);
+    assert_eq!(first.estimated_rows, before + 5);
     let kind = column(&first.rows.columns, "kind");
     let position = column(&first.rows.columns, "position");
     assert_eq!(
@@ -114,7 +137,7 @@ async fn records_are_paged_newest_first_and_filtered() -> Result<()> {
             .iter()
             .map(|row| row[kind].clone())
             .collect::<Vec<_>>(),
-        [json!("Admin"), json!("CastVote")]
+        [json!("Admin"), json!("ConsoleCastVote")]
     );
     assert!(first.rows.rows[0][position].as_i64() > first.rows.rows[1][position].as_i64());
     assert!(first.personal_columns.contains(&"username".to_string()));
@@ -131,7 +154,8 @@ async fn records_are_paged_newest_first_and_filtered() -> Result<()> {
     assert!(second.rows.rows[0][position].as_i64() < first.rows.rows[1][position].as_i64());
 
     let cast_votes = ConsoleFilters {
-        statement_kind: Some("CastVote".into()),
+        // A kind of this test's own: records of other tests share the database.
+        statement_kind: Some("ConsoleCastVote".into()),
         created_after: Some(1_002),
         ..Default::default()
     };
@@ -193,6 +217,7 @@ fn vote<'a>(
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn the_ballot_box_is_paged_by_its_keys() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     let store = store().await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
@@ -205,7 +230,10 @@ async fn the_ballot_box_is_paged_by_its_keys() -> Result<()> {
     ] {
         assert!(matches!(
             store
-                .accept_ballot(&vote(&event, &election, area, voter, ballot))
+                .accept_ballot(
+                    &vote(&event, &election, area, voter, ballot),
+                    &test_signer()
+                )
                 .await?,
             AcceptOutcome::Accepted { .. }
         ));
@@ -261,8 +289,9 @@ async fn the_ballot_box_is_paged_by_its_keys() -> Result<()> {
             ..request(ConsoleTable::Queue, "", &event, &none, None)
         })
         .await?;
-    assert_eq!(queue.rows.rows.len(), 3);
-    assert_eq!(queue.estimated_rows, 3);
+    // Ballots never wait for a sequencer.
+    assert!(queue.rows.rows.is_empty());
+    assert_eq!(queue.estimated_rows, 0);
     assert!(store
         .console_page(&request(
             ConsoleTable::Ballots,
@@ -274,16 +303,7 @@ async fn the_ballot_box_is_paged_by_its_keys() -> Result<()> {
         .await
         .is_err());
 
-    let suffix = event.replace('-', "");
-    store
-        .client()
-        .await?
-        .batch_execute(&format!(
-            "DELETE FROM ballot_box_pending WHERE election_event_id = '{event}';
-             DROP TABLE ballot_box_ballot_{suffix}, ballot_box_voter_{suffix};"
-        ))
-        .await?;
-    Ok(())
+    store.drop_ballot_box(&event).await
 }
 
 /// Byte limit of the queries that are not about it.
@@ -343,10 +363,10 @@ async fn queries_only_read_within_their_limits() -> Result<()> {
     for refused in [
         "",
         "SELECT 1; SELECT 2",
-        "DELETE FROM ballot_box_pending",
-        "WITH d AS (DELETE FROM ballot_box_pending RETURNING *) SELECT * FROM d",
-        "SELECT nextval('ballot_box_seq')",
-        "SELECT * FROM ballot_box_pending FOR UPDATE",
+        "DELETE FROM ballot_box_sequencer",
+        "WITH d AS (DELETE FROM ballot_box_sequencer RETURNING *) SELECT * FROM d",
+        "SELECT nextval('electoral_log_messages_id_seq')",
+        "SELECT * FROM ballot_box_sequencer FOR UPDATE",
         "SELECT pg_sleep(5)",
     ] {
         assert!(
@@ -358,7 +378,7 @@ async fn queries_only_read_within_their_limits() -> Result<()> {
     }
     let delete = run_read_only_query(
         &mut client,
-        "DELETE FROM ballot_box_pending",
+        "DELETE FROM ballot_box_sequencer",
         5,
         BYTES,
         second,

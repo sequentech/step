@@ -1,39 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Load test for the ballot box.
+//! Load test for the ballot box, whose cast votes are only records on each event's
+//! Trellis ballot boards (meta#15967).
 //!
-//! Accepts votes through `PostgresStore::accept_ballot`, the statement every vote of
-//! a ballot-box event runs, from many clients at once, and times the reads that
-//! voters, dashboards, the voter list, the console and the tally make of an event's
-//! ballot box. Connection settings come from the `ELECTORAL_LOG_PG_*` variables, and
-//! `--database` picks the database. Run it against a disposable database:
+//! Accepts votes through `PostgresStore::accept_ballot`, the call every vote makes,
+//! from many clients at once; finds the most votes per second the database takes
+//! within a latency bound; and times the reads that voters, dashboards, the voter
+//! list, the console and the tally make of an event's ballot box. Connection
+//! settings come from the `ELECTORAL_LOG_PG_*` variables, and `--database` picks the
+//! database. Run it against a disposable database:
 //!
 //! ```text
-//! cargo run --release --example ballot_box_load -- accept --seconds 300 --clients 32
-//! cargo run --release --example ballot_box_load -- sequence --event <id>
-//! cargo run --release --example ballot_box_load -- settle --event <id>
+//! cargo run --release --example ballot_box_load -- accept --seconds 300 --clients 512
+//! cargo run --release --example ballot_box_load -- limit --steps 64,256,1024,2048
 //! cargo run --release --example ballot_box_load -- reads --event <id>
+//! cargo run --release --example ballot_box_load -- tally-reads --event <id> --verify <key>
 //! ```
 //!
 //! Voters are named `voter-<n>`, and each votes in one area, chosen from its number.
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use electoral_log::adapters::ballot_box::{
-    AcceptBallot, AcceptOutcome, BallotStatus, PendingBallot,
-};
+use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
 use electoral_log::adapters::ballot_box_reads::{
     tally_ballots_query, BallotIdMatch, BucketRange, IpBallotsFilter,
 };
 use electoral_log::adapters::console::{ConsoleFilters, ConsoleTable, PageOrder, PageRequest};
 use electoral_log::adapters::postgres::{PostgresConnection, PostgresStore};
-use electoral_log::messages::message::{Message, SigningData};
-use electoral_log::messages::newtypes::{
-    CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, VoterCountryString,
-    VoterIpString, VotingChannelString,
-};
-use electoral_log::ports::ElectoralLogStore;
+use electoral_log::domain::{BallotColumns, ElectoralLogMessage};
+use electoral_log::messages::message::Message;
+use electoral_log::messages::statement::StatementBody;
+use electoral_log::proofs::{leaf_hash, LogIdentity};
+use electoral_log::signer::SharedSigner;
 use electoral_log::LogEntry;
 use sha2::{Digest, Sha512};
 use std::future::Future;
@@ -42,7 +41,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::task::JoinSet;
 use uuid::Uuid;
-use voting_crypto::signing::SigningKey;
+use voting_crypto::signing::{SigningKey, VerificationKey};
+use voting_crypto::RecordDeserialize;
 
 /// Different contents each client cycles through.
 const CONTENTS_PER_CLIENT: usize = 16;
@@ -62,50 +62,27 @@ struct Cli {
 enum Command {
     /// Accept votes from concurrent clients and report throughput and latency.
     Accept(AcceptArgs),
-    /// Append the records of an event's queued ballots to a board as Windmill's
-    /// sequencer does, and report records per second.
-    Sequence {
-        #[arg(long)]
-        event: String,
-        /// Board to append to; one named after the event when absent.
-        #[arg(long)]
-        board: Option<String>,
-        #[arg(long, default_value_t = 5_000)]
-        batch: i64,
-        /// Stop after this many seconds, or once the queue is empty.
-        #[arg(long, default_value_t = 600)]
-        seconds: u64,
-        /// Wait this long for more ballots when the queue is empty, before stopping.
-        #[arg(long, default_value_t = 0)]
-        linger: u64,
-    },
-    /// Empty an event's sequencer queue, as if the sequencer had appended every ballot.
-    Settle {
-        #[arg(long)]
-        event: String,
-    },
+    /// Accept votes at more and more concurrent clients, step after step, and report
+    /// the most votes per second taken with a p99 latency within the bound.
+    Limit(LimitArgs),
     /// Time the reads of an event's ballot box.
     Reads(ReadsArgs),
+    /// Time the tally's read of an event's ballots, optionally verifying each record.
+    TallyReads(TallyArgs),
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct AcceptArgs {
     /// Election event; a new one, with a new ballot box, when absent.
     #[arg(long)]
     event: Option<String>,
-    /// Elections of the event; generated ones when absent.
-    #[arg(long, value_delimiter = ',')]
-    elections: Vec<String>,
-    /// Areas of the event; generated ones when absent.
-    #[arg(long, value_delimiter = ',')]
-    areas: Vec<String>,
     #[arg(long, default_value_t = 5)]
     election_count: u64,
     #[arg(long, default_value_t = 1000)]
     area_count: u64,
     #[arg(long, default_value_t = 60)]
     seconds: u64,
-    #[arg(long, default_value_t = 32)]
+    #[arg(long, default_value_t = 256)]
     clients: usize,
     /// Size of each ballot's content.
     #[arg(long, default_value_t = 2048)]
@@ -120,9 +97,21 @@ struct AcceptArgs {
     rate: Option<f64>,
     #[arg(long, default_value_t = 10)]
     report_every: u64,
-    /// Create and drop the ballot box of another event every this many seconds.
+    /// The ballot box's signing key, base64; a new one when absent.
     #[arg(long)]
-    churn_every: Option<u64>,
+    key: Option<String>,
+}
+
+#[derive(Args)]
+struct LimitArgs {
+    #[command(flatten)]
+    accept: AcceptArgs,
+    /// Concurrent clients of each step.
+    #[arg(long, value_delimiter = ',', default_value = "16,64,256,1024,2048")]
+    steps: Vec<usize>,
+    /// The p99 latency, in milliseconds, a step must keep within to count.
+    #[arg(long, default_value_t = 2000.0)]
+    p99_ms: f64,
 }
 
 #[derive(Args)]
@@ -138,6 +127,22 @@ struct ReadsArgs {
     /// Areas whose tally input is read.
     #[arg(long, default_value_t = 3)]
     tally_areas: usize,
+}
+
+#[derive(Args)]
+struct TallyArgs {
+    #[arg(long)]
+    event: String,
+    /// The ballot box's public key, base64, as `accept` printed it: check each
+    /// record's signatures, its ballot against the hash it signs, and its leaf.
+    #[arg(long)]
+    verify: Option<String>,
+    /// Areas read at once.
+    #[arg(long, default_value_t = 4)]
+    parallel: usize,
+    /// Elections tallied, each with all its areas; 0 means all.
+    #[arg(long, default_value_t = 1)]
+    elections: usize,
 }
 
 /// A small, fast generator; the load test needs spread, not unpredictability.
@@ -210,6 +215,7 @@ struct Plan {
     deadline: Instant,
     /// Time between two votes of one client, when the rate is limited.
     interval: Option<Duration>,
+    signer: SharedSigner,
 }
 
 async fn client_loop(
@@ -245,11 +251,11 @@ async fn client_loop(
         let voter = voter_id(n);
         let election = &plan.elections[rng.below(plan.elections.len() as u64) as usize];
         let area = &plan.areas[(n % plan.areas.len() as u64) as usize];
-        let ballot_id = Uuid::new_v4().simple().to_string();
         let content = &contents[rng.below(CONTENTS_PER_CLIENT as u64) as usize];
+        // As a real ballot's: its hash, and as its ID the first half of the hash.
+        let ballot_hash = Sha512::digest(format!("{content}:{}", rng.next()).as_bytes());
+        let ballot_id = hex::encode(&ballot_hash[..32]);
         let pseudonym_hash = Sha512::digest(voter.as_bytes());
-        let ballot_hash = Sha512::digest(ballot_id.as_bytes());
-        let ip = format!("192.0.2.{}", n % 250);
         let ballot = AcceptBallot {
             election_event_id: &plan.event,
             election_id: election,
@@ -263,13 +269,13 @@ async fn client_loop(
             ballot_hash: &ballot_hash,
             voting_channel: "ONLINE",
             status: BallotStatus::Valid,
-            voter_ip: Some(ip.as_str()),
-            voter_country: Some("ES"),
+            voter_ip: None,
+            voter_country: None,
             username: Some(voter.as_str()),
             allowed_votes: plan.allowed_votes,
         };
         let started = Instant::now();
-        match store.accept_ballot(&ballot).await {
+        match store.accept_ballot(&ballot, &plan.signer).await {
             Ok(AcceptOutcome::Accepted { .. }) => {
                 report
                     .latencies
@@ -294,12 +300,37 @@ async fn client_loop(
     report
 }
 
-async fn pending(store: &PostgresStore, event: &str) -> Result<i64> {
-    store.pending_count(event).await
+/// What a run of `accept` measured.
+struct Summary {
+    clients: usize,
+    accepted: usize,
+    seconds: f64,
+    p50: f64,
+    p95: f64,
+    p99: f64,
+    max: f64,
+    errors: u64,
 }
 
-async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
-    let event = match args.event {
+impl Summary {
+    fn rate(&self) -> f64 {
+        self.accepted as f64 / self.seconds
+    }
+}
+
+/// The signer of the run's records, and its public key, base64, for checking them.
+fn signer(key: Option<&str>) -> Result<(SharedSigner, String)> {
+    let key = match key {
+        Some(key) => SigningKey::from_b64_string(key)?,
+        None => SigningKey::generate()?,
+    };
+    let signer = electoral_log::signer::software(key);
+    let public = signer.public_key()?.to_b64_string()?;
+    Ok((signer, public))
+}
+
+async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<Summary> {
+    let event = match args.event.clone() {
         Some(event) => event,
         None => {
             let event = Uuid::new_v4().to_string();
@@ -307,29 +338,18 @@ async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
             event
         }
     };
-    let elections = if args.elections.is_empty() {
-        (0..args.election_count)
-            .map(|n| derived_uuid(&format!("{event}:election"), n))
-            .collect()
-    } else {
-        args.elections
-    };
-    let areas = if args.areas.is_empty() {
-        (0..args.area_count)
-            .map(|n| derived_uuid(&format!("{event}:area"), n))
-            .collect()
-    } else {
-        args.areas
-    };
+    let (signer, public) = signer(args.key.as_deref())?;
+    let elections = (0..args.election_count)
+        .map(|n| derived_uuid(&format!("{event}:election"), n))
+        .collect();
+    let areas = (0..args.area_count)
+        .map(|n| derived_uuid(&format!("{event}:area"), n))
+        .collect();
     println!(
         "event {event}: {} elections, {} areas, {} voters, {} clients, {} bytes, {} s",
-        elections.len(),
-        areas.len(),
-        args.voters,
-        args.clients,
-        args.bytes,
-        args.seconds
+        args.election_count, args.area_count, args.voters, args.clients, args.bytes, args.seconds
     );
+    println!("system key {public}");
     let started = Instant::now();
     let plan = Arc::new(Plan {
         event: event.clone(),
@@ -342,6 +362,7 @@ async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
         interval: args
             .rate
             .map(|rate| Duration::from_secs_f64(args.clients as f64 / rate)),
+        signer,
     });
     let counters = Arc::new(Counters::default());
     let mut clients = JoinSet::new();
@@ -353,32 +374,6 @@ async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
             number as u64,
         ));
     }
-
-    let churn = args.churn_every.map(|every| {
-        let store = store.clone();
-        let deadline = plan.deadline;
-        tokio::spawn(async move {
-            let mut timings = Vec::new();
-            while Instant::now() + Duration::from_secs(every) < deadline {
-                tokio::time::sleep(Duration::from_secs(every)).await;
-                let other = Uuid::new_v4().to_string();
-                let created = Instant::now();
-                store.create_ballot_box(&other).await?;
-                let create = created.elapsed();
-                let dropped = Instant::now();
-                store.drop_ballot_box(&other).await?;
-                let drop = dropped.elapsed();
-                println!(
-                    "churn: created a ballot box in {} ms, dropped it in {} ms",
-                    create.as_millis(),
-                    drop.as_millis()
-                );
-                timings.push((create, drop));
-            }
-            anyhow::Ok(timings)
-        })
-    });
-
     let mut last = (started, 0u64);
     while Instant::now() < plan.deadline {
         let wake = (last.0 + Duration::from_secs(args.report_every)).min(plan.deadline);
@@ -386,19 +381,16 @@ async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
         let accepted = counters.accepted.load(Ordering::Relaxed);
         let now = Instant::now();
         let rate = (accepted - last.1) as f64 / (now - last.0).as_secs_f64();
-        let queued = pending(&store, &event).await.unwrap_or(-1);
         println!(
-            "{:>5.0} s: {:>8.0} votes/s, {:>9} accepted, {:>7} refused, {:>4} errors, {:>9} queued",
+            "{:>5.0} s: {:>8.0} votes/s, {:>9} accepted, {:>7} refused, {:>4} errors",
             (now - started).as_secs_f64(),
             rate,
             accepted,
             counters.refused.load(Ordering::Relaxed),
             counters.errors.load(Ordering::Relaxed),
-            queued
         );
         last = (now, accepted);
     }
-
     let mut latencies = Vec::new();
     let (mut too_many, mut other_area, mut duplicates) = (0, 0, 0);
     while let Some(report) = clients.join_next().await {
@@ -408,151 +400,91 @@ async fn accept(store: PostgresStore, args: AcceptArgs) -> Result<()> {
         other_area += report.other_area;
         duplicates += report.duplicates;
     }
-    let elapsed = started.elapsed().as_secs_f64();
+    let seconds = started.elapsed().as_secs_f64();
     latencies.sort_unstable();
+    let summary = Summary {
+        clients: args.clients,
+        accepted: latencies.len(),
+        seconds,
+        p50: percentile(&latencies, 0.50),
+        p95: percentile(&latencies, 0.95),
+        p99: percentile(&latencies, 0.99),
+        max: percentile(&latencies, 1.0),
+        errors: counters.errors.load(Ordering::Relaxed),
+    };
     println!(
         "summary: {} accepted in {:.1} s = {:.0} votes/s; latency ms p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}; \
-         refused: {} over the limit, {} other area, {} duplicate; {} errors; {} queued",
-        latencies.len(),
-        elapsed,
-        latencies.len() as f64 / elapsed,
-        percentile(&latencies, 0.50),
-        percentile(&latencies, 0.95),
-        percentile(&latencies, 0.99),
-        percentile(&latencies, 1.0),
+         refused: {} over the limit, {} other area, {} duplicate; {} errors",
+        summary.accepted,
+        seconds,
+        summary.rate(),
+        summary.p50,
+        summary.p95,
+        summary.p99,
+        summary.max,
         too_many,
         other_area,
         duplicates,
-        counters.errors.load(Ordering::Relaxed),
-        pending(&store, &event).await?
+        summary.errors,
     );
-    if let Some(churn) = churn {
-        let timings = churn.await??;
-        let worst = |pick: fn(&(Duration, Duration)) -> Duration| {
-            timings
-                .iter()
-                .map(pick)
-                .max()
-                .unwrap_or_default()
-                .as_millis()
-        };
+    Ok(summary)
+}
+
+async fn limit(store: PostgresStore, args: LimitArgs) -> Result<()> {
+    let event = match args.accept.event.clone() {
+        Some(event) => event,
+        None => {
+            let event = Uuid::new_v4().to_string();
+            store.create_ballot_box(&event).await?;
+            event
+        }
+    };
+    let key = match args.accept.key.clone() {
+        Some(key) => key,
+        None => SigningKey::generate()?.to_b64_string()?,
+    };
+    let mut steps = Vec::new();
+    for clients in &args.steps {
+        let summary = accept(
+            store.clone(),
+            AcceptArgs {
+                event: Some(event.clone()),
+                clients: *clients,
+                key: Some(key.clone()),
+                ..args.accept.clone()
+            },
+        )
+        .await?;
+        steps.push(summary);
+    }
+    println!("\n| clients | votes/s | p50 ms | p95 ms | p99 ms | max ms | errors |");
+    println!("|---:|---:|---:|---:|---:|---:|---:|");
+    for step in &steps {
         println!(
-            "churn: {} ballot boxes created and dropped; slowest create {} ms, slowest drop {} ms",
-            timings.len(),
-            worst(|timing| timing.0),
-            worst(|timing| timing.1)
+            "| {} | {:.0} | {:.1} | {:.1} | {:.1} | {:.1} | {} |",
+            step.clients,
+            step.rate(),
+            step.p50,
+            step.p95,
+            step.p99,
+            step.max,
+            step.errors
         );
     }
-    Ok(())
-}
-
-/// The cast-vote record of an accepted ballot, built as Windmill's sequencer builds
-/// it (`windmill::services::ballot_box::ballot_record`), signed by the sender and the
-/// system.
-fn ballot_record(
-    event: &str,
-    ballot: &PendingBallot,
-    signing_key: &SigningKey,
-) -> Result<LogEntry> {
-    let signing_data = SigningData::new(signing_key.clone(), &ballot.voter_id, signing_key.clone());
-    let pseudonym: [u8; 64] = ballot.pseudonym_hash.as_slice().try_into()?;
-    let hash: [u8; 64] = ballot.ballot_hash.as_slice().try_into()?;
-    let message = Message::cast_vote_with_channel_message(
-        EventIdString(event.to_string()),
-        ElectionIdString(Some(ballot.election_id.clone())),
-        PseudonymHash::new(pseudonym),
-        CastVoteHash::new(hash),
-        &signing_data,
-        VoterIpString(format!("ip: {}", ballot.voter_ip.as_deref().unwrap_or(""))),
-        VoterCountryString(format!(
-            "country: {}",
-            ballot.voter_country.as_deref().unwrap_or("")
-        )),
-        VotingChannelString(ballot.voting_channel.clone()),
-        Some(ballot.voter_id.clone()),
-        ballot.username.clone(),
-        ballot.area_id.clone(),
-    )?;
-    Ok(LogEntry {
-        delivery_id: format!("ballot-box:{event}:{}", ballot.seq),
-        message: (&message).try_into()?,
-    })
-}
-
-async fn sequence(
-    store: PostgresStore,
-    event: String,
-    board: Option<String>,
-    batch: i64,
-    seconds: u64,
-    linger: u64,
-) -> Result<()> {
-    let board = board.unwrap_or_else(|| format!("loadtest{}", event.replace('-', "")));
-    store.create_board(&board).await?;
-    let signing_key = SigningKey::generate()?;
-    let started = Instant::now();
-    let deadline = started + Duration::from_secs(seconds);
-    let mut idle_since: Option<Instant> = None;
-    let (mut records, mut batches) = (0usize, 0usize);
-    let (mut read, mut build, mut append, mut remove) = (
-        Duration::ZERO,
-        Duration::ZERO,
-        Duration::ZERO,
-        Duration::ZERO,
-    );
-    let mut last_report = (Instant::now(), 0usize);
-    while Instant::now() < deadline {
-        let phase = Instant::now();
-        let pending = store.pending_ballots(&event, batch).await?;
-        read += phase.elapsed();
-        if pending.is_empty() {
-            let since = *idle_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_secs(linger) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            continue;
-        }
-        idle_since = None;
-        let phase = Instant::now();
-        let entries = pending
-            .iter()
-            .map(|ballot| ballot_record(&event, ballot, &signing_key))
-            .collect::<Result<Vec<_>>>()?;
-        build += phase.elapsed();
-        let phase = Instant::now();
-        store
-            .append(&board, &mut entries.into_iter().map(anyhow::Ok))
-            .await?;
-        append += phase.elapsed();
-        let seqs: Vec<i64> = pending.iter().map(|ballot| ballot.seq).collect();
-        let phase = Instant::now();
-        store.remove_pending(&event, &seqs).await?;
-        remove += phase.elapsed();
-        records += seqs.len();
-        batches += 1;
-        if last_report.0.elapsed() >= Duration::from_secs(10) {
-            println!(
-                "{:>5.0} s: {:>7.0} records/s, {:>9} appended, {:>9} queued",
-                started.elapsed().as_secs_f64(),
-                (records - last_report.1) as f64 / last_report.0.elapsed().as_secs_f64(),
-                records,
-                store.pending_count(&event).await?
-            );
-            last_report = (Instant::now(), records);
-        }
+    let best = steps
+        .iter()
+        .filter(|step| step.p99 <= args.p99_ms && step.errors == 0)
+        .max_by(|a, b| a.rate().total_cmp(&b.rate()));
+    match best {
+        Some(step) => println!(
+            "limit: {:.0} votes/s, at {} clients, p99 {:.1} ms (bound {:.0} ms)",
+            step.rate(),
+            step.clients,
+            step.p99,
+            args.p99_ms
+        ),
+        None => println!("limit: no step kept p99 within {:.0} ms", args.p99_ms),
     }
-    let busy = read + build + append + remove;
-    println!(
-        "sequenced {records} records in {batches} batches, {:.1} s busy = {:.0} records/s; \
-         read {:.0} %, build and sign {:.0} %, append {:.0} %, remove {:.0} %",
-        busy.as_secs_f64(),
-        records as f64 / busy.as_secs_f64().max(1e-9),
-        100.0 * read.as_secs_f64() / busy.as_secs_f64().max(1e-9),
-        100.0 * build.as_secs_f64() / busy.as_secs_f64().max(1e-9),
-        100.0 * append.as_secs_f64() / busy.as_secs_f64().max(1e-9),
-        100.0 * remove.as_secs_f64() / busy.as_secs_f64().max(1e-9),
-    );
     Ok(())
 }
 
@@ -586,31 +518,26 @@ where
 async fn reads(store: PostgresStore, args: ReadsArgs) -> Result<()> {
     let event = args.event.as_str();
     let client = store.client().await?;
-    let suffix = event.replace('-', "");
-    let row = client
-        .query_one(
-            &format!(
-                "SELECT pg_total_relation_size('ballot_box_ballot_{suffix}'), \
-                        pg_total_relation_size('ballot_box_voter_{suffix}'), \
-                        (SELECT count(*) FROM ballot_box_pending WHERE election_event_id = $1::text::uuid)"
-            ),
-            &[&event],
-        )
-        .await?;
-    let (ballot_bytes, voter_bytes, queued): (i64, i64, i64) = (row.get(0), row.get(1), row.get(2));
     let counted = Instant::now();
     let ballots: i64 = client
         .query_one(
-            "SELECT count(*) FROM ballot_box_ballot WHERE election_event_id = $1::text::uuid",
+            "SELECT count(*) FROM cast_vote_records WHERE election_event_id = $1::text::uuid",
             &[&event],
         )
         .await?
         .get(0);
+    let boards = store.ballot_boards(event).await?;
+    let board_bytes: i64 = client
+        .query_one(
+            "SELECT COALESCE(sum(size), 0)::bigint FROM trellis_logs WHERE name = ANY($1)",
+            &[&boards],
+        )
+        .await?
+        .get(0);
     println!(
-        "event {event}: {ballots} ballots ({} MB with indexes, counted in {} ms), voter rows {} MB, {queued} queued",
-        ballot_bytes / 1_000_000,
+        "event {event}: {ballots} ballots (counted in {} ms) on {} ballot boards of {board_bytes} records",
         counted.elapsed().as_millis(),
-        voter_bytes / 1_000_000
+        boards.len(),
     );
     let elections: Vec<String> = client
         .query(
@@ -762,12 +689,6 @@ async fn reads(store: PostgresStore, args: ReadsArgs) -> Result<()> {
         )
         .await?;
         println!("  {rows} voters in the area's tally input");
-        timed(
-            &format!("unsequenced ballots of area {}", &area[..8]),
-            repeat_scans,
-            |_| store.unsequenced_count(event, &election, area),
-        )
-        .await?;
     }
     if let Some(area) = areas.first() {
         let query = tally_ballots_query(event, &election, area)?;
@@ -784,6 +705,191 @@ async fn reads(store: PostgresStore, args: ReadsArgs) -> Result<()> {
     Ok(())
 }
 
+/// The latest valid cast vote of each voter of an election's area, over an event's
+/// ballot boards, with what its leaf hash needs and the leaf's stored hash: the
+/// tally's input, as a verifier reads it.
+const VERIFIED_TALLY: &str = "SELECT DISTINCT ON (c.voter_id) m.board_name, m.delivery_id, \
+        m.created, m.sender_pk, m.statement_timestamp, m.statement_kind, m.message, m.version, \
+        m.user_id, m.username, m.election_id, m.area_id, m.ballot_id, m.ballot_format, \
+        m.ballot_content, m.voter_signature, m.voting_channel, m.ballot_status, l.hash, t.uid \
+     FROM cast_vote_records c \
+     JOIN electoral_log_messages m ON m.id = c.seq \
+     JOIN trellis_logs t ON t.name = m.board_name \
+     JOIN trellis_leaves l ON l.log_id = t.id AND l.source_id = m.id \
+     WHERE c.election_event_id = $1::text::uuid AND c.election_id = $2::text::uuid \
+       AND c.area_id = $3::text::uuid AND c.status = 'valid' \
+     ORDER BY c.voter_id, c.seq DESC";
+
+/// Check a record read for the tally: its signatures, its ballot against the hash
+/// its statement signs, and its leaf. Returns the ballot's size.
+fn verify_record(row: &tokio_postgres::Row, system_pk: &VerificationKey) -> Result<usize> {
+    let ballot = BallotColumns {
+        format: row.try_get(13)?,
+        content: row.try_get(14)?,
+        voter_signature: row.try_get(15)?,
+        voting_channel: row.try_get(16)?,
+        status: row.try_get(17)?,
+    };
+    let content = ballot
+        .content
+        .clone()
+        .context("a cast vote without its ballot")?;
+    let record = ElectoralLogMessage {
+        id: 0,
+        created: row.try_get(2)?,
+        sender_pk: row.try_get(3)?,
+        statement_timestamp: row.try_get(4)?,
+        statement_kind: row.try_get(5)?,
+        message: row.try_get(6)?,
+        version: row.try_get(7)?,
+        user_id: row.try_get(8)?,
+        username: row.try_get(9)?,
+        election_id: row.try_get(10)?,
+        area_id: row.try_get(11)?,
+        ballot_id: row.try_get(12)?,
+        ballot: Some(ballot),
+    };
+    let message = Message::record_deserialize(&record.message)?;
+    message.verify(system_pk)?;
+    let StatementBody::CastVoteWithChannel(_, _, hash, ..) = &message.statement.body else {
+        anyhow::bail!("not a cast vote");
+    };
+    let signed = hash.0.clone().to_inner();
+    anyhow::ensure!(
+        record.ballot_id.as_deref() == Some(hex::encode(&signed[..32]).as_str()),
+        "a ballot filed under another Ballot ID than the one signed"
+    );
+    anyhow::ensure!(
+        message.user_id == record.user_id,
+        "a record filed under another voter"
+    );
+    let log = LogIdentity {
+        name: row.try_get(0)?,
+        uid: row.try_get(19)?,
+    };
+    let stored: Vec<u8> = row.try_get(18)?;
+    let entry = LogEntry {
+        delivery_id: row.try_get(1)?,
+        message: record,
+    };
+    anyhow::ensure!(
+        leaf_hash(&log, &entry)? == stored,
+        "a record unlike its leaf"
+    );
+    Ok(content.len())
+}
+
+/// What one area's read gave and cost.
+#[derive(Default)]
+struct AreaRead {
+    ballots: u64,
+    bytes: u64,
+    took: Duration,
+}
+
+async fn tally_reads(store: PostgresStore, args: TallyArgs) -> Result<()> {
+    let event = args.event.as_str();
+    let client = store.client().await?;
+    let rows = client
+        .query(
+            "SELECT DISTINCT election_id::text, area_id::text FROM ballot_box_voter \
+             WHERE election_event_id = $1::text::uuid ORDER BY 1, 2",
+            &[&event],
+        )
+        .await?;
+    let mut elections: Vec<String> = rows.iter().map(|row| row.get::<_, String>(0)).collect();
+    elections.dedup();
+    if args.elections > 0 {
+        elections.truncate(args.elections);
+    }
+    let jobs: Vec<(String, String)> = rows
+        .iter()
+        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+        .filter(|(election, _)| elections.contains(election))
+        .collect();
+    drop(client);
+    let system_pk = args
+        .verify
+        .as_deref()
+        .map(VerificationKey::from_b64_string)
+        .transpose()?;
+    println!(
+        "tally of {} elections, {} areas, {} at once{}",
+        elections.len(),
+        jobs.len(),
+        args.parallel,
+        if system_pk.is_some() {
+            ", each record's signatures, ballot hash and leaf checked"
+        } else {
+            ""
+        },
+    );
+    let jobs = Arc::new(jobs);
+    let next = Arc::new(AtomicU64::new(0));
+    let system_pk = Arc::new(system_pk);
+    let started = Instant::now();
+    let mut readers = JoinSet::new();
+    for _ in 0..args.parallel.max(1) {
+        let (store, jobs, next, system_pk) =
+            (store.clone(), jobs.clone(), next.clone(), system_pk.clone());
+        let event = event.to_string();
+        readers.spawn(async move {
+            let client = store.client().await?;
+            let verified = client.prepare(VERIFIED_TALLY).await?;
+            let mut reads = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed) as usize;
+                let Some((election, area)) = jobs.get(index) else {
+                    break;
+                };
+                let mut read = AreaRead::default();
+                let phase = Instant::now();
+                match system_pk.as_ref() {
+                    Some(system_pk) => {
+                        for row in &client.query(&verified, &[&event, election, area]).await? {
+                            read.bytes += verify_record(row, system_pk)? as u64;
+                            read.ballots += 1;
+                        }
+                    }
+                    None => {
+                        let query = tally_ballots_query(&event, election, area)?;
+                        for row in &client.query(query.as_str(), &[]).await? {
+                            read.bytes += row.try_get::<_, &str>(1)?.len() as u64;
+                            read.ballots += 1;
+                        }
+                    }
+                }
+                read.took = phase.elapsed();
+                reads.push(read);
+            }
+            anyhow::Ok(reads)
+        });
+    }
+    let mut reads = Vec::new();
+    while let Some(part) = readers.join_next().await {
+        reads.extend(part??);
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let ballots: u64 = reads.iter().map(|read| read.ballots).sum();
+    let bytes: u64 = reads.iter().map(|read| read.bytes).sum();
+    let mut per_area: Vec<u32> = reads
+        .iter()
+        .map(|read| read.took.as_micros().min(u32::MAX as u128) as u32)
+        .collect();
+    per_area.sort_unstable();
+    println!(
+        "summary: {ballots} ballots ({:.0} MB) of {} areas in {elapsed:.2} s = {:.0} ballots/s; \
+         per area ms p50 {:.2} p95 {:.2} max {:.2}",
+        bytes as f64 / 1e6,
+        reads.len(),
+        ballots as f64 / elapsed,
+        percentile(&per_area, 0.50),
+        percentile(&per_area, 0.95),
+        percentile(&per_area, 1.0),
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -792,33 +898,20 @@ async fn main() -> Result<()> {
         .database
         .clone()
         .unwrap_or_else(|| connection.database().to_string());
+    // A vote holds a connection only for its privacy check; the appenders hold one
+    // each while they append.
     let pool = match &cli.command {
-        Command::Accept(args) => args.clients + 4,
-        _ => 8,
+        Command::Accept(args) => (args.clients / 4).clamp(16, 128),
+        Command::Limit(args) => (args.steps.iter().max().copied().unwrap_or(16) / 4).clamp(16, 128),
+        Command::TallyReads(args) => args.parallel + 4,
+        Command::Reads(_) => 8,
     };
     let store = connection.store_of(&database, pool)?;
     store.initialize().await?;
     match cli.command {
-        Command::Accept(args) => accept(store, args).await,
-        Command::Sequence {
-            event,
-            board,
-            batch,
-            seconds,
-            linger,
-        } => sequence(store, event, board, batch, seconds, linger).await,
-        Command::Settle { event } => {
-            let removed = store
-                .client()
-                .await?
-                .execute(
-                    "DELETE FROM ballot_box_pending WHERE election_event_id = $1::text::uuid",
-                    &[&event],
-                )
-                .await?;
-            println!("{removed} queued ballots marked as appended");
-            Ok(())
-        }
+        Command::Accept(args) => accept(store, args).await.map(|_| ()),
+        Command::Limit(args) => limit(store, args).await,
+        Command::TallyReads(args) => tally_reads(store, args).await,
         Command::Reads(args) => reads(store, args).await,
     }
 }

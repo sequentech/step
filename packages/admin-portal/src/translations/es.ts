@@ -1694,6 +1694,7 @@ const spanishTranslation: TranslationType = {
                 CastVoteSealKeyPublished:
                     "Publicación de la clave de cifrado de los votos emitidos",
                 BallotDatabaseSealed: "Base de datos de votos sellada",
+                BallotStatusChanged: "Estado del voto cambiado",
             },
             signingActivity: {
                 row: {
@@ -8553,7 +8554,7 @@ const spanishTranslation: TranslationType = {
                 loadError: "No se pudo leer la entrada.",
             },
             query: {
-                help: "Las consultas se ejecutan sobre la base de datos del registro electoral del evento electoral en una transacción de solo lectura. Sus tablas son electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending y ballot_box_sequencer; trellis_logs describe sus registros Merkle.",
+                help: "Las consultas se ejecutan sobre la base de datos del registro electoral del evento electoral en una transacción de solo lectura. Sus tablas son electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board y ballot_box_sequencer; trellis_logs describe sus registros Merkle.",
                 scope: "Cada evento electoral tiene su propia base de datos, así que una consulta lee un solo evento.",
                 chooseEvent: "Elija el evento electoral que consultar.",
                 placeholder: "SELECT …",

@@ -171,32 +171,50 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
         verify_cast_receipt(&published_key, &cast_receipt)?;
         let hash = voting_crypto::hash::hash_to_array(pseudonym.as_bytes())?;
         let encrypted_hash = sequent_core::encrypt::hash_ballot_sha512(&hashable)?;
+        let accept = AcceptBallot {
+            election_event_id: &event,
+            election_id: &election,
+            area_id: &area,
+            voter_id: &pseudonym,
+            ballot_id: &ballot_hash,
+            format: "hashable-ballot",
+            content: encrypted,
+            voter_signature: Some(&voter_signature_bytes),
+            pseudonym_hash: &hash,
+            ballot_hash: &encrypted_hash,
+            voting_channel: "ONLINE",
+            status: BallotStatus::Valid,
+            voter_ip: None,
+            voter_country: None,
+            username: None,
+            allowed_votes: 2,
+        };
+        // Signed as Windmill signs a pseudonymous cast: the received ballot's
+        // binding, then its evidence.
+        let signer = electoral_log::signer::software(authority_key.clone());
+        let signed = crate::services::cast_ballot::private_cast_records(
+            &crate::services::cast_ballot::CastSigner {
+                tenant_id: &tenant,
+                signer: &signer,
+                private: true,
+            },
+            &accept,
+            &received,
+            now,
+            &cast_signature,
+            &cast_receipt,
+        )?;
         let outcome = store
-            .accept_received_ballot(
-                &AcceptBallot {
-                    election_event_id: &event,
-                    election_id: &election,
-                    area_id: &area,
-                    voter_id: &pseudonym,
-                    ballot_id: &ballot_hash,
-                    format: "hashable-ballot",
-                    content: encrypted,
-                    voter_signature: Some(&voter_signature_bytes),
-                    pseudonym_hash: &hash,
-                    ballot_hash: &encrypted_hash,
-                    voting_channel: "ONLINE",
-                    status: BallotStatus::Valid,
-                    voter_ip: None,
-                    voter_country: None,
-                    username: None,
-                    allowed_votes: 2,
-                },
+            .accept_received_ballot_signed(
+                &accept,
                 &AcceptReceived {
                     ballot_id: &received.ballot_id,
                     cast_at: now,
                     cast_signature: &cast_signature,
                     cast_receipt_signature: &cast_receipt.cast_receipt_signature,
                 },
+                None,
+                signed,
             )
             .await?;
         assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
@@ -253,18 +271,45 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
                 },
             )
             .await?;
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].statement_kind, "BallotReceived");
+        // The received ballot's evidence is on the event's board, unless the
+        // writer missed it; its binding and its cast, the ballot, are on the
+        // pseudonym's ballot board either way.
+        assert_eq!(records.len(), usize::from(!simulate_queue_race));
+        for record in &records {
+            assert_eq!(record.statement_kind, "BallotReceived");
+            assert!(record.user_id.is_none());
+        }
+        let ballot_board = store.voter_ballot_board(&event, &pseudonym).await?;
+        let casts = store
+            .query(
+                &ballot_board,
+                &electoral_log::LogQuery {
+                    order: vec![(
+                        electoral_log::OrderColumn::Id,
+                        electoral_log::SortDirection::Asc,
+                    )],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        // The ballot board holds the received ballot's binding, then the cast.
+        assert_eq!(
+            casts
+                .iter()
+                .map(|record| record.statement_kind.as_str())
+                .collect::<Vec<_>>(),
+            ["BallotReceived", "CastVote"]
+        );
+        assert!(casts[0].user_id.is_none());
         // Existing CastVote queries retain their header-kind compatibility;
         // the signed body carries the new privacy evidence format.
-        assert_eq!(records[1].statement_kind, "CastVote");
-        let cast_message = Message::record_deserialize(&records[1].message)?;
+        assert_eq!(casts[1].user_id.as_deref(), Some(pseudonym.as_str()));
+        let cast_message = Message::record_deserialize(&casts[1].message)?;
         assert!(matches!(
             cast_message.statement.body,
             electoral_log::messages::statement::StatementBody::PrivacyCastVote(_)
         ));
-        for record in &records {
-            assert!(record.user_id.is_none());
+        for record in records.iter().chain(&casts) {
             assert_eq!(record.username.as_deref(), Some(pseudonym.as_str()));
             let message = Message::record_deserialize(&record.message)?;
             assert!(message.user_id.is_none());
@@ -292,7 +337,7 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
                 .query(&board, &electoral_log::LogQuery::default())
                 .await?
                 .len(),
-            2
+            1
         );
         assert_eq!(store.pending_count(&event).await?, 0);
         assert_eq!(
@@ -311,6 +356,7 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
         verify_private_acceptance(
             &store,
             &board,
+            &ballot_board,
             &tenant,
             &event,
             &election,
@@ -320,7 +366,7 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
             &received.ballot_id,
             &authority_key,
             &published_key,
-            &records,
+            &casts,
         )
         .await?;
         databases.drop_event(&tenant, &event).await?;
@@ -332,6 +378,8 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
 async fn verify_private_acceptance(
     store: &PostgresStore,
     board: &str,
+    // The board of the cast and of its binding, `records`.
+    cast_board: &str,
     tenant: &str,
     event: &str,
     election: &str,
@@ -390,11 +438,11 @@ async fn verify_private_acceptance(
     };
     check();
     // The browser proof and the journal inclusion proof both use real sequenced bytes.
-    let checkpoint = store.journal().checkpoint(board).await?;
+    let checkpoint = store.journal().checkpoint(cast_board).await?;
     let inclusion = store
         .record_proof(
             &store.journal(),
-            electoral_log::adapters::postgres::LogScope::Board(board),
+            electoral_log::adapters::postgres::LogScope::Board(cast_board),
             records[1].id,
             Some(&checkpoint),
         )

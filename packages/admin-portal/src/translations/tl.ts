@@ -1245,6 +1245,7 @@ const tagalogTranslation: TranslationType = {
                 CastVoteSealKeyPublished:
                     "Inilathala ang susi sa pag-encrypt ng mga naihulog na balota",
                 BallotDatabaseSealed: "Selyado ang database ng mga balota",
+                BallotStatusChanged: "Binago ang katayuan ng balota",
             },
             signingActivity: {
                 row: {
@@ -8164,7 +8165,7 @@ const tagalogTranslation: TranslationType = {
                 loadError: "Hindi mabasa ang record.",
             },
             query: {
-                help: "Tumatakbo ang mga query sa database ng log ng halalan ng kaganapan ng halalan sa isang read-only na transaksyon. Ang mga talahanayan nito ay electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending at ballot_box_sequencer; inilalarawan ng trellis_logs ang mga Merkle log nito.",
+                help: "Tumatakbo ang mga query sa database ng log ng halalan ng kaganapan ng halalan sa isang read-only na transaksyon. Ang mga talahanayan nito ay electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board at ballot_box_sequencer; inilalarawan ng trellis_logs ang mga Merkle log nito.",
                 scope: "May sariling database ang bawat kaganapan ng halalan, kaya isang kaganapan lang ang binabasa ng isang query.",
                 chooseEvent: "Piliin ang kaganapan ng halalan na iqu-query.",
                 placeholder: "SELECT …",

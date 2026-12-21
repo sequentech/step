@@ -140,7 +140,7 @@ async fn query(
             &json!({
                 "tenant_id": event.tenant_id,
                 "election_event_id": event.election_event_id,
-                "sql": "SELECT election_id::text FROM ballot_box_ballot",
+                "sql": "SELECT election_id::text FROM cast_vote_records",
             }),
         )
         .await,
@@ -193,9 +193,10 @@ fn the_console_answers_admins_whose_labels_allow_every_election() {
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 2, "{body}");
         assert!(body["estimated_rows"].is_i64(), "{body}");
+        // Each vote is a record of a ballot board, besides the main board's.
         let (status, body) = page(&client, &both, event, "records").await;
         assert_eq!(status, Status::Ok, "{body}");
-        assert_eq!(row_count(&body), 1, "{body}");
+        assert_eq!(row_count(&body), 3, "{body}");
         let (status, body) = record(&client, &both, &fixture).await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(body["position"], fixture.record, "{body}");
@@ -220,8 +221,9 @@ fn the_console_answers_admins_whose_labels_allow_the_chosen_election() {
         let north = Some(fixture.north.as_str());
         let south = Some(fixture.south.as_str());
 
+        // The northern vote's ballot-board record and the main board's.
         for (table, rows) in [
-            ("records", Some(1)),
+            ("records", Some(2)),
             ("ballots", Some(1)),
             ("voters", None),
             ("queue", None),
@@ -387,10 +389,11 @@ fn an_admin_of_every_post_browses_the_whole_event_with_its_test_elections() {
         }
         let (_, body) = page(&client, &every_post, &event, "ballots").await;
         assert_eq!(row_count(&body), 4, "{body}");
+        // The four votes' ballot-board records and the main board's.
         let (status, body) =
             page(&client, &every_post, &event, "records").await;
         assert_eq!(status, Status::Ok, "{body}");
-        assert_eq!(row_count(&body), 1, "{body}");
+        assert_eq!(row_count(&body), 5, "{body}");
 
         let one_post = reader(&event.tenant_id).permission_labels(&["BANGKOK"]);
         let (status, body) = page(&client, &one_post, &event, "records").await;

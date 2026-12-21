@@ -224,3 +224,34 @@ fn a_signer_held_elsewhere_signs_the_same_bytes_the_same_way() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_ballot_status_change_names_the_ballot_its_voter_and_the_new_status() -> Result<()> {
+    let signing_data = SigningData::new(SigningKey::generate()?, "system", SigningKey::generate()?);
+    let message = Message::ballot_status_changed_message(
+        EventIdString("event".to_string()),
+        "election",
+        "area",
+        "voter",
+        "ballot",
+        BallotStatusChange::Rejected,
+        "Datafix rejected the vote".to_string(),
+        &signing_data,
+    )?;
+    assert_eq!(message.user_id.as_deref(), Some("voter"));
+    assert_eq!(message.ballot_id.as_deref(), Some("ballot"));
+    assert_eq!(message.election_id.as_deref(), Some("election"));
+    assert_eq!(message.area_id.as_deref(), Some("area"));
+    assert_eq!(
+        message.statement.head.kind.to_string(),
+        "BallotStatusChanged"
+    );
+    assert!(matches!(
+        &message.statement.body,
+        StatementBody::BallotStatusChanged(_, _, ballot, BallotStatusChange::Rejected, reason)
+            if ballot == "ballot" && reason == "Datafix rejected the vote"
+    ));
+    let record: ElectoralLogMessage = (&message).try_into()?;
+    assert_eq!(record.statement_kind, "BallotStatusChanged");
+    Ok(())
+}

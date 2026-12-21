@@ -605,11 +605,10 @@ def event_database(base: str, election_event_id: str) -> str:
 
 
 def electoral_log_sources(election_event_id: str) -> tuple[str, ...]:
-    """The tables of the event's ballot box the snapshot job reads first votes from."""
-    return (
-        f"public.ballot_box_ballot_{uuid.UUID(election_event_id).hex}",
-        "public.ballot_box_pending",
-    )
+    """The tables of the event's ballot box the snapshot job reads first votes
+    from: the cast-vote records of its ballot boards."""
+    del election_event_id  # One database per event: its records are all its own.
+    return ("public.electoral_log_messages",)
 
 
 def parse_table_stats(text: str) -> dict[str, dict[str, int]]:

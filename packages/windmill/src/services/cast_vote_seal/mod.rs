@@ -6,7 +6,7 @@
 //!
 //! An election event that requires sealing (`cast_vote_sealing_required`)
 //! stores every cast vote sealed to its HSM key in `hsm-seal-v1`, in both
-//! `ballot_box_received` and `ballot_box_ballot`. Sealing needs only the
+//! `ballot_box_received` and its cast-vote record. Sealing needs only the
 //! key's public point, so the cast seals in software and the HSM stays off
 //! every voting path. Opening needs the HSM: an installation that has one
 //! installs a [`CastVoteOpener`], which the tally's dump and the seal of a

@@ -6,8 +6,8 @@
 //! record offline (VOTE-FREEZE), optionally looks up a Ballot ID in it and
 //! compares it with an `export-cast-votes` CSV.
 //!
-//! Ballot ID forms: the stored `ballot_box_ballot.ballot_id` of the event's
-//! ballot box is `hash_ballot`, the hex of the first 32 bytes of the
+//! Ballot ID forms: the `ballot_id` of a cast-vote record on the event's
+//! ballot boards is `hash_ballot`, the hex of the first 32 bytes of the
 //! ballot's SHA-512. The `CastVote` log entry
 //! holds that full SHA-512, and `export-cast-votes` writes the hex of its
 //! first 32 bytes (`shorten_hash`), so the CSV `ballot_id` is the stored ID.

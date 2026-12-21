@@ -34,6 +34,7 @@ fn entry() -> LogEntry {
             election_id: None,
             area_id: None,
             ballot_id: None,
+            ballot: None,
         },
     }
 }

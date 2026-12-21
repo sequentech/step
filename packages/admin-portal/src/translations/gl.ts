@@ -1232,6 +1232,7 @@ const galegoTranslation: TranslationType = {
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicación da chave de cifrado dos votos emitidos",
                 BallotDatabaseSealed: "Base de datos de votos selada",
+                BallotStatusChanged: "Estado do voto cambiado",
             },
             signingActivity: {
                 row: {
@@ -7990,7 +7991,7 @@ const galegoTranslation: TranslationType = {
                 loadError: "Non se puido ler a entrada.",
             },
             query: {
-                help: "As consultas execútanse sobre a base de datos do rexistro electoral do evento electoral nunha transacción de só lectura. As súas táboas son electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending e ballot_box_sequencer; trellis_logs describe os seus rexistros Merkle.",
+                help: "As consultas execútanse sobre a base de datos do rexistro electoral do evento electoral nunha transacción de só lectura. As súas táboas son electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board e ballot_box_sequencer; trellis_logs describe os seus rexistros Merkle.",
                 scope: "Cada evento electoral ten a súa propia base de datos, así que unha consulta le un só evento.",
                 chooseEvent: "Escolla o evento electoral que consultar.",
                 placeholder: "SELECT …",

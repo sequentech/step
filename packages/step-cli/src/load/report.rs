@@ -221,7 +221,7 @@ fn audit(db: &Connection, input: &Input, dsn_env: &str) -> Result<usize> {
                 batch.push(row.get(0)?);
             }
             if batch.is_empty() { break; }
-            let row = client.query_one("SELECT count(*) FROM ballot_box_ballot WHERE election_event_id=$1::text::uuid AND id=ANY($2::text[]::uuid[])", &[&input.event.election_event_id, &batch]).await?;
+            let row = client.query_one("SELECT count(*) FROM cast_vote_records WHERE election_event_id=$1::text::uuid AND id=ANY($2::text[]::uuid[])", &[&input.event.election_event_id, &batch]).await?;
             verified += row.get::<_, i64>(0) as usize;
         }
         drop(client);

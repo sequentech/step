@@ -1235,6 +1235,7 @@ const basqueTranslation: TranslationType = {
                 ForensicRead: "Irakurketa forentsea",
                 CastVoteSealKeyPublished: "Emandako botoak zifratzeko gakoa argitaratu da",
                 BallotDatabaseSealed: "Boto-datu-basea zigilatuta",
+                BallotStatusChanged: "Botoaren egoera aldatuta",
             },
             signingActivity: {
                 row: {
@@ -8020,7 +8021,7 @@ const basqueTranslation: TranslationType = {
                 loadError: "Ezin izan da sarrera irakurri.",
             },
             query: {
-                help: "Kontsultak hauteskunde-gertaeraren hauteskunde-erregistroaren datu-basean exekutatzen dira, irakurtzeko soilik den transakzio batean. Bere taulak hauek dira: electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending eta ballot_box_sequencer; trellis_logs taulak bere Merkle erregistroak deskribatzen ditu.",
+                help: "Kontsultak hauteskunde-gertaeraren hauteskunde-erregistroaren datu-basean exekutatzen dira, irakurtzeko soilik den transakzio batean. Bere taulak hauek dira: electoral_log_messages, cast_vote_records, ballot_box_voter, ballot_box_board eta ballot_box_sequencer; trellis_logs taulak bere Merkle erregistroak deskribatzen ditu.",
                 scope: "Hauteskunde-gertaera bakoitzak bere datu-basea du, beraz kontsulta batek gertaera bakarra irakurtzen du.",
                 chooseEvent: "Aukeratu kontsultatu nahi duzun hauteskunde-gertaera.",
                 placeholder: "SELECT …",

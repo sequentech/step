@@ -6,9 +6,11 @@ use crate::utils::read_config::load_external_config;
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use colored::Colorize;
-use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
+use electoral_log::adapters::ballot_box::{
+    signed_ballot_hash, AcceptBallot, AcceptOutcome, BallotStatus,
+};
 use uuid::Uuid;
-use windmill::services::ballot_box::get_allowed_votes;
+use windmill::services::ballot_box::{ballot_box_signer, get_allowed_votes};
 use windmill::services::ballot_box_reads::get_event_ballot_box;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::insert_cast_vote::hash_voter_id;
@@ -116,10 +118,10 @@ async fn cast_copies(
         .client()
         .await?
         .query_opt(
-            "SELECT election_id::text, area_id::text, format, content, voter_signature, \
-                    ballot_hash, voting_channel \
-             FROM ballot_box_ballot \
-             WHERE election_event_id = $1::text::uuid AND id = $2::text::uuid",
+            "SELECT c.election_id::text, c.area_id::text, c.format, c.content, \
+                    c.voter_signature, m.message, c.voting_channel \
+             FROM cast_vote_records c JOIN electoral_log_messages m ON m.id = c.seq \
+             WHERE c.election_event_id = $1::text::uuid AND c.id = $2::text::uuid",
             &[&election_event_id, &ballot_to_clone],
         )
         .await
@@ -134,7 +136,9 @@ async fn cast_copies(
         format: row.try_get(2)?,
         content: row.try_get(3)?,
         voter_signature: row.try_get(4)?,
-        ballot_hash: row.try_get(5)?,
+        ballot_hash: signed_ballot_hash(row.try_get(5)?)?.context(
+            "The ballot to clone is a pseudonymous cast, whose record signs no ballot hash",
+        )?,
         voting_channel: row.try_get(6)?,
     };
     refuse_sealed_source(&source.format)?;
@@ -146,29 +150,33 @@ async fn cast_copies(
     )
     .await?;
 
+    let signer = ballot_box_signer(tenant_id, election_event_id).await?;
     let mut accepted = 0;
     for voter_id in voter_ids {
         let pseudonym_hash = hash_voter_id(voter_id)?;
         let ballot_id = Uuid::new_v4().simple().to_string();
         let outcome = store
-            .accept_ballot(&AcceptBallot {
-                election_event_id,
-                election_id: &source.election_id,
-                area_id: &source.area_id,
-                voter_id,
-                ballot_id: &ballot_id,
-                format: &source.format,
-                content: &source.content,
-                voter_signature: source.voter_signature.as_deref(),
-                pseudonym_hash: &pseudonym_hash,
-                ballot_hash: &source.ballot_hash,
-                voting_channel: &source.voting_channel,
-                status: BallotStatus::Valid,
-                voter_ip: None,
-                voter_country: None,
-                username: None,
-                allowed_votes,
-            })
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id,
+                    election_id: &source.election_id,
+                    area_id: &source.area_id,
+                    voter_id,
+                    ballot_id: &ballot_id,
+                    format: &source.format,
+                    content: &source.content,
+                    voter_signature: source.voter_signature.as_deref(),
+                    pseudonym_hash: &pseudonym_hash,
+                    ballot_hash: &source.ballot_hash,
+                    voting_channel: &source.voting_channel,
+                    status: BallotStatus::Valid,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes,
+                },
+                &signer,
+            )
             .await?;
         match outcome {
             AcceptOutcome::Accepted { .. } => accepted += 1,

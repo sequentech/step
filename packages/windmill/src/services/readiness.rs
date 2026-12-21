@@ -215,7 +215,7 @@ pub async fn ordinary_ballot_count(
         .client()
         .await?
         .query_one(
-            "SELECT count(*) FROM ballot_box_ballot WHERE election_event_id = $1",
+            "SELECT count(*) FROM cast_vote_records WHERE election_event_id = $1",
             &[&Uuid::parse_str(event)?],
         )
         .await?
@@ -375,7 +375,7 @@ async fn boxes_with_ballots(
         .client()
         .await?
         .query(
-            "SELECT election_id::text, area_id::text FROM ballot_box_ballot WHERE election_event_id = $1
+            "SELECT election_id::text, area_id::text FROM cast_vote_records WHERE election_event_id = $1
              UNION
              SELECT election_id::text, area_id::text FROM ballot_box_received WHERE election_event_id = $1",
             &[&Uuid::parse_str(event)?],

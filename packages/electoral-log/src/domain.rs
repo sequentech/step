@@ -21,6 +21,27 @@ pub struct ElectoralLogMessage {
     pub election_id: Option<String>,
     pub area_id: Option<String>,
     pub ballot_id: Option<String>,
+    /// The ballot a cast-vote record carries, or the status a ballot-status record
+    /// gives it. Present only on those records, which commit to it in their leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ballot: Option<BallotColumns>,
+}
+
+/// A ballot as its cast-vote record stores it, in columns of the record so that
+/// SQL reads it, as the tally does. The record's signed statement carries the
+/// ballot's hash; its leaf ([`crate::proofs::leaf_hash`]) covers these columns.
+///
+/// A ballot-status record has only `status`: the ballot's status from that record
+/// on. A ballot's status is the one of its latest record.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BallotColumns {
+    pub format: Option<String>,
+    pub content: Option<String>,
+    /// The voter's signature of the ballot, when the voter signed it.
+    pub voter_signature: Option<Vec<u8>>,
+    pub voting_channel: Option<String>,
+    /// `valid`, `pending` or `rejected`.
+    pub status: String,
 }
 
 /// Delivery identity is independent of signed bytes: two identical events can
