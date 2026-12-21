@@ -8,6 +8,11 @@ use sequent_core::types::ceremonies::Log;
 use std::collections::{BTreeMap, HashSet};
 use tracing::{event, instrument, Level};
 
+/// Up to this many board messages, a tally's log has one entry per message.
+/// The log is saved whole with every execution and Postgres rejects a JSON
+/// array over 256 MB, so a larger board is logged as totals.
+pub const MAX_DETAILED_BOARD_LOGS: usize = 1_000;
+
 pub fn message_to_log<M: BoardEntry>(message: &M) -> Log {
     let batch_number = message.batch();
     let timestamp = message.timestamp() * 1000;
@@ -82,6 +87,71 @@ pub fn generate_logs<M: BoardEntry>(
         .map(|message| message_to_log(*message))
         .collect();
     Ok(sort_logs(&logs))
+}
+
+/// The log of a tally ceremony after a run. While the session has up to
+/// `MAX_DETAILED_BOARD_LOGS` messages on the board, the ones posted at or
+/// after `next_timestamp` are added one by one. Past that, the totals of the
+/// whole session replace the message entries of this and earlier runs.
+#[instrument(skip_all, err)]
+pub fn update_tally_board_logs<M: BoardEntry>(
+    current_logs: &[Log],
+    messages: &[M],
+    session_start: u64,
+    next_timestamp: u64,
+    batch_ids: &HashSet<i64>,
+) -> Result<Vec<Log>> {
+    let session_messages = || {
+        messages.iter().filter(|message| {
+            message.timestamp() >= session_start && batch_ids.contains(&(message.batch() as i64))
+        })
+    };
+
+    let mut logs: Vec<Log>;
+    if session_messages().count() <= MAX_DETAILED_BOARD_LOGS {
+        logs = current_logs.to_vec();
+        logs.extend(generate_logs(messages, next_timestamp, batch_ids)?);
+    } else {
+        logs = current_logs
+            .iter()
+            .filter(|log| !is_board_log(log))
+            .cloned()
+            .collect();
+        logs.extend(board_total_logs(session_messages()));
+    }
+    Ok(sort_logs(&logs))
+}
+
+/// One entry per sender and message kind, dated at its last message.
+fn board_total_logs<'a, M: BoardEntry + 'a>(messages: impl Iterator<Item = &'a M>) -> Vec<Log> {
+    let mut totals: BTreeMap<(&str, String), (usize, u64)> = BTreeMap::new();
+    for message in messages {
+        let (count, last) = totals
+            .entry((message.sender_name(), message.kind().to_string()))
+            .or_default();
+        *count += 1;
+        *last = (*last).max(message.timestamp());
+    }
+    totals
+        .into_iter()
+        .map(|((sender, kind), (count, last))| Log {
+            created_date: ISO8601::to_string(&ISO8601::timestamp_ms_utc_to_date(
+                last as i64 * 1000,
+            )),
+            log_text: format!("{sender}: Added {count} messages {kind}"),
+        })
+        .collect()
+}
+
+/// Whether an entry was written by `message_to_log` or `board_total_logs`.
+fn is_board_log(log: &Log) -> bool {
+    let Some((_, added)) = log.log_text.split_once(": Added ") else {
+        return false;
+    };
+    added.starts_with("message ")
+        || added.split_once(" messages ").is_some_and(|(count, _)| {
+            !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 #[instrument(skip_all)]
@@ -261,5 +331,148 @@ mod tests {
                 StatementType::Mix
             )
         );
+    }
+
+    const SESSION_START: u64 = 1_700_000_000;
+
+    fn log(seconds: u64, text: &str) -> Log {
+        Log {
+            created_date: ISO8601::to_string(&ISO8601::timestamp_ms_utc_to_date(
+                seconds as i64 * 1000,
+            )),
+            log_text: text.to_string(),
+        }
+    }
+
+    /// One mix and one plaintexts message per batch, a second apart.
+    fn board(batches: usize) -> Vec<Message> {
+        (0..batches)
+            .flat_map(|batch| {
+                let timestamp = SESSION_START + 10 + batch as u64;
+                [StatementType::Mix, StatementType::Plaintexts]
+                    .map(|kind| board_message(kind, batch, timestamp, None))
+            })
+            .collect()
+    }
+
+    fn all_batches(batches: usize) -> HashSet<i64> {
+        (0..batches as i64).collect()
+    }
+
+    fn total_logs(messages: &[Message], batches: usize) -> Vec<(String, String)> {
+        let sender = messages[0].sender_name();
+        let last = SESSION_START + 10 + batches as u64 - 1;
+        texts(&[
+            log(
+                last,
+                &format!("{sender}: Added {batches} messages {}", StatementType::Mix),
+            ),
+            log(
+                last,
+                &format!(
+                    "{sender}: Added {batches} messages {}",
+                    StatementType::Plaintexts
+                ),
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_small_board_keeps_one_log_per_message() {
+        let batches = MAX_DETAILED_BOARD_LOGS / 2;
+        let messages = board(batches);
+        let ids = all_batches(batches);
+        let created = log(SESSION_START, "Created");
+        let next_timestamp = SESSION_START + 20;
+
+        let logs = update_tally_board_logs(
+            &[created.clone()],
+            &messages,
+            SESSION_START,
+            next_timestamp,
+            &ids,
+        )
+        .unwrap();
+
+        let mut expected = vec![created];
+        expected.extend(generate_logs(&messages, next_timestamp, &ids).unwrap());
+        assert_eq!(texts(&logs), texts(&expected));
+    }
+
+    #[test]
+    fn a_large_board_is_logged_as_totals() {
+        let batches = MAX_DETAILED_BOARD_LOGS / 2 + 1;
+        let messages = board(batches);
+        let created = log(SESSION_START, "Created");
+
+        let logs = update_tally_board_logs(
+            &[created.clone()],
+            &messages,
+            SESSION_START,
+            SESSION_START,
+            &all_batches(batches),
+        )
+        .unwrap();
+
+        let mut expected = texts(&[created]);
+        expected.extend(total_logs(&messages, batches));
+        assert_eq!(texts(&logs), expected);
+    }
+
+    #[test]
+    fn totals_replace_the_board_logs_of_earlier_runs() {
+        let batches = MAX_DETAILED_BOARD_LOGS;
+        let messages = board(batches);
+        let ids = all_batches(batches);
+        let created = log(SESSION_START, "Created");
+        let updated = log(SESSION_START + 5, "Updated");
+        let mut logs = vec![created.clone(), updated.clone()];
+        logs.extend(generate_logs(&messages[..40], SESSION_START, &ids).unwrap());
+
+        // The later runs start at a message already counted.
+        for seen in [batches + 10, batches * 2, batches * 2] {
+            logs = update_tally_board_logs(
+                &logs,
+                &messages[..seen],
+                SESSION_START,
+                messages[seen - 1].timestamp(),
+                &ids,
+            )
+            .unwrap();
+        }
+
+        let mut expected = texts(&[created, updated]);
+        expected.extend(total_logs(&messages, batches));
+        assert_eq!(texts(&logs), expected);
+    }
+
+    #[test]
+    fn totals_leave_out_other_batches_and_earlier_messages() {
+        let batches = MAX_DETAILED_BOARD_LOGS;
+        let mut messages = board(batches);
+        let expected = total_logs(&messages, batches);
+        messages.push(board_message(
+            StatementType::Mix,
+            batches + 1,
+            SESSION_START + 20,
+            None,
+        ));
+        messages.push(board_message(
+            StatementType::Mix,
+            0,
+            SESSION_START - 1,
+            None,
+        ));
+
+        let logs = update_tally_board_logs(
+            &[],
+            &messages,
+            SESSION_START,
+            SESSION_START,
+            &all_batches(batches),
+        )
+        .unwrap();
+
+        assert_eq!(texts(&logs), expected);
     }
 }

@@ -34,7 +34,7 @@ use crate::services::ceremonies::result_readiness::{
 };
 use crate::services::ceremonies::results::populate_results_tables;
 use crate::services::ceremonies::serialize_logs::{
-    append_tally_finished, append_tally_updated, generate_logs, print_messages, sort_logs,
+    append_tally_finished, append_tally_updated, print_messages, update_tally_board_logs,
 };
 use crate::services::ceremonies::tally_ballot_styles::{
     load_ballot_style_rows_without_eml, load_tally_ballot_styles, TallyBallotStyle,
@@ -1247,8 +1247,10 @@ async fn map_plaintext_data(
 
     event!(Level::INFO, "Num batch_ids {}", batch_ids.len());
 
+    let mut new_status = get_tally_ceremony_status(tally_session_execution.status.clone())?;
+
     // Each step of this section walks the whole board.
-    let (agreed_plaintexts, new_tally_progress, mut new_logs) =
+    let (agreed_plaintexts, new_tally_progress, new_logs) =
         run_in_place_cpu_bound(|| -> AnyhowResult<_> {
             let agreed_plaintexts =
                 b3::messages::trusted_board::agreed_plaintexts(&messages, &trusted_config);
@@ -1269,21 +1271,18 @@ async fn map_plaintext_data(
                 &board_summaries,
                 &agreed_plaintexts,
             )?;
-            let new_logs = generate_logs(&board_summaries, next_timestamp, &batch_ids)?;
+            let new_logs = update_tally_board_logs(
+                &new_status.logs,
+                &board_summaries,
+                tally_session_created_at_timestamp_secs,
+                next_timestamp,
+                &batch_ids,
+            )?;
             Ok((agreed_plaintexts, new_tally_progress, new_logs))
         })?;
 
-    let initial_status = tally_session_execution.status.clone();
-
-    let mut new_status = get_tally_ceremony_status(initial_status)?;
-
     new_status.elections_status = new_tally_progress;
-
-    {
-        let mut logs = new_status.logs.clone();
-        logs.append(&mut new_logs);
-        new_status.logs = sort_logs(&logs);
-    }
+    new_status.logs = new_logs;
 
     if tie_break_rerun {
         let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
