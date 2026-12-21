@@ -244,7 +244,10 @@ pub fn parse_canonical_csv(
             // this sheet for approval with either a wrapped or truncated total.
             validation_errors.push(error_for_row(
                 "invalid_votes_overflow",
-                "Combined invalid votes exceed the supported count range".into(),
+                format!(
+                    "implicit_invalid plus explicit_invalid exceed the supported count range for channel {}, area '{}', contest '{}'",
+                    key.channel, key.area_name, key.contest_external_id
+                ),
                 Some(key.channel.clone()),
                 Some(key.area_name.clone()),
                 Some(key.contest_external_id.clone()),
