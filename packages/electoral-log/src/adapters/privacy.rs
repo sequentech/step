@@ -181,7 +181,8 @@ impl PostgresStore {
         let mut client = self.client().await?;
         let tx = client.transaction().await?;
         tx.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended('ballot-identity:' || $1, 0))",
+            // Votes of the event take it shared for their whole transaction.
+            "SELECT pg_advisory_xact_lock(hashtextextended('ballot-identity:' || $1::text::uuid::text, 0))",
             &[&event],
         )
         .await?;
@@ -197,9 +198,8 @@ impl PostgresStore {
         } else {
             if mode == BallotIdentity::Pseudonym {
                 tx.batch_execute(
-                    // Every vote counts itself in `ballot_box_voter` in the transaction
-                    // that appends it.
-                    "LOCK TABLE ballot_box_voter, ballot_box_received IN SHARE ROW EXCLUSIVE MODE",
+                    // Votes of the event wait for the identity lock above.
+                    "LOCK TABLE ballot_box_received IN SHARE ROW EXCLUSIVE MODE",
                 )
                 .await?;
                 let row = tx.query_one(

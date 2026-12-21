@@ -188,9 +188,10 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         .is_empty());
     let records: i64 = store.client().await?.query_one("SELECT count(*) FROM sequent_backend.forensic_network_record WHERE election_event_id = $1::text::uuid", &[&event]).await?.get(0);
     assert_eq!(records, 0, "failed acceptance creates no forensic record");
+    let signer = test_signer();
     let (first, second) = tokio::join!(
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &test_signer()),
-        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &test_signer()),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &signer),
+        store.accept_received_ballot_with_forensics(&ballot, &cast, &record, &signer),
     );
     let outcomes = [first?, second?];
     assert_eq!(
@@ -349,7 +350,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader}; SET LOCAL ROLE {reader}"
     ))
     .await?;
-    tx.query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+    tx.query_one("SELECT count(*) FROM cast_vote_records", &[])
         .await?;
     let denied = tx
         .query("SELECT * FROM sequent_backend.voter_pseudonym", &[])
@@ -559,24 +560,27 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
         async move {
             let ballot = Uuid::new_v4().simple().to_string();
             match store
-                .accept_ballot(&AcceptBallot {
-                    election_event_id: &event,
-                    election_id: &election,
-                    area_id: &area,
-                    voter_id: &pseudonym,
-                    ballot_id: &ballot,
-                    format: "test",
-                    content: "ciphertext",
-                    voter_signature: None,
-                    pseudonym_hash: &[1; 64],
-                    ballot_hash: &[2; 64],
-                    voting_channel: "ONLINE",
-                    status,
-                    voter_ip: None,
-                    voter_country: None,
-                    username: None,
-                    allowed_votes: 0,
-                }, &test_signer())
+                .accept_ballot(
+                    &AcceptBallot {
+                        election_event_id: &event,
+                        election_id: &election,
+                        area_id: &area,
+                        voter_id: &pseudonym,
+                        ballot_id: &ballot,
+                        format: "test",
+                        content: "ciphertext",
+                        voter_signature: None,
+                        pseudonym_hash: &[1; 64],
+                        ballot_hash: &[2; 64],
+                        voting_channel: "ONLINE",
+                        status,
+                        voter_ip: None,
+                        voter_country: None,
+                        username: None,
+                        allowed_votes: 0,
+                    },
+                    &test_signer(),
+                )
                 .await?
             {
                 AcceptOutcome::Accepted { id, .. } => Ok::<_, anyhow::Error>((pseudonym, id)),
@@ -595,8 +599,10 @@ async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them(
                 &later,
                 &id,
                 BallotStatus::Valid,
-                BallotStatus::Rejected
-            , "test", &test_signer())
+                BallotStatus::Rejected,
+                "test",
+                &test_signer()
+            )
             .await?
     );
     accept("rejected", BallotStatus::Rejected).await?;

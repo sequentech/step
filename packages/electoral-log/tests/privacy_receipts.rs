@@ -224,6 +224,7 @@ async fn audit_is_owned_idempotent_and_excludes_concurrent_cast() -> Result<()> 
         cast_signature: "cast",
         cast_receipt_signature: "receipt",
     };
+    let signer = test_signer();
     let (audited, casted) = tokio::join!(
         f.store.audit_received_ballot(
             &f.event,
@@ -232,7 +233,8 @@ async fn audit_is_owned_idempotent_and_excludes_concurrent_cast() -> Result<()> 
             &f.pseudonym,
             &received.ballot_id
         ),
-        f.store.accept_received_ballot(&cast, &cast_receipt, &test_signer())
+        f.store
+            .accept_received_ballot(&cast, &cast_receipt, &signer)
     );
     match (audited?, casted?) {
         (AuditOutcome::Audited, AcceptOutcome::NotReceivable) => {
@@ -454,7 +456,11 @@ async fn cast_attribution_failure_rolls_back_receipt_and_vote_side_effects() -> 
         .voter_state(&f.event, &f.election, &f.pseudonym)
         .await?
         .is_none());
-    assert!(f.store.pending_ballots(&f.event, 10).await?.is_empty());
+    assert!(f
+        .store
+        .voter_ballots(&f.event, &f.pseudonym)
+        .await?
+        .is_empty());
     assert!(matches!(
         f.store
             .accept_received_ballot_with_forensics(&cast, &receipt, &record, &test_signer())
@@ -578,7 +584,11 @@ async fn matched_receipt_and_cast_storage_cost() -> Result<()> {
                             )
                             .await?
                     }
-                    _ => f.store.accept_received_ballot(&cast, &receipt, &test_signer()).await?,
+                    _ => {
+                        f.store
+                            .accept_received_ballot(&cast, &receipt, &test_signer())
+                            .await?
+                    }
                 };
                 assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
             }

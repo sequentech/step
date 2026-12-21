@@ -102,16 +102,16 @@ CREATE INDEX IF NOT EXISTS electoral_log_ballot_area ON electoral_log_messages
     WHERE ballot_content IS NOT NULL;
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_id ON electoral_log_messages
     (board_name, ballot_id) WHERE ballot_content IS NOT NULL;
--- The cast votes of every event, as the ballot box's readers see them: one row
--- per cast-vote record, with the ballot's UUID from its delivery ID
--- (`ballot-box:<event>:<uuid>`) and its status from its latest record. `seq` is
--- the record's ID, which orders a voter's votes since they share a board.
 -- Ballots accepted as pending, for the review of those still pending.
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_pending ON electoral_log_messages (board_name, id)
     WHERE ballot_content IS NOT NULL AND ballot_status = 'pending';
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_status ON electoral_log_messages
     (board_name, user_id, ballot_id, id DESC)
     WHERE ballot_content IS NULL AND ballot_status IS NOT NULL;
+-- The cast votes of every event, as the ballot box's readers see them: one row
+-- per cast-vote record, with the ballot's UUID from its delivery ID
+-- (`ballot-box:<event>:<uuid>`) and its status from its latest record. `seq` is
+-- the record's ID, which orders a voter's votes since they share a board.
 CREATE OR REPLACE VIEW cast_vote_records AS
 SELECT b.election_event_id,
        m.id AS seq,
@@ -374,6 +374,9 @@ CREATE TABLE IF NOT EXISTS sequent_backend.ballot_log_search_limit (
 );
 CREATE INDEX IF NOT EXISTS ballot_log_search_expiry
     ON sequent_backend.ballot_log_search_limit (searched_at);
+CREATE INDEX IF NOT EXISTS electoral_log_ballot_page ON electoral_log_messages
+    (board_name, (area_id::uuid), id DESC)
+    WHERE ballot_content IS NOT NULL;
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_pseudonym ON electoral_log_messages
     (board_name, (area_id::uuid), user_id text_pattern_ops, id DESC)
     WHERE ballot_content IS NOT NULL;
