@@ -4,8 +4,8 @@
 
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {FETCH_ELECTION_EVENTS_TREE} from "@/queries/GetElectionEventsTree"
-import {useQuery} from "@apollo/client"
-import {useContext} from "react"
+import {useApolloClient, useQuery} from "@apollo/client"
+import {useCallback, useContext} from "react"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
@@ -21,6 +21,17 @@ export function useTreeMenuData(isArchivedElectionEvents: boolean) {
         },
         pollInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
     })
+}
+
+// Refetches the sidebar tree without watching it: each useTreeMenuData call
+// adds a polling watcher of the whole tree to the Apollo cache.
+export function useRefetchTreeMenu() {
+    const client = useApolloClient()
+
+    return useCallback(
+        () => client.refetchQueries({include: [FETCH_ELECTION_EVENTS_TREE]}),
+        [client]
+    )
 }
 
 export function useActionPermissions() {

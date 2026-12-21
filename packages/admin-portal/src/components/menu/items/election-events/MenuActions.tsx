@@ -13,7 +13,7 @@ import {Divider, ListItemIcon, MenuItem, MenuList, Popover} from "@mui/material"
 import {Dialog, adminTheme} from "@sequentech/ui-essentials"
 import {DataTreeMenuType, ResourceName} from "../ElectionEvents"
 import {getNavLinkCreate, mapAddResource, mapImportResource} from "./TreeMenu"
-import {useActionPermissions, useTreeMenuData} from "../use-tree-menu-hook"
+import {useActionPermissions, useRefetchTreeMenu} from "../use-tree-menu-hook"
 import {useTranslation} from "react-i18next"
 import {styled} from "@mui/material/styles"
 import {divContainer} from "@/components/styles/Menu"
@@ -101,7 +101,7 @@ export default function MenuAction({
 
     const notify = useNotify()
 
-    const {refetch} = useTreeMenuData(isArchivedTab)
+    const refetchTreeMenu = useRefetchTreeMenu()
 
     const [openArchiveModal, setOpenArchiveModal] = React.useState(false)
     const [openDeleteModal, setOpenDeleteModal] = React.useState(false)
@@ -157,7 +157,7 @@ export default function MenuAction({
                 },
                 {
                     onSuccess() {
-                        refetch()
+                        void refetchTreeMenu()
                         notify(t("sideMenu.menuActions.messages.notification.success.archive"), {
                             type: "success",
                         })
@@ -180,7 +180,7 @@ export default function MenuAction({
 
                 {
                     onSuccess() {
-                        refetch()
+                        void refetchTreeMenu()
                         notify(t("sideMenu.menuActions.messages.notification.success.unarchive"), {
                             type: "success",
                         })
@@ -237,7 +237,6 @@ export default function MenuAction({
                 {
                     onSuccess: () => {
                         reloadTree()
-                        refetch()
 
                         notify(t("sideMenu.menuActions.messages.notification.success.delete"), {
                             type: "success",
