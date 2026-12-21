@@ -11,7 +11,7 @@ use super::{
     ledger::{Finding, Subject},
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SubsecRound as _, Utc};
 use sequent_core::{
     ballot::{HashableBallot, SignedHashableBallot},
     encrypt::{hash_ballot_sha512, hash_multi_ballot_sha512},
@@ -138,9 +138,11 @@ impl Facts {
         } else {
             records.published_areas(event, &areas)?
         };
+        // The ballot box keeps a cast vote's time in whole seconds.
+        let cast_since = since.trunc_subsecs(0);
         if !ids.is_empty() {
             for ballot in records.stored_ballots(event, &ids)? {
-                if ballot.cast_at < since {
+                if ballot.cast_at < cast_since {
                     continue;
                 }
                 if let Some(facts) = voters.iter_mut().find(|facts| {
@@ -550,6 +552,26 @@ pub(crate) mod tests {
             assert_eq!(failures(&findings), Vec::<String>::new(), "{which}");
         }
         assert_eq!(probe(Probe::BallotPublished, &facts).unwrap().len(), 1);
+    }
+
+    /// The ballot box keeps a cast vote's time in whole seconds, so a vote cast
+    /// in the second the run started is of this run, and one of the second
+    /// before is not.
+    #[test]
+    fn a_vote_cast_in_the_second_the_run_started_counts() {
+        let started = since() + Duration::milliseconds(700);
+        for (cast_at, counts) in [(since(), true), (since() - Duration::seconds(1), false)] {
+            let mut event = Event::voted(&["ana"]);
+            event.ballots[0].cast_at = cast_at;
+            let usernames = vec!["ana".to_string()];
+            let facts =
+                Facts::gather(&event, "event", &usernames, event.ballot_ids(), started).unwrap();
+            assert_eq!(
+                facts.voters[0].ballots.len(),
+                usize::from(counts),
+                "{cast_at}"
+            );
+        }
     }
 
     #[test]
