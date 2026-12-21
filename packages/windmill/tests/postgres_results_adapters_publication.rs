@@ -23,6 +23,7 @@ use windmill::postgres::tally_results_publication::{
     set_publication_finalization_error, validate_new_publication_source,
     NewTallyResultsPublication, PublicationSource, PublicationSourceFacts, TallyResultsPublication,
 };
+use windmill::postgres::tally_session::lock_tally_session_for_update;
 use windmill::types::results_publication::ResultsRouteScope;
 
 const TENANT: &str = "10000000-0000-4000-8000-000000000001";
@@ -922,6 +923,90 @@ async fn a_stored_publication_source_is_read_with_its_tally_session_locked() {
         .unwrap();
     assert!(!facts.is_latest_execution, "{facts:?}");
     transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn reading_a_stored_publication_source_makes_other_tally_transactions_wait() {
+    // Another transaction only sees committed rows, so this setup commits its
+    // own tenant and event, and deletes them at the end.
+    const OWN_TENANT: &str = "10000000-0000-4000-8000-000000000003";
+    const OWN_EVENT: &str = "20000000-0000-4000-8000-000000000003";
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let rows = setup.transaction().await.unwrap();
+    tenant(&rows, OWN_TENANT).await;
+    election_event(&rows, OWN_TENANT, OWN_EVENT).await;
+    tally(&rows, OWN_TENANT, OWN_EVENT).await;
+    rows.commit().await.unwrap();
+    // Rolled back so that only the read under test can hold a lock.
+    let requested = setup.transaction().await.unwrap();
+    let publication = insert_publishing_publication(
+        &requested,
+        NewTallyResultsPublication {
+            tenant_id: OWN_TENANT,
+            election_event_id: OWN_EVENT,
+            ..new_publication(&strings(&[ELECTION]), &strings(&[CONTEST]))
+        },
+    )
+    .await
+    .unwrap();
+    requested.rollback().await.unwrap();
+
+    let mut holder = pool.get().await.unwrap();
+    let held = holder.transaction().await.unwrap();
+    lock_publication_source_facts(&held, &publication)
+        .await
+        .unwrap();
+    let mut contender = pool.get().await.unwrap();
+    let waiting = contender.transaction().await.unwrap();
+    waiting
+        .batch_execute("SET LOCAL lock_timeout = '10ms'")
+        .await
+        .unwrap();
+    let error = lock_tally_session_for_update(&waiting, OWN_TENANT, OWN_EVENT, SESSION)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(&error).code(), &SqlState::LOCK_NOT_AVAILABLE);
+    waiting.rollback().await.unwrap();
+    held.rollback().await.unwrap();
+
+    let retry = contender.transaction().await.unwrap();
+    retry
+        .batch_execute("SET LOCAL lock_timeout = '10ms'")
+        .await
+        .unwrap();
+    lock_tally_session_for_update(&retry, OWN_TENANT, OWN_EVENT, SESSION)
+        .await
+        .unwrap();
+    retry.rollback().await.unwrap();
+
+    let cleanup = setup.transaction().await.unwrap();
+    for table in [
+        "results_contest",
+        "tally_session_execution",
+        "results_event",
+        "tally_session",
+        "keys_ceremony",
+        "contest",
+        "election",
+        "election_event",
+    ] {
+        cleanup
+            .execute(
+                format!("DELETE FROM sequent_backend.{table} WHERE tenant_id = $1").as_str(),
+                &[&uuid(OWN_TENANT)],
+            )
+            .await
+            .unwrap();
+    }
+    cleanup
+        .execute(
+            "DELETE FROM sequent_backend.tenant WHERE id = $1",
+            &[&uuid(OWN_TENANT)],
+        )
+        .await
+        .unwrap();
+    cleanup.commit().await.unwrap();
 }
 
 #[tokio::test]
