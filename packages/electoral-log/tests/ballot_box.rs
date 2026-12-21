@@ -9,8 +9,11 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use electoral_log::adapters::ballot_box::{
-    ballot_board_index, ballot_delivery_id, AcceptBallot, AcceptOutcome, AcceptReceived,
-    BallotStatus, BALLOT_BOARDS,
+    ballot_board_index, ballot_delivery_id, signed_ballot_hash, AcceptBallot, AcceptOutcome,
+    AcceptReceived, BallotStatus, BALLOT_BOARDS,
+};
+use electoral_log::adapters::ballot_box_locator::{
+    LocatedCastVote, LocatorDirection, LocatorOrder,
 };
 use electoral_log::adapters::ballot_box_reads::{
     tally_ballots_query, BallotIdMatch, BucketRange, DirectCastEvidence, FirstValidVote,
@@ -1017,6 +1020,185 @@ async fn reads_cover_voters_administrators_and_reports() -> Result<()> {
             voters: 0
         }
     );
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn the_ballot_locator_counts_pages_and_finds_cast_votes() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_election) = ids();
+    store.create_ballot_box(&event).await?;
+    let first = Vote::new(&event, &election, &area, "voter-a", 2);
+    let (_, first_id) = first.accept_with_id(&store).await?;
+    let revote =
+        Vote::new(&event, &election, &area, "voter-a", 2).with_status(BallotStatus::Pending);
+    let (_, revote_id) = revote.accept_with_id(&store).await?;
+    let other = Vote::new(&event, &election, &area, "voter-b", 1);
+    other.accept(&store).await?;
+    let elsewhere = Vote::new(&event, &other_election, &area, "voter-c", 1);
+    elsewhere.accept(&store).await?;
+    assert!(store.has_pending_status(&event).await?);
+    // A status change is a record of the ballot board, but not a cast vote.
+    assert!(
+        store
+            .set_ballot_status(
+                &event,
+                "voter-a",
+                &revote_id,
+                BallotStatus::Pending,
+                BallotStatus::Valid,
+                "test",
+                &test_signer()
+            )
+            .await?
+    );
+
+    assert!(!store.has_pending_status(&event).await?);
+    // A cast vote's statement signs its ballot's hash; a status change signs none.
+    let client = store.client().await?;
+    let message = |ballot_id: String, cast: bool| {
+        let client = &client;
+        async move {
+            let row = client
+                .query_one(
+                    "SELECT message FROM electoral_log_messages \
+                     WHERE ballot_id = $1 AND (ballot_content IS NOT NULL) = $2",
+                    &[&ballot_id, &cast],
+                )
+                .await?;
+            anyhow::Ok(row.get::<_, Vec<u8>>(0))
+        }
+    };
+    assert_eq!(
+        signed_ballot_hash(&message(first.ballot.clone(), true).await?)?,
+        Some(vec![2; 64])
+    );
+    assert_eq!(
+        signed_ballot_hash(&message(revote.ballot.clone(), false).await?)?,
+        None
+    );
+    assert!(signed_ballot_hash(b"not a record").is_err());
+
+    assert_eq!(store.count_cast_votes(&event, None).await?, 4);
+    assert_eq!(store.count_cast_votes(&event, Some("")).await?, 4);
+    assert_eq!(store.count_cast_votes(&event, Some(&election)).await?, 3);
+    assert_eq!(
+        store
+            .count_cast_votes(&event, Some(&other_election))
+            .await?,
+        1
+    );
+    let (other_event, ..) = ids();
+    assert_eq!(store.count_cast_votes(&other_event, None).await?, 0);
+    assert!(store.count_cast_votes("not-an-event", None).await.is_err());
+
+    // Pages in each order, then by record ID.
+    let ballot_ids = |page: &[LocatedCastVote]| -> Vec<String> {
+        page.iter().map(|vote| vote.ballot_id.clone()).collect()
+    };
+    let by_id = store
+        .cast_votes_page(&event, Some(&election), &[], 10, 0)
+        .await?;
+    assert_eq!(
+        ballot_ids(&by_id),
+        [
+            first.ballot.clone(),
+            revote.ballot.clone(),
+            other.ballot.clone()
+        ]
+    );
+    assert!(by_id.windows(2).all(|pair| pair[0].id < pair[1].id));
+    assert!(by_id.iter().all(|vote| vote.statement_kind == "CastVote"));
+    let mut sorted = vec![
+        first.ballot.clone(),
+        revote.ballot.clone(),
+        other.ballot.clone(),
+    ];
+    sorted.sort();
+    for (order, direction, expected) in [
+        (
+            LocatorOrder::BallotId,
+            LocatorDirection::Ascending,
+            sorted.clone(),
+        ),
+        (
+            LocatorOrder::BallotId,
+            LocatorDirection::Descending,
+            sorted.iter().rev().cloned().collect(),
+        ),
+        (
+            LocatorOrder::Id,
+            LocatorDirection::Descending,
+            vec![
+                other.ballot.clone(),
+                revote.ballot.clone(),
+                first.ballot.clone(),
+            ],
+        ),
+    ] {
+        let page = store
+            .cast_votes_page(&event, Some(&election), &[(order, direction)], 10, 0)
+            .await?;
+        assert_eq!(ballot_ids(&page), expected, "{order:?} {direction:?}");
+    }
+    let by_time = store
+        .cast_votes_page(
+            &event,
+            None,
+            &[
+                (
+                    LocatorOrder::StatementTimestamp,
+                    LocatorDirection::Ascending,
+                ),
+                (LocatorOrder::StatementKind, LocatorDirection::Descending),
+            ],
+            2,
+            1,
+        )
+        .await?;
+    assert_eq!(by_time.len(), 2);
+    assert!(by_time[0].statement_timestamp <= by_time[1].statement_timestamp);
+    assert!(store
+        .cast_votes_page(&event, None, &[], -1, 0)
+        .await
+        .is_err());
+    assert!(store
+        .cast_votes_page(&event, None, &[], 1, -1)
+        .await
+        .is_err());
+
+    // A voter finds their latest cast vote by a prefix of its Ballot ID.
+    let found = store
+        .voter_cast_vote(&event, Some(&election), "voter-a", "")
+        .await?
+        .expect("voter-a's latest vote");
+    assert_eq!(found.ballot_id, revote.ballot);
+    let prefix = first.ballot[..6].to_ascii_uppercase();
+    assert_eq!(
+        store
+            .voter_cast_vote(&event, None, "voter-a", &prefix)
+            .await?
+            .map(|vote| vote.ballot_id),
+        Some(first.ballot.clone())
+    );
+    assert_eq!(
+        store
+            .voter_cast_vote(&event, Some(&other_election), "voter-a", "")
+            .await?,
+        None
+    );
+    assert_eq!(
+        store
+            .voter_cast_vote(&event, None, "voter-b", &first.ballot[..8])
+            .await?,
+        None
+    );
+    assert!(store
+        .voter_cast_vote(&event, None, "voter-a", "x%")
+        .await
+        .is_err());
+    assert_eq!(first_id.len(), 36);
     drop_ballot_box(&store, &event).await
 }
 

@@ -135,6 +135,8 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         1,
         "publication retries retain pending evidence"
     );
+    assert!(store.pending_count(&event).await? >= 1);
+    assert!(store.events_with_pending_ballots().await?.contains(&event));
     let hash = [7u8; 64];
     let ballot = AcceptBallot {
         election_event_id: &event,
@@ -325,13 +327,69 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     );
     assert_eq!(store.remove_pending_received(&event, &ids).await?, 1);
     assert_eq!(store.remove_pending_received(&event, &ids).await?, 0);
+    // A vote cast directly, not from a received ballot, with its network data
+    // kept apart: the forensic record must name the cast ballot.
+    let direct_voter = "private-test-voter-direct".to_owned();
+    store
+        .allocate_voter_pseudonyms(&event, std::slice::from_ref(&direct_voter))
+        .await?;
+    let direct_pseudonym = store
+        .voter_pseudonym(&event, &direct_voter)
+        .await?
+        .expect("allocated");
+    let direct_ballot_id = Uuid::new_v4().simple().to_string();
+    let direct = AcceptBallot {
+        voter_id: &direct_pseudonym,
+        ballot_id: &direct_ballot_id,
+        username: Some(&direct_pseudonym),
+        ..ballot.clone()
+    };
+    let direct_record = ForensicNetworkRecord {
+        delivery_id: "cast-direct-test",
+        pseudonym: &direct_pseudonym,
+        ballot_id: Some(&direct_ballot_id),
+        ..record.clone()
+    };
+    let elsewhere = ForensicNetworkRecord {
+        ballot_id: Some("another-ballot"),
+        ..direct_record.clone()
+    };
+    assert!(store
+        .accept_ballot_with_forensics(&direct, &elsewhere, &test_signer())
+        .await
+        .is_err());
+    let other_voter = ForensicNetworkRecord {
+        pseudonym: &pseudonym,
+        ..direct_record.clone()
+    };
+    assert!(store
+        .accept_ballot_with_forensics(&direct, &other_voter, &test_signer())
+        .await
+        .is_err());
+    assert!(matches!(
+        store
+            .accept_ballot_with_forensics(&direct, &direct_record, &test_signer())
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    let direct_records: i64 = store
+        .client()
+        .await?
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.forensic_network_record \
+             WHERE election_event_id = $1::text::uuid AND ballot_id = $2",
+            &[&event, &direct_ballot_id],
+        )
+        .await?
+        .get(0);
+    assert_eq!(direct_records, 1);
     assert_eq!(
         store
             .purge_forensic_network(&event, now + Duration::seconds(1), 100)
             .await?,
-        1
+        2
     );
-    assert_eq!(store.purge_voter_pseudonyms(&event).await?, 1);
+    assert_eq!(store.purge_voter_pseudonyms(&event).await?, 2);
     assert_eq!(store.purge_voter_pseudonyms(&event).await?, 0);
     assert!(store.resolve_pseudonym(&event, &pseudonym).await?.is_none());
     assert!(store
@@ -366,6 +424,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
     );
     tx.rollback().await?; // Also removes the test-only role and its grants.
     drop(client);
+
     store.drop_ballot_box(&event).await?;
 
     let allocation_event = Uuid::new_v4().to_string();
