@@ -415,8 +415,15 @@ pub(crate) enum Decision {
     Outcome(AcceptOutcome),
 }
 
-/// The appenders of the store's process, by board.
-pub(crate) type Appenders = std::sync::Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Vote>>>>;
+/// The appenders of the store's process, by board, and the ballot boards of the
+/// events it saw, which never change once created.
+#[derive(Default)]
+pub(crate) struct AppenderState {
+    senders: std::sync::Mutex<HashMap<String, mpsc::Sender<Vote>>>,
+    boards: std::sync::Mutex<HashMap<String, Vec<String>>>,
+}
+
+pub(crate) type Appenders = std::sync::Arc<AppenderState>;
 
 impl PostgresStore {
     /// Create an election event's ballot box: its voters and received-ballots
@@ -522,6 +529,11 @@ impl PostgresStore {
             !self.has_ballot_box_seals(&event).await?,
             "The ballot box of election event {event} is sealed"
         );
+        self.appenders()
+            .boards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&event);
         for board in self.ballot_boards(&event).await? {
             self.delete_board(&board).await?;
         }
@@ -625,7 +637,28 @@ impl PostgresStore {
 
     /// The ballot board of a voter of an event.
     pub async fn voter_ballot_board(&self, election_event_id: &str, voter_id: &str) -> Result<String> {
-        let boards = self.ballot_boards(election_event_id).await?;
+        let event = canonical_uuid(election_event_id)?;
+        let known = self
+            .appenders()
+            .boards
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&event)
+            .cloned();
+        let boards = match known {
+            Some(boards) => boards,
+            None => {
+                let boards = self.ballot_boards(&event).await?;
+                if boards.len() == usize::try_from(BALLOT_BOARDS)? {
+                    self.appenders()
+                        .boards
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(event, boards.clone());
+                }
+                boards
+            }
+        };
         ensure!(
             !boards.is_empty(),
             "Election event {election_event_id} has no ballot box"
@@ -818,6 +851,7 @@ impl PostgresStore {
     fn appender(&self, board: &str) -> mpsc::Sender<Vote> {
         let mut appenders = self
             .appenders()
+            .senders
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(sender) = appenders.get(board) {
