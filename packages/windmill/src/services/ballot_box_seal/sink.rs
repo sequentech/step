@@ -121,7 +121,7 @@ impl SealRecordSink for PendingSealSink {
                     .iter()
                     .map(|signature| ClosedBySigner {
                         name: signature.display_name.clone(),
-                        certificate_sha256: signature.certificate_fingerprint.clone(),
+                        key: signature.key.clone(),
                     })
                     .collect(),
             ),

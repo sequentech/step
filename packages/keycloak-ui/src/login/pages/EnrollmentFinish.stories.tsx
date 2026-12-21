@@ -67,6 +67,27 @@ export const NoMatchingVoter: Story = {
     },
 }
 
+// A voter matched, but with details that differ: the review lists them.
+export const DetailsDiffer: Story = {
+    args: {kcContext: {enrollmentOutcome: {reason: "DETAILS_DIFFER"}}},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1, name: "Manual Verification required"})
+        await expect(
+            canvas.getByText(
+                "Some of your details do not match the voter registry, so an election officer will review your enrollment."
+            )
+        ).toBeVisible()
+        const mismatches = within(
+            canvas.getByRole("region", {
+                name: "The following fields did not match in the registry:",
+            })
+        )
+        await expect(mismatches.getByText("SANTOS")).toBeVisible()
+        await expect(mismatches.getByText("Date of birth")).toBeVisible()
+    },
+}
+
 export const Congratulations: Story = {
     render: (args) => <Enrolled locale={args.locale} />,
     play: async ({canvasElement}) => {

@@ -5,7 +5,12 @@ import React from "react"
 import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
-import {RecordContextProvider, ResourceContextProvider, ShowBase} from "react-admin"
+import {
+    RecordContextProvider,
+    ResourceContextProvider,
+    ShowBase,
+    type GetListParams,
+} from "react-admin"
 import {
     EElectionEventLockedDown,
     ENetworkDataPolicy,
@@ -35,6 +40,7 @@ import {
     recordsOrPending,
 } from "./__stories__/ElectionEventFixture"
 import {logsFilterSearch} from "@/components/logs/messagingLogFilters"
+import {voterLinkSearch} from "@/resources/User/voterLink"
 import {EMessageChannel} from "@/types/messaging"
 import {IPermissions} from "@/types/keycloak"
 import {jsonEditorDefects} from "./__stories__/IvrFixture"
@@ -292,6 +298,16 @@ const meta = {
                                   ],
                               },
                           }),
+                          // Every election is within the admin's permission labels.
+                          ReadinessPreflight: () => ({
+                              data: {
+                                  readiness_check: {
+                                      preflight: true,
+                                      roles: {official: null, tested: null},
+                                      unreachable: [],
+                                  },
+                              },
+                          }),
                           ReadinessCheck: () => ({
                               data: {
                                   readiness_check: {
@@ -301,7 +317,6 @@ const meta = {
                                           "configuration",
                                           "certified_voters",
                                           "official_zero",
-                                          "publication",
                                           "tested_finished",
                                       ].map((kind) => ({
                                           kind,
@@ -330,7 +345,7 @@ const meta = {
                 schema: true,
                 // The header's list for signers: the schema has no signing types yet.
                 unvalidated: [
-                    "GetWaitingSigningRequests",
+                    "SigningWaitingRequests",
                     "SigningEventInfo",
                     "GetMessagingCallbackStatus",
                     "GetEventMessagingConfigAuthor",
@@ -470,21 +485,32 @@ export const LockedDownEvent: Story = {
     args: {lockedDown: true},
     parameters: spinnerDefects("The election event dashboard"),
     play: async ({canvasElement}) => {
+        // Lockdown freezes the setup only (meta#15671): texts, areas, messaging and Publish go.
         expect(await tabNames(canvasElement)).toEqual([
             "Dashboard",
             "Data",
             "IVR",
             "Voters",
+            "Keys",
             "Signatures",
             "Certificates",
+            "Tally",
+            "Tally sheet imports",
+            "Tasks",
             "Logs",
+            "Scheduled Events",
             "Reports",
+            "Approvals",
         ])
         await dashboardLoads(canvasElement)
         const canvas = within(canvasElement)
         const banner = canvas.getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
-        expect(banner).not.toHaveTextContent("No end of lockdown is scheduled.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).toHaveTextContent(
+            "Hidden during lockdown: areas, texts, messaging and the Publish tab."
+        )
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(banner).toBeVisible()
         await openTab(canvasElement, "Logs")
         expect(banner).toBeVisible()
@@ -499,10 +525,9 @@ export const LockdownWithScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("Locked down since"))
+        await waitFor(() => expect(banner).toHaveTextContent("Setup locked since"))
         expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
-        expect(banner).toHaveTextContent("End of lockdown scheduled for")
-        expect(banner).toHaveTextContent("May 08, 2028, 08:00")
+        expect(banner).toHaveTextContent("Ends May 08, 2028, 08:00")
         expect(banner).toHaveTextContent("PhST")
     },
 }
@@ -513,8 +538,8 @@ export const LockdownWithoutScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("No end of lockdown is scheduled."))
-        expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
+        await waitFor(() => expect(banner).toHaveTextContent("No end scheduled."))
+        expect(banner).toHaveTextContent("Setup locked since Apr 22, 2028, 08:00")
     },
 }
 
@@ -524,7 +549,9 @@ export const LockdownWithoutTimingPermissions: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(readsOf(data)).not.toContain("getList electoral_log")
         expect(readsOf(data)).not.toContain("getList sequent_backend_scheduled_event")
     },
@@ -575,7 +602,7 @@ export const PublishLinkedById: Story = {
             path: "/sequent_backend_election_event/:id/*",
             initialEntries: [`/sequent_backend_election_event/${EVENT_ID}?tabId=publish`],
         },
-        widgets: ["PublishTab"],
+        widgets: ["ElectionEventTabsContent"],
     },
     play: async ({canvasElement}) => {
         const names = await tabNames(canvasElement)
@@ -637,6 +664,33 @@ export const Voters: Story = {
         reads: ["getList user"],
         operations: ["GetUserProfileConfiguration"],
     }),
+}
+
+/** The filter of the Voters list's latest read. */
+const latestVotersFilter = () => {
+    const reads = data.calls.filter((call) => call.method === "getList" && call.args[0] === "user")
+    return (reads[reads.length - 1]?.args[1] as GetListParams | undefined)?.filter
+}
+
+/** An approved enrollment links to its voter: the Voters tab opens filtered to them. */
+export const VoterLinkedByUsername: Story = {
+    parameters: {
+        router: {
+            path: "/sequent_backend_election_event/:id/*",
+            initialEntries: [
+                `/sequent_backend_election_event/${EVENT_ID}${voterLinkSearch("alice.example")}`,
+            ],
+        },
+        widgets: ["VotersTab"],
+    },
+    play: async ({canvasElement}) => {
+        const tab = await within(canvasElement).findByRole("tab", {name: "Voters"})
+        await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"))
+        await waitFor(
+            () => expect(latestVotersFilter()).toMatchObject({username: {IsLike: "alice.example"}}),
+            {timeout: LAZY_LOAD_MS}
+        )
+    },
 }
 
 export const Messaging: Story = {
@@ -725,7 +779,7 @@ export const SignerWithoutTheSignaturesTab: Story = {
                 name: i18n.t("signing.waiting.buttonCount", {count: 0}),
             })
         ).toBeNull()
-        expect(graphql.calls.filter(({name}) => name === "GetWaitingSigningRequests")).toEqual([])
+        expect(graphql.calls.filter(({name}) => name === "SigningWaitingRequests")).toEqual([])
     },
 }
 
@@ -753,12 +807,46 @@ export const TallySheetImports: Story = {
     }),
 }
 
+/** "Lock down now", which the event's Publish tab holds (meta#15804). */
+const lockdownNow = () => String(i18n.t("electionEventScreen.field.lockdownState.now.start"))
+
+/** Lock down now sits on the Publish toolbar, no longer above the tabs (meta#15804). */
 export const Publish: Story = {
-    parameters: {widgets: ["PublishTab"]},
-    play: tabPlay("Publish", {
-        text: "Publish History",
-        reads: ["getList sequent_backend_ballot_publication"],
-    }),
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async (context) => {
+        const canvas = within(context.canvasElement)
+        await expect(await canvas.findByRole("tab", {name: "Publish"})).toBeVisible()
+        expect(canvas.queryByRole("button", {name: lockdownNow()})).toBeNull()
+        await tabPlay("Publish", {
+            text: "Publish History",
+            reads: ["getList sequent_backend_ballot_publication"],
+        })?.(context)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        expect(button.closest(".list-actions")).not.toBeNull()
+    },
+}
+
+/**
+ * A user who may schedule the event but has no Publish tab keeps Lock down now
+ * there, alone: no publication is read (meta#15804).
+ */
+export const LockdownOnlyForASchedulerWithoutPublishTab: Story = {
+    args: {roles: [IPermissions.SCHEDULED_EVENT_WRITE, IPermissions.ELECTION_EVENT_LOGS_TAB]},
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async ({canvasElement}) => {
+        expect(await tabNames(canvasElement)).toEqual(["Publish", "Logs"])
+        await openTab(canvasElement, "Publish")
+        const canvas = within(canvasElement)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        const actions = button.closest<HTMLElement>(".publish-event-actions")
+        expect(actions).not.toBeNull()
+        expect(within(actions as HTMLElement).getAllByRole("button")).toEqual([button])
+        expect(canvas.queryByText("Publish History")).toBeNull()
+        expect(readsOf(data)).not.toContain("getList sequent_backend_ballot_publication")
+        expect(graphql.calls.filter(({name}) => name === "ManageElectionDates")).toEqual([])
+    },
 }
 
 export const Tasks: Story = {
@@ -953,7 +1041,9 @@ const runLockedDownReadiness =
         await userEvent.click(await canvas.findByRole("button", {name: i18n.t("readiness.action")}))
         const dialog = within(await within(document.body).findByRole("dialog"))
         expect(dialog.getByRole("button", {name: i18n.t("readiness.run")})).toBeDisabled()
-        await userEvent.click(dialog.getByRole("combobox"))
+        const testedEvent = dialog.getByRole("combobox", {name: i18n.t("readiness.testedEvent")})
+        await waitFor(() => expect(testedEvent).toBeEnabled())
+        await userEvent.click(testedEvent)
         await userEvent.click(
             await within(document.body).findByRole("option", {name: /Archived FTL/})
         )
@@ -965,11 +1055,22 @@ const runLockedDownReadiness =
             "configuration",
             "certified_voters",
             "official_zero",
-            "publication",
             "tested_finished",
         ]) {
             expect(dialog.getByText(i18n.t(`logsScreen.readiness.checks.${kind}`))).toBeVisible()
         }
+        expect(dialog.queryByText(i18n.t("logsScreen.readiness.checks.publication"))).toBeNull()
+        expect(graphql.calls.filter(({name}) => name === "ReadinessPreflight")).toEqual([
+            {
+                name: "ReadinessPreflight",
+                variables: {
+                    official_event_id: EVENT_ID,
+                    tested_event_id: "33333333-3333-4333-8333-333333333333",
+                    preflight: true,
+                },
+                headers: {"x-hasura-role": IPermissions.READINESS_CHECK},
+            },
+        ])
         expect(graphql.calls.filter(({name}) => name === "ReadinessCheck")).toEqual([
             {
                 name: "ReadinessCheck",

@@ -49,6 +49,15 @@ pub static HEADER_RE: LazyLock<Regex> =
 static PBKDF2_ITERATIONS: LazyLock<NonZeroU32> =
     LazyLock::new(|| NonZeroU32::new(27_500).expect("PBKDF2_ITERATIONS must be non-zero"));
 const NUMBER_OF_ITERATIONS_COL_NAME: &str = "num_of_iterations";
+/// The required action that has an account choose its second factor among
+/// those its realm enables (the MFA method selector Keycloak extension).
+/// Every tenant realm account signs in with a password and a second factor,
+/// so a tenant account this import writes gets it (meta#15413, meta#15418).
+const MFA_METHOD_SELECTOR_ACTION: &str = "mfa-method-selector";
+/// Keycloak's required action that has an account set up an authenticator
+/// app: what a tenant account gets instead where its realm has the selector
+/// turned off.
+const CONFIGURE_TOTP_ACTION: &str = "CONFIGURE_TOTP";
 const SALT_COL_NAME: &str = "password_salt";
 const HASHED_PASSWORD_COL_NAME: &str = "hashed_password";
 const PASSWORD_COL_NAME: &str = "password";
@@ -57,6 +66,12 @@ const EMAIL_COL_NAME: &str = "email";
 const EMAIL_VERIFIED_COL_NAME: &str = "email_verified";
 const GROUP_COL_NAME: &str = "group_name";
 const AREA_NAME_COL_NAME: &str = "area_name";
+
+/// A username as the import stores it, and as every census comparison that
+/// predicts the import must read it: lowercased, not trimmed.
+pub fn normalize_username(raw: &str) -> String {
+    raw.to_lowercase()
+}
 const ELECTION_COL_PREFIX: &str = "election__";
 const INTERNAL_USER_ID_COL_NAME: &str = "sequent_internal_user_id";
 const RESERVED_COL_NAMES: [&str; 8] = [
@@ -220,6 +235,43 @@ fn input_cell(column_name: &str) -> InputCell {
         HASHED_PASSWORD_COL_NAME => InputCell::HashedPassword,
         _ => InputCell::Staged,
     }
+}
+
+/// The `user_entity` columns the import fills. Every other temp table column,
+/// but the reserved ones and the participation ones, is a user attribute.
+const USER_ENTITY_COLUMNS: [&str; 8] = [
+    "id",
+    "email",
+    "email_constraint",
+    "enabled",
+    "first_name",
+    "last_name",
+    "username",
+    "not_before",
+];
+
+/// Whether `get_insert_user_query()` writes a column to `user_attribute`.
+fn is_user_attribute_column(column_name: &str) -> bool {
+    !USER_ENTITY_COLUMNS.contains(&column_name)
+        && !RESERVED_COL_NAMES.contains(&column_name)
+        && !is_participation_column(column_name)
+}
+
+/// A cell as the temp table stores it, once its column's own processing is
+/// done. A user attribute cell holds a `|`-separated list: each value is
+/// trimmed and the blank ones dropped, so a blank cell, or one of only spaces
+/// and separators, stores no attribute at all rather than one holding "",
+/// which the token mapper and the census would take for a value.
+fn stage_cell(column_name: &str, processed: String) -> String {
+    if !is_user_attribute_column(column_name) {
+        return processed;
+    }
+    processed
+        .split(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
 }
 
 fn sanitize_db_key(key: &String) -> String {
@@ -404,12 +456,28 @@ fn get_copy_from_query(
     ))
 }
 
+/// Whose realm an import writes accounts into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportRealm {
+    /// The tenant's realm: its administrators, SBEI members and trustees,
+    /// who sign in with a password and a second factor.
+    Tenant,
+    /// An election event's realm, which its voters sign in to.
+    ElectionEvent,
+}
+
 /*
  * Insert the voters from the temporal voters table into the user_element
  * and user_attribute tables. For each user, we enter in a single query
  * (using WITH statements or similar if need be) the user in the
  * "user_entity" table and multiple user attributesin "user_attribute"
  * table.
+ *
+ * Accounts are written straight into Keycloak's database, so they get none
+ * of the realm's default required actions. A tenant realm account gets
+ * Configure OTP, when the realm has it enabled, so that it sets up an
+ * authenticator at its first sign-in; the realm's sign-in asks for it from
+ * then on. Election event (voter) accounts get no required action.
  */
 #[instrument(err)]
 fn get_insert_user_query(
@@ -417,6 +485,7 @@ fn get_insert_user_query(
     realm_id: String,
     voters_table: String,
     voters_table_columns: &Vec<String>,
+    realm: ImportRealm,
 ) -> anyhow::Result<String> {
     parse_uuid_v4(&tenant_id)
         .with_context(|| format!("invalid v4 UUID for tenant_id: {}", tenant_id))?;
@@ -427,17 +496,7 @@ fn get_insert_user_query(
     let voters_table = escape_sql_identifier(&voters_table);
 
     // Build the INSERT query for user_entity
-    let user_entity_columns = vec![
-        "id",
-        "email",
-        "email_constraint",
-        "enabled",
-        "first_name",
-        "last_name",
-        "username",
-        "not_before",
-    ];
-    let select_columns: Vec<String> = user_entity_columns
+    let select_columns: Vec<String> = USER_ENTITY_COLUMNS
         .iter()
         .map(|&column| {
             let col_name = column.to_string();
@@ -502,7 +561,7 @@ fn get_insert_user_query(
                 FROM
                     {}
                 RETURNING *"#,
-        user_entity_columns.join(", "),
+        USER_ENTITY_COLUMNS.join(", "),
         select_columns.join(", "),
         voters_table,
     );
@@ -511,11 +570,7 @@ fn get_insert_user_query(
     let user_attributes = voters_table_columns
         .clone()
         .into_iter()
-        .filter(|col| {
-            !user_entity_columns.contains(&col.as_str())
-                && !RESERVED_COL_NAMES.iter().any(|&s| s == col)
-                && !is_participation_column(col)
-        })
+        .filter(|col| is_user_attribute_column(col))
         .collect::<Vec<String>>();
 
     // Build a single INSERT query for all user_attribute elements
@@ -664,6 +719,42 @@ fn get_insert_user_query(
         String::new()
     };
 
+    // The CSV creates people, never client-linked service accounts. A trustee
+    // attribute or service-account-looking username is not proof of machine
+    // identity; interactive users with either still enroll.
+    let second_factor_query = match realm {
+        ImportRealm::Tenant => format!(
+            r#",
+                second_factor AS (
+                INSERT
+                INTO user_required_action (user_id, required_action)
+                SELECT
+                    nu.id,
+                    rap.alias
+                FROM new_user nu
+                JOIN required_action_provider rap ON
+                    rap.realm_id = '{realm_id}'
+                    AND rap.enabled
+                    AND (
+                        rap.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                        OR (
+                            rap.alias = '{CONFIGURE_TOTP_ACTION}'
+                            AND NOT EXISTS (
+                                SELECT 1
+                                FROM required_action_provider selector
+                                WHERE
+                                    selector.realm_id = '{realm_id}'
+                                    AND selector.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                                    AND selector.enabled
+                            )
+                        )
+                    )
+                )
+                "#
+        ),
+        ImportRealm::ElectionEvent => String::new(),
+    };
+
     let ret = format!(
         r#"
             WITH 
@@ -672,6 +763,7 @@ fn get_insert_user_query(
                 )
                 {credentials_query}
                 {group_query}
+                {second_factor_query}
             {user_attribute_query};
             "#
     );
@@ -872,11 +964,16 @@ pub async fn import_users_file(
         }
     };
 
+    let import_realm = match election_event_id {
+        Some(_) => ImportRealm::ElectionEvent,
+        None => ImportRealm::Tenant,
+    };
     let insert_user_query = match get_insert_user_query(
         tenant_id.clone(),
         realm_id,
         voters_table,
         &voters_table_processed_columns_names,
+        import_realm,
     ) {
         Ok(query) => query,
         Err(err) => {
@@ -988,11 +1085,12 @@ pub async fn import_users_file(
                             validate_vote_weight(trimmed, row_number)?.to_string()
                         }
                     }
-                    column_name if column_name == USERNAME_COL_NAME => data.to_lowercase(),
+                    column_name if column_name == USERNAME_COL_NAME => normalize_username(&data),
                     column_name if column_name == EMAIL_COL_NAME => data.to_lowercase(),
                     column_name if column_name == EMAIL_VERIFIED_COL_NAME => data.to_lowercase(),
                     _ => data.to_string(),
                 };
+            processed_data = stage_cell(column_name, processed_data);
 
             if column_name == AREA_ID_ATTR_NAME && !is_admin {
                 accepted_area_id = Some(processed_data.clone());
@@ -1118,6 +1216,7 @@ pub async fn import_users_file(
 mod tests {
     use super::*;
     use csv::StringRecord;
+    use sequent_core::types::keycloak::AUTHORIZED_ELECTION_IDS_NAME;
 
     #[test]
     fn accepted_voters_are_counted_once_under_the_stable_area_name() {
@@ -1340,6 +1439,7 @@ mod tests {
             TENANT_ID.to_string(),
             table,
             &processed_columns,
+            ImportRealm::ElectionEvent,
         )
         .unwrap();
         assert!(!insert.contains("election__"), "{insert}");
@@ -1350,6 +1450,10 @@ mod tests {
     const REALM_ID: &str = "33f18502-a67c-4853-8333-a58630663559";
 
     fn insert_query_for(columns: &[&str]) -> String {
+        insert_query_in(columns, ImportRealm::ElectionEvent)
+    }
+
+    fn insert_query_in(columns: &[&str], realm: ImportRealm) -> String {
         let columns = columns
             .iter()
             .map(|column| column.to_string())
@@ -1359,8 +1463,55 @@ mod tests {
             REALM_ID.to_string(),
             "temp_voters_1".to_string(),
             &columns,
+            realm,
         )
         .expect("query builds")
+    }
+
+    /// A tenant realm account the import writes chooses its second factor at
+    /// its first sign-in: one MFA method selector row per new account where
+    /// the realm has the selector enabled, or else Configure OTP where that is
+    /// enabled. Voters get no required action.
+    #[test]
+    fn tenant_accounts_choose_a_second_factor_and_voters_do_not() {
+        let columns = [
+            USERNAME_COL_NAME,
+            EMAIL_COL_NAME,
+            SALT_COL_NAME,
+            HASHED_PASSWORD_COL_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let tenant = insert_query_in(&columns, ImportRealm::Tenant);
+        assert_eq!(
+            tenant.matches("INTO user_required_action").count(),
+            1,
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("INTO user_required_action (user_id, required_action)"),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("rap.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("rap.alias = 'CONFIGURE_TOTP'"), "{tenant}");
+        assert!(
+            tenant.contains("selector.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("AND rap.enabled"), "{tenant}");
+        assert!(tenant.contains("FROM new_user nu"), "{tenant}");
+        // The password credential is still written, and nothing else changes.
+        assert!(tenant.contains("INTO credential ("), "{tenant}");
+        let voters = insert_query_in(&columns, ImportRealm::ElectionEvent);
+        assert!(!voters.contains("user_required_action"), "{voters}");
+        assert!(!voters.contains("second_factor"), "{voters}");
+        assert!(voters.contains("INTO credential ("), "{voters}");
     }
 
     fn privileges(
@@ -1609,5 +1760,165 @@ mod tests {
             Some("voters.vote-weight-misspelled")
         );
         assert_eq!(problems[0].details["column"], "vote_weight");
+    }
+
+    /// meta#15784: an attribute cell stores the values it names, trimmed. A
+    /// blank one stores nothing, so no reader finds an attribute holding "".
+    #[test]
+    fn attribute_cells_store_only_the_values_they_name() {
+        for blank in ["", " ", "\t", "|", "||", " | | "] {
+            assert_eq!(
+                stage_cell(AUTHORIZED_ELECTION_IDS_NAME, blank.to_string()),
+                "",
+                "cell {blank:?}"
+            );
+        }
+        assert_eq!(
+            stage_cell(
+                AUTHORIZED_ELECTION_IDS_NAME,
+                " BANGKOK:e1 || BANGKOK:e1:test |".to_string()
+            ),
+            "BANGKOK:e1|BANGKOK:e1:test"
+        );
+        // Not attributes: they stay as their own processing left them.
+        assert_eq!(
+            stage_cell(USERNAME_COL_NAME, " ert-01 ".to_string()),
+            " ert-01 "
+        );
+        assert_eq!(stage_cell("first_name", "Ana | ".to_string()), "Ana | ");
+    }
+
+    /// meta#15784, the ERT event's shape: four Post areas and two voters in
+    /// each, who carry their area and leave `authorized-election-ids` blank.
+    /// Each is stored with its area and no election attribute at all, so the
+    /// token mapper and the census let the area decide: the Post's election
+    /// and its TEST twin.
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn ert_voters_with_a_blank_election_cell_are_stored_with_their_area_only(
+    ) -> anyhow::Result<()> {
+        const POST_AREAS: [&str; 4] = [
+            "40000000-0000-4000-8000-00000000000a",
+            "40000000-0000-4000-8000-00000000000b",
+            "40000000-0000-4000-8000-00000000000c",
+            "40000000-0000-4000-8000-00000000000d",
+        ];
+        // The ways a workbook or a CSV editor leaves the cell blank.
+        const BLANK_CELLS: [&str; 4] = ["", " ", "|", " || "];
+        let columns = [
+            USERNAME_COL_NAME,
+            AREA_ID_ATTR_NAME,
+            AUTHORIZED_ELECTION_IDS_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let voters = POST_AREAS
+            .iter()
+            .flat_map(|area| [area, area])
+            .enumerate()
+            .map(|(index, area)| {
+                [
+                    format!("ert-{index}"),
+                    area.to_string(),
+                    BLANK_CELLS[index % BLANK_CELLS.len()].to_string(),
+                    Uuid::new_v4().to_string(),
+                ]
+                .into_iter()
+                .zip(columns)
+                .map(|(cell, column)| stage_cell(column, cell))
+                .collect::<Vec<String>>()
+            })
+            .collect::<Vec<_>>();
+
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(
+                r#"
+                CREATE TEMP TABLE user_entity (
+                    id VARCHAR(36) PRIMARY KEY,
+                    realm_id VARCHAR(255),
+                    email_verified BOOLEAN,
+                    created_timestamp BIGINT,
+                    email VARCHAR(255),
+                    email_constraint VARCHAR(255),
+                    enabled BOOLEAN,
+                    first_name VARCHAR(255),
+                    last_name VARCHAR(255),
+                    username VARCHAR(255),
+                    not_before INTEGER,
+                    UNIQUE (realm_id, username)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_attribute (
+                    id VARCHAR(36) PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    name VARCHAR(255),
+                    value VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE keycloak_group (
+                    id VARCHAR(36),
+                    name VARCHAR(255),
+                    realm_id VARCHAR(36)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_group_membership (
+                    group_id VARCHAR(36),
+                    user_id VARCHAR(36),
+                    membership_type VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE temp_voters_ert (
+                    username VARCHAR,
+                    area_id VARCHAR,
+                    authorized_election_ids VARCHAR,
+                    sequent_internal_user_id VARCHAR
+                ) ON COMMIT DROP;
+                "#,
+            )
+            .await?;
+        for voter in &voters {
+            transaction
+                .execute(
+                    "INSERT INTO temp_voters_ert VALUES ($1, $2, $3, $4)",
+                    &[&voter[0], &voter[1], &voter[2], &voter[3]],
+                )
+                .await?;
+        }
+        let columns = columns.map(str::to_string).to_vec();
+        transaction
+            .batch_execute(&get_insert_user_query(
+                TENANT_ID.to_string(),
+                REALM_ID.to_string(),
+                "temp_voters_ert".to_string(),
+                &columns,
+                ImportRealm::ElectionEvent,
+            )?)
+            .await?;
+
+        let rows = transaction
+            .query(
+                "SELECT ue.username, ua.name, ua.value \
+                 FROM user_attribute ua JOIN user_entity ue ON ue.id = ua.user_id",
+                &[],
+            )
+            .await?;
+        transaction.rollback().await?;
+
+        let mut stored: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+        for row in rows {
+            stored
+                .entry(row.get(0))
+                .or_default()
+                .entry(row.get(1))
+                .or_default()
+                .push(row.get(2));
+        }
+        assert_eq!(stored.len(), 8, "{stored:?}");
+        for voter in &voters {
+            let expected = BTreeMap::from([
+                (AREA_ID_ATTR_NAME.to_string(), vec![voter[1].clone()]),
+                (TENANT_ID_ATTR_NAME.to_string(), vec![TENANT_ID.to_string()]),
+            ]);
+            assert_eq!(stored.get(&voter[0]), Some(&expected), "{}", voter[0]);
+        }
+        Ok(())
     }
 }

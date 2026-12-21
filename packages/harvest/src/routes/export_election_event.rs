@@ -184,6 +184,7 @@ pub async fn export_election_event_route(
             command: ParticipationCommand::EventArchive,
             command_id: document_id.clone(),
             election_ids,
+            election_areas: None,
         })
         .map_err(|error| (Status::InternalServerError, error.to_string()))?;
     if export_config.contains_voter_secrets {

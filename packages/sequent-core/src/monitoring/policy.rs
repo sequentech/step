@@ -2211,6 +2211,26 @@ fn check_settings(settings: &Settings, report: &mut Report) {
         require_text(&words.label, &join(&path, "label"), report);
         require_text(&words.all, &join(&path, "all"), report);
     }
+    if let Some(detections) = &settings.detections {
+        if let Some(owner) = &detections.owner {
+            require_text(owner, "detections.owner", report);
+        }
+        for (field, threshold) in [
+            (
+                "credential_stuffing_failures",
+                detections.credential_stuffing_failures,
+            ),
+            ("otp_abuse_requests", detections.otp_abuse_requests),
+        ] {
+            if threshold == 0 {
+                report.push(Problem::error(
+                    Code::InvalidValue,
+                    join("detections", field),
+                    "A threshold of 0 would make every quarter hour a detection; use 1 or more.",
+                ));
+            }
+        }
+    }
 }
 
 fn check_mapping(mapping: &DimensionMapping, path: &str, report: &mut Report) {

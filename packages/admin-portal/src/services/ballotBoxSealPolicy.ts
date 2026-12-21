@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-/** The `seal-at-close` value of `EBallotBoxSealPolicy`, without importing ui-core. */
-const SEAL_AT_CLOSE = "seal-at-close"
+/** The `do-not-seal` value of `EBallotBoxSealPolicy`, without importing ui-core. */
+const DO_NOT_SEAL = "do-not-seal"
 
 /**
  * Whether an election event seals its ballot boxes at close, from its
- * presentation (an object, or its JSON text). Any other or no value means it
- * doesn't, and the portal then reads no seals at all.
+ * presentation (an object, or its JSON text). Sealing is the default: only
+ * `do-not-seal` turns it off, as the server and the database lock read it.
+ * The portal reads no seals of an event that doesn't seal.
  */
 export const isSealAtClose = (presentation: unknown): boolean => {
     let value = presentation
@@ -16,13 +17,13 @@ export const isSealAtClose = (presentation: unknown): boolean => {
         try {
             value = JSON.parse(value)
         } catch {
-            return false
+            return true
         }
     }
-    return (
+    return !(
         !!value &&
         typeof value === "object" &&
-        (value as {ballot_box_seal_policy?: unknown}).ballot_box_seal_policy === SEAL_AT_CLOSE
+        (value as {ballot_box_seal_policy?: unknown}).ballot_box_seal_policy === DO_NOT_SEAL
     )
 }
 

@@ -111,7 +111,11 @@
               <strong>Number of Ballots Counted:</strong>
             </td>
             <td class="value">
-              {{format_u64 reports.0.contest_result.total_votes}}
+              {{!-- The platform leaves total_votes out of an initialization
+              report (its PDF printed "-", format_u64's fallback). No ballot
+              is counted at initialization, so a missing total prints 0; a
+              total that is there still goes through format_u64. --}}
+              {{#if reports.0.contest_result.total_votes}}{{format_u64 reports.0.contest_result.total_votes}}{{else}}0{{/if}}
             </td>
           </tr>
         </table>
@@ -121,35 +125,35 @@
   <!-- END of additional sections -->
 
   <!-- Candidates section -->
-  <tr>
-    <td>
-      <table class="candidates">
-        <colgroup>
-          <col class="first-col">
-          <col class="second-col">
-        </colgroup>
-        <thead>
-          <tr>
-            <td>NAME OF CANDIDATES/POSITION</td>
-            <td class="votes">VOTES GARNERED</td>
-          </tr>
-        </thead>
-        <tbody>
-          {{#each reports}}
-          <tr class="contest-title">
-            <td colspan="2">{{contest_result.contest.name}}</td>
-          </tr>
-          {{#each contest_result.candidate_result as |candidate|}}
-          <tr>
-            <td>{{candidate.candidate.name}}</td>
-            <td class="votes">{{format_u64 candidate.total_count}}</td>
-          </tr>
-          {{/each}}
-          {{/each}}
-        </tbody>
-      </table>
-    </td>
-  </tr>
+  {{!-- Candidates in three columns per page (the CSS is in the wrapper,
+  under ".candidate-columns"). Each contest is its own small table; the
+  columns are CSS multi-column, so they flow down column 1, then 2, then 3,
+  then the next page, and no row is split. Each contest's one header row
+  (contest name | VOTES) is a plain table header: in print it repeats at
+  the top of each column or page the contest carries into. --}}
+  </table>
+  <div class="candidate-columns">
+    {{#each reports}}
+    <table class="candidates">
+      <thead>
+        <tr class="contest-title">
+          <td class="name">{{contest_result.contest.name}}</td>
+          <td class="votes">VOTES</td>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each contest_result.candidate_result as |candidate|}}
+        <tr>
+          <td class="name">{{candidate.candidate.name}}</td>
+          <td class="votes">{{format_u64 candidate.total_count}}</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{/each}}
+  </div>
+  {{!-- The main table resumes for the QR code and the closing lines. --}}
+  <table align="center" style="width: 100%">
   <!-- END Candidates section -->
 
   <!-- QR CODES section -->

@@ -26,7 +26,7 @@ const catalanTranslation: TranslationType = {
                 title: "Informació: El vostre ID de papereta",
                 ok: "D'acord",
                 content:
-                    "Si us plau, introduïu l'ID de la papereta proporcionat al Portal de Votació.",
+                    "Si us plau, introduïu l'ID de la papereta que us va mostrar el Portal de Votació, vuit caràcters com QR9T-1M51. Les majúscules, minúscules i el guionet no importen.",
             },
             startButton: "Seleccioneu fitxer",
             dragDropOption: "O arrossegueu el fitxer aquí",
@@ -44,6 +44,8 @@ const catalanTranslation: TranslationType = {
                 "No s'han pogut carregar les paperetes publicades per a aquest esdeveniment electoral, per la qual cosa aquest vot auditable encara no es pot verificar. Torneu-ho a provar.",
             styleErrorDescription:
                 "L'estil de vot d'aquest vot auditable no és el publicat per a l'elecció: la seva clau pública o les seves contendes i candidatures difereixen, o no està publicat. No es pot confiar en el vot.",
+            voterSignatureErrorDescription:
+                "Aquest esdeveniment electoral exigeix que cada vot porti la signatura i la credencial del seu votant, i a aquest vot auditable li falta alguna de les dues. No es pot confiar en el vot.",
             legacyBallotWarning:
                 "Aquest vot auditable usa un format anterior l'ID de vot del qual no cobreix l'estil de vot. El seu ID de vot no pot confirmar que es va xifrar amb la clau publicada de l'elecció.",
             useSampleLink: "Utilitzeu vot d'exemple",
@@ -92,6 +94,11 @@ const catalanTranslation: TranslationType = {
             blankBallot: "Papereta en blanc",
             acclamationDescription:
                 "Aquesta votació s'ha resolt per aclamació. Les seves candidatures resulten elegides sense votació, per la qual cosa no es pot seleccionar cap opció ni es registra cap vot.",
+            voterSignatureValid: "Signatura del votant: vàlida",
+            voterCredentialValid:
+                "Credencial del votant: vàlida, emesa per l'emissor de credencials publicat per a l'esdeveniment",
+            voterCredentialDescription:
+                "En aquest esdeveniment electoral, el Portal de Votació signa cada vot amb una clau del navegador no exportable, i la credencial vincula aquesta clau a un votant de l'esdeveniment. La credencial només identifica el votant mitjançant un hash propi de l'esdeveniment, de manera que no mostra qui és.",
         },
         "errors": {
             encoding: {

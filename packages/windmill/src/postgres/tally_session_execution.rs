@@ -42,6 +42,8 @@ impl TryFrom<Row> for TallySessionExecutionWrapper {
     }
 }
 
+/// Inserts a new latest execution of the tally session: the run's status
+/// and logs, its results, batches and documents, and why it ran.
 #[instrument(skip(hasura_transaction, status), err)]
 pub async fn insert_tally_session_execution(
     hasura_transaction: &Transaction<'_>,
@@ -112,7 +114,7 @@ pub async fn insert_tally_session_execution(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting row: {}", err))?;
+        .context("Error inserting the tally session execution")?;
 
     let values: Vec<TallySessionExecution> = rows
         .into_iter()

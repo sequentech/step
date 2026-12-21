@@ -52,6 +52,10 @@ import {
     sign_ballot_cast_js,
     forget_voter_signing_key_js,
     verify_cast_receipt_js,
+    ballot_voter_signing_bytes_js,
+    multi_ballot_voter_signing_bytes_js,
+    cast_statement_bytes_js,
+    verify_voter_credential_js,
     normalize_ballot_id_js,
     get_default_duplicated_rank_policy_js,
     get_default_preference_gaps_policy_js,
@@ -83,6 +87,8 @@ import {
     ISlateCoverage,
     ISlate,
     ISlateChoices,
+    IVoterCredential,
+    IVoterCredentialIssuer,
 } from ".."
 import {SLATES_ANNOTATION} from "../types/Slates"
 
@@ -461,6 +467,66 @@ export const forgetVoterSigningKey = (electionId: string): void => {
     }
 }
 
+// What a key the browser keeps signs for a ballot, in base64.
+export const ballotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableSingleBallot
+): string => {
+    try {
+        return ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+export const multiBallotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableMultiBallot
+): string => {
+    try {
+        return multi_ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// What a key the browser keeps signs to cast a received ballot, in base64.
+export const castStatementBytes = (electionId: string, ballotId: string): string => {
+    try {
+        return cast_statement_bytes_js(electionId, ballotId)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Throws unless the published issuer signed the credential for the event and
+// the key.
+export const verifyVoterCredential = (
+    credential: IVoterCredential,
+    issuer: IVoterCredentialIssuer,
+    tenantId: string,
+    electionEventId: string,
+    voterSigningPk: string
+): boolean => {
+    try {
+        return verify_voter_credential_js(
+            credential,
+            issuer,
+            tenantId,
+            electionEventId,
+            voterSigningPk
+        )
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
 // Throws unless the published ballot box key signed the cast receipt.
 export const verifyCastReceipt = (
     ballotBoxKey: IBallotBoxKey,
@@ -676,12 +742,24 @@ export const getVotingScreenBackPolicyValues = (): IVotingScreenBackPolicy[] => 
     }
 }
 
+export enum ECastVoteSealPolicy {
+    NOT_SEALED = "NOT_SEALED",
+    SEALED = "SEALED",
+}
+
+/** Whether the event seals its cast votes; `key_entry` is its signed key pin entry, checked by the verifier. */
+export type CastVoteSealTrust =
+    | {policy: ECastVoteSealPolicy.NOT_SEALED}
+    | {policy: ECastVoteSealPolicy.SEALED; key_entry: string}
+
 export interface BallotPrivacyTrust {
     tenant_id: string
     election_event_id: string
     election_id: string
     system_public_key: string
     ballot_box_key: IBallotBoxKey
+    /** Absent reads as not sealed: a sealed ballot is then refused. */
+    cast_vote_seal?: CastVoteSealTrust
 }
 
 export interface BallotPrivacyProof {

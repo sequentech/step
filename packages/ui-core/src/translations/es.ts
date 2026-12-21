@@ -191,6 +191,10 @@ const spanishTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "No se puede copiar aquí. El hash está seleccionado: cópielo con el teclado.",
         },
         logout: {
             buttonText: "Cerrar sesión",
@@ -217,6 +221,8 @@ const spanishTranslation: TranslationType = {
                 "La elección comienza en {{years}} años, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Abierta",
             closedElection: "Cerrada",
+            pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votado",
             notVoted: "No votado",
             resultsButton: "Resultados de Votación",
@@ -247,7 +253,7 @@ const spanishTranslation: TranslationType = {
                 "Esto se importará. Cada uno de estos puntos es algo que probablemente no era lo que se quería.",
             warningsStrict: "El modo estricto está activado, así que estos impiden construir.",
             messages: {
-                area: {
+                "area": {
                     "cycle": {
                         lead: "Circunscripciones unas dentro de otras",
                         text: "Circunscripciones unas dentro de otras — «{{area}}» forma parte de un ciclo de circunscripciones madre, que bloquearía el Portal de Administración.",
@@ -285,13 +291,13 @@ const spanishTranslation: TranslationType = {
                         text: "Circunscripción madre desconocida — nada tiene el identificador «{{parent}}».",
                     },
                 },
-                ballot: {
+                "ballot": {
                     "no-elections": {
                         lead: "Sin elecciones",
                         text: "Sin elecciones — un evento electoral necesita al menos una.",
                     },
                 },
-                bundle: {
+                "bundle": {
                     "duplicate-id": {
                         lead: "Identificador repetido",
                         text: "Identificador repetido — {{id}} en {{kind}} también lo usa {{previous}}.",
@@ -321,7 +327,19 @@ const spanishTranslation: TranslationType = {
                         text: "El tenant no es un identificador — «{{value}}» no es un id de tenant válido.",
                     },
                 },
-                candidate: {
+                "candidate": {
+                    "inline-photo": {
+                        lead: "Foto de candidato no válida",
+                        text: "Foto de candidato no válida — Usa un único PNG o JPEG estático por candidatura, salvo en las opciones de voto por escrito. Comprueba los límites del archivo y del libro.",
+                    },
+                    "sql-photo": {
+                        lead: "Foto SQL no válida",
+                        text: "Foto SQL no válida — PICTURE debe ser un BLOB con una imagen estática PNG, JPEG, WebP o AVIF dentro de los límites de importación. Expórtala sin rotación EXIF ni transformaciones de visualización AVIF.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Dos fuentes para la foto",
+                        text: "Dos fuentes para la foto — Deja la foto en PICTURE de SQL o en image_data_url de Excel, pero no en ambos.",
+                    },
                     "contest-missing": {
                         lead: "Falta la pregunta de la candidatura",
                         text: "Falta la pregunta de la candidatura — la candidatura pertenece a una pregunta que no está en este archivo.",
@@ -343,7 +361,7 @@ const spanishTranslation: TranslationType = {
                         text: "Imagen sin registrar — la imagen de una candidatura aparece en la papeleta y nada registra qué documento es, así que después no se podrá cambiar ni quitar en la plataforma.",
                     },
                 },
-                census: {
+                "census": {
                     "column-not-declared": {
                         lead: "Columna del censo no declarada",
                         text: "Columna del censo no declarada — {{message}}",
@@ -365,7 +383,7 @@ const spanishTranslation: TranslationType = {
                         text: "Censo del zip ilegible — {{message}}",
                     },
                 },
-                channels: {
+                "channels": {
                     "early-voting-closed": {
                         lead: "Voto anticipado desactivado",
                         text: "Voto anticipado desactivado — {{areas}} permiten el voto anticipado y el evento no abre ese canal, así que el ajuste no hace nada.",
@@ -391,13 +409,13 @@ const spanishTranslation: TranslationType = {
                         text: "Forma de votar desconocida — nada lee «{{name}}». Las formas de votar que la plataforma entiende son {{allowed}}.",
                     },
                 },
-                contacts: {
+                "contacts": {
                     none: {
                         lead: "Sin puntos de contacto",
                         text: "Sin puntos de contacto — el día de la elección es a quien se llama.",
                     },
                 },
-                contest: {
+                "contest": {
                     "algorithm-unknown": {
                         lead: "Método de recuento desconocido",
                         text: "Método de recuento desconocido — «{{value}}» no es un algoritmo de recuento. La plataforma acepta {{allowed}}.",
@@ -511,13 +529,13 @@ const spanishTranslation: TranslationType = {
                         text: "Candidaturas escritas sin hueco — se permiten candidaturas escritas y la pregunta no tiene hueco para ellas, así que el votante no tiene dónde escribir un nombre.",
                     },
                 },
-                delivery: {
+                "delivery": {
                     "no-importable": {
                         lead: "Sin archivo importable",
                         text: "Sin archivo importable — este zip tiene un plan pero no el archivo que importa el Portal de Administración, así que no contiene el censo ni los archivos que nombra.",
                     },
                 },
-                design: {
+                "design": {
                     "no-stable-key": {
                         lead: "Diseño de papeleta sin clave",
                         text: "Diseño de papeleta sin clave — {{kind}} {{id}} no tiene nombre ni id externo, así que sus diseños de papeleta no se pueden reconocer tras una importación.",
@@ -527,7 +545,7 @@ const spanishTranslation: TranslationType = {
                         text: "Estilo de papeleta ilegible — no se ha podido leer el estilo de papeleta de la plataforma para calcular la huella de su diseño: {{reason}}",
                     },
                 },
-                election: {
+                "election": {
                     "channels-differ": {
                         lead: "Elección y evento no coinciden",
                         text: "Elección y evento no coinciden — {{channels}} difiere del evento, así que los controles de inicio de esta elección no coincidirían.",
@@ -561,7 +579,15 @@ const spanishTranslation: TranslationType = {
                         text: "Anular sin segunda oportunidad — un votante puede desechar una papeleta emitida y no tiene otro intento para sustituirla.",
                     },
                 },
-                event: {
+                "event": {
+                    "ballot-identity-unknown": {
+                        lead: "Identidad de papeleta desconocida",
+                        text: "Identidad de papeleta desconocida — '{{value}}' no es compatible. Use voter-id o pseudonym.",
+                    },
+                    "pseudonym-incompatible": {
+                        lead: "Configuración de seudónimo incompatible",
+                        text: "Configuración de seudónimo incompatible — {{reason}}. La plataforma rechaza importar esta configuración.",
+                    },
                     "checks-period-invalid": {
                         lead: "Periodo de comprobación no válido",
                         text: "Periodo de comprobación no válido — no se pudo leer el periodo en el que los votantes pueden comprobar su voto emitido: {{reason}}",
@@ -579,7 +605,7 @@ const spanishTranslation: TranslationType = {
                         text: "Ajuste del evento desconocido — «{{value}}» no es un valor válido de {{key}}. La plataforma acepta {{allowed}}.",
                     },
                 },
-                file: {
+                "file": {
                     "shared-scanovate-config": {
                         lead: "Configuración compartida de Scanovate",
                         text: "Configuración compartida de Scanovate — una configuración del autenticador Scanovate se comparte con otro proveedor. Asigna a Scanovate su propia configuración antes de exportarla o importarla.",
@@ -603,6 +629,10 @@ const spanishTranslation: TranslationType = {
                     "masked-integration-secret": {
                         lead: "Secreto de integración enmascarado",
                         text: "Secreto de integración enmascarado — la configuración de Scanovate «{{config}}» contiene el marcador de Keycloak (**********) en lugar de su secreto de liveness, así que importarla instalaría el marcador. Exporta el evento de nuevo incluyendo los secretos de integración; una configuración que Scanovate comparte con otro autenticador necesita antes una propia.",
+                    },
+                    "masked-scanovate-settings": {
+                        lead: "Ajustes de Scanovate omitidos",
+                        text: "Ajustes de Scanovate omitidos — la configuración de Scanovate «{{config}}» contiene el marcador de Keycloak (**********) en lugar de estos ajustes: {{settings}}. El servidor que exportó el evento no los usa, así que sus valores no viajaron; se omiten y se aplican los valores por defecto de este servidor. Revisa la configuración tras la importación.",
                     },
                     "not-a-bundle": {
                         lead: "No es una exportación de evento electoral",
@@ -629,13 +659,19 @@ const spanishTranslation: TranslationType = {
                         text: "Otra versión principal — el archivo viene de la versión {{found}}, de una versión principal distinta de la {{current}} de esta plataforma. Esa diferencia no bloquea la importación y el resto de comprobaciones del archivo siguen aplicándose; los ajustes que esta versión no admite pueden no importarse.",
                     },
                 },
-                identifier: {
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta la contraseña de las columnas SQL",
+                        text: "Falta la contraseña de las columnas SQL — la hoja EncryptedSqlColumns indica columnas SQL cifradas, y para leerlas hacen falta la contraseña de las columnas SQL y el IV compartido. Introduce ambos.",
+                    },
+                },
+                "identifier": {
                     duplicate: {
                         lead: "Identificador repetido",
                         text: "Identificador repetido — «{{identifier}}» ya lo usa {{first}}. Los identificadores son únicos en todo el evento electoral, así que el segundo reemplaza al primero en vez de añadirse.",
                     },
                 },
-                ivr: {
+                "ivr": {
                     "language-not-spoken": {
                         lead: "Idioma no disponible por teléfono",
                         text: "Idioma no disponible por teléfono — la llamada solo habla inglés, francés y español, así que no se ofrece {{languages}} a quien llama.",
@@ -648,13 +684,13 @@ const spanishTranslation: TranslationType = {
                             "Falta un mensaje de la llamada — {{prompts}} no tiene texto en «{{language}}», y el sistema telefónico rechaza todas las llamadas hasta que lo tenga.",
                     },
                 },
-                labels: {
+                "labels": {
                     "in-use": {
                         lead: "Etiquetas de permiso en uso",
                         text: "Etiquetas de permiso en uso — {{labels}}. Todo lo que lleva una etiqueta queda oculto a quien no la tiene, así que quien importe esto necesita una de ellas en su propia cuenta o el Portal de Administración le mostrará una lista vacía.",
                     },
                 },
-                languages: {
+                "languages": {
                     "default-not-offered": {
                         lead: "Idioma por defecto no ofrecido",
                         text: "Idioma por defecto no ofrecido — «{{chosen}}» no está entre {{offered}}, así que los votantes recibirían el primero.",
@@ -668,7 +704,7 @@ const spanishTranslation: TranslationType = {
                         text: "Sin idiomas — la papeleta recurre al inglés, que es una red de seguridad y no una elección.",
                     },
                 },
-                link: {
+                "link": {
                     "area-missing": {
                         lead: "Papeleta de una circunscripción inexistente",
                         text: "Papeleta de una circunscripción inexistente — una pregunta se pone en la papeleta de una circunscripción que no está en este archivo.",
@@ -678,7 +714,7 @@ const spanishTranslation: TranslationType = {
                         text: "Papeleta con una pregunta inexistente — la papeleta de una circunscripción incluye una pregunta que no está en este archivo.",
                     },
                 },
-                logo: {
+                "logo": {
                     "file-and-link": {
                         lead: "Dos logotipos",
                         text: "Dos logotipos — este plan tiene a la vez un logotipo subido («{{file}}») y un enlace («{{url}}»). Se usa el archivo; el enlace se ignora.",
@@ -692,7 +728,7 @@ const spanishTranslation: TranslationType = {
                         text: "Logotipo vacío — «{{file}}» se nombra como logotipo y no tiene contenido. Una entrada vacía hace fallar la importación en vez de perder una imagen.",
                     },
                 },
-                material: {
+                "material": {
                     "empty-document": {
                         lead: "Material con documento vacío",
                         text: "Material con documento vacío — se importaría como un enlace a nada. Si el material no tiene archivo, omite el documento por completo.",
@@ -718,13 +754,13 @@ const spanishTranslation: TranslationType = {
                         text: "Material de otro evento — este material de apoyo pertenece a un evento electoral distinto.",
                     },
                 },
-                messages: {
+                "messages": {
                     "weekly-no-time": {
                         lead: "Una repetición sin hora",
                         text: "Una repetición sin hora — un mensaje se repite cada semana pero no dice a qué hora, así que quien lo envíe tiene que elegir una que nadie escribió.",
                     },
                 },
-                passwords: {
+                "passwords": {
                     "column-already-there": {
                         lead: "Contraseñas por partida doble",
                         text: "Contraseñas por partida doble — el censo ya tiene una columna de contraseña, así que las generadas serían una segunda respuesta a la misma pregunta. Quita la columna o desactiva la generación.",
@@ -738,7 +774,39 @@ const spanishTranslation: TranslationType = {
                         text: "Contraseñas sin semilla — la semilla es lo que hace que reconstruir produzca las mismas contraseñas y no otras nuevas.",
                     },
                 },
-                package: {
+                "package": {
+                    "companion-of-companion": {
+                        lead: "Una prueba final con un evento acompañante",
+                        text: "Una prueba final con un evento acompañante — {{external_id}} tiene nombre de prueba final, así que no puede declarar un evento acompañante.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Acompañante declarado dos veces",
+                        text: "Acompañante declarado dos veces — la configuración declara más de un evento acompañante {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID externo del acompañante incorrecto",
+                        text: "ID externo del acompañante incorrecto — el evento acompañante debe ser {{expected}}, y la configuración dice {{actual}}.",
+                    },
+                    "ambiguous-signature-member": {
+                        lead: "Archivo de firma ambiguo",
+                        text: "Archivo de firma ambiguo — {{file}} debe usar el nombre exacto del archivo de firma y estar en la raíz del paquete.",
+                    },
+                    "webauthn-not-enabled": {
+                        lead: "Firmas con llave deshabilitadas",
+                        text: "Firmas con llave deshabilitadas — Este importador no está configurado para verificar las llaves de seguridad de los responsables. No se importó nada.",
+                    },
+                    "webauthn-refused": {
+                        lead: "Firmas con llave rechazadas",
+                        text: "Firmas con llave rechazadas — No se pudieron verificar las firmas o aprobaciones: {{reason}}",
+                    },
+                    "content-mismatch": {
+                        lead: "El contenido del paquete no coincide",
+                        text: "El contenido del paquete no coincide — El resumen criptográfico del manifiesto no coincide con el contenido del paquete. No se importó nada.",
+                    },
+                    "webauthn-not-next": {
+                        lead: "El paquete no es la siguiente revisión",
+                        text: "El paquete no es la siguiente revisión — Este paquete no continúa desde la última revisión importada para esta configuración.",
+                    },
                     "already-imported": {
                         lead: "Ya importada",
                         text: "Ya importada — la revisión {{revision}} de esta configuración ya se importó; importa una revisión más reciente.",
@@ -883,8 +951,110 @@ const spanishTranslation: TranslationType = {
                         lead: "No se puede escribir el manifiesto",
                         text: "No se puede escribir el manifiesto — no se ha podido escribir el manifiesto: {{reason}}",
                     },
+                    "needs-clock": {
+                        lead: "Sin hora de confianza",
+                        text: "Sin hora de confianza — esta comprobación necesita el reloj de la propia plataforma y no se ha dado ninguno.",
+                    },
+                    "no-signing-policy": {
+                        lead: "Sin política de firma",
+                        text: "Sin política de firma — los paquetes de formato 2 necesitan la política de firma instalada del tenant, y este no tiene ninguna.",
+                    },
+                    "mixed-format": {
+                        lead: "Formato de paquete mezclado",
+                        text: "Formato de paquete mezclado — el formato del manifiesto y sus datos de firma no concuerdan: un manifiesto de formato 2 dice para quién está firmado, y uno de formato 1 no.",
+                    },
+                    "wrong-tenant": {
+                        lead: "Paquete de otro tenant",
+                        text: "Paquete de otro tenant — el paquete se aprobó y firmó para otro tenant.",
+                    },
+                    "policy-changed": {
+                        lead: "La política de firma cambió",
+                        text: "La política de firma cambió — el paquete se aprobó y firmó con una política de firma que no es la actual de este tenant.",
+                    },
+                    "final-signer-role": {
+                        lead: "Rol de firma final incorrecto",
+                        text: "Rol de firma final incorrecto — el rol de la firma final debe ser final-signer.",
+                    },
+                    "final-signer-not-enrolled": {
+                        lead: "Firmante final no inscrito",
+                        text: "Firmante final no inscrito — la clave que hizo la firma final no está inscrita para este tenant.",
+                    },
+                    "final-signer-id-mismatch": {
+                        lead: "Firmante final equivocado",
+                        text: "Firmante final equivocado — el paquete nombra a un firmante final, y su clave pertenece a otro.",
+                    },
+                    "final-signer-approved": {
+                        lead: "El firmante final también aprobó",
+                        text: "El firmante final también aprobó — el firmante final también aprobó este paquete, y este tenant los mantiene separados.",
+                    },
+                    "approval-algorithm": {
+                        lead: "Algoritmo de aprobación rechazado",
+                        text: "Algoritmo de aprobación rechazado — el formato 2 solo acepta aprobaciones hechas con RSA-PSS o ECDSA P-256.",
+                    },
+                    "approval-role-label": {
+                        lead: "El rol de aprobación no es approver",
+                        text: "El rol de aprobación no es approver — toda aprobación de formato 2 debe llevar el rol approver.",
+                    },
+                    "approver-id-mismatch": {
+                        lead: "Clave de aprobador no inscrita",
+                        text: "Clave de aprobador no inscrita — la clave de una aprobación no está inscrita para el firmante que nombra, o para este tenant.",
+                    },
+                    "approver-role": {
+                        lead: "El firmante no puede aprobar",
+                        text: "El firmante no puede aprobar — una aprobación viene de alguien que no está inscrito como aprobador.",
+                    },
+                    "duplicate-signer": {
+                        lead: "La misma persona aprobó dos veces",
+                        text: "La misma persona aprobó dos veces — una persona inscrita aprobó más de una vez, con certificados distintos; cada persona aprueba una vez.",
+                    },
+                    "downgrade-refused": {
+                        lead: "Paquete de formato 1 rechazado",
+                        text: "Paquete de formato 1 rechazado — este tenant solo importa paquetes de formato 2.",
+                    },
+                    "companion-display-name": {
+                        lead: "Sufijo de nombre incorrecto",
+                        text: "Sufijo de nombre incorrecto — el nombre de un evento ERT termina en ERT, y el de una prueba final no lleva sufijo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "El evento ERT no tiene censo",
+                        text: "El evento ERT no tiene censo — el evento ERT necesita su propio censo sintético en el paquete; nunca se importa con los votantes oficiales.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prueba final nombra un censo",
+                        text: "La prueba final nombra un censo — un evento de prueba final usa el censo oficial, así que no puede nombrar uno propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del censo ERT no válida",
+                        text: "Ruta del censo ERT no válida — el censo ERT debe ser una ruta relativa a un archivo dentro del paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Huella del censo ERT no válida",
+                        text: "Huella del censo ERT no válida — la huella del censo ERT debe tener 64 dígitos hexadecimales en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "La huella del censo ERT no coincide",
+                        text: "La huella del censo ERT no coincide — el censo ERT del paquete tiene otra huella que la firmada para el evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente del paquete",
+                        text: "Censo ERT ausente del paquete — el censo del evento ERT no es un archivo firmado del paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nombrado dos veces",
+                        text: "Censo ERT nombrado dos veces — el censo del evento ERT coincide con más de un archivo firmado del paquete.",
+                    },
                 },
-                plan: {
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sin votantes ERT sintéticos",
+                        text: "Sin votantes ERT sintéticos — el evento ERT necesita sus votantes de prueba: filas de Voters con ert = TRUE, area_name y authorized-election-ids. Los votantes reales nunca son su censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sin evento ERT",
+                        text: "Votantes ERT sin evento ERT — el plan incluye votantes ERT sintéticos pero no declara un evento ERT; se rechazan en lugar de importarse con el evento oficial.",
+                    },
+                },
+                "plan": {
                     "not-a-plan": {
                         lead: "Plan no válido",
                         text: "Plan no válido — el archivo no se ha podido leer como tal: {{error}}",
@@ -898,7 +1068,41 @@ const spanishTranslation: TranslationType = {
                         text: "Plan ilegible — {{error}}",
                     },
                 },
-                reports: {
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarea desconocido",
+                        text: "Tipo de tarea desconocido — el tipo es task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Archivo de tareas del proyecto rechazado",
+                        text: "Archivo de tareas del proyecto rechazado — las tareas del proyecto del paquete no superaron sus comprobaciones: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tareas ausente o repetida",
+                        text: "Columna de tareas ausente o repetida — la pestaña ProjectTasks necesita cada una de id, kind, title, start, end exactamente una vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarea que no es texto",
+                        text: "Valor de tarea que no es texto — las celdas de ProjectTasks deben ser texto. Escribe las fechas como marcas de tiempo ISO 8601 con desfase, como 2027-03-01T09:00:00+01:00, para que la hoja de cálculo no las convierta en fechas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tareas del proyecto",
+                        text: "Demasiadas tareas del proyecto — {{message}}. Reparte el trabajo en menos tareas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tareas sin encabezado",
+                        text: "Datos de tareas sin encabezado — {{message}}. Pon un encabezado a esa columna o vacíala.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconocida",
+                        text: "Columna de ProjectTasks desconocida — la pestaña ProjectTasks solo tiene las columnas id, kind, title, start, end. Renómbrala o elimínala.",
+                    },
+                    "unreadable": {
+                        lead: "Tareas del proyecto ilegibles",
+                        text: "Tareas del proyecto ilegibles — {{message}}",
+                    },
+                },
+                "reports": {
                     "duplicate": {
                         lead: "Informe configurado dos veces",
                         text: "Informe configurado dos veces — el informe {{report}} está configurado más de una vez para la misma elección.",
@@ -907,16 +1111,24 @@ const spanishTranslation: TranslationType = {
                         lead: "Sin copias",
                         text: "Sin copias — el informe {{report}} está configurado para no imprimir ninguna copia. Indique al menos una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla de otro tipo",
+                        text: "Plantilla de otro tipo — el informe {{report}} usa la plantilla «{{template}}», que es una plantilla de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección desconocida",
                         text: "Elección desconocida — el informe {{report}} trata de la elección «{{election}}», que este plan no tiene.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconocida",
+                        text: "Plantilla desconocida — el informe {{report}} usa la plantilla «{{template}}», que la hoja Templates del libro no tiene.",
                     },
                     "unsupported-format": {
                         lead: "Formato no disponible",
                         text: "Formato no disponible — el informe {{report}} no se puede generar en {{format}}.",
                     },
                 },
-                schedule: {
+                "schedule": {
                     "closes-before-opens": {
                         lead: "Cierra antes de abrirse",
                         text: "Cierra antes de abrirse — la votación nunca estaría abierta.",
@@ -938,13 +1150,13 @@ const spanishTranslation: TranslationType = {
                         text: "Ventana de votación incompleta — el periodo habrá que abrirlo o cerrarlo a mano en el Portal de Administración.",
                     },
                 },
-                scanovate: {
+                "scanovate": {
                     "credentials-included": {
                         lead: "Archivos con credenciales",
                         text: "Archivos con credenciales — el libro y los archivos de plan/importación derivados incluyen credenciales proporcionadas en el realm, incluido el secreto real de Scanovate. Mantén estos archivos privados y cifrados al almacenarlos y transferirlos; compártelos solo con administradores autorizados para configurar este servicio.",
                     },
                 },
-                signing: {
+                "signing": {
                     "duplicate-action": {
                         lead: "Dos reglas para una acción",
                         text: "Dos reglas para una acción — '{{action}}' tiene más de una regla de firma. Deja solo una.",
@@ -989,12 +1201,16 @@ const spanishTranslation: TranslationType = {
                         lead: "Confianza de certificados no conservada",
                         text: "Confianza de certificados no conservada — el archivo abierto tenía '{{member}}', que el Architect no conserva. Las firmas que dependan de ello pueden fallar hasta que se restaure con la configuración de certificados autorizada de la plataforma.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "El libro necesita un Architect actual",
-                        text: "El libro necesita un Architect actual — el libro guarda esta política de firmas en hojas que un Architect anterior ignora. Reábrelo desde blueprint.json o el zip de entrega para conservarla.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Perfil de firma en conflicto",
+                        text: "Perfil de firma en conflicto — este perfil sustituiría «{{action}}». La regla no se ha modificado. Abre el plan sin el perfil en conflicto para seguir editándolo.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Se necesita un receptor compatible",
+                        text: "Se necesita un receptor compatible — este receptor no puede aplicar «{{action}}». La regla se conserva en el libro y en el plan. Para generar una entrega, usa un Architect y un receptor que admitan la firma de la verificación manual.",
                     },
                 },
-                threshold: {
+                "threshold": {
                     "above-trustees": {
                         lead: "Umbral demasiado alto",
                         text: "Umbral demasiado alto — se exigen {{threshold}} de {{trustees}} personas depositarias, lo que no se puede cumplir. La clave se generaría y el resultado no podría descifrarse nunca.",
@@ -1008,7 +1224,7 @@ const spanishTranslation: TranslationType = {
                         text: "Umbral de cero — el recuento podría abrirse sin ninguna persona depositaria.",
                     },
                 },
-                trustee: {
+                "trustee": {
                     "email-malformed": {
                         lead: "Correo no válido",
                         text: "Correo no válido — «{{email}}» no lo parece.",
@@ -1022,7 +1238,7 @@ const spanishTranslation: TranslationType = {
                         text: "Depositaria sin nombre — el importador resuelve por nombre quiénes son los miembros de la ceremonia de claves, contra las ya provisionadas en el tenant, y un nombre vacío se convierte en silencio en un miembro que no existe.",
                     },
                 },
-                trustees: {
+                "trustees": {
                     "none": {
                         lead: "Sin personas depositarias",
                         text: "Sin personas depositarias — una clave de elección necesita al menos dos que la custodien. Con una sola, esa persona puede descifrar todas las papeletas por su cuenta, que es justo la garantía que aporta el cifrado.",
@@ -1032,7 +1248,7 @@ const spanishTranslation: TranslationType = {
                         text: "Una sola persona depositaria — una clave de elección necesita al menos dos que la custodien. Con una sola, esa persona puede descifrar todas las papeletas por su cuenta, que es justo la garantía que aporta el cifrado.",
                     },
                 },
-                voter: {
+                "voter": {
                     "area-unknown": {
                         lead: "Circunscripción desconocida",
                         text: "Circunscripción desconocida — nada se llama «{{area}}». Los votantes se emparejan con su circunscripción por nombre, así que esta persona no recibiría papeleta. Copia el nombre en vez de volver a escribirlo.",
@@ -1050,7 +1266,7 @@ const spanishTranslation: TranslationType = {
                         text: "Votante sin nombre de usuario — es con lo que accede y de lo que se deriva su cuenta.",
                     },
                 },
-                voters: {
+                "voters": {
                     "duplicate-column": {
                         lead: "Columna repetida",
                         text: "Columna repetida — dos columnas indican «{{column}}». Deja solo una.",
@@ -1070,6 +1286,68 @@ const spanishTranslation: TranslationType = {
                     "vote-weight-out-of-range": {
                         lead: "Peso del voto fuera de rango",
                         text: "Peso del voto fuera de rango — {{value}} en la fila {{row}} debe estar entre {{min}} y {{max}}.",
+                    },
+                },
+                "configuration-signing": {
+                    "invalid-stored-policy": {
+                        lead: "Política de firma ilegible",
+                        text: "Política de firma ilegible — la política de firma guardada de este tenant no es válida, así que nada se importa hasta que un administrador guarde una válida.",
+                    },
+                    "no-package-roots": {
+                        lead: "Sin raíces de firma de paquetes",
+                        text: "Sin raíces de firma de paquetes — se exigen firmas, pero no hay ninguna autoridad de certificación para la clave de firma de la organización.",
+                    },
+                    "no-staff-roots": {
+                        lead: "Sin raíces de aprobadores",
+                        text: "Sin raíces de aprobadores — se exigen aprobaciones, pero no hay ninguna autoridad de certificación para los certificados de los aprobadores.",
+                    },
+                    "too-many-approvals": {
+                        lead: "Demasiadas aprobaciones exigidas",
+                        text: "Demasiadas aprobaciones exigidas — un tenant puede exigir como máximo 16 aprobaciones.",
+                    },
+                    "no-approvals": {
+                        lead: "Ninguna aprobación exigida",
+                        text: "Ninguna aprobación exigida — se exigen firmas, pero ninguna aprobación, así que a un paquete le basta la firma final.",
+                    },
+                    "not-only-certificates": {
+                        lead: "No solo certificados",
+                        text: "No solo certificados — las raíces de confianza solo pueden contener certificados PEM; cualquier otra cosa, sobre todo una clave privada, se rechaza.",
+                    },
+                    "not-a-ca": {
+                        lead: "La raíz no es una autoridad",
+                        text: "La raíz no es una autoridad — una raíz de confianza debe ser una autoridad de certificación.",
+                    },
+                    "root-expired": {
+                        lead: "Certificado raíz caducado",
+                        text: "Certificado raíz caducado — una raíz de confianza ha caducado y ya no puede avalar ninguna firma.",
+                    },
+                    "root-not-yet-valid": {
+                        lead: "Raíz aún no válida",
+                        text: "Raíz aún no válida — la validez de una raíz de confianza aún no ha empezado.",
+                    },
+                },
+                "signing-policy": {
+                    "unreadable": {
+                        lead: "Archivo de política ilegible",
+                        text: "Archivo de política ilegible — el archivo de política de firma no se puede leer como la política de firma de un tenant.",
+                    },
+                    "no-tenant": {
+                        lead: "Política sin tenant",
+                        text: "Política sin tenant — el archivo de política de firma debe indicar su tenant.",
+                    },
+                    "not-v2": {
+                        lead: "La política no es de formato 2",
+                        text: "La política no es de formato 2 — esta página necesita una política de firma que exija paquetes de formato 2.",
+                    },
+                },
+                "request": {
+                    "unreadable": {
+                        lead: "Solicitud de aprobación ilegible",
+                        text: "Solicitud de aprobación ilegible — el archivo de solicitud de aprobación no se puede leer.",
+                    },
+                    "unreadable-approvals": {
+                        lead: "Aprobaciones ilegibles",
+                        text: "Aprobaciones ilegibles — uno o más archivos de aprobación no se pueden leer.",
                     },
                 },
             },

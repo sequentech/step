@@ -189,9 +189,8 @@ Never recreate the devcontainer or run `compose down`.
 
    ```dotenv
    MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED
-   MESSAGING_META_GRAPH_URL=http://harvest:8400/fake-provider/meta
-   MESSAGING_INFOBIP_URL=http://harvest:8400/fake-provider/infobip
-   MESSAGING_AWS_ENDPOINT_URL=http://harvest:8400/fake-provider/aws
+   MESSAGING_FAKE_PROVIDER_URL=http://harvest:8400/fake-provider
+   MESSAGING_PROVIDERS=FAKE_ONLY
    ```
 
    The live environment already had the relay URL, port and development relay

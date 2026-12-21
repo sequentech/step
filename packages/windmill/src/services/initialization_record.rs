@@ -13,9 +13,10 @@ use crate::domain::tally_ceremony::{EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_
 use crate::ports::tally_ceremony::TallyCreationReader;
 use crate::postgres::election::set_election_initialization_report_generated;
 use crate::postgres::election_initialization::{
-    find_post_report, insert_election_initialization, list_election_initializations,
-    lock_post_for_initialization, lock_unstaged_initializations, mark_initialization_log_staged,
-    ElectionInitialization, NewElectionInitialization,
+    find_completed_initialization_report_session, find_post_report, insert_election_initialization,
+    list_election_initializations, lock_post_for_initialization, lock_unstaged_initializations,
+    mark_initialization_log_staged, post_report_is_held, ElectionInitialization,
+    NewElectionInitialization,
 };
 use crate::postgres::signing::lock_signing_event;
 use crate::postgres::tally_session::get_tally_session_by_id;
@@ -95,8 +96,7 @@ fn annotation(annotations: &Option<Value>, key: &str) -> Option<String> {
 }
 
 /// The hash and document of the Post's report in the session's newest
-/// results; `(None, None)` with a warning when there is none (the log
-/// entry then says the hash is missing).
+/// results; `(None, None)` with a warning when there is none.
 async fn report_of(
     hasura_transaction: &Transaction<'_>,
     tenant: Uuid,
@@ -124,12 +124,25 @@ async fn report_of(
     Ok((report_hash, document_id))
 }
 
+/// What [`store_initialization`] did for a Post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitializationRecord {
+    /// One row per country the report covered, stored now or by an earlier
+    /// run of the same session.
+    Recorded(Vec<ElectionInitialization>),
+    /// The report is held for its signatures, so it has no document yet:
+    /// the Post stays uninitialized until the signed report is released
+    /// ([`record_released_initialization`]).
+    AwaitingSignatures,
+}
+
 /// Stores the initialization of `election_id` by the completed
 /// initialization report tally `tally_session_id`: one row per country (see
 /// [`initialization_plan`]) and the Post's flag. Under a lock on the Post,
 /// so reports of its countries completing at once see each other's rows. A
 /// session already recorded for the Post (a re-run of its tally) records
-/// nothing again. The electoral log entries are staged after the commit
+/// nothing again, and neither does a report held for its signatures. The
+/// electoral log entries are staged after the commit
 /// ([`stage_initialization_log`]).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn store_initialization(
@@ -138,7 +151,37 @@ pub async fn store_initialization(
     election_event_id: &str,
     tally_session_id: &str,
     election_id: &str,
-) -> Result<Vec<ElectionInitialization>> {
+) -> Result<InitializationRecord> {
+    record_initialization(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+        election_id,
+        ReportResults::Newest,
+    )
+    .await
+}
+
+/// Which results of the session carry the report that proves the
+/// initialization.
+#[derive(Debug, Clone, Copy)]
+enum ReportResults {
+    /// Those of its newest execution: the tally that just completed.
+    Newest,
+    /// Those whose signed report was released.
+    Released(Uuid),
+}
+
+/// [`store_initialization`] with the report in `results`.
+async fn record_initialization(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    election_id: &str,
+    results: ReportResults,
+) -> Result<InitializationRecord> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let event = Uuid::parse_str(election_event_id)?;
     let election = Uuid::parse_str(election_id)?;
@@ -152,7 +195,7 @@ pub async fn store_initialization(
         .collect();
     if !recorded.is_empty() {
         info!("Initialization of {election_id} by {tally_session_id} already recorded");
-        return Ok(recorded);
+        return Ok(InitializationRecord::Recorded(recorded));
     }
     let already_initialized: BTreeSet<String> = rows
         .iter()
@@ -167,16 +210,19 @@ pub async fn store_initialization(
         tally_session_id,
     )
     .await?;
-    let results_event_id = get_last_tally_session_execution(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        tally_session_id,
-    )
-    .await?
-    .and_then(|execution| execution.results_event_id)
-    .map(|id| Uuid::parse_str(&id))
-    .transpose()?;
+    let results_event_id = match results {
+        ReportResults::Released(results_event_id) => Some(results_event_id),
+        ReportResults::Newest => get_last_tally_session_execution(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+        )
+        .await?
+        .and_then(|execution| execution.results_event_id)
+        .map(|id| Uuid::parse_str(&id))
+        .transpose()?,
+    };
     let snapshot = PgTallyCreationReader::new(hasura_transaction)
         .event_snapshot(tenant_id, election_event_id)
         .await?;
@@ -201,6 +247,20 @@ pub async fn store_initialization(
     );
     let (report_hash, document_id) =
         report_of(hasura_transaction, tenant, election, results_event_id).await?;
+    if let (Some(_), None, Some(results_event_id)) = (&report_hash, document_id, results_event_id) {
+        if post_report_is_held(
+            hasura_transaction,
+            tenant,
+            event,
+            election,
+            results_event_id,
+        )
+        .await?
+        {
+            info!("Initialization of {election_id} waits for the signatures of its report");
+            return Ok(InitializationRecord::AwaitingSignatures);
+        }
+    }
     anyhow::ensure!(
         report_hash.is_some() && document_id.is_some(),
         "The initialization report is missing its hash or document; voting remains uninitialized"
@@ -252,7 +312,47 @@ pub async fn store_initialization(
         )
         .await?;
     }
-    Ok(stored)
+    Ok(InitializationRecord::Recorded(stored))
+}
+
+/// Records the initialization that the initialization report of
+/// `election_id` in the results `results_event_id` proves, once the report,
+/// held for its signatures, has been released signed to its results row:
+/// the [`store_initialization`] that its tally left waiting, from exactly
+/// those results. Only the newest results of a completed initialization
+/// report tally record it; any other results record nothing.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn record_released_initialization(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    results_event_id: Uuid,
+    election_id: Uuid,
+) -> Result<Option<InitializationRecord>> {
+    let Some(session) = find_completed_initialization_report_session(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
+    )
+    .await?
+    else {
+        warn!(
+            "Results {results_event_id} are not the newest of a completed initialization report \
+             tally, so they initialize nothing"
+        );
+        return Ok(None);
+    };
+    record_initialization(
+        hasura_transaction,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+        &session.to_string(),
+        &election_id.to_string(),
+        ReportResults::Released(results_event_id),
+    )
+    .await
+    .map(Some)
 }
 
 /// The electoral log step of a recorded initialization: one

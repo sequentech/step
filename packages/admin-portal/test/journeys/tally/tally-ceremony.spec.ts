@@ -236,7 +236,11 @@ test("a completed tally shows global and per-area results and exports its docume
             .getByRole("gridcell", {name: "10", exact: true})
     ).toBeVisible()
 
-    await page.getByLabel("export election data").first().click()
+    // The result rows also have export menus; these documents belong to the whole event.
+    const eventResultsExport = page
+        .getByRole("button", {name: /^Results & Participation/})
+        .getByLabel("export election data", {exact: true})
+    await eventResultsExport.click()
     const download = page.waitForEvent("download")
     await page
         .getByRole("menuitem", {name: "Export in JSON format - 'Harbour event' results"})
@@ -254,7 +258,7 @@ test("a completed tally shows global and per-area results and exports its docume
     portal.graphql.on("GetDocument", () => ({
         data: {sequent_backend_document: [{name: "results.pdf", annotations: {}}]},
     }))
-    await page.getByLabel("export election data").first().click()
+    await eventResultsExport.click()
     const pdf = page.waitForEvent("download")
     await page
         .getByRole("menuitem", {name: "Export in PDF format - 'Harbour event' results"})
@@ -286,7 +290,7 @@ test("a completed tally shows global and per-area results and exports its docume
             },
         },
     }))
-    await page.getByLabel("export election data").first().click()
+    await eventResultsExport.click()
     const xlsx = page.waitForEvent("download")
     await page
         .getByRole("menuitem", {name: "Export in XLSX format - 'Harbour event' results"})

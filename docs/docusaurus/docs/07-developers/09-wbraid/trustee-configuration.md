@@ -142,7 +142,7 @@ change it there if you change `HARVEST_PORT`.
 ## Development workspace
 
 Both **backend** and **full** development modes start `trustee1` and `trustee2`
-alongside `b4v6`, its PostgreSQL database, and LocalStack. The board and trustee
+alongside `b4v6`, its PostgreSQL database, and its S3 storage. The board and trustee
 watchers use locked release builds and share this checkout's
 `packages/rust-local-target/docker-dev` build cache. Each trustee has a separate
 `message_store` volume and uses its identity in `packages/trustee/dev/`.
@@ -159,7 +159,7 @@ retries authentication while the account is being configured.
 Existing workspaces therefore inherit new settings without replacing local
 overrides or secrets. Explicit local values still win: remove an obsolete
 override or update it when migrating a workspace. The default
-`WBRAID_S3_ENDPOINT_URL=http://localhost.localstack.cloud:4566` reaches LocalStack
+`WBRAID_S3_ENDPOINT_URL=http://localhost.localstack.cloud:4566` reaches the storage
 through public loopback DNS from a browser and a network alias inside Compose.
 No browser-host hosts-file change is needed. Older workspaces with an explicit
 `http://localstack:4566` override must update it to this default.
@@ -173,6 +173,59 @@ These ports must retain their local numbers; VS Code reports a conflict instead
 of silently selecting another port. Use the local forwarded admin URL,
 `http://localhost:3002/trustee`, when developing through a remote workspace.
 An HTTPS preview URL also requires an HTTPS storage endpoint.
+
+### Board message storage
+
+`b4v6` keeps each message's row in `postgres-b4v6` and its body in the
+`wbraid-messages` bucket of the `localstack` service. That service is MinIO,
+not LocalStack: it keeps LocalStack's name, port **4566** and
+`localhost.localstack.cloud` alias, and stores the bodies in the
+`wbraid_storage` volume. Bodies therefore survive a restart of the service, a
+stack recreation and a devcontainer rebuild, so a tally can run on a key
+ceremony from an earlier session. `docker compose down -v` removes them together
+with the board database. The `configure-localstack` step creates the bucket only
+when it is missing. MinIO allows browsers' CORS requests from any origin, so no
+CORS rules are applied.
+
+LocalStack kept the bodies only until it restarted. A board written before that
+can no longer be read: its tallies stop at their first step with
+`failed to download S3 body: HTTP 404 Not Found`. Run a new key ceremony for
+such an election event.
+
+To switch an existing workspace, stop `b4v6`, replace the storage, then start
+`b4v6` again with the new credentials. Each command runs only when the previous
+one succeeded. From the checkout root:
+
+```sh
+compose() { docker compose --project-directory .devcontainer \
+  --env-file .devcontainer/.env.development --env-file .devcontainer/.env \
+  -f .devcontainer/docker-compose.yml --profile full "$@"; }
+compose stop b4v6 &&
+  compose up -d --no-deps --wait localstack &&
+  compose up --no-deps configure-localstack &&
+  compose up -d --no-deps b4v6
+```
+
+Replacing the storage drops the bodies LocalStack still holds. To keep them,
+copy them into a volume while `b4v6` is stopped, and copy them back before it
+starts again, so that no message is written in between. The copy is removed
+only after it has been restored; if a step fails, `b4v6` stays stopped and the
+copy stays, so the remaining steps can be run again:
+
+```sh
+network=$(docker inspect localstack --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+s3() { docker run --rm --network "$network" -v wbraid_localstack_copy:/copy \
+  -e AWS_DEFAULT_REGION=us-east-1 -e AWS_ENDPOINT_URL=http://localstack:4566 "$@"; }
+compose stop b4v6 &&
+  s3 -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test \
+    amazon/aws-cli s3 sync s3://wbraid-messages /copy &&
+  compose up -d --no-deps --wait localstack &&
+  compose up --no-deps configure-localstack &&
+  s3 -e AWS_ACCESS_KEY_ID=wbraid-dev -e AWS_SECRET_ACCESS_KEY=wbraid-dev-storage \
+    amazon/aws-cli s3 sync /copy s3://wbraid-messages &&
+  docker volume rm wbraid_localstack_copy &&
+  compose up -d --no-deps b4v6
+```
 
 ### Browser trustee accounts
 
@@ -323,6 +376,103 @@ archived tally identifiers: `WasmVerifier.tallyIdentifier` verifies the trusted
 signed Ballots statement against its configuration and returns its original
 identifier. A copied platform row's UUID is not a cryptographic trust anchor.
 
+## Sealed keys
+
+A runner started with `TRUSTEE_KEYS_CUSTODY=HSM_SEALED` keeps no keys file. The
+keys of each keys ceremony are sealed under the trustee's own AES-256 data key,
+which stays in the HSM service (`hsm-service`), and the platform stores only the
+sealed file. The default, `SELF_HELD`, is the runner described above.
+
+| Variable                                                                  | Purpose                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `TRUSTEE_KEYS_CUSTODY`                                                    | `HSM_SEALED`, or `SELF_HELD` (the default)                                          |
+| `TRUSTEE_KEYCLOAK_URL`                                                    | Keycloak over HTTPS; if `TRUSTEE_KEYCLOAK_CA_FILE` is set, only its CAs are trusted |
+| `TRUSTEE_KEYCLOAK_CLIENT_ID`                                              | The runner's own confidential client, signed in with client credentials             |
+| `TRUSTEE_KEYCLOAK_CLIENT_SECRET` or `TRUSTEE_KEYCLOAK_CLIENT_SECRET_FILE` | That client's secret                                                                |
+| `TRUSTEE_HSM_URL`                                                         | The HSM service's HTTPS origin, without a path                                      |
+| `TRUSTEE_HSM_CA_FILE`                                                     | The only CAs trusted for the HSM service                                            |
+| `TRUSTEE_HSM_CLIENT_CERT_FILE`                                            | The runner's mTLS client certificate                                                |
+| `TRUSTEE_HSM_CLIENT_KEY_FILE`                                             | The runner's mTLS client key                                                        |
+| `TRUSTEE_KEYS_MAX_HOLD_SECONDS`                                           | How long keys opened for a tally are held; 86400 by default                         |
+
+`TRUSTEE_NAME`, `TRUSTEE_KEYCLOAK_REALM`, `TRUSTEE_PLATFORM_URL` and `B4_URL` are
+set as above; the name must be 1 to 64 bytes, without `/`, `#`, `*` or control
+characters. A sealed runner refuses `TRUSTEE_PASSWORD`, `TRUSTEE_PASSWORD_FILE`,
+`TRUSTEE_OTP_FILE`, `TRUSTEE_CONFIG_PATH` and `--trustee-config`, and writes no
+keys file.
+
+The trustee image's command starts a sealed runner with
+`trustee start --b4-url "$B4_URL"`, and no keys file. It does so for any
+`TRUSTEE_KEYS_CUSTODY` but `SELF_HELD`; `trustee start` then refuses a value it
+does not know.
+
+The runner's client has a service account with the trustee's `trustee` and
+`tenant-id` claims and the `trustee-ceremony` and `trustee-keys-register`
+roles. The HSM service's policy lists each runner's certificate as a
+`trustee-server` caller, the `trustee-keys/*` key rule, and the tenant's
+Keycloak realm as the members' token issuer.
+
+1. **Registration.** At start the runner makes a fresh identity and registers
+   its public keys with `register_trustee_keys`, forwarded to
+   `POST /trustee/register-keys`. A new name becomes a sealed trustee. A sealed
+   trustee's keys are replaced, unless a keys ceremony that is started or in
+   progress lists it and has not sealed its keys yet (`TRUSTEE_KEYS_IN_USE`; the
+   runner registers again on each cycle). A trustee that holds its own keys
+   becomes a sealed one, unless a keys ceremony that has not failed or been
+   cancelled lists it (`TRUSTEE_CUSTODY_CONFLICT`).
+2. **Seal.** A keys ceremony with a sealed trustee runs manually. Once the
+   runner has its keys for the ceremony, Windmill queues a `SEAL_TRUSTEE_KEYS`
+   action. The runner has the HSM service seal them and answers with the sealed
+   file, which Windmill keeps in the vault and marks on the ceremony as
+   `trustee:sealed-keys:<trustee UUID>`. The runner then registers its next
+   identity and forgets the keys it sealed. A runner that restarts before it
+   has sealed a ceremony's keys loses them: its board halts with
+   `TRUSTEE_KEYS_LOST`, the ceremony fails with `TRUSTEE_HALTED`, and a new keys
+   ceremony is needed.
+3. **Download.** For a sealed trustee, `get_custody_request` returns the sealed
+   file instead of the custody file, or `sealed-keys-pending` until it is
+   sealed. The file is JSON in the `sequent-trustee-keys-v1` format: the
+   tenant, election event, trustee and keys ceremony it was sealed for, the
+   trustee's data key (`key_id`, `trustee-keys/<tenant>/<trustee>`, and
+   `key_version`), `sealed_at`, and the sealed keys in `sealed`. A member
+   downloads it and keeps two copies, as the
+   [key ceremony tutorial](../../02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md#custody-files-opened-by-the-hsm)
+   describes.
+4. **Upload.** `request_server_custody` takes the file as
+   `sealed_trustee_keys_json`, for a custody check or a tally, and needs a step-up
+   sign-in of the member with the second factor (`acr` `gold-mfa`, gold's level), in
+   the Admin Portal's client, with the `trustee-keys` scope's
+   `sequent-trustee-keys` audience, at most five minutes old. Without one it
+   refuses with `trustee-keys-step-up-required` and the portal has the member
+   sign in again. Each step-up sign-in serves one upload that opens the keys:
+   that upload spends it, and the next one needs a new sign-in, while polling
+   the same upload spends nothing. A file sealed for another tenant, election
+   event, trustee or keys ceremony is refused with `trustee-keys-wrong-file`,
+   and a sealed file for a trustee that holds its own keys, or a custody file
+   for a sealed one, with `trustee-keys-custody-mismatch`. Windmill hands the
+   member's token to the runner in an `OPEN_TRUSTEE_KEYS` action, which
+   expires with the step-up.
+5. **Open.** The runner checks that the request, the file and the token name
+   the same tenant, election event, keys ceremony and trustee, and asks the HSM
+   service to open the file; the service checks the member's token again. A
+   custody check attests and forgets the keys at once. A tally holds them for
+   its tally session, until its boards are done or the hold time is over. The
+   runner reports a failed open as `SIGN_IN_AGAIN`, `FILE_REFUSED`,
+   `FILE_DAMAGED`, `KEYS_NOT_HELD` or `HSM_UNAVAILABLE`, and the portal tells
+   the member what to do.
+
+The runner holds opened keys only in its memory. It does not log them or the
+member's token, and does not write either to disk.
+
+In development, `scripts/e2e/run-server-custody.sh --sealed` runs two sealed
+runners against the HSM service on SoftHSM; set `STEP_E2E_HSM_SERVICE_BIN` to an
+`hsm-service` binary. It registers the runners, runs a keys ceremony, downloads
+both sealed files and refuses an upload without a step-up. Then a member of
+each trustee uploads the trustee's file in the Admin Portal with a fresh
+sign-in, and both trustees confirm custody, which completes the ceremony.
+`STEP_E2E_SERVER_CUSTODY_VIDEO=<trustee>` records the browser of that trustee's
+member.
+
 ## Election event archives
 
 The protocol recovery described here applies to wbraid archives. Pre-wbraid
@@ -367,6 +517,14 @@ Proofs from the original event or another tally are rejected. The tally screen
 has no custody-file download; trustees must bring their saved file. For copies
 imported before source scopes were preserved, reimport the original event archive
 to use the original custody files.
+
+This does not reach sealed trustees (`HSM_SEALED`). A sealed file opens only
+for the tenant, election event, trustee and keys ceremony it was sealed for,
+and an import neither copies the vault's sealed files nor seals the keys again.
+In a copied event, such a trustee's download stays `sealed-keys-pending`, and
+an upload of the original sealed file is refused with `trustee-keys-wrong-file`.
+A copied event whose keys ceremony has sealed trustees needs a new keys
+ceremony before it can be tallied.
 
 An event archive does not include native trustee private identities or their
 local runner state. An imported parent board reuses the trustee's original local

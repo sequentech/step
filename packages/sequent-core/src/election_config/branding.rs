@@ -50,6 +50,29 @@ pub fn escape_message_format(text: &str) -> String {
         .replace('}', "'}'")
 }
 
+/// Read text back the way `java.text.MessageFormat` renders it: the inverse of
+/// [`escape_message_format`].
+///
+/// `''` is one literal quote, and any other quote opens or closes a quoted
+/// stretch whose braces are literal. So `a '{' b: url(''x''); '}'` comes back
+/// as `a { b: url('x'); }`, and so does a value wrapped whole in quotes. The
+/// wizard edits the stylesheet a voter's browser receives, so a workbook's
+/// escaped login CSS is unescaped when it is opened, and the writer escapes it
+/// again on the way out.
+pub fn unescape_message_format(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\'' {
+            out.push(c);
+        } else if chars.peek() == Some(&'\'') {
+            chars.next();
+            out.push('\'');
+        }
+    }
+    out
+}
+
 /// Strip one enclosing pair of single quotes, if present.
 ///
 /// Quoting an entire string is the other way to make MessageFormat treat it
@@ -251,6 +274,19 @@ mod tests {
             escape_message_format("background: #fff url(logo.png)"),
             "background: #fff url(logo.png)"
         );
+    }
+
+    #[test]
+    fn escaped_css_reads_back_as_the_css_a_browser_receives() {
+        let css = "a { b: url('x'); }\n.c::before { content: 'it''s'; }";
+        assert_eq!(unescape_message_format(&escape_message_format(css)), css);
+        assert_eq!(
+            unescape_message_format("a '{' b: url(''x''); '}'"),
+            "a { b: url('x'); }"
+        );
+        // Wrapped whole, the other way to make MessageFormat read it literally.
+        assert_eq!(unescape_message_format("'a { b: c }'"), "a { b: c }");
+        assert_eq!(unescape_message_format("color: red;"), "color: red;");
     }
 
     #[test]

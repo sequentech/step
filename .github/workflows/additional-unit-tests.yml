@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [e2e, mock_server]
+        package: [e2e, mock_server, sequent-plugin-api, sequent-plugin-host, sequent-plugin-projects]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -43,3 +43,46 @@ jobs:
       - name: Check production code
         working-directory: packages
         run: cargo clippy --locked -p '${{ matrix.package }}' --bins
+
+  # The plugin host's PostgreSQL contract (tenancy, lifecycle, history and the
+  # Projects schedule import and reimport). Each test creates and drops its own
+  # database on this disposable service.
+  plugin-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 3322:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust-tests
+        with:
+          cache-epoch: ${{ vars.STEP_RUST_CACHE_EPOCH || 'v1' }}
+          compile-cache: ${{ vars.STEP_COMPILE_CACHE }}
+          cargo-build-name: additional-plugin-postgres
+          cargo-build-path: packages/target
+          cargo-lock-path: packages/Cargo.lock
+      - name: Run the plugin host PostgreSQL contract
+        working-directory: packages
+        shell: bash
+        env:
+          PLUGIN_TEST_DATABASE_URL: postgres://test:test@localhost:3322/test
+          RUST_TEST_THREADS: '2'
+        run: |
+          cargo test --locked -p sequent-plugin-host --test postgres -- --ignored \
+            | tee "$RUNNER_TEMP/plugin-postgres.log"
+          # An empty filter also succeeds; require that the tests actually ran.
+          grep --quiet --extended-regexp 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/plugin-postgres.log"

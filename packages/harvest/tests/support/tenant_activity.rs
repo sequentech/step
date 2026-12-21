@@ -6,7 +6,9 @@
 
 use super::*;
 use crate::adapters::memory::task_queue::{MemoryTaskQueue, SentTask};
-use crate::route_services::{bearer, post, Services};
+use crate::route_services::{
+    bearer, configure_super_admin_tenant, post, Services, SUPER_ADMIN_TENANT_ID,
+};
 use crate::test_claims::Claims;
 use rocket::http::ContentType;
 use rocket::local::asynchronous::Client;
@@ -327,5 +329,36 @@ async fn the_tenant_log_needs_its_own_permission() {
         assert_eq!(response.status(), Status::Forbidden);
     }
     // Reading the log is not itself recorded.
+    assert!(services.tasks.sent().is_empty());
+}
+
+/// Unlike an event's log, a tenant's log is read only from its own tenant: a
+/// super admin's tenant-logs-read reaches no other tenant's log, however the
+/// request names no event (meta#15631).
+#[rocket::async_test]
+async fn no_other_tenant_reads_a_tenant_log_not_even_a_super_admin() {
+    configure_super_admin_tenant();
+    let services = Services::without_database();
+    let client = services.client().await;
+    let super_admin = Claims::new(SUPER_ADMIN_TENANT_ID, ADMIN_ID)
+        .roles([Permissions::TENANT_LOGS_READ, Permissions::LOGS_READ]);
+
+    for body in [
+        json!({"tenant_id": TENANT_ID}),
+        json!({"tenant_id": TENANT_ID, "election_event_id": null}),
+        json!({"tenant_id": TENANT_ID, "election_event_id": ""}),
+        json!({"tenant_id": TENANT_ID, "election_event_id": "  "}),
+    ] {
+        let response = client
+            .post("/electoral-log")
+            .header(ContentType::JSON)
+            .header(bearer(&super_admin))
+            .body(body.to_string())
+            .dispatch()
+            .await;
+        // Forbidden, from the tenant log's own check: an event's log would
+        // have let the super admin through.
+        assert_eq!(response.status(), Status::Forbidden, "{body}");
+    }
     assert!(services.tasks.sent().is_empty());
 }

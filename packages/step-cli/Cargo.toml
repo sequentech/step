@@ -37,6 +37,7 @@ uuid = { version = "1.5", features = ["v4", "fast-rng"] }
 fake = { version = "4", features = ["derive"] }
 csv = "1.1"
 rand = "0.9"
+zeroize = "1.8"
 chrono = "0.4"
 tokio = { version = "1.38", features = ["full"] }
 tokio-postgres = "0.7"

@@ -26,7 +26,7 @@ use windmill::postgres::messaging::{
 use windmill::services::messaging::config::{
     get_event_messaging_config, import_event_messaging_config, mark_migrated_configs,
     save_event_messaging_config_as, save_event_messaging_config_with, ImportOutcome,
-    MessagingConfigPermission, SaveOutcome, MIGRATED_BY, MIGRATED_INVALID_BY,
+    MessagingConfigPermission, ProviderReadiness, SaveOutcome, MIGRATED_BY, MIGRATED_INVALID_BY,
 };
 
 fn id(seed: u32, n: u32) -> Uuid {
@@ -64,8 +64,10 @@ fn viber(base_url: &str) -> AccountSettings {
         channel: MessageChannel::VIBER,
         name: "Viber".to_string(),
         sender: AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: base_url.to_string(),
             sender: "Elections".to_string(),
+            content_mode: Default::default(),
             approved_templates: BTreeMap::new(),
         },
         limits: AccountLimits::default(),
@@ -80,6 +82,7 @@ fn sms() -> AccountSettings {
         channel: MessageChannel::SMS,
         name: "Texts".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: Some("eu-west-1".to_string()),
@@ -387,6 +390,7 @@ async fn an_imported_configuration_is_validated_and_needs_the_write_permission()
         &notices,
         &none,
         MessagingConfigPermission::NOT_PERMITTED,
+        &ProviderReadiness::REQUIRED,
     )
     .await
     .unwrap();
@@ -419,6 +423,7 @@ async fn an_imported_configuration_is_validated_and_needs_the_write_permission()
             &invalid,
             &none,
             MessagingConfigPermission::PERMITTED,
+            &ProviderReadiness::REQUIRED,
         )
         .await
         .unwrap();
@@ -441,6 +446,7 @@ async fn an_imported_configuration_is_validated_and_needs_the_write_permission()
         &notices,
         &none,
         MessagingConfigPermission::PERMITTED,
+        &ProviderReadiness::REQUIRED,
     )
     .await
     .unwrap();
@@ -536,6 +542,7 @@ async fn messenger_codes_are_refused_without_the_callback_address() {
             channel: MessageChannel::MESSENGER,
             name: "Page".to_string(),
             sender: AccountSender::MESSENGER_SEND_API {
+                provider_endpoint: Default::default(),
                 page_id: "page-1".to_string(),
                 page_name: None,
                 page_username: None,
@@ -588,5 +595,71 @@ async fn messenger_codes_are_refused_without_the_callback_address() {
         .unwrap(),
         SaveOutcome::Saved(_)
     ));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn strict_import_preflight_checks_permission_and_target_bindings_without_writing() {
+    use windmill::services::messaging::config::preflight_import_event_messaging_config;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let target = world(&tx, 0xb020).await;
+    let other = world(&tx, 0xb021).await;
+    let sms = ready_sms(&tx, &target, "b020-key").await;
+    let foreign_sms = ready_sms(&tx, &other, "b021-key").await;
+    let imported_account = Uuid::new_v4().to_string();
+    let replacements = [(sms.to_string(), imported_account.clone())].into();
+    let notices = |account| {
+        json!({"version": 1, "channels": [
+            {"channel": "SMS", "account_id": account, "purposes": ["NOTICE"]}
+        ]})
+    };
+    let config = notices(imported_account);
+    let denied = preflight_import_event_messaging_config(
+        &tx,
+        &target.tenant,
+        &[],
+        &config,
+        &replacements,
+        MessagingConfigPermission::NOT_PERMITTED,
+        &ProviderReadiness::REQUIRED,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(denied.contains("messaging-config-write"));
+    preflight_import_event_messaging_config(
+        &tx,
+        &target.tenant,
+        &[],
+        &config,
+        &replacements,
+        MessagingConfigPermission::PERMITTED,
+        &ProviderReadiness::REQUIRED,
+    )
+    .await
+    .unwrap();
+    for invalid in [
+        notices(foreign_sms.to_string()),
+        json!({"channels": "not a list"}),
+        json!({"version": 1, "channels": [], "election_channels": {"missing-election": ["SMS"]}}),
+    ] {
+        let refused = preflight_import_event_messaging_config(
+            &tx,
+            &target.tenant,
+            &[],
+            &invalid,
+            &replacements,
+            MessagingConfigPermission::PERMITTED,
+            &ProviderReadiness::REQUIRED,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.starts_with("Messaging configuration not imported: "));
+    }
+    assert_eq!(stored_by(&tx, &target).await, None);
+    assert_eq!(stored_by(&tx, &other).await, None);
     tx.rollback().await.unwrap();
 }

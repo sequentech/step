@@ -18,7 +18,9 @@
 //! it). Windmill and native trustees call b4 directly and keep the private
 //! address.
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_sealed_trustee_runner,
+};
 use crate::services::dependencies::HarvestServices;
 use deadpool_postgres::Client as DbClient;
 use protocol_board::BoardName;
@@ -185,6 +187,14 @@ impl BoardService {
                 std::env::var(STORAGE_URL_VARIABLE).ok().as_deref(),
                 std::env::var(STORAGE_PUBLIC_URL_VARIABLE).ok().as_deref(),
             ))
+    }
+
+    /// b4's address, when Harvest can reach it.
+    pub fn base_url(&self) -> Option<&str> {
+        match &self.connection {
+            Connection::Ready { base_url, .. } => Some(base_url),
+            _ => None,
+        }
     }
 
     /// Rewrites b4's presigned storage URLs for browsers; none: unchanged.
@@ -412,6 +422,7 @@ async fn authorize_member(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
 
+    authorize_sealed_trustee_runner(&hasura_transaction, claims).await?;
     match trustee_boards::authorize_board(
         &hasura_transaction,
         tenant_id,

@@ -8,6 +8,7 @@ use crate::routes::keys_ceremony::{
 use crate::services::audit;
 use crate::services::authorization::{
     authorize, authorize_election_permission_labels,
+    authorize_tally_custody_permission_labels,
     authorize_tally_session_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
@@ -518,7 +519,7 @@ pub async fn authorize_tally_custody(
         })?;
     audit::act_for(&hasura_transaction, &claims).await?;
 
-    authorize_tally_session_permission_labels(
+    authorize_tally_custody_permission_labels(
         &hasura_transaction,
         &claims,
         &input.election_event_id,

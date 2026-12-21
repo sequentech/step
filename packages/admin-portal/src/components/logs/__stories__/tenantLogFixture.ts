@@ -244,6 +244,21 @@ export const SETTINGS_ENTRY = audit({
     },
 })
 
+export const MESSAGING_PROVIDER_ENTRY = audit({
+    id: 5260,
+    kind: "AdminChange",
+    timestamp: at(3, "09:22:00"),
+    account: CONFIGURATION_MANAGER,
+    description: "Messaging account updated",
+    details: {
+        object: {type: "messaging_account", name: "Voting reminders"},
+        action: "update",
+        actor: actor(CONFIGURATION_MANAGER),
+        origin: "harvest",
+        changes: [{path: "sender.provider_endpoint", old: "PROVIDER", new: "FAKE_PROVIDER"}],
+    },
+})
+
 export const WRITER_STARTED_ENTRY = audit({
     id: 5255,
     kind: "LogWriterStarted",

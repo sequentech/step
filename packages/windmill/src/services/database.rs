@@ -254,16 +254,25 @@ static QUEUE_READER_POOL: OnceCell<Arc<Pool>> = OnceCell::const_new();
 static HASURA_POOL: OnceCell<Arc<Pool>> = OnceCell::const_new();
 
 pub async fn get_keycloak_pool() -> Arc<Pool> {
+    try_get_keycloak_pool()
+        .await
+        .expect("Keycloak DB: could not create the pool")
+}
+
+/// The Keycloak pool, or the error that kept it from being created; a later call tries again.
+pub async fn try_get_keycloak_pool() -> Result<Arc<Pool>> {
     KEYCLOAK_POOL
-        .get_or_init(|| async {
-            let pool = generate_keycloak_pool().await.unwrap();
+        .get_or_try_init(|| async {
+            let pool = generate_keycloak_pool().await?;
             assert_standard_conforming_strings(&pool)
                 .await
-                .expect("Keycloak DB: standard_conforming_strings check failed");
-            pool
+                .map_err(|error| {
+                    anyhow!("Keycloak DB: standard_conforming_strings check failed: {error}")
+                })?;
+            Ok::<_, anyhow::Error>(pool)
         })
         .await
-        .clone()
+        .cloned()
 }
 
 pub async fn get_queue_pool() -> Arc<Pool> {

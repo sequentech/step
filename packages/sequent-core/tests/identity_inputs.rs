@@ -157,6 +157,21 @@ fn gold_access_expires_sixty_seconds_after_authentication() {
     assert!(!has_gold_permission_at(&claims, now));
 }
 
+/// The trustee keys step-up asks for the password and an OTP, more than gold
+/// asks for, so a member who just stepped up has gold access for the same
+/// sixty seconds.
+#[test]
+fn a_gold_mfa_sign_in_has_gold_access_for_sixty_seconds() {
+    const NOW: i64 = 1_900_000_000;
+    let now = ISO8601::timestamp_secs_utc_to_date_opt(NOW).unwrap();
+    let mut claims = claims();
+    claims.acr = "gold-mfa".to_string();
+    for (age, fresh) in [(0, true), (59, true), (60, false)] {
+        claims.auth_time = Some(NOW - age);
+        assert_eq!(has_gold_permission_at(&claims, now), fresh, "{age} s");
+    }
+}
+
 #[test]
 fn out_of_range_identity_timestamps_fail_without_integer_overflow() {
     let mut claims = claims();

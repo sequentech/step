@@ -83,7 +83,11 @@ const SAVED_PRESENTATION_DEFAULTS = {
         language_detection_policy: "browser-detect",
     },
     elections_order: "alphabetical",
-    voting_portal_countdown_policy: {policy: "NO_COUNTDOWN"},
+    voting_portal_countdown_policy: {
+        policy: "NO_COUNTDOWN",
+        countdown_anticipation_secs: 60,
+        countdown_alert_anticipation_secs: 180,
+    },
     custom_urls: {},
     skip_election_list: false,
     show_user_profile: false,
@@ -102,6 +106,7 @@ const SAVED_PRESENTATION_DEFAULTS = {
     voter_certificate_policy: "disabled",
     voter_accessibility_settings_policy: "disabled",
     audio_instructions_policy: "disabled",
+    screen_capture_policy: "disabled",
     batch_anonymity_policy: "warn",
 }
 
@@ -839,8 +844,11 @@ test.describe("Keycloak realm attributes", () => {
 
         async function editFrontendUrl(page: Page) {
             await page.getByRole("button", {name: "Keycloak realm attributes", exact: true}).click()
-            await page.getByText("https://login.example").dblclick()
-            return page.getByRole("region").filter({hasText: "frontendUrl"})
+            const region = page.getByRole("region").filter({hasText: "frontendUrl"})
+            // Use the JSON editor's single-click edit shortcut, not two clicks while the accordion moves.
+            await region.getByText("https://login.example").click({modifiers: ["ControlOrMeta"]})
+            await expect(region.getByRole("textbox")).toHaveValue("https://login.example")
+            return region
         }
 
         test("edits a realm attribute and saves it to Keycloak", async ({page, portal}) => {

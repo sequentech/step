@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 
-def verify_dependencies(*, postgres=False, clang=False, run=subprocess.run):
+def verify_dependencies(*, postgres=False, clang=False, pdfsig=False, run=subprocess.run):
     for command in (
         ["cc", "--version"],
         ["c++", "--version"],
@@ -26,14 +26,20 @@ def verify_dependencies(*, postgres=False, clang=False, run=subprocess.run):
             raise ValueError("pg_config must return an absolute PostgreSQL binary path")
         for binary in ("initdb", "pg_ctl"):
             run([str(directory / binary), "--version"], check=True)
+    if pdfsig:
+        # windmill's PAdES test validates its signed PDFs with Poppler's pdfsig.
+        run(["pdfsig", "-v"], check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--postgres", action="store_true")
     parser.add_argument("--clang", action="store_true")
+    parser.add_argument("--pdfsig", action="store_true")
     args = parser.parse_args()
     try:
-        verify_dependencies(postgres=args.postgres, clang=args.clang)
+        verify_dependencies(
+            postgres=args.postgres, clang=args.clang, pdfsig=args.pdfsig
+        )
     except (FileNotFoundError, subprocess.CalledProcessError, ValueError) as error:
         raise SystemExit(f"Required CI dependency is unavailable: {error}") from error

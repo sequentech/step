@@ -29,7 +29,18 @@ use crate::messages::message::Message;
 use crate::messages::statement::{StatementBody, StatementType};
 
 /// The manifest format this module writes and reads.
-pub const SEAL_FORMAT_V1: &str = "step/ballot-box-seal/v1";
+pub const SEAL_FORMAT_V2: &str = "step/ballot-box-seal/v2";
+/// The manifest format of a ballot box whose cast votes are sealed to their
+/// election event's HSM key (`hsm-seal-v1`). The layout is v2's; each
+/// entry's `ballot_hash` is SHA-512 of the stored sealed ballot (the
+/// envelope's exact `content` text) and its `ballot_id` is the inner voter
+/// ballot's Ballot ID, which the sealer checked against the opened ballot.
+pub const SEAL_FORMAT_V3: &str = "step/ballot-box-seal/v3";
+
+/// Whether this module reads manifests of `format`.
+pub fn is_known_format(format: &str) -> bool {
+    format == SEAL_FORMAT_V2 || format == SEAL_FORMAT_V3
+}
 
 /// The channel recorded for a ballot whose annotations name none.
 pub const DEFAULT_SEAL_CHANNEL: &str = "ONLINE";
@@ -109,7 +120,7 @@ pub struct SealEntry {
 /// and stored; field order is part of the format.
 #[derive(BorshSerialize, BorshDeserialize, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct BallotBoxSealManifest {
-    /// [`SEAL_FORMAT_V1`].
+    /// [`SEAL_FORMAT_V2`], or [`SEAL_FORMAT_V3`] for sealed cast votes.
     pub format: String,
     pub tenant_id: String,
     pub election_event_id: String,
@@ -303,11 +314,22 @@ pub struct SealRecordBallots {
     pub counted: u64,
 }
 
+/// What a closing signer signed with, as the signing request stores it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum SealRecordSignerKey {
+    /// Their certificate's SHA-256.
+    Certificate { certificate_sha256: String },
+    /// Their server-held key, which has no certificate: the SHA-256 of its
+    /// SubjectPublicKeyInfo.
+    ServerHeld { key_sha256: String },
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SealRecordSigner {
     pub name: String,
-    /// The signer's certificate SHA-256, as the signing request stores it.
-    pub certificate_sha256: String,
+    #[serde(flatten)]
+    pub key: SealRecordSignerKey,
 }
 
 /// The Close voting request that closed the election, when signatures did.
@@ -338,9 +360,18 @@ pub struct SealRecordLogEntry {
 impl SealRecordLogEntry {
     /// The `BallotBoxSealed` entry the log stored as `record`.
     pub fn sealed(record: &StoredRecord) -> SealRecordLogEntry {
+        Self::of_kind(record, StatementType::BallotBoxSealed)
+    }
+
+    /// The `BallotDatabaseSealed` entry the log stored as `record`.
+    pub fn database_sealed(record: &StoredRecord) -> SealRecordLogEntry {
+        Self::of_kind(record, StatementType::BallotDatabaseSealed)
+    }
+
+    fn of_kind(record: &StoredRecord, kind: StatementType) -> SealRecordLogEntry {
         SealRecordLogEntry {
             id: record.id,
-            statement_kind: StatementType::BallotBoxSealed.to_string(),
+            statement_kind: kind.to_string(),
             delivery_id: Some(record.delivery_id.clone()),
             log_uid: Some(record.log_uid.hyphenated().to_string()),
             leaf_index: Some(record.leaf_index),
@@ -534,7 +565,7 @@ impl fmt::Display for SealCheckError {
 
 impl std::error::Error for SealCheckError {}
 
-fn fail<T>(step: SealCheckStep, reason: impl Into<String>) -> Result<T, SealCheckError> {
+pub(crate) fn fail<T>(step: SealCheckStep, reason: impl Into<String>) -> Result<T, SealCheckError> {
     Err(SealCheckError {
         step,
         reason: reason.into(),
@@ -554,7 +585,7 @@ pub struct SealCheck {
 /// time order, weights only on counted entries (at least 1) and no more
 /// counted ballots than eligible voters (one counted entry per voter).
 pub fn check_manifest(manifest: &BallotBoxSealManifest) -> Result<(), SealCheckError> {
-    if manifest.format != SEAL_FORMAT_V1 {
+    if !is_known_format(&manifest.format) {
         return fail(
             SealCheckStep::Format,
             format!("unknown format {}", manifest.format),
@@ -688,7 +719,7 @@ pub fn verify_record(
     expected_key: Option<&ExpectedKey>,
 ) -> Result<SealCheck, SealCheckError> {
     use SealCheckStep as Step;
-    if record.format != SEAL_FORMAT_V1 {
+    if !is_known_format(&record.format) {
         return fail(Step::Format, format!("unknown format {}", record.format));
     }
 
@@ -776,25 +807,56 @@ pub fn verify_record(
         );
     }
 
-    let system_pk =
-        VerificationKey::from_b64_string(&record.system_public_key).or_else(|error| {
-            fail(
-                Step::SystemSignature,
-                format!("the system key does not decode: {error}"),
-            )
-        })?;
+    let system_key_fingerprint =
+        check_signatures(&message, &record.system_public_key, expected_key)?;
+
+    Ok(SealCheck {
+        manifest: rebuilt,
+        message,
+        seal_hash: hash,
+        system_key_fingerprint,
+    })
+}
+
+/// Checks a seal message's signatures: the system signature with
+/// `system_public_key` (base64 SPKI DER), the sender's, that the sender is
+/// the system key (a seal is a system entry, so any other sender is a
+/// forgery) and, when one is expected, that the key is the expected one.
+/// Returns the key's fingerprint.
+pub(crate) fn check_signatures(
+    message: &Message,
+    system_public_key: &str,
+    expected_key: Option<&ExpectedKey>,
+) -> Result<String, SealCheckError> {
+    use SealCheckStep as Step;
+    let system_pk = VerificationKey::from_b64_string(system_public_key).or_else(|error| {
+        fail(
+            Step::SystemSignature,
+            format!("the system key does not decode: {error}"),
+        )
+    })?;
     let statement_bytes = message
         .statement
         .record_serialize()
         .or_else(|error| fail(Step::Message, error.to_string()))?;
-    system_pk
-        .verify(&message.system_signature, &statement_bytes)
-        .or_else(|error| fail(Step::SystemSignature, error.to_string()))?;
+    use crate::signature::{verify, Domain};
     message
-        .sender
-        .pk
-        .verify(&message.sender_signature, &statement_bytes)
-        .or_else(|error| fail(Step::SenderSignature, error.to_string()))?;
+        .check_signature_version()
+        .or_else(|error| fail(Step::Message, format!("{error:#}")))?;
+    verify(
+        &system_pk,
+        &message.system_signature,
+        Domain::Statement,
+        &statement_bytes,
+    )
+    .or_else(|error| fail(Step::SystemSignature, format!("{error:#}")))?;
+    verify(
+        &message.sender.pk,
+        &message.sender_signature,
+        Domain::Statement,
+        &statement_bytes,
+    )
+    .or_else(|error| fail(Step::SenderSignature, format!("{error:#}")))?;
 
     // The sealer signs with the system key as sender: a seal is a system
     // entry, so any other sender is a forgery.
@@ -825,17 +887,11 @@ pub fn verify_record(
             );
         }
     }
-
-    Ok(SealCheck {
-        manifest: rebuilt,
-        message,
-        seal_hash: hash,
-        system_key_fingerprint,
-    })
+    Ok(system_key_fingerprint)
 }
 
 /// Serde for a 64-byte hash as lowercase hex.
-mod hash_hex {
+pub(crate) mod hash_hex {
     use serde::{Deserialize, Deserializer, Serializer};
     use voting_crypto::hash::Hash;
 

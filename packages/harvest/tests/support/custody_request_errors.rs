@@ -34,6 +34,60 @@ fn other_custody_request_failures_have_a_generic_internal_response() {
     assert_eq!(response.1.extensions.code, "InternalServerError");
 }
 #[test]
+fn a_download_before_the_keys_are_sealed_is_a_conflict_the_portal_reads() {
+    let response = custody_request_download_error(
+        TrusteeKeysError::SealedKeysPending.into(),
+        "event-1",
+        "ceremony-1",
+    );
+    assert_eq!(response.0, Status::Conflict);
+    assert_eq!(response.1.extensions.code, "sealed-keys-pending");
+}
+
+/// The codes the Admin Portal's `CreateKeysError` reads: the two permission
+/// label refusals are unchanged, and the retryable ones are typed codes, not
+/// the free-form error with its context.
+#[test]
+fn create_keys_refusals_carry_the_codes_the_portal_reads() {
+    for (error, code) in [
+        (CreateKeysError::PermissionLabels, "permission-labels"),
+        (
+            CreateKeysError::AllElectionsWithPermissionLabels,
+            "all-elections-permission-labels",
+        ),
+        (
+            CreateKeysError::TrusteeRunnerNotRegistered,
+            "trustee-runner-not-registered",
+        ),
+        (CreateKeysError::TenantResetting, "tenant-resetting"),
+    ] {
+        assert_eq!(error.to_string(), code);
+    }
+}
+
+#[test]
+fn retryable_create_keys_refusals_are_typed_even_with_context() {
+    let runner = anyhow::Error::new(TrusteeKeysError::RunnerNotRegistered)
+        .context("trustees carol: retry in a few minutes");
+    assert_eq!(
+        retryable_refusal(&runner).map(|refusal| refusal.to_string()),
+        Some("trustee-runner-not-registered".to_string())
+    );
+    let resetting: anyhow::Error = TrusteeKeysError::TenantResetting.into();
+    assert_eq!(
+        retryable_refusal(&resetting).map(|refusal| refusal.to_string()),
+        Some("tenant-resetting".to_string())
+    );
+    // Anything else stays a server failure.
+    for other in [
+        TrusteeKeysError::AutomatedCeremony.into(),
+        anyhow::anyhow!("TRUSTEE_RUNNER_NOT_REGISTERED in a message"),
+    ] {
+        assert!(retryable_refusal(&other).is_none(), "{other:#}");
+    }
+}
+
+#[test]
 fn custody_confirmation_accepts_public_proof_json() {
     let input: super::ConfirmKeyCustodyInput =
         serde_json::from_value(serde_json::json!({

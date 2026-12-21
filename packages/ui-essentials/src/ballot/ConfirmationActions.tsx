@@ -24,7 +24,10 @@ const StyledCircularProgress = styled(CircularProgress)`
 `
 
 export interface IConfirmationActionsProps {
-    /** The receipt is being made: the printer waits with a spinner. */
+    /**
+     * The receipt is being made: the printer gives way to a spinner beside the label, and
+     * presses are ignored. The button keeps its normal look rather than its disabled one.
+     */
     printing?: boolean
     /**
      * Whether there is a receipt to print at all. A fully acclaimed election casts
@@ -58,10 +61,20 @@ export const ConfirmationActions = ({
         <ActionsContainer className="actions-container">
             {withPrint ? (
                 <>
+                    {/* While the receipt is made, Print is busy, not disabled: a
+                        stylesheet's rule for disabled buttons (white text, say) must not
+                        blank the label and spinner on a secondary button's white face.
+                        A second press does nothing until the receipt is done. */}
                     <StyledButton
-                        className="print-receipt-button"
-                        onClick={onPrint}
-                        disabled={printing || onPrint === undefined}
+                        className={
+                            printing
+                                ? "print-receipt-button print-receipt-button-busy"
+                                : "print-receipt-button"
+                        }
+                        onClick={printing ? undefined : onPrint}
+                        disabled={onPrint === undefined}
+                        aria-disabled={printing || undefined}
+                        aria-busy={printing || undefined}
                         variant="secondary"
                         sx={{margin: "auto 0", width: {xs: "100%", sm: "200px"}}}
                     >

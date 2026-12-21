@@ -6,6 +6,7 @@ import {renderToStaticMarkup} from "react-dom/server"
 import {ThemeProvider} from "@mui/material/styles"
 import SelectElection from "./SelectElection"
 import theme from "../../services/theme"
+import englishTranslation from "../../../../ui-core/src/translations/en"
 
 // ui-core resolves to its built `dist` via the workspace symlink, which isn't
 // available when this package's tests run in isolation. SelectElection only needs
@@ -95,5 +96,93 @@ describe("SelectElection", () => {
 
         expect(markup).toContain("results-button")
         expect(markup).toContain("election-results-button")
+    })
+
+    it.each([undefined, ""])(
+        "draws no Ballot Website link at any width without a URL (%j)",
+        (electionHomeUrl) => {
+            const markup = renderToStaticMarkup(
+                <ThemeProvider theme={theme}>
+                    <SelectElection
+                        isActive
+                        isOpen
+                        title="Executive Board"
+                        electionHomeUrl={electionHomeUrl}
+                        hasVoted={false}
+                        isStarted
+                    />
+                </ThemeProvider>
+            )
+
+            expect(markup).not.toContain("election-website")
+            expect(markup).not.toContain("selectElection.electionWebsite")
+        }
+    )
+
+    it("draws the wide and the narrow Ballot Website link when there is a URL", () => {
+        const markup = renderToStaticMarkup(
+            <ThemeProvider theme={theme}>
+                <SelectElection
+                    isActive
+                    isOpen
+                    title="Executive Board"
+                    electionHomeUrl="https://election.example/home"
+                    hasVoted={false}
+                    isStarted
+                />
+            </ThemeProvider>
+        )
+
+        expect(markup).toContain("election-website-desktop")
+        expect(markup).toContain("election-website-mobile")
+        expect(markup.match(/href="https:\/\/election\.example\/home"/g)).toHaveLength(2)
+    })
+
+    describe("status banner", () => {
+        const renderStatus = (props: {isOpen: boolean; isPaused?: boolean; isStarted?: boolean}) =>
+            renderToStaticMarkup(
+                <ThemeProvider theme={theme}>
+                    <SelectElection
+                        isActive={props.isOpen}
+                        title="Executive Board"
+                        hasVoted={false}
+                        electionDates={ELECTION_DATES}
+                        isStarted
+                        {...props}
+                    />
+                </ThemeProvider>
+            )
+
+        it("reads Paused, not Closed, when voting is paused", () => {
+            const markup = renderStatus({isOpen: false, isPaused: true})
+
+            expect(markup).toContain("selectElection.pausedElection")
+            expect(markup).not.toContain("selectElection.closedElection")
+            expect(englishTranslation.translations.selectElection.pausedElection).toBe("Paused")
+        })
+
+        it("reads Closed when voting is closed and not paused", () => {
+            const markup = renderStatus({isOpen: false})
+
+            expect(markup).toContain("selectElection.closedElection")
+            expect(markup).not.toContain("selectElection.pausedElection")
+        })
+
+        it("reads Not started, not Closed, when voting was never opened", () => {
+            const markup = renderStatus({isOpen: false, isStarted: false})
+
+            expect(markup).toContain("selectElection.notStartedElection")
+            expect(markup).not.toContain("selectElection.closedElection")
+            expect(englishTranslation.translations.selectElection.notStartedElection).toBe(
+                "Not started"
+            )
+        })
+
+        it("reads Open while voting is open", () => {
+            const markup = renderStatus({isOpen: true, isPaused: true})
+
+            expect(markup).toContain("selectElection.openElection")
+            expect(markup).not.toContain("selectElection.pausedElection")
+        })
     })
 })

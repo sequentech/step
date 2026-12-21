@@ -13,12 +13,18 @@
 //! an enrollment event; publishing calls it too, so a changed Post zone
 //! reaches the enrollment pages with the publication.
 //!
-//! - Opening: the Post's own START_ENROLLMENT_PERIOD, else the event-wide one.
+//! A Post may hold several elections (an official election and its TEST
+//! election on the same areas, `services::post_scope`):
+//!
+//! - Opening: the earliest opening of the Post's elections, each its own
+//!   START_ENROLLMENT_PERIOD, else the event-wide one; unlimited when any of
+//!   them is unlimited.
 //! - Closing: the event-wide END_ENROLLMENT_PERIOD (it stays event-wide).
-//! - Zones: the opening in the Post's effective zone, the common close in the
-//!   event's primary zone (`sequent_core::time_zones`).
-//! - An option that can't be mapped to exactly one Post is written as a
-//!   problem, and the form action refuses it: nothing passes unchecked.
+//! - Zones: the opening in the earliest-opening election's effective zone,
+//!   the common close in the event's primary zone (`sequent_core::time_zones`).
+//! - An option that maps to no Post, or to elections of more than one Post,
+//!   is written as a problem, and the form action refuses it: nothing passes
+//!   unchecked.
 
 use crate::postgres::election::get_elections;
 use crate::postgres::election_event::get_election_event_by_id;
@@ -26,6 +32,7 @@ use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::post_scope::post_label;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::Transaction;
@@ -61,7 +68,12 @@ pub const PROBLEM_LOG_EVENT_TYPE: &str = "enrollment-windows-problem";
 /// primary zone (`close_time_zone`), as on the voter screens.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct EnrollmentWindow {
+    /// The election whose opening (and zone) the window takes: the Post's
+    /// earliest-opening election.
     pub election_id: String,
+    /// Every election of the Post. Older attributes don't have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub election_ids: Vec<String>,
     pub opens_at: Option<String>,
     pub closes_at: Option<String>,
     pub time_zone: String,
@@ -74,7 +86,8 @@ pub struct EnrollmentWindow {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum PostProblemKind {
-    /// The option matches areas of more than one election.
+    /// The option matches elections of more than one Post (their
+    /// permission labels name different Posts).
     AmbiguousPost,
     /// The option matches no area that votes in an election.
     NoPost,
@@ -95,7 +108,7 @@ pub enum WindowEntry {
 pub struct PostProblem {
     pub option: String,
     pub kind: PostProblemKind,
-    /// The elections an ambiguous option matches.
+    /// The elections the option matches.
     pub election_ids: Vec<String>,
 }
 
@@ -110,7 +123,8 @@ pub struct RefreshReport {
 /// How an `embassy` option maps to the event's Posts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostMatch {
-    Election(String),
+    /// The elections of the one Post the option names.
+    Post(BTreeSet<String>),
     Problem(PostProblem),
 }
 
@@ -121,13 +135,15 @@ pub struct ComputedWindows {
     pub problems: Vec<PostProblem>,
 }
 
-/// An area of the event (a country under a Post) and the election it votes
-/// in. `description` holds the Post name the `embassy` options come from.
+/// An area of the event (a country under a Post) and an election it votes
+/// in, with that election's permission label. `description` holds the Post
+/// name the `embassy` options come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostArea {
     pub name: String,
     pub description: String,
     pub election_id: String,
+    pub permission_label: Option<String>,
 }
 
 /// An election and its presentation (for its zone).
@@ -364,25 +380,55 @@ async fn log_problems(
 ) -> Result<()> {
     let board = get_election_event_board(bulletin_board_reference)
         .ok_or_else(|| anyhow!("The event has no bulletin board"))?;
-    let electoral_log = ElectoralLog::new(
+    let text = format!(
+        "Registrations are refused for {POST_ATTRIBUTE} options whose enrollment configuration can't be checked \
+         to one Post: {problems}"
+    );
+    // Best-effort (its caller only logs a failure): while the board's signer is
+    // unavailable the entry is queued unsigned, for the batch task to sign,
+    // instead of lost.
+    let queue = |text: String| {
+        crate::services::electoral_log_pending::PendingStatement::new(
+            tenant_id,
+            election_event_id,
+            crate::services::electoral_log_pending::PendingStatementBody::EnrollmentProblems {
+                problems: text,
+            },
+        )
+    };
+    let electoral_log = match ElectoralLog::new(
         hasura_transaction,
         tenant_id,
         Some(election_event_id),
         &board,
     )
-    .await?;
-    electoral_log
+    .await
+    {
+        Ok(electoral_log) => electoral_log,
+        Err(error) if electoral_log::signer::is_signer_unavailable(&error) => {
+            return queue(text).queue().await.map(|_| ());
+        }
+        Err(error) => return Err(error),
+    };
+    match electoral_log
         .post_keycloak_event(
             election_event_id.to_string(),
             PROBLEM_LOG_EVENT_TYPE.to_string(),
-            format!(
-                "Registrations are refused for {POST_ATTRIBUTE} options whose enrollment configuration can't be checked \
-                 to one Post: {problems}"
-            ),
+            text.clone(),
             None,
             None,
         )
         .await
+    {
+        // Unavailable, or its log has entries waiting or is busy: queued behind them.
+        Err(error)
+            if electoral_log::signer::is_signer_unavailable(&error)
+                || crate::services::electoral_log_deferral::is_scope_gated(&error) =>
+        {
+            queue(text).queue().await.map(|_| ())
+        }
+        result => result,
+    }
 }
 
 /// The attribute's entries keyed by `embassy` option value. Without any
@@ -405,7 +451,7 @@ pub fn compute_windows(
         .values()
         .filter_map(|post| match post {
             PostMatch::Problem(problem) => Some(problem.clone()),
-            PostMatch::Election(_) => None,
+            PostMatch::Post(_) => None,
         })
         .collect();
     if by_election.is_empty() && invalid.is_empty() {
@@ -417,23 +463,26 @@ pub fn compute_windows(
     let mut entries = BTreeMap::new();
     for (option, post) in matches {
         match post {
-            PostMatch::Election(election_id) => {
-                let invalid_post = invalid.contains(&(
-                    EventProcessors::START_ENROLLMENT_PERIOD.to_string(),
-                    Some(election_id.clone()),
-                ));
-                let inherits_invalid_start = invalid_start
-                    && latest(
-                        scheduled_events,
-                        EventProcessors::START_ENROLLMENT_PERIOD,
-                        Some(&election_id),
-                    )
-                    .is_none();
-                if invalid_end || invalid_post || inherits_invalid_start {
+            PostMatch::Post(election_ids) => {
+                // One unreadable opening of any of the Post's elections
+                // refuses the Post: its earliest opening can't be known.
+                let invalid_post = election_ids.iter().any(|election_id| {
+                    invalid.contains(&(
+                        EventProcessors::START_ENROLLMENT_PERIOD.to_string(),
+                        Some(election_id.clone()),
+                    )) || (invalid_start
+                        && latest(
+                            scheduled_events,
+                            EventProcessors::START_ENROLLMENT_PERIOD,
+                            Some(election_id),
+                        )
+                        .is_none())
+                });
+                if invalid_end || invalid_post {
                     problems.push(PostProblem {
                         option: option.clone(),
                         kind: PostProblemKind::InvalidSchedule,
-                        election_ids: vec![election_id],
+                        election_ids: election_ids.into_iter().collect(),
                     });
                     entries.insert(
                         option,
@@ -441,9 +490,9 @@ pub fn compute_windows(
                             problem: PostProblemKind::InvalidSchedule,
                         },
                     );
-                } else if let Some(window) = by_election.get(&election_id) {
+                } else if let Some(window) = post_window(&by_election, &election_ids) {
                     // A genuinely unscheduled Post keeps the legacy realm-switch behavior.
-                    entries.insert(option, WindowEntry::Window(window.clone()));
+                    entries.insert(option, WindowEntry::Window(window));
                 }
             }
             PostMatch::Problem(problem) => {
@@ -457,6 +506,36 @@ pub fn compute_windows(
         }
     }
     ComputedWindows { entries, problems }
+}
+
+/// The window of a Post from its elections' windows: the earliest opening
+/// (unlimited when any election's is) in that election's zone, and the
+/// common event-wide close. `None` when an election has no window at all:
+/// with no event-wide close and no opening of its own, the Post's
+/// enrollment is limited on neither side.
+pub fn post_window(
+    by_election: &BTreeMap<String, EnrollmentWindow>,
+    election_ids: &BTreeSet<String>,
+) -> Option<EnrollmentWindow> {
+    let windows: Vec<&EnrollmentWindow> = election_ids
+        .iter()
+        .map(|election_id| by_election.get(election_id))
+        .collect::<Option<_>>()?;
+    // An unlimited opening first, then the earliest instant; ties by id.
+    let earliest = windows.iter().min_by_key(|window| {
+        (
+            window.opens_at.is_some(),
+            window
+                .opens_at
+                .as_deref()
+                .and_then(|instant| DateTime::parse_from_rfc3339(instant).ok()),
+            window.election_id.clone(),
+        )
+    })?;
+    Some(EnrollmentWindow {
+        election_ids: election_ids.iter().cloned().collect(),
+        ..(*earliest).clone()
+    })
 }
 
 /// Present but unreadable fixed deadlines must deny their targets, rather than
@@ -552,6 +631,7 @@ pub fn election_windows(
                 election.id.clone(),
                 EnrollmentWindow {
                     election_id: election.id.clone(),
+                    election_ids: vec![election.id.clone()],
                     opens_at,
                     closes_at,
                     time_zone: effective_time_zone(event, election.presentation.as_ref()),
@@ -562,43 +642,49 @@ pub fn election_windows(
         .collect()
 }
 
-/// Which election each `embassy` option belongs to. An area whose name or
-/// description equals the option (ignoring case) decides; failing that, the
-/// areas whose description contains it, the rule the enrollment application
-/// uses to find the voter's area
-/// (`postgres::application::get_permission_label_from_post`). Either way the
-/// areas must vote in exactly one election, else the option is a problem.
+/// Which Post (set of elections) each `embassy` option belongs to. An area
+/// whose name or description equals the option (ignoring case) decides;
+/// failing that, the areas whose description contains it, the rule the
+/// enrollment application uses to find the voter's area
+/// (`postgres::application::get_permission_label_from_post`). Either way all
+/// the elections those areas vote in are the option's Post, provided their
+/// permission labels name one Post (`post_scope::post_label`); an option
+/// with no election, or with elections of several Posts, is a problem.
 pub fn post_elections(options: &[String], areas: &[PostArea]) -> BTreeMap<String, PostMatch> {
     options
         .iter()
         .map(|option| {
             let needle = option.trim().to_lowercase();
-            let elections_of = |matches: &dyn Fn(&PostArea) -> bool| -> BTreeSet<String> {
-                areas
-                    .iter()
-                    .filter(|area| matches(area))
-                    .map(|area| area.election_id.clone())
-                    .collect()
+            let areas_of = |matches: &dyn Fn(&PostArea) -> bool| -> Vec<&PostArea> {
+                areas.iter().filter(|area| matches(area)).collect()
             };
-            let mut elections = elections_of(&|area| {
+            let mut matched = areas_of(&|area| {
                 area.name.trim().to_lowercase() == needle
                     || area.description.trim().to_lowercase() == needle
             });
-            if elections.is_empty() {
-                elections = elections_of(&|area| area.description.to_lowercase().contains(&needle));
+            if matched.is_empty() {
+                matched = areas_of(&|area| area.description.to_lowercase().contains(&needle));
             }
-            let post = match elections.len() {
-                1 => PostMatch::Election(elections.into_iter().next().unwrap_or_default()),
-                0 => PostMatch::Problem(PostProblem {
+            let elections: BTreeSet<String> = matched
+                .iter()
+                .map(|area| area.election_id.clone())
+                .collect();
+            let one_post =
+                post_label(matched.iter().map(|area| area.permission_label.as_deref())).is_ok();
+            let post = if elections.is_empty() {
+                PostMatch::Problem(PostProblem {
                     option: option.clone(),
                     kind: PostProblemKind::NoPost,
                     election_ids: vec![],
-                }),
-                _ => PostMatch::Problem(PostProblem {
+                })
+            } else if one_post {
+                PostMatch::Post(elections)
+            } else {
+                PostMatch::Problem(PostProblem {
                     option: option.clone(),
                     kind: PostProblemKind::AmbiguousPost,
                     election_ids: elections.into_iter().collect(),
-                }),
+                })
             };
             (option.clone(), post)
         })
@@ -684,7 +770,7 @@ async fn get_post_areas(
     let statement = hasura_transaction
         .prepare(
             r#"
-            SELECT DISTINCT a.name, a.description, con.election_id
+            SELECT DISTINCT a.name, a.description, con.election_id, el.permission_label
             FROM sequent_backend.area a
                 JOIN sequent_backend.area_contest ac
                     ON ac.area_id = a.id
@@ -694,6 +780,10 @@ async fn get_post_areas(
                     ON con.id = ac.contest_id
                     AND con.tenant_id = a.tenant_id
                     AND con.election_event_id = a.election_event_id
+                JOIN sequent_backend.election el
+                    ON el.id = con.election_id
+                    AND el.tenant_id = a.tenant_id
+                    AND el.election_event_id = a.election_event_id
             WHERE
                 a.tenant_id = $1
                 AND a.election_event_id = $2
@@ -720,6 +810,7 @@ async fn get_post_areas(
                     .unwrap_or_default(),
                 description: row.try_get("description")?,
                 election_id: row.try_get::<_, uuid::Uuid>("election_id")?.to_string(),
+                permission_label: row.try_get("permission_label")?,
             })
         })
         .collect()

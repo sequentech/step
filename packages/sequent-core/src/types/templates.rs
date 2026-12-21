@@ -5,7 +5,7 @@ use headless_chrome::types::PrintToPdfOptions;
 use serde::{Deserialize, Serialize};
 use strum_macros::{Display, EnumString};
 
-use super::messaging::{MessageChannel, MessageReason};
+use super::messaging::{MessageChannel, MessageReason, TemplateButton};
 
 #[allow(non_camel_case_types)]
 #[derive(
@@ -119,6 +119,10 @@ pub struct InstantMessageConfig {
     /// The provider's language code of that template, such as `en_US`.
     #[serde(default)]
     pub provider_language: Option<String>,
+    /// The values of that template's buttons, in its button order. `None`:
+    /// the provider's default for the purpose; empty: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<TemplateButton>>,
 }
 
 #[derive(Deserialize, Debug, Serialize, Clone, Default)]
@@ -273,11 +277,55 @@ pub struct CommunicationTemplatesExtraConfig {
     pub sms_config: SmsConfig,
 }
 
+/// The entries an Activity Logs report prints.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    Default,
+)]
+pub enum ActivityLogView {
+    /// Every entry its other options keep.
+    #[default]
+    ALL_ENTRIES,
+    /// Each tally and closure of voting with the SBEI signatures and
+    /// certificates that authorized it.
+    TALLY_AUTHORIZATION,
+}
+
 /// Struct for DEFAULT ReportOptions in extra_config JSON file.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ReportOptions {
     pub max_items_per_report: Option<usize>,
     pub max_threads: Option<usize>,
+    /// Keep only this country, matched against each area's country
+    /// annotation, name or id: the Transmission Report's page of each Post,
+    /// the Activity Logs entries of its areas, and the vote receipts, ballot
+    /// images, VVPAT, list of OVs who voted and Statistical Report of its
+    /// areas in each Post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// The Activity Logs report: keep only the entries of this kind of
+    /// account, `SBEI`, `OFOV` or `VOTER` (any case); every kind when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_kind: Option<String>,
+    /// The Activity Logs report's entries; every entry when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_view: Option<ActivityLogView>,
+    /// The Statistical Report: add each Post's per-country breakdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_country: Option<bool>,
+    /// The results report's title, e.g. "Election Return"; the template's
+    /// own title when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_title: Option<String>,
 }
 
 #[cfg(test)]
@@ -305,6 +353,24 @@ mod tests {
         assert!(queued.get("channel_selection").is_none());
         assert_eq!(queued["send_id"], "send-1");
         assert_eq!(queued["whatsapp"]["message"], "Hi");
+        // A template without buttons keeps its shape; set ones are kept.
+        assert!(queued["whatsapp"].get("buttons").is_none());
+        let mut input = queued;
+        input["whatsapp"]["buttons"] =
+            serde_json::json!([{"type": "QUICK_REPLY", "parameter": "STOP"}]);
+        let body: SendTemplateBody =
+            serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(
+            body.whatsapp
+                .as_ref()
+                .and_then(|w| w.buttons.as_ref())
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            serde_json::to_value(body).unwrap()["whatsapp"]["buttons"],
+            input["whatsapp"]["buttons"]
+        );
     }
 
     #[test]

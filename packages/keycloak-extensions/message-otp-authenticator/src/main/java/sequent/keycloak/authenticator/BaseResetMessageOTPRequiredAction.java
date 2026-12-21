@@ -381,22 +381,13 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
         return;
       }
 
-      // Check MAX_RECEIVER_REUSE limit
-      String maxReuseStr = config != null ? config.getConfig().get(Utils.MAX_RECEIVER_REUSE) : null;
-      if (maxReuseStr == null || maxReuseStr.trim().isEmpty()) {
-        maxReuseStr = "1"; // Default value
-      }
-      int maxReuse = Integer.parseInt(maxReuseStr);
-      if (maxReuse > 0) {
-        int currentUsersWithSameValue = usersWithSameValue(context, value);
-        if (currentUsersWithSameValue >= maxReuse) {
-          context.challenge(
-              createOTPForm(
-                  context,
-                  form -> form.setError(ErrorType.MAX_RECEIVER_REUSE.toString(getI18nPrefix())),
-                  config));
-          return;
-        }
+      if (contactInUse(context, value, config)) {
+        context.challenge(
+            createOTPForm(
+                context,
+                form -> form.setError(ErrorType.MAX_RECEIVER_REUSE.toString(getI18nPrefix())),
+                config));
+        return;
       }
 
       // Save credential and update user
@@ -451,6 +442,20 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
    */
   protected Optional<String> confirmVerified(RequiredActionContext context, String value) {
     return Optional.empty();
+  }
+
+  /**
+   * Whether the verified contact is already used by as many voters as {@code MAX_RECEIVER_REUSE}
+   * allows: 1 when unset, 0 sets no limit.
+   */
+  protected boolean contactInUse(
+      RequiredActionContext context, String value, AuthenticatorConfigModel config) {
+    String maxReuseStr = config != null ? config.getConfig().get(Utils.MAX_RECEIVER_REUSE) : null;
+    if (maxReuseStr == null || maxReuseStr.trim().isEmpty()) {
+      maxReuseStr = "1"; // Default value
+    }
+    int maxReuse = Integer.parseInt(maxReuseStr);
+    return maxReuse > 0 && usersWithSameValue(context, value) >= maxReuse;
   }
 
   /** How many voters already use the verified contact. */

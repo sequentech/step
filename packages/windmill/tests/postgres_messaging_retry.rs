@@ -74,8 +74,10 @@ async fn world(pool: &Pool, seed: u32) -> World {
 /// directly so the test does not depend on how accounts are validated.
 async fn viber_account(client: &mut Client, world: &World, base_url: &str, key: &str) -> Uuid {
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
+        content_mode: Default::default(),
         approved_templates: BTreeMap::from([(
             MessagePurpose::NOTICE,
             BTreeMap::from([("en".to_string(), "tpl-notice".to_string())]),

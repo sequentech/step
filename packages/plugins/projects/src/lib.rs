@@ -4,4 +4,5 @@
 pub mod application;
 pub mod csv_io;
 pub mod domain;
+pub mod schedule;
 pub use application::Projects;

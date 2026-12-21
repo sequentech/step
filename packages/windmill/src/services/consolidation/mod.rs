@@ -18,6 +18,7 @@ pub mod send_transmission_package_service;
 pub mod signatures;
 pub mod signed_transmission_package;
 pub mod transmission_package;
+pub mod transmission_readiness;
 pub mod upload_signature_service;
 pub mod verify_transmission_package;
 pub mod xz_compress;

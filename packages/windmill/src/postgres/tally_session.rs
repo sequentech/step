@@ -315,6 +315,24 @@ pub async fn get_tally_session_by_id_for_update(
     election_event_id: &str,
     tally_session_id: &str,
 ) -> Result<TallySession> {
+    get_tally_session_by_id_for_update_if_exist(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Tally Session {tally_session_id} not found"))
+}
+
+/// Lock an existing scoped session without failing for a stale task.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_session_by_id_for_update_if_exist(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<TallySession>> {
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -340,10 +358,10 @@ pub async fn get_tally_session_by_id_for_update(
                 &parse_uuid_v4(tally_session_id)?,
             ],
         )
-        .await?
-        .ok_or_else(|| anyhow!("Tally Session {tally_session_id} not found"))?;
+        .await?;
 
-    row.try_into().map(|res: TallySessionWrapper| res.0)
+    row.map(|row| row.try_into().map(|res: TallySessionWrapper| res.0))
+        .transpose()
 }
 
 /// Locks the tally-session row until the surrounding transaction completes.
@@ -517,6 +535,8 @@ pub async fn get_tally_sessions_by_election_id(
     Ok(tally_sessions)
 }
 
+/// Sets the session's execution status, and whether its execution
+/// completed.
 #[instrument(err, skip_all)]
 pub async fn update_tally_session_status(
     hasura_transaction: &Transaction<'_>,
@@ -555,11 +575,12 @@ pub async fn update_tally_session_status(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the update_tally_session_status query")?;
 
     Ok(())
 }
 
+/// Marks the session's post-tally task completed.
 #[instrument(err, skip_all)]
 pub async fn set_post_tally_task_completed(
     hasura_transaction: &Transaction<'_>,
@@ -592,11 +613,13 @@ pub async fn set_post_tally_task_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_post_tally_task_completed query")?;
 
     Ok(())
 }
 
+/// Marks the session's execution completed with `execution_status`, and
+/// its post-tally task as not completed yet.
 #[instrument(err, skip_all)]
 pub async fn set_tally_session_completed(
     hasura_transaction: &Transaction<'_>,
@@ -633,7 +656,7 @@ pub async fn set_tally_session_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_tally_session_completed query")?;
 
     Ok(())
 }

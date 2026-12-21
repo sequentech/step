@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::migrate_realm_permissions::migrate_realms;
 use super::migrate_tenant_logs::prepare_realm_for_tenant_log;
 use super::tenant_bootstrap_admin::TenantBootstrapAdminPolicy;
 use crate::postgres::audit_log_outbox::AuditLogTarget;
@@ -64,6 +65,28 @@ pub async fn upsert_keycloak_realm(tenant_id: &str, slug: &str) -> Result<()> {
     Ok(())
 }
 
+/// Gives a new tenant's realm the release permissions
+/// ([`migrate_realms`]): the run at beat start only sees the tenants that
+/// already had a row, and a fresh install's first tenant gets its row here,
+/// later, in a realm that may come from an older template or from a realm
+/// Keycloak imported itself. Roles the realm has are skipped. A failure is
+/// logged, not fatal: the tenant is still created and beat's next start
+/// retries it.
+#[instrument]
+pub async fn migrate_new_tenant_realm_permissions(tenant_id: &str) {
+    let migrated = match KeycloakAdminClient::pub_new().await {
+        Ok(client) => migrate_realms(&client, &[tenant_id.to_string()]).await,
+        Err(err) => Err(anyhow::anyhow!("Keycloak admin client: {err:?}")),
+    };
+    if let Err(err) = migrated {
+        event!(
+            Level::ERROR,
+            tenant_id,
+            "New tenant realm permissions not migrated: {err:?}"
+        );
+    }
+}
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn insert_tenant_db(
     hasura_transaction: &Transaction<'_>,
@@ -115,6 +138,7 @@ pub async fn process_insert_tenant(
     }
 
     upsert_keycloak_realm(tenant_id.as_str(), slug.as_str()).await?;
+    migrate_new_tenant_realm_permissions(&tenant_id).await;
     insert_tenant_db(&hasura_transaction, &tenant_id, &slug).await?;
     // The tenant's log and its system key exist from the start, and its first
     // entry is the tenant's creation.

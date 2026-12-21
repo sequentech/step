@@ -7,9 +7,7 @@
 // relates to that recorded decision.
 import {IApplicationsStatus} from "@/types/applications"
 import {EFieldMatch, EIdentityMethod, EMatrixInvariant, ITestEnrollment} from "./approvalMatrix"
-import {IApplication, applicantData, jointNames} from "./approvalReview"
-
-const MIDDLE_NAME = "middleName"
+import {IApplication} from "./approvalReview"
 
 /** Where the approval matrix screen was opened from. */
 export enum EMatrixEntry {
@@ -21,8 +19,6 @@ export enum EMatrixEntry {
 export enum EFieldState {
     MATCHES = "MATCHES",
     DIFFERS = "DIFFERS",
-    /** The ID gives first and middle name together, so the middle name has no result of its own. */
-    WITH_FIRST_NAME = "WITH_FIRST_NAME",
     NOT_RECORDED = "NOT_RECORDED",
 }
 
@@ -47,8 +43,6 @@ export interface IRecordedDecision {
     approvedVoters: number | null
     /** How many registry voters were compared; empty when not recorded. */
     candidates: number | null
-    /** Whether the enrollment's ID gives first and middle name together. */
-    jointNames: boolean
     /** The inputs the rules saw; empty when they can't be read as recorded. */
     enrollment: ITestEnrollment | null
 }
@@ -121,7 +115,6 @@ export function recordedDecision(application: IApplication): IRecordedDecision |
         invariant: readable && isMember(EMatrixInvariant, invariant) ? invariant : null,
         approvedVoters: count(record.accepted_candidates),
         candidates: count(record.candidates),
-        jointNames: jointNames(applicantData(application)),
         enrollment: readable
             ? consistent(recordedEnrollment(record.inputs), count(record.candidates))
             : null,
@@ -141,17 +134,13 @@ export const sampleEnrollment = (): ITestEnrollment => ({
 export function fieldState(
     enrollment: ITestEnrollment,
     field: string,
-    entry: EMatrixEntry,
-    joint: boolean
+    entry: EMatrixEntry
 ): EFieldState {
     const result = enrollment.fields[field]
     if (result) {
         return result === EFieldMatch.MATCHES ? EFieldState.MATCHES : EFieldState.DIFFERS
     }
-    if (entry === EMatrixEntry.TOOLBAR) {
-        return EFieldState.MATCHES
-    }
-    return joint && field === MIDDLE_NAME ? EFieldState.WITH_FIRST_NAME : EFieldState.NOT_RECORDED
+    return entry === EMatrixEntry.TOOLBAR ? EFieldState.MATCHES : EFieldState.NOT_RECORDED
 }
 
 /**
@@ -162,13 +151,12 @@ export function fieldState(
 export function enrollmentFor(
     enrollment: ITestEnrollment,
     comparedFields: string[],
-    entry: EMatrixEntry,
-    joint: boolean
+    entry: EMatrixEntry
 ): ITestEnrollment {
     const fields: Record<string, EFieldMatch> = {}
     if (enrollment.voter_found) {
         comparedFields.forEach((field) => {
-            const state = fieldState(enrollment, field, entry, joint)
+            const state = fieldState(enrollment, field, entry)
             if (state === EFieldState.MATCHES || state === EFieldState.DIFFERS) {
                 fields[field] =
                     state === EFieldState.MATCHES ? EFieldMatch.MATCHES : EFieldMatch.DIFFERS
@@ -195,8 +183,8 @@ export const sameEnrollment = (a: ITestEnrollment, b: ITestEnrollment): boolean 
 /** Whether the toolbar's example was changed from the sample on what the rules see. */
 export const customizedSample = (enrollment: ITestEnrollment, comparedFields: string[]): boolean =>
     !sameEnrollment(
-        enrollmentFor(enrollment, comparedFields, EMatrixEntry.TOOLBAR, false),
-        enrollmentFor(sampleEnrollment(), comparedFields, EMatrixEntry.TOOLBAR, false)
+        enrollmentFor(enrollment, comparedFields, EMatrixEntry.TOOLBAR),
+        enrollmentFor(sampleEnrollment(), comparedFields, EMatrixEntry.TOOLBAR)
     )
 
 /**
@@ -214,7 +202,7 @@ export function historyComparison(
         return null
     }
     const project = (enrollment: ITestEnrollment) =>
-        enrollmentFor(enrollment, comparedFields, EMatrixEntry.ENROLLMENT, recorded.jointNames)
+        enrollmentFor(enrollment, comparedFields, EMatrixEntry.ENROLLMENT)
     if (!sameEnrollment(project(applied), project(recorded.enrollment))) {
         return EHistoryComparison.EDITED
     }
@@ -228,8 +216,7 @@ export function historyComparison(
         applied.voter_found &&
         comparedFields.some(
             (field) =>
-                fieldState(applied, field, EMatrixEntry.ENROLLMENT, recorded.jointNames) ===
-                EFieldState.NOT_RECORDED
+                fieldState(applied, field, EMatrixEntry.ENROLLMENT) === EFieldState.NOT_RECORDED
         )
     ) {
         return EHistoryComparison.NOT_RECORDED
@@ -272,7 +259,7 @@ export function panelState(
         return customized ? EPanelState.CHANGED_FROM_SAMPLE : EPanelState.UNREADABLE
     }
     const project = (enrollment: ITestEnrollment) =>
-        enrollmentFor(enrollment, comparedFields, EMatrixEntry.ENROLLMENT, recorded.jointNames)
+        enrollmentFor(enrollment, comparedFields, EMatrixEntry.ENROLLMENT)
     return sameEnrollment(project(applied), project(recorded.enrollment))
         ? EPanelState.RECORDED
         : EPanelState.CHANGED

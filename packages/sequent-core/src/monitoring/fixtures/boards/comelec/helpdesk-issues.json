@@ -61,17 +61,17 @@
       ],
       "values": [
         [
-          "Sign-in",
-          "Sign-in",
+          "Enrollment",
+          "Enrollment",
           1,
-          6,
-          1
+          8,
+          2
         ],
         [
-          "Enrollment",
-          "Enrollment",
+          "Sign-in",
+          "Sign-in",
           2,
-          6,
+          7,
           2
         ],
         [
@@ -86,13 +86,6 @@
           "Other",
           4,
           5,
-          1
-        ],
-        [
-          "Unknown",
-          "__unknown__",
-          5,
-          3,
           1
         ]
       ]
