@@ -58,6 +58,7 @@ async fn privacy_queued_participation_grants_are_bound_immutable_and_fail_closed
         Some("actor"),
         &payload,
         Some(vec![allowed.clone()]),
+        None,
     )
     .await
     .unwrap();

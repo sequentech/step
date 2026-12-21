@@ -48,6 +48,8 @@ pub enum ErrorCode {
     ConfirmPolicyShowCastVoteLogsFailed,
     BallotChecksEnded,
     BallotIdMismatch,
+    /// The ballot was made with a demo publication's key: never stored.
+    DemoPublication,
     BallotPublicationValidation,
     TallyValidation,
     VotingStatusValidation,
@@ -144,7 +146,7 @@ pub struct ErrorResponse {
 }
 
 impl ErrorResponse {
-    #[instrument]
+    #[instrument(skip_all)]
     pub fn new(status: Status, message: &str, code: ErrorCode) -> JsonError {
         return Custom(
             status,

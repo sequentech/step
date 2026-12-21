@@ -14,6 +14,7 @@ enum EResetStory {
     BALLOTS = "BALLOTS",
     UNFINISHED = "UNFINISHED",
     TENANTS = "TENANTS",
+    BLOCKED = "BLOCKED",
 }
 
 interface Scenario {
@@ -36,9 +37,22 @@ const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => 
     sealed_ballots: 0,
     refusals: [],
     erase_ballots_phrase: "ERASE BALLOTS",
-    slug: "acme",
+    confirmation_phrase: "RESET",
     ...over,
 })
+
+const named = (id: string, name: string, alias?: string, suffix?: string) => ({
+    id,
+    presentation: {i18n: {en: {name, ...(alias ? {alias} : {})}}},
+    ...(suffix ? {labels: {display_name_suffix_i18n: {en: suffix}}} : {}),
+})
+const OFFICIAL = named("99999999-9999-4999-8999-999999999991", "General Election 2028", "GE 2028")
+const FINAL_TEST = named(
+    "99999999-9999-4999-8999-999999999992",
+    "General Election 2028",
+    "GE 2028",
+    "(Final Test)"
+)
 
 const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
     [EResetStory.READY]: preview(),
@@ -47,6 +61,52 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
         refusals: [{kind: "ballots", cast: 12, sealed: 0, overridable: true}],
     }),
     [EResetStory.UNFINISHED]: preview({resetting: true}),
+    [EResetStory.BLOCKED]: preview({
+        election_events: [
+            {id: OFFICIAL.id, name: "General Election 2028"},
+            {id: FINAL_TEST.id, name: "General Election 2028"},
+            {id: "99999999-9999-4999-8999-999999999993", name: "General Election 2028"},
+        ],
+        rows: {election_event: 3, election: 6, area: 12},
+        cast_ballots: 1,
+        sealed_ballots: 2,
+        refusals: [
+            {
+                kind: "voting_open",
+                election_event_id: FINAL_TEST.id,
+                election_event: FINAL_TEST,
+                elections: [named("aaaaaaaa-0000-4000-8000-000000000001", "Senator", "Senators")],
+            },
+            {
+                kind: "ballots",
+                cast: 1,
+                sealed: 2,
+                overridable: false,
+                elections: [
+                    {
+                        election_event: FINAL_TEST,
+                        election: named(
+                            "aaaaaaaa-0000-4000-8000-000000000001",
+                            "Senator",
+                            "Senators"
+                        ),
+                        cast: 1,
+                        sealed: 1,
+                    },
+                    {
+                        election_event: FINAL_TEST,
+                        election: named(
+                            "aaaaaaaa-0000-4000-8000-000000000002",
+                            "Party-list",
+                            "Party-list"
+                        ),
+                        cast: 0,
+                        sealed: 1,
+                    },
+                ],
+            },
+        ],
+    }),
     [EResetStory.TENANTS]: preview({
         other_tenants: [
             {
@@ -127,7 +187,7 @@ export const Ready: Story = {
         await waitFor(() => expect(summary).toBeVisible())
         const confirm = dialog.getByRole("button", {name: "Reset tenant"})
         await expect(confirm).toBeDisabled()
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
         await expect(confirm).toBeEnabled()
     },
 }
@@ -140,7 +200,7 @@ export const VerifyWithGold: Story = {
         await expect(
             await dialog.findByText(/Resetting asks you to verify with Gold/)
         ).toBeInTheDocument()
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
         const verify = dialog.getByRole("button", {name: "Verify with Gold and reset"})
         await expect(verify).toBeEnabled()
         await userEvent.click(verify)
@@ -162,7 +222,7 @@ export const VerifyWithGoldWaitsForProfile: Story = {
         await expect(
             await dialog.findByText(/Resetting asks you to verify with Gold/)
         ).toBeInTheDocument()
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
         // Until the admin is known, a reset waiting for Gold can't be saved for them.
         await expect(
             dialog.getByRole("button", {name: "Verify with Gold and reset"})
@@ -177,7 +237,7 @@ export const BallotsToErase: Story = {
     args: {preview: EResetStory.BALLOTS},
     play: async ({canvasElement}) => {
         const dialog = await openDialog(canvasElement, "Reset tenant…")
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
         const confirm = dialog.getByRole("button", {name: "Reset tenant"})
         await expect(confirm).toBeDisabled()
         await userEvent.type(
@@ -185,6 +245,21 @@ export const BallotsToErase: Story = {
             "ERASE BALLOTS"
         )
         await expect(confirm).toBeEnabled()
+    },
+}
+
+export const Blocked: Story = {
+    parameters: {widgets: ["TenantResetCardFor"]},
+    args: {preview: EResetStory.BLOCKED, gold: false},
+    play: async ({canvasElement}) => {
+        const dialog = await openDialog(canvasElement, "Reset tenant…")
+        const refusals = dialog.getByTestId("tenant-reset-refusals")
+        await expect(refusals).toHaveTextContent("GE 2028 (Final Test)")
+        await expect(refusals).toHaveTextContent("Senators")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
+        await expect(
+            dialog.getByRole("button", {name: "Verify with Gold and reset"})
+        ).toBeDisabled()
     },
 }
 
@@ -208,7 +283,7 @@ export const AdministrationTenant: Story = {
         await expect(listed).toHaveTextContent(/Delete embassy-tokyo: 1 election event/)
         await expect(listed).toHaveTextContent(/Can't be deleted now: Voting is open in Seoul/)
         // Keeping the other tenants needs nothing more.
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type RESET to confirm"}), "RESET")
         const confirm = dialog.getByRole("button", {name: "Reset tenant"})
         await expect(confirm).toBeEnabled()
         // Deleting one takes its slug too.

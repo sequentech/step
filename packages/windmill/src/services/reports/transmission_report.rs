@@ -18,7 +18,7 @@ use super::report_variables::{
     get_report_hash, get_results_hash, ElectionData, ExecutionAnnotations, InspectorData,
 };
 use super::template_renderer::*;
-use crate::postgres::area::get_areas_by_election_id;
+use crate::postgres::area::{get_areas_by_election_id, get_event_areas};
 use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::ReportType;
@@ -87,6 +87,52 @@ pub fn area_is_country(
         .into_iter()
         .flatten()
         .any(|candidate| candidate.trim().eq_ignore_ascii_case(wanted))
+}
+
+/// An area with its name and annotations, as a report's country is matched.
+pub type AnnotatedArea = (String, Option<String>, MiruAreaAnnotations);
+
+/// The ids of the `areas` a report keeps for its `country`, in their order;
+/// `None` when it names none (every area). A country no area is of is
+/// refused rather than widened to every area.
+pub fn country_area_ids(
+    country: Option<&str>,
+    areas: &[AnnotatedArea],
+) -> Result<Option<Vec<String>>> {
+    let Some(country) = country.map(str::trim).filter(|country| !country.is_empty()) else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = areas
+        .iter()
+        .filter(|(id, name, annotations)| {
+            area_is_country(Some(country), id, name.as_deref(), annotations)
+        })
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Err(anyhow!(
+            "No area of country {country} in the election event"
+        ));
+    }
+    Ok(Some(ids))
+}
+
+/// The event's areas with their names and annotations.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn event_annotated_areas(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Vec<AnnotatedArea>> {
+    get_event_areas(hasura_transaction, tenant_id, election_event_id)
+        .await
+        .with_context(|| "Error reading the election event's areas")?
+        .into_iter()
+        .map(|area| {
+            let annotations = area.get_annotations_or_empty_values()?;
+            Ok((area.id, area.name, annotations))
+        })
+        .collect()
 }
 
 /// One Post's pages with the Post's voting period and results hash.

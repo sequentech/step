@@ -42,7 +42,6 @@ const SelectElection = ({
                 election_event_id: electionEventId,
             }}
             perPage={200} // Setting initial larger records size of elements
-            enableGetChoices={({q}) => q && q.length >= 3}
             label={label}
             disabled={disabled}
             required={isRequired}

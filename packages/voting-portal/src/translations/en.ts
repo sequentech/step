@@ -214,6 +214,7 @@ const englishTranslation = {
             printBlocked: "Printing the ballot isn't allowed.",
         },
         a11y: {
+            loading: "Loading…",
             skipToContent: "Skip to main content",
             helpAbout: "Help about {{topic}}",
             previewMaterial: "Preview {{title}}",
@@ -604,7 +605,7 @@ const englishTranslation = {
             },
             alerts: {
                 noElections:
-                    "There are no elections you can vote for. This could be because the area doesn’t have any contest associated. Please try again later or contact support for assistance.",
+                    "There are no elections you can vote for yet. Your elections don’t have a published ballot yet. Please try again later or contact support for assistance.",
                 electionEventNotPublished:
                     "The election event hasn’t been published yet. Please try again later or contact support for assistance.",
             },
@@ -614,6 +615,7 @@ const englishTranslation = {
             },
             votingClosedAt: "Voting closed on {{close}} ({{localClose}}).",
             votingClosedOn: "Voting closed on {{close}}.",
+            votingNotOpen: "Voting is not open for this ballot right now.",
         },
         errors: {
             encoding: {

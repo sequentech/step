@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::authorization::{
-    authorize, authorize_election_permission_labels,
+    authorize, authorize_election_permission_labels, PermissionLabels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_gate::Guarded;
@@ -89,6 +89,87 @@ fn tally_covers(
     };
     has(&tally.election_ids, election_id)
         && (tally.area_ids.is_none() || has(&tally.area_ids, area_id))
+}
+
+/// The one refusal for sending, downloading or signing another Post's (or
+/// another tenant's, or a missing) election's package: nothing about the
+/// package is confirmed or described.
+const TRANSMISSION_REFUSED: &str =
+    "You can't act on the transmission package of this Post.";
+
+fn transmission_refused() -> (Status, String) {
+    (Status::Forbidden, TRANSMISSION_REFUSED.to_string())
+}
+
+/// Whether the caller's Post labels reach the election: `None` when the
+/// election is not one of the tenant's, else its permission label.
+fn transmission_reach(
+    labels: &PermissionLabels,
+    election_label: Option<Option<&str>>,
+) -> Result<(), (Status, String)> {
+    match election_label {
+        Some(label) if labels.allows(label) => Ok(()),
+        _ => Err(transmission_refused()),
+    }
+}
+
+/// The caller's Post scope over a transmission package's election, before
+/// any lookup that would reveal the package: the election must be the
+/// tenant's (and the event's, when given) and its label one the caller
+/// holds. Returns the election's event id.
+async fn authorize_transmission_election(
+    claims: &jwt::JwtClaims,
+    services: &HarvestServices,
+    election_id: &str,
+    election_event_id: Option<&str>,
+) -> Result<String, (Status, String)> {
+    let scope_error = || {
+        (
+            Status::InternalServerError,
+            "The package's scope could not be checked".to_string(),
+        )
+    };
+    let Ok(election_uuid) = Uuid::parse_str(election_id) else {
+        return Err(transmission_refused());
+    };
+    let Ok(tenant_uuid) = Uuid::parse_str(&claims.hasura_claims.tenant_id)
+    else {
+        return Err(transmission_refused());
+    };
+    let client = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(|_| scope_error())?;
+    let row = client
+        .query_opt(
+            "SELECT election_event_id::text, permission_label \
+             FROM sequent_backend.election WHERE tenant_id = $1 AND id = $2",
+            &[&tenant_uuid, &election_uuid],
+        )
+        .await
+        .map_err(|_| scope_error())?;
+    let event_id: Option<String> = row.as_ref().map(|row| row.get(0));
+    let label: Option<Option<String>> = row.as_ref().map(|row| row.get(1));
+    let in_event = match (election_event_id, event_id.as_deref()) {
+        (Some(wanted), Some(found)) => wanted == found,
+        _ => true,
+    };
+    let reach = if in_event {
+        label.as_ref().map(|label| label.as_deref())
+    } else {
+        None
+    };
+    transmission_reach(&PermissionLabels::from_claims(claims), reach)
+        .inspect_err(|_| {
+            tracing::warn!(
+                election_id,
+                "transmission refused: election outside the caller's Post"
+            )
+        })?;
+    event_id.ok_or_else(transmission_refused)
 }
 
 /// The exact scope of a package, before anything is recorded or read: the
@@ -255,11 +336,12 @@ pub struct SendTransmissionPackageInput {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct SendTransmissionPackageOutput {}
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, services))]
 #[post("/miru/send-transmission-package", format = "json", data = "<input>")]
 pub async fn send_transmission_package(
     claims: jwt::JwtClaims,
     input: Json<SendTransmissionPackageInput>,
+    services: &State<HarvestServices>,
 ) -> Result<Json<SendTransmissionPackageOutput>, Guarded<(Status, String)>> {
     let body = input.into_inner();
     authorize(
@@ -268,6 +350,9 @@ pub async fn send_transmission_package(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::MIRU_SEND],
     )?;
+    // The caller's Post scope before anything that reveals the package.
+    authorize_transmission_election(&claims, services, &body.election_id, None)
+        .await?;
     // A package that needs signatures is sent once its signing request ran;
     // the person sending sees why not.
     if let Some(refusal) = signed_transmission_refusal(
@@ -327,6 +412,8 @@ pub async fn upload_signature(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::MIRU_SIGN],
     )?;
+    authorize_transmission_election(&claims, services, &body.election_id, None)
+        .await?;
 
     {
         let tenant = Uuid::parse_str(&claims.hasura_claims.tenant_id)
@@ -397,11 +484,12 @@ pub struct RecordTransmissionDownloadOutput {
 
 /// Records a download of a transmission package's file before the browser
 /// fetches it: the package's log line and the election event log's entry.
-#[instrument(skip(claims))]
+#[instrument(skip(claims, services))]
 #[post("/miru/record-download", format = "json", data = "<input>")]
 pub async fn record_transmission_download(
     claims: jwt::JwtClaims,
     input: Json<RecordTransmissionDownloadInput>,
+    services: &State<HarvestServices>,
 ) -> Result<Json<RecordTransmissionDownloadOutput>, (Status, String)> {
     let body = input.into_inner();
     authorize(
@@ -410,6 +498,13 @@ pub async fn record_transmission_download(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::MIRU_DOWNLOAD],
     )?;
+    authorize_transmission_election(
+        &claims,
+        services,
+        &body.election_id,
+        Some(&body.election_event_id),
+    )
+    .await?;
     let user_id = claims.hasura_claims.user_id.clone();
     let downloader = Downloader {
         name: claims
@@ -535,5 +630,43 @@ mod package_scope_tests {
         assert_eq!(status, Status::Forbidden);
         assert_eq!(message, PACKAGE_REFUSED);
         assert!(!message.contains("annotation"));
+    }
+
+    fn inspector(labels: &str) -> PermissionLabels {
+        let claims: jwt::JwtClaims = serde_json::from_value(json!({
+            "exp": 1, "iat": 0, "jti": "test", "iss": "test",
+            "sub": "inspector", "typ": "Bearer", "azp": "admin-portal",
+            "acr": "1", "allowed-origins": [], "scope": "openid",
+            "email_verified": false,
+            "https://hasura.io/jwt/claims": {
+                "x-hasura-default-role": "admin-user",
+                "x-hasura-tenant-id": "tenant",
+                "x-hasura-user-id": "inspector",
+                "x-hasura-allowed-roles": ["admin-user", "miru-send"],
+                "x-hasura-permission-labels": labels
+            }
+        }))
+        .unwrap();
+        PermissionLabels::from_claims(&claims)
+    }
+
+    #[test]
+    fn an_inspector_transmits_only_its_own_posts_election() {
+        let canberra = inspector(r#"{"CANBERRA"}"#);
+        // Another Post's election: a generic 403, before the package (and
+        // its signed-transmission refusal) is looked up at all.
+        let (status, message) =
+            transmission_reach(&canberra, Some(Some("BANGKOK"))).unwrap_err();
+        assert_eq!(status, Status::Forbidden);
+        assert_eq!(message, TRANSMISSION_REFUSED);
+        assert!(!message.contains("BANGKOK"));
+        // A missing election is the same refusal.
+        assert_eq!(
+            transmission_reach(&canberra, None).unwrap_err(),
+            transmission_refused()
+        );
+        // Its own Post's election goes on to the refusal check.
+        assert!(transmission_reach(&canberra, Some(Some("CANBERRA"))).is_ok());
+        assert!(transmission_reach(&canberra, Some(None)).is_ok());
     }
 }

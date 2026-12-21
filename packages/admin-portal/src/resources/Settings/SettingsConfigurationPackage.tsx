@@ -47,6 +47,7 @@ import {useTenantStore} from "@/providers/TenantContextProvider"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import type {AuthContextValues} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
+import {usePlugins} from "@/plugins/PluginProvider"
 import {
     APPLY_CONFIGURATION_PACKAGE,
     APPLY_MANAGED_CONFIGURATION_PACKAGE,
@@ -67,9 +68,11 @@ import {ConfigurationSigningSettings} from "./ConfigurationSigningSettings"
 import {packageImportPhase} from "./PackageImportWorkflow"
 import {
     type HubTab,
+    ImportSummary,
+    PackageOptions,
     PackageRail,
     PackageStatusHeader,
-    RequirementsPicker,
+    ProjectsResult,
     RequirementsSummary,
     RunStages,
     SectionBadgeChip,
@@ -80,6 +83,7 @@ import {
 import {
     type HeaderAction,
     type TrustBlock,
+    changingItems,
     changingSections,
     headerActions,
     isConfirmedApply,
@@ -87,6 +91,9 @@ import {
     lastAppliedReceipt,
     missingPackagePermissions,
     orderedSectionBadges,
+    PROJECTS_ROW,
+    projectsRow,
+    type ProjectsRow,
     readRecovery,
     readRunIdentity,
     runStages,
@@ -98,8 +105,19 @@ import {
     ActiveSubmission,
     ApplicationView,
     ApplyMode,
-    COMPLETE_DELIVERY,
+    DEFAULT_IMPORT,
+    DEFAULT_PROJECTS,
+    DEFAULT_REQUIREMENTS,
+    ImportSelection,
     PACKAGE_SECTIONS,
+    importSectionNames,
+    sameImport,
+    toggleImport,
+    ProjectsChoice,
+    mayImportProjects,
+    needsProjectsTimezone,
+    projectsBecameAvailable,
+    projectsPreviewTaskId,
     PackageRequirements,
     PackageSection,
     PreviewedPackage,
@@ -121,7 +139,6 @@ import {
     keepProviderReferences,
     rememberSubmission,
     safeText,
-    sectionsToChange,
     shaMatches,
 } from "./configurationPackage"
 
@@ -149,6 +166,17 @@ export const SettingsConfigurationPackage: React.FC = () => {
     )
 }
 
+/** The IANA zones the runtime knows, for an explicit choice; none is preselected. */
+const IANA_ZONES: string[] = (() => {
+    const supported = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]})
+        .supportedValuesOf
+    try {
+        return supported ? supported("timeZone") : ["UTC"]
+    } catch {
+        return ["UTC"]
+    }
+})()
+
 const SettingsConfigurationPackageForScope: React.FC<{
     tenantId: string | null
     authContext: AuthContextValues
@@ -174,8 +202,30 @@ const SettingsConfigurationPackageForScope: React.FC<{
         recalledSubmission(tenantId)
     )
     const [requirements, setRequirements] = useState<PackageRequirements>(
-        () => submitted?.requirements ?? COMPLETE_DELIVERY
+        () => submitted?.requirements ?? DEFAULT_REQUIREMENTS
     )
+    // What is actually imported: separate from the requirements above, which
+    // only say what the package must carry.
+    const [importSections, setImportSections] = useState<ImportSelection>(
+        () => submitted?.importSections ?? DEFAULT_IMPORT
+    )
+    const eventSelected = importSections.includes("election-event")
+    // Importing Projects is offered only to an operator who already manages
+    // Projects on the tenant: it is never a way to gain that right.
+    const projectsPermitted = mayImportProjects(tenantId, authContext.isAuthorized)
+    const defaultProjects: ProjectsChoice = projectsPermitted ? DEFAULT_PROJECTS : "skip"
+    const [projectsChoice, setProjectsChoice] = useState<ProjectsChoice>(() =>
+        submitted ? (submitted.projects ?? "skip") : defaultProjects
+    )
+    // The schedule lives in the election event: without it there is nothing to plan.
+    const projects: ProjectsChoice = projectsPermitted && eventSelected ? projectsChoice : "skip"
+    // The operator's explicit timezone for a new project whose signed
+    // schedule names none or several; only offered when the Preview asks.
+    const [projectsTimezone, setProjectsTimezone] = useState<string | null>(
+        () => submitted?.projectsTimezone ?? null
+    )
+    const plugins = usePlugins()
+    const refreshedProjectsTask = useRef<string | null>(null)
     const [documentId, setDocumentId] = useState<string | null>(() => submitted?.documentId ?? null)
     const [expectedSha, setExpectedSha] = useState<string | null>(
         () => submitted?.expectedSha ?? null
@@ -212,6 +262,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
         taskId: string
         packageSha256: string
         requirements: PackageRequirements
+        importSections: ImportSelection
     } | null>(null)
     // "Change requirements" and the document-ID menu item open the options in place.
     const [openAdvanced, setOpenAdvanced] = useState(false)
@@ -256,7 +307,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
         setError(null)
         const recalled = recalledSubmission(tenantId)
         setSubmitted(recalled)
-        setRequirements(recalled?.requirements ?? COMPLETE_DELIVERY)
+        setRequirements(recalled?.requirements ?? DEFAULT_REQUIREMENTS)
+        setImportSections(recalled?.importSections ?? DEFAULT_IMPORT)
+        setProjectsChoice(recalled ? (recalled.projects ?? "skip") : defaultProjects)
+        setProjectsTimezone(recalled?.projectsTimezone ?? null)
         setDocumentId(recalled?.documentId ?? null)
         setExpectedSha(recalled?.expectedSha ?? null)
     }, [tenantId, authContext.userId])
@@ -313,6 +367,19 @@ const SettingsConfigurationPackageForScope: React.FC<{
         }
         stopPolling()
         refreshHistory()
+        // The Gantt is visible without a reload: a fresh token carries the
+        // operator's current claims (the import grants none) and the plugin
+        // list drives navigation. Once per finished task.
+        if (
+            submitted.mode === "apply" &&
+            task?.id === submitted.taskId &&
+            refreshedProjectsTask.current !== submitted.taskId &&
+            projectsBecameAvailable(view, task?.execution_status)
+        ) {
+            refreshedProjectsTask.current = submitted.taskId
+            authContext.updateTokenAndPermissionLabels?.()
+            void plugins.refresh().catch(() => undefined)
+        }
         if (
             allowed &&
             submitted.mode === "apply" &&
@@ -340,6 +407,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 tenantId,
                 documentId: submitted.documentId,
                 requirements: submitted.requirements,
+                projects: submitted.projects ?? "skip",
+                projectsTimezone: submitted.projectsTimezone ?? null,
+                ...(submitted.importSections ? {importSections: submitted.importSections} : {}),
                 view,
                 taskId: submitted.taskId,
                 encryptedPayloadSha256: submitted.encryptedPayloadSha256,
@@ -392,10 +462,21 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const confirmedInputs = useRef({
         documentId,
         requirements,
+        projects,
+        projectsTimezone,
+        importSections,
         expectedSha,
         allowed,
     })
-    confirmedInputs.current = {documentId, requirements, expectedSha, allowed}
+    confirmedInputs.current = {
+        documentId,
+        requirements,
+        projects,
+        projectsTimezone,
+        importSections,
+        expectedSha,
+        allowed,
+    }
 
     if (!allowed || !tenantId) {
         const missing = authContext.userId
@@ -430,7 +511,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
         sha: string | null,
         encryptedPayloadSha256?: string,
         restoredRequirements?: PackageRequirements,
-        recoveryOf?: string
+        recoveryOf?: string,
+        restoredImport?: ImportSelection
     ) => {
         if (packageRequest.current) return
         setError(null)
@@ -441,15 +523,34 @@ const SettingsConfigurationPackageForScope: React.FC<{
         const forTenant = tenantId
         const submittedRequirements =
             mode === "preview" && restoredRequirements ? restoredRequirements : requirements
+        const forPreview = previewed
+        // Apply sends exactly the previewed selection (mayApply checks it is
+        // still the one ticked); a Preview sends the ticked one, or a run's own.
+        const submittedImport: ImportSelection | undefined =
+            mode === "apply" ? forPreview?.importSections : (restoredImport ?? importSections)
+        const submittedProjects: ProjectsChoice =
+            mayImportProjects(forTenant, authContext.isAuthorized) &&
+            (!submittedImport || submittedImport.includes("election-event"))
+                ? projects
+                : "skip"
+        const submittedTimezone = submittedProjects === "import" ? projectsTimezone : null
         if (!permitsImport) {
             setError(t("configurationPackage.roster.importUnavailable"))
             return
         }
-        const forPreview = previewed
         const requestScope = scope.current
         if (
             mode === "apply" &&
-            (!mayApply(forPreview, forTenant, document, requirements, sha) ||
+            (!mayApply(
+                forPreview,
+                forTenant,
+                document,
+                requirements,
+                sha,
+                submittedProjects,
+                submittedTimezone,
+                importSections
+            ) ||
                 !matchesTrust(roster.status, forPreview) ||
                 !providerChoicesConfirmed)
         )
@@ -479,7 +580,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         forTenant,
                         latest.documentId,
                         latest.requirements,
-                        latest.expectedSha
+                        latest.expectedSha,
+                        latest.projects,
+                        latest.projects === "import" ? latest.projectsTimezone : null,
+                        latest.importSections
                     ) ||
                     read?.mode !== "portal_managed" ||
                     !matchesTrust(read, forPreview)
@@ -495,6 +599,28 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 previewTaskId = forPreview.taskId
                 if (!previewTaskId) return
             }
+            // Importing Projects is always bound to this operator's exact
+            // successful Preview (choice, timezone and plugin state), even
+            // when the package needs no managed or messaging proof.
+            const projectsPreview = previewTaskId
+                ? undefined
+                : projectsPreviewTaskId(mode, submittedProjects, forPreview)
+            if (mode === "apply" && submittedProjects === "import" && !previewTaskId) {
+                if (!projectsPreview) return
+            }
+            // The platform binds an explicit selection to this operator's own
+            // Preview too: Apply names it, whatever the trust mode.
+            const selectionPreview =
+                mode === "apply" && !previewTaskId && submittedImport
+                    ? forPreview?.taskId
+                    : undefined
+            if (mode === "apply" && !previewTaskId && submittedImport && !selectionPreview) return
+            // Both name the same Preview: the one this Apply confirms.
+            const confirmedPreview = projectsPreview ?? selectionPreview
+            const timezoneVariable = submittedTimezone ? {projectsTimezone: submittedTimezone} : {}
+            const importVariables = submittedImport
+                ? {importSections: importSectionNames(submittedImport)}
+                : {}
             operatorPreview.current = null
             const {data, errors} = previewTaskId
                 ? await applyManagedConfigurationPackage({
@@ -503,6 +629,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           requirements: submittedRequirements,
                           previewTaskId,
+                          projects: submittedProjects,
+                          ...timezoneVariable,
+                          ...importVariables,
                           ...(requiredProviderKeeps.length
                               ? {keepMessagingProviders: requiredProviderKeeps}
                               : {}),
@@ -515,6 +644,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           mode,
                           requirements: submittedRequirements,
+                          projects: submittedProjects,
+                          ...timezoneVariable,
+                          ...importVariables,
+                          ...(confirmedPreview ? {previewTaskId: confirmedPreview} : {}),
                           ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                       },
                   })
@@ -544,6 +677,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 mode,
                 documentId: document,
                 requirements: submittedRequirements,
+                projects: submittedProjects,
+                ...(submittedTimezone ? {projectsTimezone: submittedTimezone} : {}),
+                ...(submittedImport ? {importSections: submittedImport} : {}),
                 expectedSha: sha,
                 ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                 ...(recoveryOf && mode === "preview" ? {recoveryOf} : {}),
@@ -620,9 +756,31 @@ const SettingsConfigurationPackageForScope: React.FC<{
         )
     }
 
+    // Another Projects choice is not what was previewed either.
+    const toggleProjects = () => {
+        if (requirementsLocked || !projectsPermitted) return
+        setPreviewed(null)
+        setProjectsTimezone(null)
+        setProjectsChoice(projects === "import" ? "skip" : "import")
+    }
+
+    // An explicit timezone decision is a new Preview, never applied unseen.
+    const chooseProjectsTimezone = (zone: string) => {
+        if (requirementsLocked || !projectsPermitted) return
+        setPreviewed(null)
+        setProjectsTimezone(zone || null)
+    }
+
     const setCensus = (census: PackageRequirements["census"]) => {
         if (requirementsLocked) return
         changeRequirements({...requirements, census})
+    }
+
+    // Another import selection is not what was previewed either.
+    const toggleImportSection = (section: PackageSection) => {
+        if (requirementsLocked) return
+        setPreviewed(null)
+        setImportSections(toggleImport(importSections, section))
     }
 
     const toggleSection = (section: PackageSection) =>
@@ -657,7 +815,16 @@ const SettingsConfigurationPackageForScope: React.FC<{
         !running &&
         !refusal &&
         !previouslyApplied &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(
+            previewed,
+            tenantId,
+            documentId,
+            requirements,
+            expectedSha,
+            projects,
+            projectsTimezone,
+            importSections
+        ) &&
         matchesTrust(roster.status, previewed)
     const shaMismatch = previouslyApplied
         ? !!receiptMismatch
@@ -670,7 +837,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
         submitted.mode === "preview" &&
         finished &&
         !!view &&
-        !sameRequirements(submitted.requirements, requirements)
+        (!sameRequirements(submitted.requirements, requirements) ||
+            (submitted.projects ?? "skip") !== projects ||
+            (!!submitted.importSections && !sameImport(submitted.importSections, importSections)))
     const phase = packageImportPhase({
         permitsImport,
         rosterLoading: roster.loading,
@@ -695,7 +864,16 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const showApply = !previouslyApplied && (canApply || phase === "previewAgain")
     const previewTrustChanged =
         !!previewed &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(
+            previewed,
+            tenantId,
+            documentId,
+            requirements,
+            expectedSha,
+            projects,
+            projectsTimezone,
+            importSections
+        ) &&
         !matchesTrust(roster.status, previewed)
     const applyDisabledReason =
         phase === "previewBlocked"
@@ -751,7 +929,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
             pinnedSha,
             submitted.encryptedPayloadSha256,
             submitted.recoveryOf ? submitted.requirements : undefined,
-            submitted.recoveryOf
+            submitted.recoveryOf,
+            submitted.recoveryOf ? submitted.importSections : undefined
         )
     }
     const actionFor = (wanted: HeaderAction, primary: boolean) => {
@@ -882,7 +1061,11 @@ const SettingsConfigurationPackageForScope: React.FC<{
         if (!canStartRecovery || recovery.kind !== "recoverable" || packageRequest.current) return
         setConfirming(false)
         setPreviewed(null)
+        // The run's own selection; a run that recorded none imported
+        // everything the package carried, so its continuation does too.
+        const continued = recovery.importSections ?? [...PACKAGE_SECTIONS]
         if (recovery.documentId) {
+            setImportSections(continued)
             setRequirements(recovery.requirements)
             setDocumentId(recovery.documentId)
             setExpectedSha(recovery.packageSha256)
@@ -892,7 +1075,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 recovery.packageSha256,
                 undefined,
                 recovery.requirements,
-                recovery.taskId
+                recovery.taskId,
+                continued
             )
             return
         }
@@ -900,6 +1084,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
             taskId: recovery.taskId,
             packageSha256: recovery.packageSha256,
             requirements: recovery.requirements,
+            importSections: continued,
         })
         setDrawerRequirements(false)
         setOpenUpload(true)
@@ -927,6 +1112,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                   : {label: String(t("configurationPackage.hub.trustLegacy"))}
     const shownView = submitted && !unreadable ? view : null
     const sectionRows = orderedSectionBadges(shownView, running, task?.execution_status)
+    // The ninth row: the run's Projects step, from the record's own status.
+    const projectsRowView = projectsRow(shownView, running, task?.execution_status)
+    // Rows and panels count Projects with the sections it follows.
+    const rowCount = sectionRows.length + 1
     const stages = runStages(phase, submitted?.mode)
     const receipt = lastAppliedReceipt(historyData?.sequent_backend_tasks_execution)
     const runCard = (
@@ -961,6 +1150,54 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     )}
                 </Stack>
                 <RunStages stages={stages} />
+                {projectsRowView.view?.choice === "import" && (
+                    <ProjectsResult projects={projectsRowView.view} />
+                )}
+                {(needsProjectsTimezone(shownView) || projectsTimezone) &&
+                    projects === "import" && (
+                        <Alert severity="info" data-testid="package-projects-timezone">
+                            {/* "Needed" only while the shown Preview asks for one: an earlier
+                                explicit choice after a valid Preview is just shown as chosen. */}
+                            <Typography
+                                variant="body2"
+                                sx={{mb: 1}}
+                                data-testid="package-projects-timezone-help"
+                            >
+                                {needsProjectsTimezone(shownView)
+                                    ? t("configurationPackage.projects.timezoneNeeded")
+                                    : t("configurationPackage.projects.timezoneChosen")}
+                            </Typography>
+                            <TextField
+                                select
+                                size="small"
+                                label={t("configurationPackage.projects.timezone")}
+                                value={projectsTimezone ?? ""}
+                                onChange={(event) => chooseProjectsTimezone(event.target.value)}
+                                disabled={requirementsLocked}
+                                SelectProps={{native: true}}
+                                inputProps={{"data-testid": "package-projects-timezone-select"}}
+                            >
+                                {/* No default and never the browser's zone. */}
+                                <option value="">
+                                    {t("configurationPackage.projects.timezoneNone")}
+                                </option>
+                                {IANA_ZONES.map((zone) => (
+                                    <option key={zone} value={zone}>
+                                        {zone}
+                                    </option>
+                                ))}
+                            </TextField>
+                        </Alert>
+                    )}
+                {projectsRowView.view?.choice === "import" &&
+                    submitted?.mode === "apply" &&
+                    finished &&
+                    (projectsRowView.view.state === "failed" ||
+                        projectsRowView.view.state === "unknown") && (
+                        <Alert severity="warning" data-testid="package-projects-retry">
+                            {t("configurationPackage.projects.retry")}
+                        </Alert>
+                    )}
                 {!submitted && (
                     <Typography variant="body2" color="text.secondary">
                         {t("configurationPackage.hub.noRun")}
@@ -1157,7 +1394,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             return (
                                 <ListItemButton
                                     key={section}
-                                    divider={index < sectionRows.length - 1}
+                                    divider
                                     data-testid={`package-section-row-${section}`}
                                     onClick={() => setTab(section)}
                                     sx={{px: 0.5, gap: 1.5, alignItems: "center"}}
@@ -1201,6 +1438,11 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 </ListItemButton>
                             )
                         })}
+                        <ProjectsSectionRow
+                            number={rowCount}
+                            row={projectsRowView}
+                            onOpen={() => setTab(PROJECTS_ROW)}
+                        />
                     </List>
                 </Paper>
                 {submitted && (
@@ -1298,8 +1540,14 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         {view && finished && view.outcome === "previewed" && (
                             <Typography variant="body2">
                                 {t("configurationPackage.toChange", {
-                                    count: sectionsToChange(view),
+                                    count: changingItems(view).length,
                                 })}
+                            </Typography>
+                        )}
+                        {view && (
+                            // As the platform recorded it, not as this browser sent it.
+                            <Typography variant="body2" data-testid="package-run-import">
+                                <ImportSummary selection={view.importSections} />
                             </Typography>
                         )}
                         {view && (
@@ -1307,6 +1555,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 <ApplicationTable
                                     view={view}
                                     executionStatus={task?.execution_status}
+                                    running={running}
                                 />
                             </Box>
                         )}
@@ -1356,14 +1605,21 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 color="text.secondary"
                                 sx={{display: "block"}}
                             >
+                                <ImportSummary selection={importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={requirements} />
                             </Typography>
                         </Box>
                         <Box sx={{my: 2}}>
-                            <RequirementsPicker
+                            <PackageOptions
+                                selection={importSections}
+                                onToggleImport={toggleImportSection}
                                 requirements={requirements}
-                                onToggleSection={toggleSection}
+                                onToggleRequirement={toggleSection}
                                 onCensus={setCensus}
+                                projects={projects}
+                                projectsPermitted={projectsPermitted}
+                                onToggleProjects={toggleProjects}
                                 disabled={requirementsLocked}
                             />
                         </Box>
@@ -1464,7 +1720,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     <Typography variant="caption" color="text.secondary">
                         {t("configurationPackage.hub.sectionOf", {
                             n: PACKAGE_SECTIONS.indexOf(tab) + 1,
-                            total: PACKAGE_SECTIONS.length,
+                            total: rowCount,
                         })}
                     </Typography>
                     <Typography id={sectionPanelHeadingId} variant="h6" component="h3">
@@ -1481,9 +1737,43 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         ...shownView,
                         sections: shownView.sections.filter((s) => s.section === tab),
                         members: shownView.members.filter((m) => m.section === tab),
+                        // One section's panel: Projects has its own.
+                        projects: undefined,
                     }}
                     executionStatus={task?.execution_status}
+                    running={running}
                 />
+            ) : (
+                <Typography variant="body2" color="text.secondary">
+                    {t("configurationPackage.hub.sectionNotInRun")}
+                </Typography>
+            )}
+        </Paper>
+    ) : tab === PROJECTS_ROW ? (
+        <Paper
+            component="section"
+            variant="outlined"
+            aria-labelledby={sectionPanelHeadingId}
+            data-testid={`package-section-panel-${PROJECTS_ROW}`}
+            sx={{p: 2, minWidth: 0}}
+        >
+            <Stack
+                direction="row"
+                spacing={2}
+                sx={{alignItems: "flex-start", justifyContent: "space-between", mb: 1.5}}
+            >
+                <Box>
+                    <Typography variant="caption" color="text.secondary">
+                        {t("configurationPackage.hub.sectionOf", {n: rowCount, total: rowCount})}
+                    </Typography>
+                    <Typography id={sectionPanelHeadingId} variant="h6" component="h3">
+                        {t("configurationPackage.projects.title")}
+                    </Typography>
+                </Box>
+                <SectionBadgeChip badge={projectsRowView.badge} />
+            </Stack>
+            {projectsRowView.view ? (
+                <ProjectsResult projects={projectsRowView.view} testId="package-projects-panel" />
             ) : (
                 <Typography variant="body2" color="text.secondary">
                     {t("configurationPackage.hub.sectionNotInRun")}
@@ -1627,6 +1917,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     tab={tab}
                     onTab={setTab}
                     sections={sectionRows}
+                    projects={projectsRowView.badge}
                     trustBlocked={!permitsImport && !roster.loading}
                 />
                 <Box sx={{flex: "1 1 auto", minWidth: 0}}>
@@ -1679,6 +1970,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 {recoveryDraft.packageSha256}
                             </Typography>
                             <Typography variant="body2">
+                                <ImportSummary selection={recoveryDraft.importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={recoveryDraft.requirements} />
                                 {" · "}
                                 {t("configurationPackage.hub.recovery.locked")}
@@ -1696,6 +1989,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             sx={{alignItems: "center", justifyContent: "space-between"}}
                         >
                             <Typography variant="body2">
+                                <ImportSummary selection={importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={requirements} />
                             </Typography>
                             <Button
@@ -1713,10 +2008,15 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         </Stack>
                         {drawerRequirements && (
                             <Box sx={{mt: 1}}>
-                                <RequirementsPicker
+                                <PackageOptions
+                                    selection={importSections}
+                                    onToggleImport={toggleImportSection}
                                     requirements={requirements}
-                                    onToggleSection={toggleSection}
+                                    onToggleRequirement={toggleSection}
                                     onCensus={setCensus}
+                                    projects={projects}
+                                    projectsPermitted={projectsPermitted}
+                                    onToggleProjects={toggleProjects}
                                     disabled={running || requirementsLocked}
                                     testId="package-requirements-picker"
                                 />
@@ -1785,6 +2085,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         return
                                     }
                                     setRequirements(draft.requirements)
+                                    setImportSections(draft.importSections)
                                     setDocumentId(document)
                                     setTypedDocumentId(document)
                                     // The Preview must read exactly the run's package.
@@ -1795,7 +2096,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         draft.packageSha256,
                                         encryptedPayloadSha256,
                                         draft.requirements,
-                                        draft.taskId
+                                        draft.taskId,
+                                        draft.importSections
                                     )
                                     return
                                 }
@@ -1851,10 +2153,23 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                     {previewed.view.packageSha256 ?? "?"}
                                 </Box>
                                 <Box component="dt" sx={{color: "text.secondary"}}>
+                                    {t("configurationPackage.importChoice.title")}
+                                </Box>
+                                <Box
+                                    component="dd"
+                                    sx={{m: 0}}
+                                    data-testid="package-confirm-import"
+                                >
+                                    <ImportSummary selection={previewed.importSections} />
+                                </Box>
+                                <Box component="dt" sx={{color: "text.secondary"}}>
                                     {t("configurationPackage.requirements")}
                                 </Box>
                                 <Box component="dd" sx={{m: 0}}>
-                                    <RequirementsSummary requirements={previewed.requirements} />
+                                    <RequirementsSummary
+                                        requirements={previewed.requirements}
+                                        projects={previewed.projects ?? "skip"}
+                                    />
                                 </Box>
                                 {previewed.managedBinding && (
                                     <>
@@ -1871,7 +2186,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                     </>
                                 )}
                             </Box>
-                            {changingSections(previewed.view).length > 0 && (
+                            {changingItems(previewed.view).length > 0 && (
                                 <>
                                     <Typography variant="body2">
                                         {t("configurationPackage.hub.confirmOrder")}
@@ -1881,13 +2196,23 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         data-testid="package-confirm-order"
                                         sx={{mt: 0.5, mb: 1, pl: 3, typography: "body2"}}
                                     >
-                                        {changingSections(previewed.view).map((section) => (
-                                            <li key={section}>
-                                                {t(`configurationPackage.sections.${section}`)}
+                                        {changingItems(previewed.view).map((item) => (
+                                            <li key={item}>
+                                                {item === PROJECTS_ROW
+                                                    ? t("configurationPackage.projects.title")
+                                                    : t(`configurationPackage.sections.${item}`)}
                                             </li>
                                         ))}
                                     </Box>
                                 </>
+                            )}
+                            {previewed.view.projects?.choice === "import" && (
+                                <Box sx={{mb: 1}}>
+                                    <ProjectsResult
+                                        projects={previewed.view.projects}
+                                        testId="package-confirm-projects"
+                                    />
+                                </Box>
                             )}
                             <Typography variant="body2" color="text.secondary">
                                 {t("configurationPackage.hub.confirmPartial")}
@@ -1963,6 +2288,73 @@ const SettingsConfigurationPackageForScope: React.FC<{
     )
 }
 
+/**
+ * The Projects (Gantt) row of the Sections list, after the package sections:
+ * its badge and counts from the run's recorded Projects status, and the
+ * reason it is blocked or failed, in safe text.
+ */
+const ProjectsSectionRow: React.FC<{number: number; row: ProjectsRow; onOpen: () => void}> = ({
+    number,
+    row,
+    onOpen,
+}) => {
+    const {t} = useTranslation()
+    const projects = row.view
+    const parts: string[] = []
+    const counts = projects?.counts
+    if (counts && ["previewed", "applied", "unchanged"].includes(projects?.state ?? "")) {
+        parts.push(String(t("configurationPackage.projects.counts", {...counts})))
+    }
+    if (projects?.reason) parts.push(projects.reason)
+    parts.push(...(projects?.errors ?? []))
+    const summary = parts.map(safeText).join(" · ")
+    return (
+        <ListItemButton
+            data-testid={`package-section-row-${PROJECTS_ROW}`}
+            onClick={onOpen}
+            sx={{px: 0.5, gap: 1.5, alignItems: "center"}}
+        >
+            <Typography
+                component="span"
+                variant="caption"
+                color="text.secondary"
+                aria-hidden="true"
+                sx={{
+                    width: 22,
+                    height: 22,
+                    flex: "0 0 22px",
+                    border: 1,
+                    borderColor: "divider",
+                    borderRadius: "50%",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                }}
+            >
+                {number}
+            </Typography>
+            <Box sx={{flex: "1 1 auto", minWidth: 0}}>
+                <Typography variant="body2" sx={{fontWeight: 500}} noWrap>
+                    {t("configurationPackage.projects.title")}
+                </Typography>
+                {summary && (
+                    <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        component="div"
+                        noWrap
+                        title={summary}
+                        data-testid="package-section-row-projects-summary"
+                    >
+                        {summary}
+                    </Typography>
+                )}
+            </Box>
+            <SectionBadgeChip badge={row.badge} />
+        </ListItemButton>
+    )
+}
+
 const PortableReplacementWarning: React.FC<{changes: unknown}> = ({changes}) => {
     const {t} = useTranslation()
     return hasPortableReplacement(changes) ? (
@@ -1980,6 +2372,7 @@ const PortableReplacementWarning: React.FC<{changes: unknown}> = ({changes}) => 
 /** What applying would change, section by section: names, actions and keys only. */
 const ProposedChanges: React.FC<{view: ApplicationView}> = ({view}) => {
     const {t} = useTranslation()
+    const items = changingItems(view)
     const changing = changingSections(view).flatMap((name) =>
         view.sections.filter((section) => section.section === name)
     )
@@ -1988,7 +2381,7 @@ const ProposedChanges: React.FC<{view: ApplicationView}> = ({view}) => {
             <Typography variant="subtitle2" component="h3">
                 {t("configurationPackage.proposedChanges")}
             </Typography>
-            {changing.length === 0 ? (
+            {items.length === 0 ? (
                 <Typography variant="body2">{t("configurationPackage.nothingToChange")}</Typography>
             ) : (
                 changing.map((section) => (
@@ -2010,6 +2403,12 @@ const ProposedChanges: React.FC<{view: ApplicationView}> = ({view}) => {
                     </Box>
                 ))
             )}
+            {/* Projects runs after the sections: shown last, as Apply runs it. */}
+            {items.includes(PROJECTS_ROW) && view.projects && (
+                <Box sx={{mt: 1}}>
+                    <ProjectsResult projects={view.projects} testId="package-proposed-projects" />
+                </Box>
+            )}
         </Box>
     )
 }
@@ -2018,11 +2417,19 @@ const ApplicationTable: React.FC<{
     view: ApplicationView
     /** The run's task execution_status, for the confirmed-apply rule. */
     executionStatus: string | null | undefined
-}> = ({view, executionStatus}) => {
+    /** Whether the run is still going: an unsettled Projects write is then not yet unknown. */
+    running: boolean
+}> = ({view, executionStatus, running}) => {
     const {t} = useTranslation()
     // A record that claims an applied run its task row does not confirm shows no
     // section as applied; a partially failed run keeps its genuinely applied ones.
     const unconfirmed = isUnconfirmedApplied(view, executionStatus)
+    // Projects by the same normalized state as the rail, run card and history.
+    const projects = projectsRow(view, running, executionStatus).view
+    const projectsState = projects?.state ?? "unknown"
+    const projectsLabel = String(
+        t(`configurationPackage.projects.state.${projectsState}`, {defaultValue: projectsState})
+    )
     const namedSections: readonly string[] = PACKAGE_SECTIONS
     const rowLabelSx = {
         position: "sticky",
@@ -2163,6 +2570,44 @@ const ApplicationTable: React.FC<{
                                 </TableCell>
                             </TableRow>
                         ))}
+                        {/* The ninth row: the run's Projects step, display only (never a
+                            package section), by the same normalized state as the rail. */}
+                        {projects && (
+                            <TableRow
+                                data-testid={`section-${PROJECTS_ROW}`}
+                                sx={{verticalAlign: "top"}}
+                            >
+                                <TableCell component="th" scope="row" sx={rowLabelSx}>
+                                    {t("configurationPackage.projects.title")}
+                                </TableCell>
+                                <TableCell
+                                    sx={{whiteSpace: "nowrap", minInlineSize: "max-content"}}
+                                >
+                                    <Chip
+                                        size="small"
+                                        variant={
+                                            projects.state === "applied" ? "filled" : "outlined"
+                                        }
+                                        color={projects.state === "applied" ? "success" : "default"}
+                                        label={projectsLabel}
+                                        data-testid={`section-state-${PROJECTS_ROW}`}
+                                        sx={{"& .MuiChip-label": {whiteSpace: "nowrap"}}}
+                                    />
+                                </TableCell>
+                                <TableCell>—</TableCell>
+                                <TableCell sx={(theme) => ({minInlineSize: theme.spacing(30)})}>
+                                    <ProjectsResult
+                                        projects={projects}
+                                        testId={`section-details-${PROJECTS_ROW}`}
+                                    />
+                                    {projects.earlierApplied && projects.state !== "applied" ? (
+                                        <Typography variant="body2">
+                                            {t("configurationPackage.earlierApplied")}
+                                        </Typography>
+                                    ) : null}
+                                </TableCell>
+                            </TableRow>
+                        )}
                     </TableBody>
                 </Table>
             </TableContainer>
@@ -2232,6 +2677,8 @@ const ApplicationHistory: React.FC<{
     const list = rows ?? []
     const selected = list.find((row) => row.id === selectedId) ?? list[0]
     const record = selected ? readApplication(selected.annotations) : null
+    // An earlier run has ended: Projects by the same normalized state as the current run.
+    const recordProjects = record && projectsRow(record, false, selected?.execution_status).view
     const identity = selected ? readRunIdentity(selected.annotations) : null
     const modeLabel = (mode: unknown) =>
         mode === "preview" || mode === "apply"
@@ -2469,6 +2916,14 @@ const ApplicationHistory: React.FC<{
                                     )
                                 )}
                             </List>
+                        )}
+                        {recordProjects && (
+                            <Box sx={{mt: 1}}>
+                                <ProjectsResult
+                                    projects={recordProjects}
+                                    testId="package-history-projects"
+                                />
+                            </Box>
                         )}
                     </Paper>
                 )}

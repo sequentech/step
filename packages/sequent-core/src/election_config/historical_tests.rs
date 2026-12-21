@@ -5274,6 +5274,231 @@ fn workbook_tenant_settings_reach_the_revision_without_entering_the_event() {
 }
 
 #[test]
+fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
+    use crate::election_config::{
+        architect::{compile_plan, Compile, Trustee},
+        companion::CompanionEventsPolicy,
+        manifest::{read_zip, revision_content, sha256_hex},
+        open::open_named,
+        parameter_scope,
+        plan_from_workbook::plan_from_workbook,
+        schedule_scope::{ScheduleTarget, COLUMN},
+    };
+
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (base, _, _) = ert_overlay(&sql, json!("twin"));
+    let fixture = |selector, scoped| {
+        let mut sheets = read_xlsx(&base).unwrap().sheets().to_vec();
+        let parameter = |index, key: &str, value| {
+            row(
+                "Parameters",
+                index,
+                vec![
+                    ("type", json!("event")),
+                    ("key", json!(key)),
+                    ("value", value),
+                ],
+            )
+        };
+        let help =
+            "keycloak_event_realm.localizationTexts.en.scanovateTipConnection";
+        let mut shared = parameter(
+            1,
+            "keycloak_event_realm.localizationTexts.en.scanovateUploadProblemText",
+            json!("Shared instructions"),
+        );
+        set(&mut shared, "value+", json!(" continue here."));
+        let mut rows = vec![
+            parameter(
+                0,
+                "keycloak_event_realm",
+                json!({"realm": "test-realm"}),
+            ),
+            shared,
+        ];
+        if scoped {
+            for (index, (target, message)) in [
+                ("live", "Official help"),
+                ("FTL", "Final test help"),
+                ("ert", "Rehearsal help"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut setting = parameter(index + 2, help, json!(message));
+                set(&mut setting, COLUMN, json!(target));
+                rows.push(setting);
+            }
+        }
+        let mut sheet = rows_sheet("Parameters", rows);
+        // Match the release layout: value in C, value+ through U and the
+        // selector in V. Give the unused repeated headers distinct writer
+        // keys by padding; XLSX import trims them back to "value+".
+        sheet.headers.truncate(3);
+        sheet
+            .headers
+            .extend((1..18).map(|n| format!("value+{}", " ".repeat(n))));
+        sheet.headers.push("value+".into());
+        if selector {
+            sheet.headers.push(COLUMN.into());
+        }
+        sheets.push(sheet);
+        write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+    };
+    let templates = TemplateSet::builtin().unwrap();
+    let compile = |selector, scoped| {
+        let xlsx = fixture(selector, scoped);
+        let workbook = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+        let parameters = workbook.sheet("parameters").unwrap();
+        assert_eq!(
+            parameters.rows[1].text("value"),
+            Some("Shared instructions continue here.")
+        );
+        assert_eq!(
+            parameters.headers.get(21).map(String::as_str),
+            selector.then_some(COLUMN)
+        );
+        let mut plan = plan_from_workbook(&workbook).unwrap();
+        plan.plan.companion_events =
+            CompanionEventsPolicy::FinalTestAndRehearsal;
+        plan.plan.trustees = ["a", "b"]
+            .map(|name| Trustee {
+                name: name.into(),
+                email: format!("{name}@example.test"),
+            })
+            .to_vec();
+        plan.plan.trustee_threshold = 2;
+        let draft = archive::save_file(&plan.plan, &plan.sources).unwrap();
+        let draft = open_named(&draft.bytes, Some("draft.zip")).unwrap();
+        compile_plan(Compile {
+            plan: &draft.plan,
+            templates: &templates,
+            options: &BuildOptions::default(),
+            profile: None,
+            sources: Some(&draft.sources),
+        })
+        .unwrap_or_else(|report| panic!("{report}"))
+    };
+
+    let old = compile(false, false);
+    let blank = compile(true, false);
+    let without_workbook_hash = |event: &Value| {
+        let mut event = event.clone();
+        let annotation =
+            &mut event["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        assert!(provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .is_some());
+        *annotation = json!(provenance.to_string());
+        event
+    };
+    // The provenance correctly records a different XLSX hash; every shared
+    // event setting is nevertheless identical with and without the column.
+    assert_eq!(
+        without_workbook_hash(&old.bundle.export),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    let event_file = |name: &str| name.starts_with("export_election_event-");
+    let other_members =
+        |compiled: &crate::election_config::architect::Compiled| {
+            compiled
+                .layout
+                .importable
+                .iter()
+                .filter(|part| !event_file(&part.name))
+                .map(|part| (part.name.clone(), sha256_hex(&part.bytes)))
+                .collect::<BTreeMap<_, _>>()
+        };
+    assert_eq!(other_members(&old), other_members(&blank));
+    assert!(!blank
+        .layout
+        .importable
+        .iter()
+        .any(|part| part.name == parameter_scope::MEMBER));
+
+    let scoped = compile(true, true);
+    let revision = revision_content(&scoped, &[])
+        .unwrap()
+        .with_companion_events(
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            "scoped-workbook-demo",
+        );
+    let inner = revision
+        .members
+        .iter()
+        .find(|part| part.name == archive::IMPORTABLE_MEMBER)
+        .unwrap();
+    let members = read_zip(&inner.bytes, archive::IMPORTABLE_MEMBER).unwrap();
+    let files = || {
+        members
+            .iter()
+            .map(|part| (part.name.as_str(), part.bytes.as_slice()))
+    };
+    assert!(parameter_scope::from_archive(files(), None).is_err());
+    let rows = parameter_scope::from_archive(
+        files(),
+        Some(&revision.content.companion_events),
+    )
+    .unwrap();
+
+    let realm_help = |document: &Value| {
+        document["keycloak_event_realm"]["localizationTexts"]["en"].clone()
+    };
+    let event = members.iter().find(|file| event_file(&file.name)).unwrap();
+    let document: Value = serde_json::from_slice(&event.bytes).unwrap();
+    assert_eq!(
+        without_workbook_hash(&document),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    assert!(realm_help(&document)
+        .get("scanovateTipConnection")
+        .is_none());
+    for (target, expected) in [
+        (ScheduleTarget::Live, "Official help"),
+        (ScheduleTarget::Ftl, "Final test help"),
+        (ScheduleTarget::Ert, "Rehearsal help"),
+    ] {
+        let mut result = document.clone();
+        parameter_scope::apply(&mut result, &rows, target).unwrap();
+        let help = realm_help(&result);
+        assert_eq!(help["scanovateTipConnection"], expected);
+        assert_eq!(
+            help["scanovateUploadProblemText"],
+            "Shared instructions continue here."
+        );
+        assert_eq!(result["election_event"], document["election_event"]);
+    }
+
+    // The approvers sign the digest of the individual nested member, so
+    // replacing its otherwise valid text changes the content they approved.
+    let entry = revision
+        .content
+        .files
+        .iter()
+        .find(|file| file.path == archive::IMPORTABLE_MEMBER)
+        .unwrap()
+        .members
+        .iter()
+        .find(|file| file.path == parameter_scope::MEMBER)
+        .unwrap();
+    let scoped_member = members
+        .iter()
+        .find(|file| file.name == parameter_scope::MEMBER)
+        .unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&scoped_member.bytes));
+    let tampered = std::str::from_utf8(&scoped_member.bytes).unwrap().replacen(
+        "Official help",
+        "Changed after signing",
+        1,
+    );
+    assert_ne!(entry.sha256, sha256_hex(tampered.as_bytes()));
+}
+
+#[test]
 fn workbook_tenant_settings_cannot_provision_accounts_roles_or_secrets() {
     let (sql, xlsx) = fixture();
     for (field, value) in [
@@ -6632,9 +6857,9 @@ fn a_flagged_row_is_refused_rather_than_guessed() {
             ert_row(0, vec![("area_name", json!("ATLANTIS"))]),
             Some("area_name"),
         ),
-        // Its eligibility is explicit: blank would be every election of its area.
+        // A stated eligibility must still be valid.
         (
-            ert_row(0, vec![("authorized-election-ids", json!(""))]),
+            ert_row(0, vec![("authorized-election-ids", json!(7))]),
             Some("authorized-election-ids"),
         ),
         // It is nobody: no official username, no real address, no identity.
@@ -6803,7 +7028,6 @@ fn a_flagged_rows_identity_is_refused_rather_than_guessed() {
             ert_row(0, vec![("embassy", json!("Bangkok PE"))]),
             "embassy",
         ),
-        (ert_row(0, vec![("country", json!("Thailand"))]), "country"),
         (
             ert_row(
                 0,
@@ -7357,6 +7581,114 @@ fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchange
 }
 
 #[test]
+fn historical_xlsx_schedules_reach_only_the_intended_package_members() {
+    use crate::election_config::{
+        architect::{compile_plan, Compile, Trustee},
+        archive::layout,
+        companion::CompanionEventsPolicy,
+        plan_from_workbook::plan_from_workbook,
+    };
+
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    let scoped = changed_workbook(&xlsx, |sheets| {
+        let schedule = sheet_mut(sheets, "scheduledevents");
+        let original = schedule.rows[0].clone();
+        schedule.rows =
+            [(" LIVE ", "10"), ("FTL", "11"), ("ert", "12"), ("", "13")]
+                .into_iter()
+                .map(|(target, day)| {
+                    let mut row = original.clone();
+                    set(&mut row, "election_event_type", json!(target));
+                    set(
+                        &mut row,
+                        "date",
+                        json!(format!("2027-01-{day}T10:00:00+08:00")),
+                    );
+                    if target == "ert" || target.is_empty() {
+                        row.cells.retain(|(key, _)| key != "election_alias");
+                    }
+                    if target.is_empty() {
+                        set(&mut row, "type", json!("ALLOW_INIT_REPORT"));
+                    }
+                    row
+                })
+                .collect();
+    });
+    let workbook = adapt(&sql, &scoped, &with_twins()).unwrap().workbook;
+    let mut read = plan_from_workbook(&workbook).unwrap();
+    read.plan.companion_events = CompanionEventsPolicy::FinalTestAndRehearsal;
+    read.plan.trustees = ["a", "b"]
+        .map(|name| Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    read.plan.trustee_threshold = 2;
+    let compiled = compile_plan(Compile {
+        plan: &read.plan,
+        templates: &TemplateSet::builtin().unwrap(),
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("{report}"));
+    let files = layout(&compiled.bundle).importable;
+    assert!(!files
+        .iter()
+        .any(|f| f.name.starts_with("export_scheduled_events")));
+    // Each Post schedule goes to the Post and its TEST twin, but the ERT
+    // row and the legacy shared row are each a single event-wide action.
+    for (target, day, count) in
+        [("live", "10", 2), ("ftl", "11", 2), ("ert", "12", 1)]
+    {
+        let name =
+            format!("scoped_dates_{target}-{}.csv", compiled.bundle.event_id);
+        let csv = std::str::from_utf8(
+            &files.iter().find(|f| f.name == name).unwrap().bytes,
+        )
+        .unwrap();
+        assert_eq!(csv.lines().count(), 1 + count + 1, "{target}");
+        assert_eq!(
+            csv.matches(&format!("2027-01-{day}T")).count(),
+            count,
+            "{target}"
+        );
+        assert_eq!(csv.matches("2027-01-13T").count(), 1, "{target}");
+    }
+}
+
+#[test]
+fn defaults_xlsx_preserves_target_when_expanding_posts_and_rejects_typos() {
+    let sql = post_qualification_overseas();
+    let workbook = |target| {
+        defaults_workbook_with(|s| {
+            let schedule = &mut sheet_mut(s, "scheduledevents").rows;
+            set(&mut schedule[0], "election_event_type", json!(target));
+            let mut close = schedule[0].clone();
+            set(&mut close, "type", json!("END_ENROLLMENT_PERIOD"));
+            schedule.push(close);
+        })
+    };
+    let converted = adapt(&sql, &workbook("ert"), &defaulted()).unwrap();
+    let rows = converted.workbook.rows("scheduledevents");
+    assert_eq!(rows[0].text("election_event_type"), Some("ert"));
+    assert!(rows[0].get("election.external_id").is_some());
+    assert!(rows[1].get("election_event_type").is_none());
+    assert_eq!(rows[2].text("election_event_type"), Some("ert"));
+    assert!(
+        rows[2].get("election.external_id").is_none(),
+        "closing enrollment is event-wide"
+    );
+    let refused = adapt(&sql, &workbook("errt"), &defaulted()).unwrap_err();
+    let at = refused.report.problems[0].at.as_ref().unwrap();
+    assert_eq!(
+        (at.row, at.column.as_deref()),
+        (Some(2), Some("election_event_type"))
+    );
+}
+
+#[test]
 fn each_election_schedule_is_copied_to_its_twin_with_the_same_type_and_time() {
     let (sql, xlsx) = overseas_voter_fixture("", "");
     let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
@@ -7689,11 +8021,39 @@ fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
     (xlsx, election, area)
 }
 
+/// The elections linked to `area_name`'s area in a converted workbook.
+fn elections_of_area(workbook: &Workbook, area_name: &str) -> BTreeSet<String> {
+    let area_id = sheet_rows(workbook, "areas")
+        .iter()
+        .find(|area| area.text("name") == Some(area_name))
+        .and_then(|area| area.text("external_id"))
+        .unwrap()
+        .to_string();
+    sheet_rows(workbook, "areacontests")
+        .iter()
+        .filter(|link| link.text("area.external_id") == Some(&area_id))
+        .filter_map(|link| {
+            let contest = link.text("contest.external_id")?;
+            sheet_rows(workbook, "contests")
+                .iter()
+                .find(|row| row.text("external_id") == Some(contest))?
+                .text("election.external_id")
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// meta#15703: a synthetic ERT voter may be eligible for the real ERT
+/// election, its TEST twin or both, explicitly or (blank cell) by its area.
+/// Every election it names must still exist and be in its own area.
 #[test]
-fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
+fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_area(
+) {
     let (sql, _) = overseas_voter_fixture("", "");
     // Without the ERT test elections there is nothing for it to vote in.
     let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    let refused = adapt(&sql, &xlsx, &with_twins()).map(|_| ());
+    assert!(refused.is_ok());
     let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
     assert!(
         refused.report.problems[0]
@@ -7702,25 +8062,78 @@ fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
         "{}",
         refused.report.problems[0].message
     );
-    // An official election is refused: no live eligibility leaks to a test voter.
-    let (xlsx, election, _) = ert_overlay(&sql, json!("official"));
+    let ert_restriction = |workbook: &Workbook| {
+        sheet_rows(workbook, "ertvoters")[0]
+            .get("authorized-election-ids")
+            .cloned()
+    };
+    // Explicit real + test, as the release roster writes it (`||`).
+    let (_, election, area) = ert_overlay(&sql, json!("official"));
+    let twin = format!("{election}:test");
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}||{twin}")));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let keys = ert_restriction(&adapted.workbook).unwrap();
+    let keys =
+        crate::election_config::sheet::voter_election_keys(&keys).unwrap();
+    assert_eq!(keys, vec![election.as_str(), twin.as_str()]);
+    // Explicit real only.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("official"));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    assert_eq!(ert_restriction(&adapted.workbook), Some(json!([election])));
+    // Explicit test only, as before.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    adapt(&sql, &xlsx, &with_twins()).unwrap();
+    // A blank cell is no restriction: the area gives both elections.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(""));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let blank = ert_restriction(&adapted.workbook);
+    assert!(
+        blank.as_ref().is_none_or(|value| {
+            crate::election_config::sheet::voter_election_keys(value)
+                .is_ok_and(|keys| keys.is_empty())
+        }),
+        "{blank:?}"
+    );
+    let in_area = elections_of_area(&adapted.workbook, &area);
+    assert!(
+        in_area.contains(&election) && in_area.contains(&twin),
+        "{in_area:?}"
+    );
+    // An unknown election is refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(
-        refused.report.problems[0]
-            .message
-            .contains(&format!("'{election}' is not an ERT test election")),
+        refused.report.problems[0].message.contains(
+            "'center:none:context:x' is not an election of this event"
+        ),
         "{}",
         refused.report.problems[0].message
     );
-    // A twin that does not exist is refused the same way.
     let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x:test"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(refused.report.problems[0]
         .message
-        .contains("is not an ERT test election"));
-    // Its own area's twin passes every check.
-    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
-    adapt(&sql, &xlsx, &with_twins()).unwrap();
+        .contains("is not an election of this event"));
+    // An election of another area is refused.
+    let all: BTreeSet<String> = sheet_rows(&adapted.workbook, "elections")
+        .iter()
+        .filter_map(|row| row.text("external_id").map(str::to_string))
+        .collect();
+    // The single-election fixture has none; the check runs when there is one.
+    if let Some(elsewhere) = all.difference(&in_area).next().cloned() {
+        let (xlsx, _, _) = ert_overlay(&sql, json!([elsewhere.clone()]));
+        let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+        assert!(
+            refused.report.problems[0].message.contains(&format!(
+                "the election '{elsewhere}' has no contest in the voter's area"
+            )),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
+    // Malformed input is still refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}|")));
+    adapt(&sql, &xlsx, &with_twins()).unwrap_err();
 }
 
 /// The decisions the COMELEC delivery profile fixes, as it hands them to the
@@ -8511,4 +8924,251 @@ fn template_sample_tab_names_match_the_editor_plain_and_suffixed_forms() {
     ] {
         assert!(!is_template_sample_tab(name), "{name}");
     }
+}
+
+#[test]
+fn a_flagged_row_with_blank_elections_leaves_them_to_its_area() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![
+            ert_row(0, vec![("authorized-election-ids", json!(""))]),
+            ert_row(1, vec![("authorized-election-ids", Value::Null)]),
+        ],
+    );
+    let ert =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+    assert_eq!(ert.len(), 2);
+    for voter in &ert {
+        assert!(voter.get("authorized-election-ids").is_none());
+        assert_eq!(voter.get("area.external_id"), Some(&json!("area-th")));
+    }
+}
+
+#[test]
+fn a_flagged_row_gets_its_country_derived_like_an_official_voter() {
+    let areas = ert_areas_with_posts();
+    let sheet = rows_sheet(
+        "Voters",
+        vec![ert_row(0, vec![]), ert_row(1, fictional_identity(1))],
+    );
+    let ert = ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap();
+    let derived = voter_location(&areas["area-th"]).0;
+    assert_eq!(derived, "Kingdom Of Thailand/Bangkok PE");
+    for voter in &ert {
+        assert_eq!(voter.get("country"), Some(&json!(derived)));
+    }
+    // An area without a configured Post derives no country.
+    let plain = rows_sheet("Voters", vec![ert_row(0, vec![])]);
+    let bare =
+        ert_voter_rows(Some(&plain), &official_voters(), &ert_areas()).unwrap();
+    assert!(bare[0].get("country").is_none());
+}
+
+#[test]
+fn a_flagged_rows_country_column_is_accepted_when_it_matches() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![ert_row(
+            0,
+            vec![("country", json!(" Kingdom Of Thailand/Bangkok PE "))],
+        )],
+    );
+    let ert = ert_voter_rows(
+        Some(&sheet),
+        &official_voters(),
+        &ert_areas_with_posts(),
+    )
+    .unwrap();
+    assert_eq!(
+        ert[0].get("country"),
+        Some(&json!("Kingdom Of Thailand/Bangkok PE"))
+    );
+}
+
+#[test]
+fn a_flagged_rows_country_column_is_refused_when_it_differs() {
+    for (stated, areas) in [
+        (json!("Thailand"), ert_areas_with_posts()),
+        (
+            json!("Peoples Republic Of Bangladesh/Dhaka PE"),
+            ert_areas_with_posts(),
+        ),
+        (json!(7), ert_areas_with_posts()),
+        // No Post, nothing to derive: a stated country cannot be checked.
+        (json!("Kingdom Of Thailand/Bangkok PE"), ert_areas()),
+    ] {
+        let sheet =
+            rows_sheet("Voters", vec![ert_row(0, vec![("country", stated)])]);
+        let refused = ert_voter_rows(Some(&sheet), &official_voters(), &areas)
+            .unwrap_err();
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            Some("country")
+        );
+    }
+}
+
+/// A historical source's supplemental workbook may carry the delivery
+/// project plan in a `ProjectTasks` tab. Through a real `.xlsx`, the
+/// conversion carries it to the build, which writes `projects_tasks.json`
+/// loose at the delivery root, on the direct route and through the wizard
+/// (open, save as JSON, reopen, rebuild) alike. A header-only tab is an
+/// explicit empty list and still a member; no tab is no member. Neither
+/// changes the event or its scheduled events.
+#[test]
+fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook, xlsx::read_xlsx,
+    };
+    let (sql, xlsx) = fixture();
+    let tasks = vec![
+        ProjectTask {
+            id: "proof-ballots".into(),
+            kind: ProjectTaskKind::Task,
+            title: "Proof the ballots".into(),
+            start: "2027-03-01T09:00:00+01:00".into(),
+            end: Some("2027-03-05T17:00:00+01:00".into()),
+        },
+        ProjectTask {
+            id: "sign-off".into(),
+            kind: ProjectTaskKind::Milestone,
+            title: "Client sign-off".into(),
+            start: "2027-03-08T12:00:00Z".into(),
+            end: None,
+        },
+    ];
+    // Both through the same `.xlsx` rewrite, so only the tab differs.
+    let rewritten = |tasks: Option<&[ProjectTask]>| {
+        let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+        sheets.extend(tasks.map(project_tasks::sheet));
+        write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+    };
+    let with = |tasks: &[ProjectTask]| rewritten(Some(tasks));
+    let templates = TemplateSet::builtin().unwrap();
+    let sources = Sources::default();
+    let run = |book: &Workbook| {
+        build(book, &templates, &BuildOptions::default(), &sources).unwrap()
+    };
+    let member = |bundle: &crate::election_config::Bundle| {
+        archive::layout(bundle)
+            .auxiliary
+            .into_iter()
+            .find(|artifact| artifact.name == project_tasks::MEMBER)
+            .map(|artifact| artifact.bytes)
+    };
+
+    let sha256_hex = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    // The export's provenance honestly records the input workbook's digest,
+    // which differs once a tab is added. Check it against the input bytes,
+    // then drop only that key so everything else can be compared exactly.
+    let export_without_workbook_digest = |export: &Value, input: &[u8]| {
+        let mut export = export.clone();
+        let annotation =
+            &mut export["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        let digest = provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .expect("provenance records workbookSha256");
+        assert_eq!(digest, json!(sha256_hex(input)));
+        *annotation = Value::String(provenance.to_string());
+        export
+    };
+
+    let plain = rewritten(None);
+    let baseline = run(&adapt(&sql, &plain, &reviewed()).unwrap().workbook);
+    assert_eq!(member(&baseline), None, "no tab, no member");
+    let baseline_export =
+        export_without_workbook_digest(&baseline.export, &plain);
+
+    for stated in [tasks.clone(), Vec::new()] {
+        let bytes = with(&stated);
+        assert_ne!(
+            sha256_hex(&bytes),
+            sha256_hex(&plain),
+            "the tab changes the input workbook bytes"
+        );
+        let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
+        assert_eq!(
+            project_tasks::from_workbook(&adapted.workbook).unwrap(),
+            Some(stated.clone()),
+            "the conversion carries the tab as written"
+        );
+
+        let direct = run(&adapted.workbook);
+        let expected = project_tasks::member_bytes(&stated);
+        assert_eq!(member(&direct).as_ref(), Some(&expected));
+        assert_eq!(
+            project_tasks::parse_member(&expected).unwrap().tasks,
+            stated
+        );
+        // Not an election schedule: the event and its scheduled events are
+        // exactly what the same source builds without the tab, apart from
+        // the provenance's digest of the (different) input workbook bytes.
+        assert_eq!(
+            export_without_workbook_digest(&direct.export, &bytes),
+            baseline_export
+        );
+        assert_eq!(direct.scheduled_events, baseline.scheduled_events);
+
+        // The wizard route: opened as a plan, saved as JSON, reopened.
+        let read = plan_from_workbook(&adapted.workbook).unwrap();
+        assert_eq!(read.plan.project_tasks.as_ref(), Some(&stated));
+        let json =
+            serde_json::to_value(architect::as_written(&read.plan)).unwrap();
+        // Project-only plans stay readable by v7; only targeted schedules need v8.
+        assert_eq!(json["version"], json!(7));
+        assert_eq!(
+            json["project_tasks"],
+            serde_json::to_value(&stated).unwrap()
+        );
+        let saved = architect::read_plan_value(json).unwrap();
+        assert_eq!(saved.plan.project_tasks.as_ref(), Some(&stated));
+        let workbook = architect::to_workbook(&saved.plan, &sources).unwrap();
+        assert_eq!(member(&run(&workbook)).as_ref(), Some(&expected));
+    }
+}
+
+/// A bad `ProjectTasks` row is refused by the conversion's build with its
+/// cell, never dropped into an absent or shorter list.
+#[test]
+fn a_bad_project_task_row_refuses_the_historical_build_at_its_cell() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::xlsx::read_xlsx;
+    let (sql, xlsx) = fixture();
+    let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+    sheets.push(project_tasks::sheet(&[ProjectTask {
+        id: "Kickoff".into(),
+        kind: ProjectTaskKind::Task,
+        title: "Kick-off".into(),
+        start: "2027-03-01T09:00:00".into(),
+        end: Some("2027-03-01T09:00:00Z".into()),
+    }]));
+    let bytes = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
+    let refused = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap_err();
+    let columns: Vec<_> = refused
+        .problems
+        .iter()
+        .filter(|p| {
+            p.id.as_deref()
+                .is_some_and(|id| id.starts_with("project-tasks."))
+        })
+        .filter_map(|p| p.at.as_ref().and_then(|at| at.column.clone()))
+        .collect();
+    assert!(columns.contains(&"id".to_string()), "{columns:?}");
+    assert!(columns.contains(&"start".to_string()), "{columns:?}");
 }

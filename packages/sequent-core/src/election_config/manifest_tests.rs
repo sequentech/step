@@ -626,10 +626,7 @@ fn a_manifest_written_before_rows_named_their_election_reads_and_hashes_as_befor
 
     let mut scoped = setting.clone();
     scoped.election = Some("post-a".into());
-    assert_eq!(
-        serde_json::to_value(&scoped).unwrap()["election"],
-        "post-a"
-    );
+    assert_eq!(serde_json::to_value(&scoped).unwrap()["election"], "post-a");
     // Its rows all read as event-wide: any of the type's designs applies to
     // any election, as before.
     let mut legacy = manifest();

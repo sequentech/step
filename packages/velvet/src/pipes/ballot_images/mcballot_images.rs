@@ -45,6 +45,10 @@ mod boundary_tests;
 #[path = "../../../tests/support/comelec_ballot_images.rs"]
 mod comelec_tests;
 
+#[cfg(test)]
+#[path = "../../../tests/support/vvpat_ballot_images.rs"]
+mod vvpat_tests;
+
 pub const BALLOT_IMAGES_OUTPUT_FILE: &str = "ballots";
 
 pub struct MCBallotImages {
@@ -252,10 +256,9 @@ impl MCBallotImages {
             // signed: each contest's page number, sign data and signature
             // locator are its position here, so nothing may reorder them
             // afterwards (meta#15660).
-            for (c_idx, contest_choices) in
-                contests_in_ballot_order(&ballot.choices, &contest_map)
-                    .into_iter()
-                    .enumerate()
+            for (c_idx, contest_choices) in contests_in_ballot_order(&ballot.choices, &contest_map)
+                .into_iter()
+                .enumerate()
             {
                 let contest = contest_map
                     .get(&contest_choices.contest_id)

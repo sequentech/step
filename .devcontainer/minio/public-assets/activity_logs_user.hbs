@@ -3,15 +3,25 @@
 SPDX-License-Identifier: AGPL-3.0-only
 --}}
 
+<style>
+  /* Landscape layout: keep all 10 columns inside the page (meta: PDF report margins). */
+  body { padding: 0 30px; }
+  h1, h2, h3, h4 { margin: 12px 0; }
+  .main { margin-top: 0; }
+  .main div { margin-top: 0; }
+  .main > div { margin-top: 32px; }
+  table { table-layout: fixed; }
+  td, th { font-size: 7.5pt; padding: 2pt; overflow-wrap: anywhere; }
+</style>
+{{#if logo_img}}
 <div class="logo-container">
-  {{#if logo_img}}
-    <img
-      class="logo"
-      alt="logo"
-      src="{{logo}}"
-    />
-  {{/if}}
+  <img
+    class="logo"
+    alt="logo"
+    src="{{logo}}"
+  />
 </div>
+{{/if}}
 <div>
   <h2>Election Event Activity Logs</h2>
   {{#if execution_annotations.configuration_revision}}
@@ -62,6 +72,18 @@ SPDX-License-Identifier: AGPL-3.0-only
     <td style="margin: 16px 0">
       <div style="margin: 16px 0">
         <table style="width: 100%; border: 1px solid black; border-collapse: collapse;">
+          <colgroup>
+            <col style="width: 3%" /><!-- Id -->
+            <col style="width: 10%" /><!-- User ID / Username -->
+            <col style="width: 9%" /><!-- Created -->
+            <col style="width: 9%" /><!-- Statement timestamp -->
+            <col style="width: 12%" /><!-- Statement Kind -->
+            <col style="width: 5%" /><!-- Event Type -->
+            <col style="width: 4%" /><!-- Log Type -->
+            <col style="width: 17%" /><!-- Description -->
+            <col style="width: 16%" /><!-- Message -->
+            <col style="width: 15%" /><!-- Changes / Authorized by -->
+          </colgroup>
           <thead>
             <tr>
               <td

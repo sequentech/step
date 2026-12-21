@@ -192,6 +192,10 @@ pub struct Mapping {
     pub errors: Vec<RowError>,
     /// The single timezone every scheduled event names, when they agree.
     pub timezone: Option<String>,
+    /// How many distinct timezones the scheduled events name: 0 when none
+    /// names one, so a caller can tell absent zones from zones that
+    /// disagree or are only partly named.
+    pub zones_named: usize,
 }
 
 fn json_field(record: &csv::StringRecord, index: Option<usize>) -> Result<Value, String> {
@@ -487,8 +491,9 @@ pub fn map(text: &str, elections: &HashMap<String, String>) -> Result<Mapping, P
         .iter()
         .filter_map(|entry| entry.timezone.as_deref())
         .collect();
+    let zones_named = zones.len();
     let timezone = match (
-        zones.len(),
+        zones_named,
         entries.iter().all(|entry| entry.timezone.is_some()),
     ) {
         (1, true) => zones.into_iter().next().map(str::to_owned),
@@ -499,5 +504,90 @@ pub fn map(text: &str, elections: &HashMap<String, String>) -> Result<Mapping, P
         skipped,
         errors,
         timezone,
+        zones_named,
     })
+}
+
+/// The keys of tasks a package's workbook task list plans start with this.
+/// No schedule key does (they start with a phase or processor key), so the
+/// schedule's reconciliation and the task list's never touch each other's
+/// rows, and people's own tasks (no key) are touched by neither.
+pub const PLAN_PREFIX: &str = "plan/";
+/// A workbook task id is at most this long.
+const MAX_PLAN_ID: usize = 150;
+const PLAN_NOTE: &str = "Planning task from the configuration package's task list. Changing it here does not change the package; its status, notes and order are kept on reimport.";
+
+pub fn is_plan_key(key: &str) -> bool {
+    key.starts_with(PLAN_PREFIX)
+}
+
+pub fn plan_key(id: &str) -> String {
+    format!("{PLAN_PREFIX}{id}")
+}
+
+/// One task of a package's workbook task list, as the host read it from the
+/// verified package. Host-only: no client operation accepts it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlanTask {
+    pub id: String,
+    pub kind: TaskKind,
+    pub title: String,
+    pub start: String,
+    #[serde(default)]
+    pub end: Option<String>,
+}
+
+/// Maps a workbook task list to planning tasks keyed `plan/<id>`, in the
+/// list's order after the `first` schedule tasks. Any malformed task refuses
+/// the whole list: nothing is silently left out.
+pub fn map_plan(tasks: &[PlanTask], first: usize) -> Result<Vec<Planned>, PluginError> {
+    if tasks.len() > MAX_TASKS {
+        return Err(invalid("The package's task list has more than 1000 tasks"));
+    }
+    let mut seen = HashSet::new();
+    let mut planned = Vec::with_capacity(tasks.len());
+    for (index, item) in tasks.iter().enumerate() {
+        let id = item.id.as_str();
+        if id.is_empty()
+            || id.trim() != id
+            || id.chars().count() > MAX_PLAN_ID
+            || id.chars().any(char::is_control)
+        {
+            return Err(invalid(format!(
+                "Task {} of the package's task list needs an id of 1 to {MAX_PLAN_ID} characters without surrounding spaces",
+                index + 1
+            )));
+        }
+        if !seen.insert(id) {
+            return Err(invalid(format!(
+                "The package's task list has the id {id} more than once"
+            )));
+        }
+        let key = plan_key(id);
+        let order = i32::try_from((first + index) * 10)
+            .map_err(|_| invalid("The package's task list is too long"))?;
+        let task = Task {
+            title: item.title.clone(),
+            kind: item.kind.clone(),
+            start: item.start.clone(),
+            end: item.end.clone(),
+            status: TaskStatus::NotStarted,
+            notes: PLAN_NOTE.to_owned(),
+            order,
+            source: Some(key.clone()),
+        };
+        task.validate().map_err(|error| match error {
+            PluginError::InvalidInput(message) => {
+                invalid(format!("Task {id} of the package's task list: {message}"))
+            }
+            other => other,
+        })?;
+        planned.push(Planned {
+            key,
+            task,
+            processors: Vec::new(),
+        });
+    }
+    Ok(planned)
 }

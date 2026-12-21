@@ -19,6 +19,9 @@ use crate::services::electoral_log::{
 use crate::services::electoral_log_audit::{run_electoral_log_audit, AuditResult};
 use crate::services::electoral_log_board::{get_board_client, get_event_board};
 use crate::services::providers::email_sender::{Attachment, EmailSender};
+use crate::services::reports::transmission_report::{
+    country_area_ids, event_annotated_areas, AnnotatedArea,
+};
 use crate::services::time_zones::parse_zone;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -40,13 +43,16 @@ use sequent_core::services::reports::{template_time_variables, DateTimeZoneStyle
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::time_zones::log_time_zone;
 use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
-use sequent_core::types::templates::{ReportExtraConfig, SendTemplateBody};
+use sequent_core::types::templates::{
+    ActivityLogView, ReportExtraConfig, ReportOptions, SendTemplateBody,
+};
 use sequent_core::util::temp_path::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::mem;
 use std::path::Path;
+use std::str::FromStr;
 use strum_macros::EnumString;
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
@@ -113,6 +119,26 @@ impl LogAccountKind {
     }
 }
 
+/// A Reports-tab row's own filters, from its template's `report_options`:
+/// the ids of the `areas` (id, name, annotations) of its `country`, and its
+/// `account_kind`. Both unset: no area and no kind, as before they existed.
+/// A country no area is of, or an unknown kind, is refused rather than
+/// widened to every entry.
+pub fn report_options_filters(
+    report_options: &ReportOptions,
+    areas: &[AnnotatedArea],
+) -> Result<(Vec<String>, Option<LogAccountKind>)> {
+    let account_kind = given(&report_options.account_kind)
+        .map(|kind| {
+            LogAccountKind::from_str(kind).map_err(|_| {
+                anyhow!("Unknown account kind {kind} in report_options: use SBEI, OFOV or VOTER")
+            })
+        })
+        .transpose()?;
+    let area_ids = country_area_ids(given(&report_options.country), areas)?.unwrap_or_default();
+    Ok((area_ids, account_kind))
+}
+
 /// The statement kinds a voter's actions write.
 pub const VOTER_STATEMENT_KINDS: &[&str] = &[
     "CastVote",
@@ -155,6 +181,15 @@ fn text_in(column: TextColumn, values: &[&str]) -> Filter {
 }
 
 impl ActivityLogExportOptions {
+    /// A Reports-tab row's `log_view`: the tally authorization view, or
+    /// every entry when unset.
+    pub fn set_view(&mut self, view: Option<ActivityLogView>) {
+        self.tally_authorization = match view.unwrap_or_default() {
+            ActivityLogView::ALL_ENTRIES => false,
+            ActivityLogView::TALLY_AUTHORIZATION => true,
+        };
+    }
+
     /// Whether the export keeps only some entries besides its range.
     pub fn is_scoped(&self) -> bool {
         given(&self.election_id).is_some()
@@ -768,6 +803,37 @@ impl ActivityLogsTemplate {
             ..Self::new(ids, ReportFormat::PDF)
         }
         .with_options(options)
+    }
+
+    /// A Reports-tab row also keeps the country, the kind of account and the
+    /// view its template's `report_options` name; unset, the export is
+    /// unchanged.
+    #[instrument(err, skip_all)]
+    pub async fn with_report_options(
+        mut self,
+        hasura_transaction: &Transaction<'_>,
+    ) -> Result<Self> {
+        let report_options = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options;
+        let areas = match given(&report_options.country) {
+            None => vec![],
+            Some(_) => {
+                event_annotated_areas(
+                    hasura_transaction,
+                    &self.ids.tenant_id,
+                    &self.ids.election_event_id,
+                )
+                .await?
+            }
+        };
+        let (area_ids, account_kind) = report_options_filters(&report_options, &areas)?;
+        self.options.area_ids = area_ids;
+        self.options.account_kind = account_kind;
+        self.options.set_view(report_options.log_view);
+        Ok(self)
     }
 
     /// The ids of the accounts of the kind the export keeps (SBEI or OFOV),
@@ -1592,6 +1658,107 @@ pub async fn generate_export_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::consolidation::eml_generator::MiruAreaAnnotations;
+
+    fn area(id: &str, name: &str, country: &str) -> (String, Option<String>, MiruAreaAnnotations) {
+        (
+            id.to_string(),
+            Some(name.to_string()),
+            MiruAreaAnnotations {
+                ccs_servers: vec![],
+                station_id: String::new(),
+                station_name: String::new(),
+                threshold: 0,
+                sbei_ids: vec![],
+                country: country.to_string(),
+                registered_voters: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn report_options_unset_leave_the_export_unscoped() {
+        let areas = vec![area("jp-tokyo", "Tokyo", "Japan")];
+        let (area_ids, kind) = report_options_filters(&ReportOptions::default(), &areas).unwrap();
+        assert!(area_ids.is_empty());
+        assert_eq!(kind, None);
+        let blank = ReportOptions {
+            country: Some("  ".into()),
+            account_kind: Some("".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            report_options_filters(&blank, &areas).unwrap(),
+            (vec![], None)
+        );
+    }
+
+    #[test]
+    fn report_options_keep_a_country_s_areas_and_an_account_kind() {
+        let areas = vec![
+            area("jp-tokyo", "Tokyo", "Japan"),
+            area("jp-osaka", "Osaka", "japan"),
+            area("ae", "Dubai", "UAE"),
+        ];
+        let options = ReportOptions {
+            country: Some(" Japan ".into()),
+            account_kind: Some("sbei".into()),
+            ..Default::default()
+        };
+        let (area_ids, kind) = report_options_filters(&options, &areas).unwrap();
+        assert_eq!(
+            area_ids,
+            vec!["jp-tokyo".to_string(), "jp-osaka".to_string()]
+        );
+        assert_eq!(kind, Some(LogAccountKind::SBEI));
+        let scoped = ActivityLogExportOptions {
+            area_ids,
+            account_kind: Some(LogAccountKind::VOTER),
+            ..Default::default()
+        };
+        assert!(scoped.is_scoped());
+
+        let nowhere = ReportOptions {
+            country: Some("Peru".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&nowhere, &areas).is_err());
+        let unknown = ReportOptions {
+            account_kind: Some("admin".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&unknown, &areas).is_err());
+    }
+
+    /// D.5 2.2: a Reports-tab row prints the tally authorization view when
+    /// its template's `log_view` asks for it.
+    #[test]
+    fn a_report_row_s_log_view_prints_the_tally_authorization_view() {
+        let row = |log_view: serde_json::Value| -> serde_json::Result<ReportOptions> {
+            serde_json::from_value(serde_json::json!({
+                "max_items_per_report": null,
+                "max_threads": null,
+                "log_view": log_view,
+            }))
+        };
+        let mut options = ActivityLogExportOptions::default();
+        options.set_view(row(serde_json::Value::Null).unwrap().log_view);
+        assert!(!options.tally_authorization);
+        assert!(!options.is_scoped());
+
+        options.set_view(row("TALLY_AUTHORIZATION".into()).unwrap().log_view);
+        assert!(options.tally_authorization);
+        assert!(options.is_scoped());
+
+        options.set_view(row("ALL_ENTRIES".into()).unwrap().log_view);
+        assert!(!options.tally_authorization);
+
+        // An unknown view is refused, not read as every entry.
+        assert!(row("EVERYTHING".into()).is_err());
+        // A template without one keeps its stored bytes.
+        let stored = serde_json::to_value(ReportOptions::default()).unwrap();
+        assert!(stored.get("log_view").is_none());
+    }
     use crate::services::electoral_log::exported_log_reader;
     use crate::services::electoral_log_board::get_event_board;
     use crate::services::reports::template_renderer::ReportOriginatedFrom;

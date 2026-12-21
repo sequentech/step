@@ -57,6 +57,7 @@ fn the_catalog_has_stable_ids() {
             "key-ceremony",
             "tally-key",
             "publish-design",
+            "generate-vvpat",
         ]
     );
     for action in SigningAction::iter() {
@@ -201,6 +202,13 @@ fn actions_map_to_their_scope_mode_document_and_group() {
             M::Deferred,
             D::NoDocument,
             G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::GenerateVvpat,
+            S::Event,
+            M::Deferred,
+            D::NoDocument,
+            G::ResultsAndReports,
         ),
     ];
     assert_eq!(table.len(), SigningAction::iter().count());

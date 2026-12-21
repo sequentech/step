@@ -43,6 +43,8 @@ const START_PERMISSIONS: Record<SigningAction, IPermissions | IPermissions[]> = 
     [SigningAction.CloseVoting]: IPermissions.ELECTION_STATE_WRITE,
     [SigningAction.GenerateElectionReturns]: IPermissions.ADMIN_CEREMONY,
     [SigningAction.GenerateReports]: IPermissions.REPORT_READ,
+    // Results > Actions > Download VVPAT.
+    [SigningAction.GenerateVvpat]: IPermissions.REPORT_READ,
     [SigningAction.TransmitResults]: IPermissions.MIRU_CREATE,
     [SigningAction.ApproveVoter]: IPermissions.APPLICATION_WRITE,
     [SigningAction.AuthorizeManualVerification]: IPermissions.VOTER_MANUALLY_VERIFY,

@@ -4,7 +4,9 @@
 import {gql} from "@apollo/client"
 
 /** Preview or apply a complete configuration package (hasura action
- * apply_configuration_package, harvest POST /apply-configuration-package). */
+ * apply_configuration_package, harvest POST /apply-configuration-package).
+ * $importSections is what to import; null imports every section carried.
+ * An Apply with an import selection names its Preview in $previewTaskId. */
 export const APPLY_CONFIGURATION_PACKAGE = gql`
     mutation ApplyConfigurationPackage(
         $tenantId: String!
@@ -12,6 +14,10 @@ export const APPLY_CONFIGURATION_PACKAGE = gql`
         $mode: String!
         $requirements: jsonb
         $encryptedPayloadSha256: String
+        $projects: String
+        $projectsTimezone: String
+        $importSections: [String!]
+        $previewTaskId: uuid
     ) {
         apply_configuration_package(
             tenant_id: $tenantId
@@ -19,6 +25,10 @@ export const APPLY_CONFIGURATION_PACKAGE = gql`
             mode: $mode
             requirements: $requirements
             encrypted_payload_sha256: $encryptedPayloadSha256
+            projects: $projects
+            projects_timezone: $projectsTimezone
+            import_sections: $importSections
+            preview_task_id: $previewTaskId
         ) {
             task_execution {
                 id
@@ -30,7 +40,9 @@ export const APPLY_CONFIGURATION_PACKAGE = gql`
 `
 
 /** Apply with the exact successful Preview task: required by a managed
- * roster or portable messaging. Ordinary legacy deliveries keep the original operation. */
+ * roster, portable messaging or an explicit import selection. Ordinary
+ * legacy deliveries keep the original operation, which names the Preview
+ * only when importing Projects. */
 export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
     mutation ApplyManagedConfigurationPackage(
         $tenantId: String!
@@ -39,6 +51,9 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
         $encryptedPayloadSha256: String
         $previewTaskId: uuid!
         $keepMessagingProviders: [String!]
+        $projects: String
+        $projectsTimezone: String
+        $importSections: [String!]
     ) {
         apply_configuration_package(
             tenant_id: $tenantId
@@ -48,6 +63,9 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
             encrypted_payload_sha256: $encryptedPayloadSha256
             preview_task_id: $previewTaskId
             keep_messaging_providers: $keepMessagingProviders
+            projects: $projects
+            projects_timezone: $projectsTimezone
+            import_sections: $importSections
         ) {
             task_execution {
                 id

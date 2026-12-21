@@ -541,3 +541,79 @@ fn display_deadline_override_uses_authority_and_known_null() {
         None
     );
 }
+
+#[test]
+fn lockdown_keeps_only_the_voting_window_editable() {
+    use EventProcessors::*;
+    for processor in [
+        START_VOTING_PERIOD,
+        END_VOTING_PERIOD,
+        ALLOW_VOTING_PERIOD_END,
+    ] {
+        assert!(is_voting_window_processor(&processor), "{processor}");
+    }
+    for processor in [
+        START_LOCKDOWN_PERIOD,
+        ALLOW_TALLY,
+        START_ENROLLMENT_PERIOD,
+        END_ENROLLMENT_PERIOD,
+        START_FINAL_TESTING,
+        SEND_TEMPLATE,
+    ] {
+        assert!(!is_voting_window_processor(&processor), "{processor}");
+    }
+}
+
+#[test]
+fn a_signed_voting_transition_in_the_past_or_too_soon_gets_a_warning() {
+    // 2026-12-08 07:21 UTC; the admin picked 2026-11-20 17:00 Manila.
+    let now = utc("2026-12-08T07:21:24Z");
+    let past = utc("2026-11-20T09:00:00Z");
+    for processor in [
+        EventProcessors::START_VOTING_PERIOD,
+        EventProcessors::END_VOTING_PERIOD,
+    ] {
+        let note = too_soon_to_sign_warning(&processor, past, None, now).unwrap();
+        assert!(note.contains("is in the past"), "{note}");
+        // Changed from a future date: still warned (the save goes through).
+        let previous = Some(utc("2026-12-20T09:00:00Z"));
+        assert!(too_soon_to_sign_warning(&processor, past, previous, now).is_some());
+        // Five minutes ahead is too soon to sign.
+        let soon = now + Duration::minutes(5);
+        let note = too_soon_to_sign_warning(&processor, soon, None, now).unwrap();
+        assert!(note.contains("less than 10 minutes"), "{note}");
+    }
+    let action = too_soon_to_sign_warning(&EventProcessors::END_VOTING_PERIOD, past, None, now);
+    let action = action.unwrap();
+    assert!(action.contains("signed Close voting action"), "{action}");
+    assert!(!action.contains("refused"), "{action}");
+}
+
+#[test]
+fn a_future_or_unchanged_voting_date_and_other_processors_get_no_warning() {
+    let now = utc("2026-12-08T07:21:24Z");
+    let future = now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES);
+    let past = utc("2026-11-20T09:00:00Z");
+    for processor in [
+        EventProcessors::START_VOTING_PERIOD,
+        EventProcessors::END_VOTING_PERIOD,
+    ] {
+        assert_eq!(
+            too_soon_to_sign_warning(&processor, future, None, now),
+            None
+        );
+        // Re-saving a stored (already fired or historical) date is fine.
+        assert_eq!(
+            too_soon_to_sign_warning(&processor, past, Some(past), now),
+            None
+        );
+    }
+    for processor in [
+        EventProcessors::START_ENROLLMENT_PERIOD,
+        EventProcessors::START_FINAL_TESTING,
+        EventProcessors::ALLOW_VOTING_PERIOD_END,
+        EventProcessors::START_LOCKDOWN_PERIOD,
+    ] {
+        assert_eq!(too_soon_to_sign_warning(&processor, past, None, now), None);
+    }
+}

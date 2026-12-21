@@ -19,18 +19,11 @@ import type {ILogRow} from "@/components/logs/LogEntryDialog"
 
 const KEY = "approvalsScreen"
 
-/** Identity documents whose first and middle name are compared together. */
-const JOINT_NAME_DOCUMENTS = ["seamanBook", "driversLicense"]
-/**
- * A passport's machine-readable zone gives the given names in one field. A
- * Philippine passport leaves the middle name out of it, other issuers write
- * every given name there: unless the enrollment has a middle name of its own,
- * they are compared with the voter's first name, alone or with the middle name.
- */
-const PASSPORT = "philippinePassport"
-const ID_CARD_TYPE_FIELD = "sequent.read-only.id-card-type"
-const FIRST_NAME = "firstName"
 const MIDDLE_NAME = "middleName"
+/** How sure viz-ocr is of the passport's middle name: A, B, or C when it wasn't read. */
+const MIDDLE_NAME_OCR_TIER = "middleNameOcrTier"
+/** Registry values that mean "no middle name" (`MATERNALNAME` may be empty or a placeholder). */
+const NO_MIDDLE_NAME = ["", "n/a", "na", "-", "_"]
 
 /** The voter attributes the registry lookup filters by name instead of as an attribute. */
 const VOTER_COLUMNS: Record<string, "first_name" | "last_name" | "email" | "username"> = {
@@ -74,7 +67,7 @@ export interface IDecisionDetails {
 }
 
 export interface IComparedDetail {
-    /** The compared field, or the fields compared together. */
+    /** The compared field: each detail compares one. */
     fields: string[]
     enrollment: string
     registry: string
@@ -121,6 +114,30 @@ export function initials(name: string): string {
     const letters = words.length === 1 ? [words[0]] : [words[0], words[words.length - 1]]
     return letters.map((word) => word.charAt(0).toUpperCase()).join("")
 }
+
+/**
+ * The Voter column's name: the enrollment's own middle name when it has one (read by viz-ocr
+ * or typed), otherwise the matched registry voter's, which approval keeps.
+ * `middleFromRegistry` says the middle name came from the voter list.
+ */
+export function applicantNameWithMiddle(
+    application: IApplication,
+    voter?: IRegistryVoter | null
+): {name: string; middleFromRegistry: boolean} {
+    const data = applicantData(application)
+    const registryMiddle = voter ? voterValue(voter, MIDDLE_NAME) : ""
+    if (foldMiddleName(data.middleName ?? "") || !foldMiddleName(registryMiddle)) {
+        return {name: applicantName(application), middleFromRegistry: false}
+    }
+    return {
+        name: [data.firstName, registryMiddle, data.lastName].filter((part) => part).join(" "),
+        middleFromRegistry: true,
+    }
+}
+
+/** The registry voter an application is stored under; empty when none. */
+export const matchedVoterId = (application: {applicant_id?: string | null}): string =>
+    application.applicant_id && application.applicant_id !== "null" ? application.applicant_id : ""
 
 /** A comma separated annotation as a list. */
 export function listAnnotation(application: IApplication, name: string): string[] {
@@ -278,6 +295,33 @@ export const comparable = (value: string): string =>
 export const sameValue = (enrollment: string, registry: string): boolean =>
     comparable(enrollment) === comparable(registry)
 
+/**
+ * A middle name as the rules compare it, like the other names: a hyphen is a space, periods
+ * and accents (Ñ is N) are left out, any case, trimmed and with single spaces. The registry's
+ * placeholders for "no middle name" are empty.
+ */
+export function foldMiddleName(value: string): string {
+    const folded = value
+        .replace(/-/g, " ")
+        .replace(/\./g, "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim()
+    return NO_MIDDLE_NAME.includes(folded.toLowerCase()) ? "" : folded
+}
+
+/** Whether two middle names are the same once folded; empty and "N/A" are the same. */
+export const sameMiddleName = (enrollment: string, registry: string): boolean =>
+    foldMiddleName(enrollment) === foldMiddleName(registry)
+
+/** The viz-ocr tier of the enrollment's middle name (A, B or C); empty when it has none. */
+export function middleNameOcrTier(application: IApplication): string {
+    const tier = (applicantData(application)[MIDDLE_NAME_OCR_TIER] ?? "").toUpperCase()
+    return ["A", "B", "C"].includes(tier) ? tier : ""
+}
+
 /** A registry voter's value of a compared field. */
 export function voterValue(voter: IRegistryVoter, field: string): string {
     const column = VOTER_COLUMNS[field]
@@ -288,24 +332,9 @@ export function voterValue(voter: IRegistryVoter, field: string): string {
     return text(Array.isArray(value) ? value[0] : value)
 }
 
-/** Whether the enrollment's first and middle name are compared together, as the rules do. */
-export function jointNames(data: Record<string, string | undefined>): boolean {
-    const document = data[ID_CARD_TYPE_FIELD] ?? ""
-    return (
-        JOINT_NAME_DOCUMENTS.includes(document) ||
-        (document === PASSPORT && !(data[MIDDLE_NAME] ?? "").trim())
-    )
-}
-
-/** Whether the enrollment's given names may leave the middle name out, as a passport's do. */
-const mayOmitMiddleName = (data: Record<string, string | undefined>): boolean =>
-    data[ID_CARD_TYPE_FIELD] === PASSPORT && jointNames(data)
-
 /**
- * Compares the enrollment with a registry voter on the compared fields, the
- * way the rules do: first and middle name together for the identity documents
- * that give them together, and a passport's given names also with the first
- * name alone.
+ * Compares the enrollment with a registry voter on the compared fields, each
+ * on its own, the way the rules do, whatever the identity document.
  */
 export function compareWithVoter(
     application: IApplication,
@@ -313,30 +342,15 @@ export function compareWithVoter(
     comparedFields: string[]
 ): IComparedDetail[] {
     const data = applicantData(application)
-    const joint = jointNames(data) && comparedFields.includes(FIRST_NAME)
-    const details: IComparedDetail[] = []
-    comparedFields.forEach((field) => {
-        if (joint && field === MIDDLE_NAME) {
-            return
-        }
-        const fields = joint && field === FIRST_NAME ? [FIRST_NAME, MIDDLE_NAME] : [field]
-        const enrollment = fields
-            .map((name) => data[name] ?? "")
-            .join(" ")
-            .trim()
-        const registry = fields
-            .map((name) => voterValue(voter, name))
-            .join(" ")
-            .trim()
+    return comparedFields.map((field) => {
+        const enrollment = data[field] ?? ""
+        const registry = voterValue(voter, field)
         const same =
-            sameValue(enrollment, registry) ||
-            (joint &&
-                field === FIRST_NAME &&
-                mayOmitMiddleName(data) &&
-                sameValue(enrollment, voterValue(voter, FIRST_NAME)))
-        details.push({fields, enrollment, registry, same})
+            field === MIDDLE_NAME
+                ? sameMiddleName(enrollment, registry)
+                : sameValue(enrollment, registry)
+        return {fields: [field], enrollment, registry, same}
     })
-    return details
 }
 
 /** A voter is already enrolled when an attribute that enrolling sets is set. */
@@ -564,43 +578,6 @@ export function sentToPersonByPolicy(application: IApplication): boolean {
         outcome.reason === EMatrixReason.NO_VOTER &&
         outcome.policy === ENoMatchingVoterPolicy.PENDING_APPROVAL
     )
-}
-
-/**
- * The registry voter's middle name a passport's given names were compared without: the
- * passport gives no middle name, so the detail is the same on the first name alone. Empty
- * when the detail wasn't compared that way.
- */
-export function middleNameNotChecked(
-    application: IApplication,
-    voter: IRegistryVoter,
-    detail: IComparedDetail
-): string {
-    const data = applicantData(application)
-    const middle = voterValue(voter, MIDDLE_NAME)
-    return detail.same &&
-        detail.fields.length === 2 &&
-        detail.fields[0] === FIRST_NAME &&
-        mayOmitMiddleName(data) &&
-        middle &&
-        !sameValue(detail.enrollment, detail.registry) &&
-        sameValue(detail.enrollment, voterValue(voter, FIRST_NAME))
-        ? middle
-        : ""
-}
-
-/** "The passport has no middle name, so it's compared on the first name alone: …". */
-export function firstNameOnlyText(
-    detail: IComparedDetail,
-    voter: IRegistryVoter,
-    middleName: string,
-    t: Translate
-): string {
-    return t(`${KEY}.review.passportFirstName`, {
-        enrollment: detail.enrollment,
-        registry: voterValue(voter, FIRST_NAME),
-        middle: middleName,
-    })
 }
 
 /** The attributes, among those enrolling sets, that a voter already has: why they count as enrolled. */

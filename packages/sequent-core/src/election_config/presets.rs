@@ -567,6 +567,14 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                 "process": "ocr",
                 "type": "text",
             },
+            // The printed middle name, read by viz-ocr: the passport's
+            // machine readable zone has none.
+            {
+                "UserAttribute": "middleName",
+                "attributePath": "/middle_name",
+                "process": "viz",
+                "type": "text",
+            },
             {
                 "UserAttribute": "sequent.read-only.id-card-number",
                 "attributePath": "/document_number",
@@ -805,6 +813,11 @@ pub const PRESETS: &[AuthPreset] = &[
             "sequent.read-only.id-card-type",
             "sequent.read-only.id-card-number",
             "sequent.read-only.id-card-number-validated",
+            // How viz-ocr read the passport's middle name, for the
+            // verification matrix (PQRI Annex A).
+            "middleNameOcrTier",
+            "middleNameOcrPresent",
+            "middleNameSource",
         ],
         secrets: &[ConfigSecret {
             config_alias: SCANOVATE_CONFIG_ALIAS,
@@ -1266,6 +1279,26 @@ mod tests {
                     .unwrap()
             })
             .collect()
+    }
+
+    #[test]
+    fn the_passport_middle_name_is_read_with_viz_ocr() {
+        let patch = biometric(&[]);
+        let stored: Value = serde_json::from_str(
+            config(&patch, SCANOVATE_CONFIG_ALIAS)["attributes-to-store"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+
+        assert!(stored["philippinePassport"].as_array().unwrap().contains(
+            &json!({
+                "UserAttribute": "middleName",
+                "process": "viz",
+                "attributePath": "/middle_name",
+                "type": "text",
+            })
+        ));
     }
 
     #[test]

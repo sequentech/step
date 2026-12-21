@@ -115,12 +115,42 @@ async fn lock(tx: &Transaction<'_>, tenant: Uuid, event: Uuid) -> Result<()> {
     lock_signing_event(tx, tenant, event).await
 }
 
-async fn voter_scope(
+/// Refuses a caller whose permission labels reach none of the Posts of the
+/// voter's area ([`SigningCaller::reaches_voter`]), whether or not the
+/// action needs signatures. Unknown (no area, no Post) is refused too.
+pub async fn check_voter_reach(
     tx: &Transaction<'_>,
+    caller: &SigningCaller,
     tenant: Uuid,
     event: Uuid,
     voter: &str,
-) -> SigningResult<(Uuid, Uuid)> {
+) -> SigningResult<()> {
+    if !caller.limited_to_posts() {
+        return Ok(());
+    }
+    // A labelled caller is refused whatever is unknown about the voter: no
+    // area, an area that is not an id, or an area in no Post.
+    let refuse =
+        || SigningError::Forbidden("This voter belongs to a Post you can't access.".into());
+    let areas = voter_areas(tenant, event, voter).await?;
+    if areas.is_empty() {
+        return Err(refuse());
+    }
+    for area in areas {
+        let Ok(area) = Uuid::parse_str(&area) else {
+            return Err(refuse());
+        };
+        let posts = posts_of_area(tx, tenant, event, area).await?;
+        if posts.is_empty()
+            || !caller.reaches_voter(posts.iter().map(|post| post.permission_label.as_deref()))
+        {
+            return Err(refuse());
+        }
+    }
+    Ok(())
+}
+
+async fn voter_areas(tenant: Uuid, event: Uuid, voter: &str) -> SigningResult<Vec<String>> {
     let mut client = get_keycloak_pool()
         .await
         .get()
@@ -133,13 +163,24 @@ async fn voter_scope(
          WHERE r.name=$1 AND u.id=$2 AND ua.name=$3",
         &[&realm,&voter,&sequent_core::types::keycloak::AREA_ID_ATTR_NAME],
     ).await?;
-    let [assigned] = rows.as_slice() else {
+    rows.iter()
+        .map(|row| row.try_get::<_, String>(0).map_err(SigningError::from))
+        .collect()
+}
+
+async fn voter_scope(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    event: Uuid,
+    voter: &str,
+) -> SigningResult<(Uuid, Uuid)> {
+    let rows = voter_areas(tenant, event, voter).await?;
+    let [area] = rows.as_slice() else {
         return Err(SigningError::bad_input(
             "This voter must have exactly one assigned area in this election event.",
         ));
     };
-    let area: String = assigned.try_get(0)?;
-    let area = Uuid::parse_str(&area)
+    let area = Uuid::parse_str(area)
         .map_err(|_| SigningError::bad_input("The voter’s area is not valid."))?;
     // The area's elections must be one Post (an official and its TEST
     // election are); the request is scoped to the same one of them each time.
@@ -288,6 +329,9 @@ pub async fn initiate(
             });
         }
     } else {
+        // Without required signatures gate() proceeds before building the
+        // request, so the Post is checked here too.
+        check_voter_reach(tx, caller, tenant, event, voter).await?;
         // gate() checks effective policy, the user's permission labels and the
         // exact server-built Post before entering the standard quorum ledger.
         let outcome = gate(tx, caller, ACTION, tenant, event, || async {

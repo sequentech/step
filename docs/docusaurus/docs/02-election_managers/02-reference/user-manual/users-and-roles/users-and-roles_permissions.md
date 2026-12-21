@@ -85,10 +85,17 @@ user can access, so setting them needs the same permissions as changing them on 
 | Assign roles while creating a user | The create permission, `user-write` and `role-write` |
 | Import a CSV whose `group_name` column names a group other than `voter` | The create permission, `user-write` and `role-write` |
 | Import a CSV with a non-empty `permission_labels` value | The create permission and `permission-label-write` |
+| Set the `trustee` attribute while creating a user | The create permission and `trustee-write` |
+| Import a CSV with a non-empty `trustee` value | The create permission and `trustee-write` |
+| Apply a configuration package that gives a new administrator a `trustee` | The permissions the package already needs and `trustee-write` |
+
+The `trustee` attribute names the trustee a user acts as in the key and tally ceremonies. Changing it
+on an existing user also needs `trustee-write`; an edit that sends back the user's current value
+needs only the usual edit permission.
 
 If a row needs a permission the importing user lacks, the whole import is rejected and the error
-names the row and the column. Empty `group_name` and `permission_labels` cells need no extra
-permission. The voters file inside an election event import follows the same rules, according to the
+names the row and the column. Empty `group_name`, `permission_labels` and `trustee` cells need no
+extra permission. The voters file inside an election event import follows the same rules, according to the
 permissions of the user who imports the event.
 
 Users always belong to the tenant they are created or imported into. Creating a user with a
@@ -98,13 +105,14 @@ empty or hold the id of that tenant, and the import is rejected for any other va
 ## Monitoring Dashboard Permissions
 
 Once an election event is set up for monitoring, its **Dashboard** tab shows the event's monitoring
-dashboards, and each election's **Dashboard** tab shows them for that election's Post. Two
+dashboards, and each election's **Dashboard** tab shows them for that election's Post. Three
 permissions govern them:
 
 | Permission | Allows |
 |---|---|
 | `monitoring-view` | See the monitoring dashboards, view a widget's data and export it. |
 | `monitoring-configure` | Edit widgets, dashboards and themes, and reset the event to a preset. |
+| `monitoring-helpdesk-write` | Record helpdesk issues and change their status, from **Helpdesk issues** in the dashboard header. The Helpdesk figures count these issues until a helpdesk system is connected. |
 
 The tab itself still needs `admin-dashboard-view` on the event, or `election-dashboard-tab` on an
 election. With the tab but without `monitoring-view`, a user sees the standard dashboard. Permission
@@ -114,11 +122,14 @@ cannot choose any other.
 Configuring changes the event, so it also needs `election-event-write`, and it is not possible once
 the event is locked down.
 
-New tenant realms come with both permissions: the default tenant realm template and the COMELEC
-template grant both to the `admin` group and only `monitoring-view` to `admin-light`. A deployment
-that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload the updated
-template before new tenants get them. Existing realms are not changed; grant the permissions to the
-intended roles by hand.
+New tenant realms come with all three permissions: the default tenant realm template and the
+COMELEC template grant all three to the `admin` group and only `monitoring-view` to `admin-light`. A
+deployment that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload
+the updated template before new tenants get them. Existing tenant realms get
+`monitoring-helpdesk-write`, and their `admin` group gets it too, when Windmill's scheduler (beat)
+starts after an upgrade; `step-cli step migrate-realm-permissions` does the same by hand.
+`monitoring-view` and `monitoring-configure` are not added to existing realms; grant them to the
+intended roles by hand. Users must log in again for a change to apply.
 
 See [Monitoring](../../02-election-event/02-election_management_election-event_monitoring.md) for what
 each permission shows and allows.
@@ -156,7 +167,7 @@ several people. Each part of it has its own permission, and signing each action 
 | `signing-requests-read` | See the Requests sub-tab. Users limited by permission labels see their Posts' requests. |
 | `signing-requests-cancel` | Cancel someone else's waiting request. The person who started a request can always cancel it. |
 | `signing-requests-export` | Export the requests as CSV. |
-| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-transmit-results`, `sign-approve-voter`, `sign-authorize-manual-verification`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
+| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-generate-vvpat`, `sign-transmit-results`, `sign-approve-voter`, `sign-authorize-manual-verification`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
 
 Changing who can sign an action takes `role-write`, from the rule drawer or here. With `role-write`
 but without `user-permission-write`, a user can turn only the `sign-<action>` permissions on or off; the

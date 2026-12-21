@@ -229,7 +229,7 @@ const CopyFullValue: React.FC<{
                     "@media (hover: none)": {opacity: 1},
                 }}
             >
-                <Icon fontSize="inherit" />
+                <Icon className="app-version-copy-icon" fontSize="inherit" />
             </MuiIconButton>
             <Box
                 component="span"

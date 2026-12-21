@@ -7,11 +7,8 @@ import {useTranslation} from "react-i18next"
 import {Box} from "@mui/material"
 import {styled} from "@mui/material/styles"
 import {EFieldMatch, FieldLabel} from "./approvalMatrix"
-import {IDecisionDetails, joinList} from "./approvalReview"
+import {IDecisionDetails} from "./approvalReview"
 import {Help} from "./approvalStyles"
-
-const FIRST_NAME = "firstName"
-const MIDDLE_NAME = "middleName"
 
 const RecordedTable = styled("table")({
     "width": "100%",
@@ -35,8 +32,6 @@ export interface ApprovalRecordedComparisonProps {
     decidedAt: string
     /** What the rules decided, such as "Last rule of version 1 · Reject". */
     outcome: string
-    /** Whether first and middle name were compared together. */
-    jointNames: boolean
 }
 
 /**
@@ -49,17 +44,9 @@ export const ApprovalRecordedComparison: React.FC<ApprovalRecordedComparisonProp
     fieldLabel,
     decidedAt,
     outcome,
-    jointNames,
 }) => {
     const {t} = useTranslation()
     const yesNo = (value: boolean) => t(`approvalsScreen.matrix.dialog.${value ? "yes" : "no"}`)
-    const fields = comparedFields.filter(
-        (field) => !(jointNames && field === MIDDLE_NAME && !decision.fields[field])
-    )
-    const label = (field: string) =>
-        jointNames && field === FIRST_NAME && comparedFields.includes(MIDDLE_NAME)
-            ? joinList([fieldLabel(FIRST_NAME), fieldLabel(MIDDLE_NAME)], t)
-            : fieldLabel(field)
     const result = (field: string) => {
         const value = decision.fields[field]
         return value === EFieldMatch.MATCHES
@@ -89,12 +76,12 @@ export const ApprovalRecordedComparison: React.FC<ApprovalRecordedComparisonProp
                         <td>{yesNo(decision.voterFound && decision.alreadyEnrolled)}</td>
                     </tr>
                     {decision.voterFound &&
-                        fields.map((field) => (
+                        comparedFields.map((field) => (
                             <tr
                                 key={field}
                                 data-same={decision.fields[field] !== EFieldMatch.DIFFERS}
                             >
-                                <th scope="row">{label(field)}</th>
+                                <th scope="row">{fieldLabel(field)}</th>
                                 <td>{result(field)}</td>
                             </tr>
                         ))}

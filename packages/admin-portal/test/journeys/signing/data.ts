@@ -26,6 +26,7 @@ import type {
     IStaffCertificate,
     IStaffCrl,
     IStaffIssuer,
+    IWaitingSigningRequest,
 } from "../../../src/lib/signing/types"
 import {TENANT_ID, type AdminPortal} from "../fixtures"
 import {electionEvent, listOf, mockEvent, type Row} from "../events/data"
@@ -450,24 +451,41 @@ export class SigningServer {
                 const next = this.scripted.get(operation)?.shift()
                 return next?.(call) ?? handle(call)
             })
-        on("GetWaitingSigningRequests", (call) => ({
-            data: {
-                sequent_backend_signing_request: Array.from(this.requests.values())
-                    .filter(
-                        (state) =>
-                            state.status === "waiting" &&
-                            `sign-${state.spec.action}` === call.headers["x-hasura-role"]
-                    )
-                    .map((state) => ({
-                        ...state.row,
-                        approvals: state.approvals.map((approval, index) => ({
-                            id: `${state.spec.id.slice(0, -3)}${String(index + 1).padStart(3, "0")}`,
-                            user_id: approval.person.userId,
-                            signed_at: approval.signedAt,
-                        })),
-                    })),
-            },
-        }))
+        // As `POST /signing-requests/waiting` answers: the waiting requests of
+        // every action the token's roles sign, whichever role sent the call.
+        on("SigningWaitingRequests", (call) => {
+            const roles = this.roles(call)
+            return {
+                data: {
+                    signingWaitingRequests: {
+                        requests: Array.from(this.requests.values())
+                            .filter(
+                                (state) =>
+                                    state.status === "waiting" &&
+                                    roles.includes(`sign-${state.spec.action}`)
+                            )
+                            .map((state): IWaitingSigningRequest => {
+                                const {request} = state
+                                return {
+                                    id: request.id,
+                                    action: request.action,
+                                    election_id: request.election_id,
+                                    area_id: request.area_id,
+                                    code: request.code,
+                                    required: request.required,
+                                    created_at: request.created_at,
+                                    expires_at: request.expires_at,
+                                    approvals: state.approvals.map((approval, index) => ({
+                                        id: `${state.spec.id.slice(0, -3)}${String(index + 1).padStart(3, "0")}`,
+                                        user_id: approval.person.userId,
+                                        signed_at: approval.signedAt,
+                                    })),
+                                }
+                            }),
+                    },
+                },
+            }
+        })
         on("SigningEventInfo", () => ({
             data: {
                 signingEventInfo: {
@@ -650,6 +668,14 @@ export class SigningServer {
         const token = call.headers.authorization?.replace(/^Bearer /, "") ?? ""
         const sub = this.portal.oidc.verifyAccessToken(token)?.sub
         return this.people.find((person) => person.userId === sub)
+    }
+
+    /** The Hasura roles the call's bearer token carries. */
+    private roles(call: GraphQLCall): string[] {
+        const token = call.headers.authorization?.replace(/^Bearer /, "") ?? ""
+        const claims = this.portal.oidc.verifyAccessToken(token)?.["https://hasura.io/jwt/claims"]
+        const roles = (claims as Record<string, unknown> | undefined)?.["x-hasura-allowed-roles"]
+        return Array.isArray(roles) ? roles.map(String) : []
     }
 
     /** The certificate checks of design §7, in CertificateCheckId order. */

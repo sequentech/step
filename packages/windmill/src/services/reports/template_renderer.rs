@@ -36,8 +36,9 @@ use crate::services::tasks_execution::{update as update_task, update_complete, u
 use crate::services::temp_path::PUBLIC_ASSETS_QRCODE_LIB;
 use crate::services::vault;
 use crate::services::voter_secret_attributes::{
-    decrypt_user_attributes, get_secret_attribute_config, strip_undeclared_secret_attributes,
+    decrypt_user_attributes, get_secret_attribute_config,
 };
+use crate::services::voter_template_variables::voter_template_variables;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
@@ -149,7 +150,7 @@ pub enum GenerateReportMode {
     REAL,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ReportOrigins {
     pub tenant_id: String,
     pub election_event_id: String,
@@ -207,6 +208,29 @@ pub fn generation_copies(report: Option<&Report>) -> u32 {
     report.map(Report::copy_count).unwrap_or(1)
 }
 
+/// Default page header: the document title, inside the 0.6in side margins.
+pub const DEFAULT_PDF_HEADER_TEMPLATE: &str =
+    r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in"><span class="title"></span></div>"#;
+/// Default page footer: "Page X of Y". Never Chrome's date/url fields.
+pub const DEFAULT_PDF_FOOTER_TEMPLATE: &str = r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in;text-align:right">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#;
+
+/// Turns the page header/footer on when the template leaves it unset and the
+/// renderer opts in, and fills any missing header/footer template whenever
+/// it is on, so Chrome never prints its own date and file URL.
+pub fn apply_page_header_footer(pdf_options: &mut PrintToPdfOptionsLocal, opt_in: bool) {
+    if pdf_options.display_header_footer.is_none() && opt_in {
+        pdf_options.display_header_footer = Some(true);
+    }
+    if pdf_options.display_header_footer == Some(true) {
+        pdf_options
+            .header_template
+            .get_or_insert_with(|| DEFAULT_PDF_HEADER_TEMPLATE.to_string());
+        pdf_options
+            .footer_template
+            .get_or_insert_with(|| DEFAULT_PDF_FOOTER_TEMPLATE.to_string());
+    }
+}
+
 /// Trait that defines the behavior for rendering templates
 #[async_trait]
 pub trait TemplateRenderer: Debug {
@@ -222,6 +246,12 @@ pub trait TemplateRenderer: Debug {
 
     fn contains_sensitive_data(&self) -> bool {
         false
+    }
+
+    /// Whether the PDF gets the default page header (title) and footer
+    /// ("Page X of Y") in the margin. Full-page layouts opt out.
+    fn page_header_footer(&self) -> bool {
+        true
     }
 
     /// The protected action whose signatures this report needs when the
@@ -322,36 +352,40 @@ pub trait TemplateRenderer: Debug {
     }
 
     /// Add the canonical `user` variable object for a true per-voter report.
-    /// Stored ciphertext is never added to the rendering map: undeclared
-    /// fields are absent and declared fields are decrypted only here.
+    /// Non-secret attributes are always included. Stored ciphertext is never
+    /// added to the rendering map: undeclared secret attributes are absent and
+    /// declared ones are decrypted only here.
     #[instrument(err, skip_all)]
-    async fn inject_voter_secret_variables(
+    async fn inject_voter_variables(
         &self,
         user_data_map: &mut Map<String, Value>,
         declared_names: &HashSet<String>,
         may_read_secret_attributes: bool,
     ) -> Result<()> {
-        if declared_names.is_empty() {
-            return Ok(());
-        }
-        if !may_read_secret_attributes {
+        if !declared_names.is_empty() && !may_read_secret_attributes {
             return Err(anyhow!(
                 "Generating this voter report requires voter-secret-attribute-read"
             ));
         }
-        let voter_id = self.get_voter_id().ok_or_else(|| {
-            anyhow!("Encrypted voter attributes are only supported by per-voter reports")
-        })?;
+        let Some(voter_id) = self.get_voter_id() else {
+            if declared_names.is_empty() {
+                return Ok(());
+            }
+            return Err(anyhow!(
+                "Encrypted voter attributes are only supported by per-voter reports"
+            ));
+        };
         let tenant_id = self.get_tenant_id();
         let election_event_id = self.get_election_event_id();
         let realm = get_event_realm(&tenant_id, &election_event_id);
-        let configured_names = get_secret_attribute_config(&tenant_id, &election_event_id)
+        let secret_config = get_secret_attribute_config(&tenant_id, &election_event_id)
             .await
-            .context("Error reading the secret-attribute configuration for voter report")?
-            .validated_names()?;
-        let client = KeycloakAdminClient::new()
-            .await
-            .context("Error initializing Keycloak client for voter report")?;
+            .context("Error reading the secret-attribute configuration for voter report")?;
+        let configured_names = if declared_names.is_empty() {
+            secret_config.redacted_names().clone()
+        } else {
+            secret_config.validated_names()?
+        };
         if let Some(name) = declared_names
             .iter()
             .find(|name| !configured_names.contains(*name))
@@ -360,28 +394,22 @@ pub trait TemplateRenderer: Debug {
                 "Report declares `{name}`, which is not configured as an encrypted voter attribute"
             ));
         }
+        let client = KeycloakAdminClient::new()
+            .await
+            .context("Error initializing Keycloak client for voter report")?;
 
         let mut voter = client
             .get_user(&realm, &voter_id)
             .await
             .context("Error reading voter for voter report")?;
-        decrypt_user_attributes(&mut voter, &tenant_id, &election_event_id, declared_names).await?;
-        strip_undeclared_secret_attributes(&mut voter, &configured_names, declared_names);
-        let attributes = voter.attributes.unwrap_or_default();
-        let mut user_variables = Map::new();
-        user_variables.insert("first_name".to_string(), json!(voter.first_name));
-        user_variables.insert("last_name".to_string(), json!(voter.last_name));
-        user_variables.insert("username".to_string(), json!(voter.username));
-        user_variables.insert("email".to_string(), json!(voter.email));
-        for (name, values) in &attributes {
-            if let Some(value) = values.first() {
-                user_variables
-                    .entry(name.clone())
-                    .or_insert_with(|| json!(value));
-            }
+        if !declared_names.is_empty() {
+            decrypt_user_attributes(&mut voter, &tenant_id, &election_event_id, declared_names)
+                .await?;
         }
-        user_variables.insert("attributes".to_string(), json!(attributes));
-        user_data_map.insert("user".to_string(), Value::Object(user_variables));
+        user_data_map.insert(
+            "user".to_string(),
+            voter_template_variables(&voter, &configured_names, declared_names),
+        );
         Ok(())
     }
 
@@ -585,7 +613,7 @@ pub trait TemplateRenderer: Debug {
         self.inject_time_variables(hasura_transaction, &mut user_data_map)
             .await?;
         if generate_mode == GenerateReportMode::REAL {
-            self.inject_voter_secret_variables(
+            self.inject_voter_variables(
                 &mut user_data_map,
                 declared_secret_names,
                 may_read_secret_attributes,
@@ -665,7 +693,7 @@ pub trait TemplateRenderer: Debug {
         self.inject_time_variables(hasura_transaction, &mut user_data_map)
             .await?;
         if generate_mode == GenerateReportMode::REAL {
-            self.inject_voter_secret_variables(
+            self.inject_voter_variables(
                 &mut user_data_map,
                 declared_secret_names,
                 may_read_secret_attributes,
@@ -840,6 +868,8 @@ pub trait TemplateRenderer: Debug {
             .fill_extra_config_with_default(tpl_pdf_options, tpl_report_options, tpl_email, tpl_sms)
             .await
             .map_err(|e| anyhow!("Error getting the extra config: {e:?}"))?;
+        let mut ext_cfg = ext_cfg;
+        apply_page_header_footer(&mut ext_cfg.pdf_options, self.page_header_footer());
         debug!("Extra config read: {ext_cfg:?}");
 
         // Get the default user template document if needed
@@ -1956,5 +1986,87 @@ mod batch_pool_runtime_tests {
         tokio::time::sleep(Duration::from_millis(10)).await;
         done.store(true, Ordering::SeqCst);
         assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod page_header_footer_tests {
+    use super::*;
+    use crate::services::reports::{
+        ballot_images::BallotImagesTemplate, initialization::InitializationTemplate,
+        voter_information_letter::VoterInformationLetterTemplate, vvpat::VvpatTemplate,
+    };
+
+    fn ids() -> ReportOrigins {
+        ReportOrigins {
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            election_id: None,
+            template_alias: None,
+            voter_id: None,
+            report_origin: ReportOriginatedFrom::ReportsTab,
+            executer_username: None,
+            tally_session_id: None,
+        }
+    }
+
+    fn defaulted(opt_in: bool) -> PrintToPdfOptionsLocal {
+        let mut options = PrintToPdfOptionsLocal::default();
+        apply_page_header_footer(&mut options, opt_in);
+        options
+    }
+
+    #[test]
+    fn reports_get_the_default_header_and_footer() {
+        let options = defaulted(InitializationTemplate::new(ids()).page_header_footer());
+        assert_eq!(options.display_header_footer, Some(true));
+        let header = options.header_template.unwrap();
+        let footer = options.footer_template.unwrap();
+        assert!(header.contains(r#"class="title""#));
+        assert!(footer.contains(r#"class="pageNumber""#));
+        assert!(footer.contains(r#"class="totalPages""#));
+        for template in [&header, &footer] {
+            assert!(!template.contains(r#"class="date""#));
+            assert!(!template.contains(r#"class="url""#));
+        }
+    }
+
+    #[test]
+    fn full_page_layouts_get_no_header_or_footer() {
+        for opt_in in [
+            BallotImagesTemplate::new(ids()).page_header_footer(),
+            VvpatTemplate::new(ids()).page_header_footer(),
+            VoterInformationLetterTemplate::new_preview(ids()).page_header_footer(),
+        ] {
+            assert!(!opt_in);
+            let options = defaulted(opt_in);
+            assert_eq!(options.display_header_footer, None);
+            assert_eq!(options.header_template, None);
+            assert_eq!(options.footer_template, None);
+        }
+    }
+
+    #[test]
+    fn explicit_settings_are_kept() {
+        let mut off = PrintToPdfOptionsLocal {
+            display_header_footer: Some(false),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut off, true);
+        assert_eq!(off.display_header_footer, Some(false));
+        assert_eq!(off.footer_template, None);
+
+        // On without templates (electoral_results): never Chrome's date/url.
+        let mut on = PrintToPdfOptionsLocal {
+            display_header_footer: Some(true),
+            header_template: Some("<span></span>".to_string()),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut on, false);
+        assert_eq!(on.header_template.as_deref(), Some("<span></span>"));
+        assert_eq!(
+            on.footer_template.as_deref(),
+            Some(DEFAULT_PDF_FOOTER_TEMPLATE)
+        );
     }
 }

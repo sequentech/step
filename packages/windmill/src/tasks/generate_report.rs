@@ -176,12 +176,18 @@ pub async fn generate_report(
             let report = BallotImagesTemplate::new(ids);
             execute_report!(report)
         }
+        Ok(ReportType::VVPAT) => {
+            let report = crate::services::reports::vvpat::VvpatTemplate::new(ids);
+            execute_report!(report)
+        }
         Ok(ReportType::BALLOT_RECEIPT) => {
             let report = BallotTemplate::new(ids, None);
             execute_report!(report)
         }
         Ok(ReportType::ACTIVITY_LOGS) => {
-            let report = configured_activity_logs(ids, &report_clone)?;
+            let report = configured_activity_logs(ids, &report_clone)?
+                .with_report_options(&hasura_transaction)
+                .await?;
             execute_report!(report)
         }
         Ok(ReportType::MANUAL_VERIFICATION) => {

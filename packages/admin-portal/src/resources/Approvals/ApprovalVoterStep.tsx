@@ -16,14 +16,14 @@ import {
     IComparedDetail,
     IRegistryVoter,
     displayValue,
-    firstNameOnlyText,
     initials,
     joinList,
-    middleNameNotChecked,
+    middleNameOcrTier,
     voterName,
     voterValue,
 } from "./approvalReview"
 import {Avatar, Help, Muted, Notice, OptionCard, OptionTitle, Tag} from "./approvalStyles"
+import {ERegistryLookup} from "./registryLookup"
 
 /** The choice of step 2 when no registry voter is the applicant. */
 export const NO_VOTER = "none"
@@ -80,13 +80,11 @@ export interface ApprovalVoterStepProps {
     onChoose: (chosen: string) => void
     search: string
     onSearch: (search: string) => void
-    loading: boolean
-    failed: boolean
-    /** Whether first and middle name are compared together for this enrollment. */
-    jointNames: boolean
+    /** Where the lookup of the candidates stands. */
+    lookup: ERegistryLookup
     /** A decided enrollment is shown without the choice. */
     readOnly?: boolean
-    /** The enrollment compared, to explain how a passport's names were compared. */
+    /** The enrollment compared, to say how viz-ocr read a passport's middle name. */
     application?: IApplication
     /** Why a registry voter counts as already enrolled: an attribute set, or an approval. */
     enrolledBecause?: (candidate: ICandidate) => string
@@ -101,9 +99,7 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
     onChoose,
     search,
     onSearch,
-    loading,
-    failed,
-    jointNames,
+    lookup,
     readOnly = false,
     application,
     enrolledBecause,
@@ -142,9 +138,14 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                     ? t("approvalsScreen.review.registrySearching")
                     : t("approvalsScreen.review.registryHelp", {fields})}
             </Help>
-            {failed && (
+            {lookup === ERegistryLookup.FAILED && (
                 <Notice data-tone="error" role="alert" sx={{marginBottom: "12px"}}>
                     {t("approvalsScreen.review.registryError")}
+                </Notice>
+            )}
+            {lookup === ERegistryLookup.OUT_OF_REACH && (
+                <Notice data-tone="warning" role="status" sx={{marginBottom: "12px"}}>
+                    {t("approvalsScreen.review.registryOutOfReach")}
                 </Notice>
             )}
             <Box
@@ -152,13 +153,13 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                 aria-label={String(t("approvalsScreen.review.candidates"))}
                 sx={{display: "flex", flexDirection: "column", gap: "10px"}}
             >
-                {loading && (
+                {lookup === ERegistryLookup.LOADING && (
                     <CircularProgress
                         size={24}
                         aria-label={String(t("approvalsScreen.review.registryLoading"))}
                     />
                 )}
-                {!loading && !failed && candidates.length === 0 && (
+                {lookup === ERegistryLookup.DONE && candidates.length === 0 && (
                     <Muted>{t("approvalsScreen.review.noCandidates")}</Muted>
                 )}
                 {candidates.map((candidate) => {
@@ -272,32 +273,27 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                         </thead>
                         <tbody>
                             {compared.details.map((detail) => {
-                                const omitted = middleNameNotChecked(
-                                    application ?? {},
-                                    compared.voter,
-                                    detail
-                                )
+                                const tier = middleNameOcrTier(application ?? {})
+                                const ocrNote =
+                                    tier &&
+                                    detail.fields.length === 1 &&
+                                    detail.fields[0] === "middleName" ? (
+                                        <Box sx={{marginTop: "4px"}}>
+                                            <Muted>
+                                                {t("approvalsScreen.review.middleNameOcr", {tier})}
+                                            </Muted>
+                                        </Box>
+                                    ) : null
                                 return (
                                     <tr key={detail.fields.join("+")} data-same={detail.same}>
                                         <th scope="row">
                                             {joinList(detail.fields.map(fieldLabel), t)}
                                         </th>
-                                        <td>{displayValue(detail.enrollment, i18n.language)}</td>
                                         <td>
-                                            {registryCell(detail, compared.voter)}
-                                            {omitted && (
-                                                <Box sx={{marginTop: "4px"}}>
-                                                    <Muted>
-                                                        {firstNameOnlyText(
-                                                            detail,
-                                                            compared.voter,
-                                                            omitted,
-                                                            t
-                                                        )}
-                                                    </Muted>
-                                                </Box>
-                                            )}
+                                            {displayValue(detail.enrollment, i18n.language)}
+                                            {ocrNote}
                                         </td>
+                                        <td>{registryCell(detail, compared.voter)}</td>
                                         <td>
                                             <Result data-same={detail.same}>
                                                 {detail.same ? (
@@ -305,11 +301,9 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                                                 ) : (
                                                     <CloseIcon aria-hidden />
                                                 )}
-                                                {omitted
-                                                    ? t("approvalsScreen.review.sameWithoutMiddle")
-                                                    : detail.same
-                                                      ? t("approvalsScreen.review.same")
-                                                      : t("approvalsScreen.review.differs")}
+                                                {detail.same
+                                                    ? t("approvalsScreen.review.same")
+                                                    : t("approvalsScreen.review.differs")}
                                             </Result>
                                         </td>
                                     </tr>
@@ -318,10 +312,7 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                         </tbody>
                     </CompareTable>
                     <Box sx={{marginTop: "12px"}}>
-                        <Muted>
-                            {t("approvalsScreen.review.compareNote")}
-                            {jointNames ? ` ${t("approvalsScreen.review.compareJoint")}` : ""}
-                        </Muted>
+                        <Muted>{t("approvalsScreen.review.compareNote")}</Muted>
                     </Box>
                 </>
             )}

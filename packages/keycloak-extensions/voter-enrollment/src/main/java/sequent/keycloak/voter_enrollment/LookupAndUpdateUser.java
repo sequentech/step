@@ -36,8 +36,6 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.Config;
 import org.keycloak.authentication.AuthenticationFlowContext;
@@ -274,6 +272,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       return;
     }
 
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      // The voter chose an authenticator app: it is set up before the application is sent.
+      EnrollmentAuthenticatorApp.challenge(context);
+      return;
+    }
+
     RealmModel realm = context.getRealm();
     String realmId = realm.getId();
     String tenantId = getTenantId(context.getSession(), realmId);
@@ -300,7 +304,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.getAuthenticationSession().getAuthNote(RegistrationPage.FIELD_PASSWORD);
 
     CredentialModel passwordModel = Utils.buildPassword(context.getSession(), password);
-    CredentialModel otpCredential = MessageOTPCredentialModel.create(/* isSetup= */ true);
+    Optional<CredentialModel> appCredential =
+        EnrollmentAuthenticatorApp.confirmedCredential(realm, context.getAuthenticationSession());
+    CredentialModel otpCredential =
+        appCredential.orElseGet(() -> MessageOTPCredentialModel.create(/* isSetup= */ true));
     List<CredentialModel> credentials = Arrays.asList(passwordModel, otpCredential);
 
     Map<String, Object> annotationsMap = new HashMap<>();
@@ -674,7 +681,9 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.getEvent().detail(Details.AUTH_TYPE, authType);
     }
 
-    if (auto2FA) {
+    if (appCredential.isPresent()) {
+      user.credentialManager().createCredentialThroughProvider(appCredential.get());
+    } else if (auto2FA) {
       // Generate a MessageOTP credential for the user and remove the required
       // action
       MessageOTPCredentialProvider credentialProvider = getCredentialProvider(context.getSession());
@@ -828,14 +837,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.info("getMismatchedFields(): field=" + field.getKey() + "..");
       if (!field.getValue().asBoolean()) {
         String key = field.getKey();
-        String value = null;
-        // First and middle names compared together (driver's license, seaman's book, passport)
-        if (key.equals("firstName.middleName")) {
-          value = givenNames(applicantDataMap.get("firstName"), applicantDataMap.get("middleName"));
-          key = "First name, Middle name";
-        } else {
-          value = applicantDataMap.get(key);
-        }
+        String value = applicantDataMap.get(key);
         log.info("getMismatchedFields(): field=" + key + ", value = " + value);
 
         if (value == null) {
@@ -861,19 +863,6 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       }
     }
     return mismatchedFields;
-  }
-
-  /**
-   * The first and middle names, separated by a comma, leaving out the missing ones.
-   *
-   * @return null if both are missing
-   */
-  static String givenNames(String firstName, String middleName) {
-    String names =
-        Stream.of(firstName, middleName)
-            .filter(name -> name != null && !name.isBlank())
-            .collect(Collectors.joining(", "));
-    return names.isEmpty() ? null : names;
   }
 
   private String getAttributeDisplayName(
@@ -1207,6 +1196,13 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   @Override
   public void action(AuthenticationFlowContext context) {
     log.info("action(): start");
+
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      if (EnrollmentAuthenticatorApp.confirm(context)) {
+        authenticate(context);
+      }
+      return;
+    }
 
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();

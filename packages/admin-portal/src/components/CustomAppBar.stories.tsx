@@ -107,10 +107,10 @@ const meta = {
         )
         graphql = graphqlBoundary(
             {
-                GetWaitingSigningRequests:
+                SigningWaitingRequests:
                     args.requests === "waiting"
-                        ? signingHandlers(organization).GetWaitingSigningRequests
-                        : () => ({data: {sequent_backend_signing_request: []}}),
+                        ? signingHandlers(organization, {roles: args.roles}).SigningWaitingRequests
+                        : () => ({data: {signingWaitingRequests: {requests: []}}}),
                 SigningEventInfo: () => ({data: {signingEventInfo: {time_zone: null, titles: {}}}}),
                 GetHeldReportRequests: signingHandlers(organization).GetHeldReportRequests,
             },
@@ -264,7 +264,7 @@ export const NoSignatureActionWithoutPermission: Story = {
                 name: i18n.t("signing.waiting.buttonCount", {count: 0}),
             })
         ).toBeNull()
-        expect(graphql.calls.some(({name}) => name === "GetWaitingSigningRequests")).toBe(false)
+        expect(graphql.calls.some(({name}) => name === "SigningWaitingRequests")).toBe(false)
     },
 }
 

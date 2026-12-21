@@ -477,9 +477,35 @@ impl Builder<'_> {
 
     // -- scheduled events -------------------------------------------------
 
-    pub(super) fn build_scheduled_events(&mut self) -> JsonTable {
-        let rows_in: Vec<Row> =
-            self.workbook.rows(SHEET_SCHEDULED_EVENTS).to_vec();
+    pub(super) fn build_scheduled_events(
+        &mut self,
+    ) -> (JsonTable, Option<super::CompanionSchedules>) {
+        use crate::election_config::schedule_scope::{
+            has_scope, resolve_rows, ScheduleTarget,
+        };
+        let rows = self.workbook.rows(SHEET_SCHEDULED_EVENTS);
+        if !rows.iter().any(has_scope) {
+            return (self.schedule_table(rows), None);
+        }
+        let mut table = |target| match resolve_rows(rows, target) {
+            Ok(rows) => self.schedule_table(&rows),
+            Err(problems) => {
+                for problem in problems {
+                    self.report.push(problem);
+                }
+                JsonTable::default()
+            }
+        };
+        (
+            table(ScheduleTarget::Live),
+            Some(super::CompanionSchedules {
+                ert: table(ScheduleTarget::Ert),
+                ftl: table(ScheduleTarget::Ftl),
+            }),
+        )
+    }
+
+    fn schedule_table(&mut self, rows_in: &[Row]) -> JsonTable {
         let mut rows: Vec<Vec<JsonField>> = Vec::new();
 
         // Kept alongside so the window check does not have to read the payload
@@ -489,7 +515,7 @@ impl Builder<'_> {
         let mut identities: Vec<(EventProcessors, Option<String>, usize)> =
             Vec::new();
 
-        for row in &rows_in {
+        for row in rows_in {
             let Some(processor) = self.event_processor(row) else {
                 continue;
             };

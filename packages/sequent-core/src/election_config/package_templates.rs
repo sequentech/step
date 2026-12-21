@@ -327,6 +327,53 @@ mod tests {
         );
     }
 
+    /// The Election Return's title (meta#15660 item 6) is set on the
+    /// Sheet's results template cell as `report_options.report_title`: it
+    /// reaches the stored template unchanged, and the runtime reads it back
+    /// as the template's `report_title`, which the default
+    /// `electoral_results_user.hbs` prints in place of "Election Results".
+    #[test]
+    fn a_results_template_cell_carries_its_report_title() {
+        let cell = json!({
+            "document": "<h1>{{execution_annotations.report_title}}</h1>",
+            "report_options": {"report_title": "Election Return"}
+        });
+        let templates = read(&csv(&[[
+            "er",
+            "Election Return",
+            "ELECTORAL_RESULTS",
+            "DOCUMENT",
+            &cell.to_string(),
+            "",
+        ]]))
+        .unwrap();
+        let stored = &templates[0].template;
+        assert_eq!(
+            stored["report_options"]["report_title"],
+            json!("Election Return")
+        );
+        #[cfg(feature = "reports")]
+        {
+            let body: crate::types::templates::SendTemplateBody =
+                serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(
+                body.report_options.and_then(|options| options.report_title),
+                Some("Election Return".to_string())
+            );
+        }
+        // A cell without it leaves the template's own title.
+        let untitled = read(&csv(&[[
+            "er",
+            "",
+            "ELECTORAL_RESULTS",
+            "DOCUMENT",
+            r#"{"document":"<h1>x</h1>"}"#,
+            "",
+        ]]))
+        .unwrap();
+        assert!(untitled[0].template.get("report_options").is_none());
+    }
+
     /// An email written in the Architect becomes the template's email
     /// part, listed under email, in the platform's own names.
     #[test]

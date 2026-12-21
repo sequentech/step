@@ -80,13 +80,21 @@ use serde::{Deserialize, Serialize};
 /// into the workbook and into `export_voters-<id>.csv`. The members travel as a
 /// census now, and [`migrate_v3`] lifts them out of an older document so it opens
 /// with everybody still in it.
-pub const BLUEPRINT_VERSION: u32 = 6;
+pub const BLUEPRINT_VERSION: u32 = 9;
+const BLUEPRINT_VERSION_WITH_SCOPED_SCHEDULE: u32 = 8;
+
+/// The newest version needed when the only newer feature is a project plan.
+const BLUEPRINT_VERSION_WITH_PROJECT_TASKS: u32 = 7;
 
 /// The version a plan that declares no companion events is written as: the
 /// shape it has is version 5's exactly, so it is labelled 5 and its
 /// `blueprint.json`, a signed member of every delivery, keeps the bytes it
 /// had before version 6 existed. See [`as_written`].
 pub const BLUEPRINT_VERSION_WITHOUT_COMPANIONS: u32 = 5;
+
+/// The version a plan that declares companion events but no project tasks is
+/// written as, unless it uses a newer feature. See [`as_written`].
+pub const BLUEPRINT_VERSION_WITH_COMPANIONS: u32 = 6;
 
 /// Bring a version 1 plan up to date, in place.
 ///
@@ -266,19 +274,36 @@ fn migrate_v3(document: &mut serde_json::Value) -> Vec<PlannedVoter> {
 /// [`read_plan_value`], can still say 4 while carrying a v5 `signing`. Written
 /// as 4, a v4-only build would read it and drop `signing` silently. So an
 /// older, supported version is written as the version of the shape it has:
-/// [`BLUEPRINT_VERSION`] when it declares companion events, which only v6
-/// knows, and [`BLUEPRINT_VERSION_WITHOUT_COMPANIONS`] when it doesn't, so a
-/// plan that never opted in is written byte for byte as before. A newer one
-/// is never relabelled: that plan was refused by `validate_plan` and is
-/// written back as it said.
+/// 9 for targeted parameters, 8 for explicitly targeted schedules, 7 for project tasks, 6 for companions,
+/// and otherwise 5. This preserves older signed plan bytes when their shape
+/// hasn't changed and prevents older compilers from widening targeted
+/// schedules. A newer, unsupported plan is never relabelled.
 pub fn as_written(plan: &Blueprint) -> std::borrow::Cow<'_, Blueprint> {
     if plan.version > BLUEPRINT_VERSION {
         return std::borrow::Cow::Borrowed(plan);
     }
-    let shape = if plan.companion_events.is_none() {
-        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
-    } else {
+    let target_specific = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+        .flat_map(|sheet| &sheet.rows)
+        .any(super::schedule_scope::has_scope);
+    let scoped_parameters = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == SHEET_PARAMETERS)
+        .flat_map(|sheet| &sheet.rows)
+        .any(super::schedule_scope::has_scope);
+    let shape = if scoped_parameters {
         BLUEPRINT_VERSION
+    } else if target_specific {
+        BLUEPRINT_VERSION_WITH_SCOPED_SCHEDULE
+    } else if plan.project_tasks.is_some() {
+        BLUEPRINT_VERSION_WITH_PROJECT_TASKS
+    } else if !plan.companion_events.is_none() {
+        BLUEPRINT_VERSION_WITH_COMPANIONS
+    } else {
+        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
     };
     if plan.version == shape {
         std::borrow::Cow::Borrowed(plan)
@@ -325,6 +350,33 @@ fn migrate_v5(document: &mut serde_json::Value) {
         return;
     }
     object.insert("version".to_string(), serde_json::json!(6));
+}
+
+/// v6 → v7: the plan gained [`Blueprint::project_tasks`].
+///
+/// Nothing to move: a v6 plan never stated a project plan, which v7 reads as
+/// `None` — no `ProjectTasks` tab and no `projects_tasks.json`. The bump is,
+/// as v5's and v6's were, for the other direction: a v6-only build would
+/// drop `project_tasks` as an unknown field and sign a package without the
+/// author's project plan. A plan that states one is written as 7 and refused
+/// there; one that doesn't keeps its v5 or v6 label and bytes
+/// ([`as_written`]).
+fn migrate_v6(document: &mut serde_json::Value) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    if object.get("version").and_then(serde_json::Value::as_u64) != Some(6) {
+        return;
+    }
+    object.insert("version".to_string(), serde_json::json!(7));
+}
+
+/// A v7 plan had no event targets. Its blank/absent column still means
+/// shared; only an explicit target requires a v8 reader.
+fn migrate_v7(document: &mut serde_json::Value) {
+    if document.get("version").and_then(serde_json::Value::as_u64) == Some(7) {
+        document["version"] = serde_json::json!(8);
+    }
 }
 
 /// A plan as it came off disk, and whatever came with it.
@@ -384,6 +436,29 @@ pub fn read_plan_value(
     let lifted = migrate_v3(&mut value);
     migrate_v4(&mut value);
     migrate_v5(&mut value);
+    migrate_v6(&mut value);
+    migrate_v7(&mut value);
+    if value.get("version").and_then(serde_json::Value::as_u64) == Some(8) {
+        value["version"] = serde_json::json!(9);
+    }
+
+    // The same policy the `ProjectTasks` tab is read with, before serde: a
+    // plan opened as JSON must not accept what a workbook would refuse, nor
+    // turn an invalid list into an absent one. A plan from a newer version
+    // is left to `validate_plan`, which says so.
+    if value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|version| version <= u64::from(BLUEPRINT_VERSION))
+    {
+        if let Err(problems) = super::project_tasks::from_plan_value(&value) {
+            let first = problems
+                .into_iter()
+                .next()
+                .expect("a refusal names a problem");
+            return Err(first);
+        }
+    }
 
     let plan: Blueprint = serde_json::from_value(value).map_err(|error| {
         Problem::error(
@@ -909,6 +984,19 @@ pub struct Blueprint {
         skip_serializing_if = "super::companion::CompanionEventsPolicy::is_none"
     )]
     pub companion_events: super::companion::CompanionEventsPolicy,
+
+    /// The delivery project's tasks and milestones: the workbook's optional
+    /// `ProjectTasks` tab, and the signed record-only root member
+    /// `projects_tasks.json`. See [`super::project_tasks`].
+    ///
+    /// `None`, the default, is "no project plan": no tab, no member. `Some`
+    /// of an empty list is an explicit, authenticated empty plan. Never an
+    /// election schedule and never read by the build of the event; the
+    /// `Milestones` tab ([`Schedule::milestones`]) is a different thing.
+    /// Skipped while `None`, so an existing `blueprint.json` is unchanged,
+    /// and a plan that states it is written as version 7 ([`as_written`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_tasks: Option<Vec<super::project_tasks::ProjectTask>>,
 }
 
 /// One report the platform generates.
@@ -1944,6 +2032,14 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
 .id("event.no-identifier"));
     }
 
+    // The project plan, by the rules its tab and its package member are read
+    // with, so a list edited in memory cannot build what neither door admits.
+    if let Some(tasks) = &plan.project_tasks {
+        for problem in super::project_tasks::validate(tasks, "project_tasks") {
+            report.push(problem);
+        }
+    }
+
     // Refused here, where the wizard can point at it, as every verifier will
     // refuse the signed package: a final test can't have its own.
     // The ERT census is bound when the revision is made, from the package's
@@ -2050,6 +2146,14 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
     check_logo(plan, sources, &mut report);
     check_sources(plan, sources, &mut report);
     check_trustees(plan, &mut report);
+    for sheet in plan.platform.iter().filter(|s| s.key == SHEET_PARAMETERS) {
+        if let Err(problem) = super::parameter_scope::from_rows(
+            &sheet.rows,
+            Some(plan.companion_events),
+        ) {
+            report.push(problem);
+        }
+    }
     check_schedule(plan, &mut report);
     check_areas(plan, &mut report);
     check_passwords(plan, sources, &mut report);
@@ -2769,12 +2873,32 @@ fn check_trustees(plan: &Blueprint, report: &mut Report) {
 /// has ALLOW_VOTING_PERIOD_END scheduled counts as ending on schedule
 /// (Meta #15588): it is the platform's way to let the period end.
 fn every_window_is_scheduled(plan: &Blueprint) -> bool {
+    use super::companion::CompanionRole;
+    use super::schedule_scope::ScheduleTarget;
+    std::iter::once(ScheduleTarget::Live)
+        .chain(plan.companion_events.roles().iter().map(|role| match role {
+            CompanionRole::FinalTest => ScheduleTarget::Ftl,
+            CompanionRole::Rehearsal => ScheduleTarget::Ert,
+        }))
+        .all(|target| every_target_window_is_scheduled(plan, target))
+}
+
+fn every_target_window_is_scheduled(
+    plan: &Blueprint,
+    target: super::schedule_scope::ScheduleTarget,
+) -> bool {
+    use super::schedule_scope::ScheduleTarget;
     use crate::types::scheduled_event::EventProcessors;
     let rows: Vec<(String, String)> = plan
         .platform
         .iter()
         .filter(|sheet| sheet.key == "scheduledevents")
         .flat_map(|sheet| sheet.rows.iter())
+        .filter(|row| match ScheduleTarget::from_row(row) {
+            Ok(Some(role)) => role == target,
+            Ok(None) => true,
+            Err(_) => false,
+        })
         .map(|row| {
             (
                 row.text("election.external_id")
@@ -2819,6 +2943,27 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
         .filter(|sheet| sheet.key == "scheduledevents")
     {
         super::plan_from_workbook::check_imported_schedule(plan, sheet, report);
+        // On workbook open the profile has not yet selected its companions.
+        // Only now can we refuse an otherwise valid row that would never run.
+        use super::companion::CompanionRole;
+        use super::schedule_scope::ScheduleTarget;
+        for row in &sheet.rows {
+            let (role, name) = match ScheduleTarget::from_row(row) {
+                Ok(Some(ScheduleTarget::Ert)) => {
+                    (CompanionRole::Rehearsal, "ERT")
+                }
+                Ok(Some(ScheduleTarget::Ftl)) => {
+                    (CompanionRole::FinalTest, "FTL")
+                }
+                _ => continue,
+            };
+            if !plan.companion_events.roles().contains(&role) {
+                let origin = row.origin(Some(super::schedule_scope::COLUMN));
+                report.push(Problem::error(Code::InvalidValue, origin.to_string(),
+                    format!("{name} is not enabled for this plan; enable the companion or change the schedule's election_event_type"))
+                    .at(&origin));
+            }
+        }
     }
 
     // Each moment on its own first: an ordering complaint about a time that is
@@ -3553,6 +3698,14 @@ fn to_workbook_with_base(
 
     // The signing configuration, one sheet per field the plan states.
     sheets.extend(plan.signing.sheets());
+
+    // The project plan, only when the plan states one: a header-only tab
+    // for an explicit empty list, no tab at all for none. `build` reads it
+    // back into the bundle, which is what puts `projects_tasks.json` in the
+    // delivery — the one place that member is minted.
+    if let Some(tasks) = &plan.project_tasks {
+        sheets.push(super::project_tasks::sheet(tasks));
+    }
 
     // What only a plan holds. `build` never reads these.
     for maybe in [

@@ -82,7 +82,9 @@ const EMAIL_FIELD: &str = "email";
 const ID_CARD_NUMBER_FIELD: &str = "sequent.read-only.id-card-number";
 const FIRST_NAME_FIELD: &str = "firstName";
 const MIDDLE_NAME_FIELD: &str = "middleName";
-const FIRST_AND_MIDDLE_NAME_FIELD: &str = "firstName.middleName";
+/// Registry values that mean "no middle name" (the registry's
+/// `MATERNALNAME` may be empty or hold a placeholder).
+const NO_MIDDLE_NAME_VALUES: [&str; 5] = ["", "N/A", "NA", "-", "_"];
 const SEVERAL_VOTERS_MATCH_REASON: &str = "Several registry voters match";
 
 #[allow(non_camel_case_types)]
@@ -402,15 +404,9 @@ fn get_filter_from_applicant_data(
             "embassy" => {
                 // Ignore embassy to speed up user lookup
             }
-            MIDDLE_NAME_FIELD
-                if GivenNames::of(applicant_data) != GivenNames::SEPARATE
-                    && applicant_data
-                        .get(MIDDLE_NAME_FIELD)
-                        .is_none_or(|middle_name| middle_name.trim().is_empty()) =>
-            {
-                // The middle name is among the given names, in the first
-                // name, or the document doesn't give it: an empty one would
-                // only find voters without it.
+            MIDDLE_NAME_FIELD => {
+                // Compared once the voter is found: a missing or different
+                // middle name is a difference, not a reason to miss the voter.
             }
             _ => {
                 let value = applicant_data
@@ -451,6 +447,7 @@ fn get_filter_from_applicant_data(
         has_voted: None,
         permitted_election_ids: None,
         authorized_to_election_alias: None,
+        election_areas: None,
     })
 }
 
@@ -465,7 +462,6 @@ fn build_manual_verify_reason(fields_match: HashMap<String, bool>) -> String {
             "lastName" => "Last Name",
             "embassy" => "Post",
             "dateOfBirth" => "Date Of Birth",
-            "firstName.middleName" => "First Name + Middle Name",
             _ => key,
         })
         .collect::<Vec<&str>>()
@@ -587,9 +583,7 @@ pub struct ApplicationVerificationResult {
     pub manual_verify_reason: Option<String>,
 }
 
-/// The compared fields the matrix's rules see for one registry voter. First
-/// and middle name compared together count as the first name; the middle
-/// name then has no result of its own.
+/// The compared fields the matrix's rules see for one registry voter.
 fn rule_fields(
     compared_fields: &[String],
     fields_match: &HashMap<String, bool>,
@@ -600,14 +594,7 @@ fn rule_fields(
     };
     compared_fields
         .iter()
-        .filter_map(|field| {
-            let is_match = fields_match.get(field).or_else(|| {
-                (field == FIRST_NAME_FIELD)
-                    .then(|| fields_match.get(FIRST_AND_MIDDLE_NAME_FIELD))
-                    .flatten()
-            })?;
-            Some((field.clone(), result(is_match)))
-        })
+        .filter_map(|field| Some((field.clone(), result(fields_match.get(field)?))))
         .collect()
 }
 
@@ -647,13 +634,7 @@ fn automatic_verification(
     annotations: &ApplicationAnnotations,
     applicant_data: &HashMap<String, String>,
 ) -> Result<(ApplicationVerificationResult, DecisionRecord)> {
-    decide_enrollment(
-        users,
-        &HashSet::new(),
-        matrix,
-        annotations,
-        applicant_data,
-    )
+    decide_enrollment(users, &HashSet::new(), matrix, annotations, applicant_data)
 }
 
 /// Decides the enrollment with the approval matrix from the registry voters
@@ -964,44 +945,33 @@ async fn reject_duplicate_identities(
     Ok(result)
 }
 
-/// How the applicant's identity document gives the first and middle names.
-#[allow(non_camel_case_types)]
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum GivenNames {
-    /// In two fields, compared with the voter's first and middle names.
-    SEPARATE,
-    /// In one field, compared with the voter's first and middle names
-    /// joined.
-    TOGETHER,
-    /// In one field that may leave the middle name out, compared with the
-    /// voter's first name, alone or joined with the middle name.
-    MACHINE_READABLE,
-}
-
-impl GivenNames {
-    fn of(applicant_data: &HashMap<String, String>) -> Self {
-        let card_type = applicant_data.get(ID_CARD_TYPE_FIELD).map(String::as_str);
-        let has_middle_name = applicant_data
-            .get(MIDDLE_NAME_FIELD)
-            .is_some_and(|middle_name| !middle_name.trim().is_empty());
-        let is = |card: ECardType| card_type == Some(card.to_string().as_str());
-        if is(ECardType::SEAMANS_BOOK) || is(ECardType::DRIVER_LICENSE) {
-            GivenNames::TOGETHER
-        } else if is(ECardType::PHILIPPINE_PASSPORT) && !has_middle_name {
-            // The passport reader returns the given names of the
-            // machine-readable zone, a single field. A Philippine passport
-            // prints the middle name (the mother's maiden surname) only in
-            // the visual zone, so it isn't among them; other issuers write
-            // every given name there. A middle name typed apart is compared
-            // apart, as before.
-            GivenNames::MACHINE_READABLE
-        } else {
-            GivenNames::SEPARATE
-        }
+/// The form a middle name is compared in, like the other names: a hyphen is
+/// a space, dots and accents (Ñ is N) are left out, uppercase, trimmed and
+/// with single spaces. The registry's placeholders for "no middle name" fold
+/// to the empty string.
+pub(crate) fn fold_middle_name(value: Option<&str>) -> String {
+    let spelled = value.unwrap_or_default().replace('-', " ").replace('.', "");
+    // NFKD, then drop the combining marks: the same folding Keycloak's
+    // viz-ocr comparison uses.
+    let unaccented = unicode_normalization::UnicodeNormalization::nfkd(spelled.as_str())
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .to_uppercase();
+    let folded = unaccented.split_whitespace().collect::<Vec<_>>().join(" ");
+    if NO_MIDDLE_NAME_VALUES.contains(&folded.as_str()) {
+        String::new()
+    } else {
+        folded
     }
 }
 
-#[instrument(err)]
+/// Whether two middle names are the same once folded; two empty ones
+/// (or a placeholder such as "N/A") are the same.
+pub(crate) fn middle_names_match(applicant: Option<&str>, registry: Option<&str>) -> bool {
+    fold_middle_name(applicant) == fold_middle_name(registry)
+}
+
+#[instrument(skip_all, err)]
 fn check_mismatches(
     user: &User,
     applicant_data: &HashMap<String, String>,
@@ -1017,70 +987,8 @@ fn check_mismatches(
         user.id, fields_to_check, fields_to_check_unset
     );
 
-    let given_names = GivenNames::of(applicant_data);
-
     for field_to_check in fields_to_check.split(",") {
         let field_to_check = field_to_check.trim();
-
-        // The first and middle names are compared together when the
-        // document gives them together.
-        if given_names != GivenNames::SEPARATE {
-            if field_to_check == "middleName" {
-                continue;
-            } else if field_to_check == "firstName" {
-                // Extract first and middle names from applicant_data
-                let applicant_first_name = applicant_data
-                    .get("firstName")
-                    .map(|value| value.to_string().to_lowercase());
-                let applicant_middle_name = applicant_data
-                    .get("middleName")
-                    .map(|value| value.to_string().to_lowercase());
-                let applicant_combined = match (applicant_first_name, applicant_middle_name) {
-                    (Some(first), Some(middle)) => {
-                        Some(format!("{} {}", first, middle).trim().to_string())
-                    }
-                    (Some(first), None) => Some(first),
-                    _ => None,
-                };
-
-                // Combine firstName and middleName for the user
-                let user_combined = match (&user.first_name, &user.attributes) {
-                    (Some(first_name), Some(attributes)) => {
-                        let middle_name = attributes
-                            .get("middleName")
-                            .and_then(|values| values.first())
-                            .map(|value| value.to_lowercase());
-                        Some(
-                            format!(
-                                "{} {}",
-                                first_name.to_lowercase(),
-                                middle_name.unwrap_or_default()
-                            )
-                            .trim()
-                            .to_string(),
-                        )
-                    }
-                    (Some(first_name), None) => Some(first_name.to_lowercase()),
-                    _ => None,
-                };
-
-                // A document that may leave the middle name out also
-                // matches the voter's first name alone.
-                let is_match = is_fuzzy_match(applicant_combined.clone(), user_combined)
-                    || (given_names == GivenNames::MACHINE_READABLE
-                        && user.first_name.is_some()
-                        && is_fuzzy_match(
-                            applicant_combined,
-                            user.first_name.as_ref().map(|name| name.to_lowercase()),
-                        ));
-                match_result.insert("firstName.middleName".to_string(), is_match);
-
-                if !is_match {
-                    mismatches += 1;
-                }
-                continue;
-            }
-        }
 
         // Extract field from applicant_data
         let applicant_field_value = applicant_data
@@ -1101,8 +1009,17 @@ fn check_mismatches(
                 .map(|value| value.to_string()),
         };
 
-        let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
-        let is_match = is_fuzzy_match(applicant_field_value, user_field_value);
+        let is_match = if field_to_check == MIDDLE_NAME_FIELD {
+            // The middle name has a result of its own, whatever the identity
+            // document (PQRI Annex A).
+            middle_names_match(
+                applicant_data.get(MIDDLE_NAME_FIELD).map(String::as_str),
+                user_field_value.as_deref(),
+            )
+        } else {
+            let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
+            is_fuzzy_match(applicant_field_value, user_field_value)
+        };
 
         // Check match
         match_result.insert(field_to_check.to_string(), is_match);
@@ -2115,7 +2032,7 @@ fn to_unaccented_without_hyphen(word: Option<String>) -> Option<String> {
 }
 
 /// Assumes that the inputs are already lowercase
-#[instrument]
+#[instrument(skip_all)]
 fn is_fuzzy_match(applicant_value: Option<String>, user_value: Option<String>) -> bool {
     let applicant_value_s = applicant_value.clone().unwrap_or_default();
     let user_value_s = user_value.clone().unwrap_or_default();

@@ -177,7 +177,11 @@ async fn generation_commits_the_selected_elections_and_queues_its_tracked_task()
         );
         assert_eq!(
             body,
-            json!({"ballot_publication_id": publication_id, "task_execution": tasks[0]})
+            json!({
+                "ballot_publication_id": publication_id,
+                "task_execution": tasks[0],
+                "skipped_elections": [],
+            })
         );
         let sent = services.tasks.sent();
         assert_eq!(sent.len(), 1);

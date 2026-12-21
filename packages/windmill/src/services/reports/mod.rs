@@ -23,5 +23,6 @@ pub mod template_time;
 pub mod transmission_report;
 pub mod utils;
 pub mod voter_information_letter;
+pub mod vvpat;
 
 mod document_visibility;

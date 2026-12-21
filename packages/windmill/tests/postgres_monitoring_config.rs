@@ -3097,7 +3097,7 @@ async fn enabling_an_unconfigured_event_initializes_defaults_once() {
     let first = read_live(&pool, event).await.unwrap();
     assert_eq!(first.mode, DashboardMode::Configured);
     assert_eq!(first.preset.as_ref().unwrap().id, "comelec");
-    assert_eq!(first.preset.as_ref().unwrap().version, 6);
+    assert_eq!(first.preset.as_ref().unwrap().version, 7);
     assert!(!first.assembled.set.dashboards.is_empty());
     assert!(!first.documents.is_empty());
     assert_eq!(audit.entries().len(), 1);

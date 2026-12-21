@@ -13,6 +13,7 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use rocket::local::asynchronous::Client;
 use sequent_core::monitoring::cadence::Cadence;
+use sequent_core::monitoring::sources::PendingProducer;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -324,12 +325,17 @@ async fn a_post_outside_the_viewers_labels_is_refused_before_any_snapshot_is_rea
     assert_eq!(body["state"], "RENDERED", "{body}");
 }
 
+/// Every source has a producer in this release, so a run that recorded its
+/// source as not connected stands in for one that has none.
 #[rocket::async_test]
-async fn a_widget_whose_source_has_no_producer_is_not_connected_and_not_drawn()
-{
+async fn a_widget_whose_source_is_not_connected_is_not_drawn() {
+    let reason = PendingProducer::HelpdeskIntegration;
     let services = Services::on_test_database()
         .await
-        .with_monitoring_snapshots(MemorySnapshots::at(7, ScopeRead::Empty));
+        .with_monitoring_snapshots(MemorySnapshots::at(
+            7,
+            ScopeRead::NotConnected { reason },
+        ));
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
     configure(&client, &event).await;
@@ -344,17 +350,9 @@ async fn a_widget_whose_source_has_no_producer_is_not_connected_and_not_drawn()
     .await;
     assert_eq!(status, Status::Ok, "{body}");
     assert_eq!(body["state"], "NOT_CONNECTED", "{body}");
+    assert_eq!(body["reason"], reason.to_string(), "{body}");
     assert!(body.get("svg").is_none(), "{body}");
     assert_eq!(services.monitoring_renderer.renders(), 0);
-    assert!(
-        !services
-            .monitoring_snapshots
-            .calls()
-            .iter()
-            .any(|call| call.starts_with("read_scope")),
-        "{:?}",
-        services.monitoring_snapshots.calls()
-    );
 }
 
 #[rocket::async_test]
@@ -1321,7 +1319,7 @@ async fn a_drawn_widget_returns_every_querys_table_in_its_order() {
     );
 }
 
-const MONITORING_ROUTES: [&str; 11] = [
+const MONITORING_ROUTES: [&str; 14] = [
     "/monitoring/list-dashboards",
     "/monitoring/get-dashboard",
     "/monitoring/render-widget",
@@ -1333,6 +1331,9 @@ const MONITORING_ROUTES: [&str; 11] = [
     "/monitoring/list-config",
     "/monitoring/get-config",
     "/monitoring/export",
+    "/monitoring/helpdesk/list-issues",
+    "/monitoring/helpdesk/record-issues",
+    "/monitoring/helpdesk/set-issue-status",
 ];
 
 /// POSTs `body` as it is, JSON or not.
@@ -1363,6 +1364,7 @@ async fn a_malformed_request_is_refused_as_every_monitoring_refusal_is() {
             Permissions::MONITORING_VIEW,
             Permissions::MONITORING_CONFIGURE,
             Permissions::ELECTION_EVENT_WRITE,
+            Permissions::MONITORING_HELPDESK_WRITE,
         ]);
     for path in MONITORING_ROUTES {
         let mut malformed = vec![

@@ -30,6 +30,8 @@ export interface ApprovalServices {
     storedStatus?: string
     /** Looking voters up in the registry; default "records". */
     registry?: ReadState
+    /** The registry's voters; default REGISTRY_VOTERS. */
+    voters?: RaRecord[]
 }
 
 type Handlers = Parameters<typeof graphqlBoundary>[0]
@@ -117,7 +119,7 @@ let data: ReturnType<typeof resourceBoundary>
 let preferences: Store
 
 export async function setUpApprovals(
-    {reads, empty, storedStatus, registry = "records"}: ApprovalServices,
+    {reads, empty, storedStatus, registry = "records", voters = REGISTRY_VOTERS}: ApprovalServices,
     operations: Handlers = {}
 ) {
     preferences = memoryStore(
@@ -128,7 +130,7 @@ export async function setUpApprovals(
             sequent_backend_applications: empty ? [] : applications(),
             sequent_backend_election: [electionRecord()],
             sequent_backend_area: areaRecords(),
-            user: REGISTRY_VOTERS,
+            user: voters,
         },
         {reads: {sequent_backend_applications: reads, user: registry}}
     )
@@ -147,14 +149,16 @@ export async function setUpApprovals(
 
 /**
  * The approval screens inside an election event, as the signed-in administrator
- * (`userId`, empty while the profile loads) sees them. `store` replaces the
- * preferences `storedStatus` prepared.
+ * (`userId`, empty while the profile loads) sees them; `permissionLabels`
+ * limits them to those Posts. `store` replaces the preferences `storedStatus`
+ * prepared.
  */
 export function ApprovalsScreen({
     children,
     store,
     userId = ADMIN_ID,
-}: PropsWithChildren<{store?: Store; userId?: string}>) {
+    permissionLabels,
+}: PropsWithChildren<{store?: Store; userId?: string; permissionLabels?: string[]}>) {
     const {permissions, tenant} = useStoryGlobals()
     return (
         <AdminStoryProvider
@@ -163,7 +167,7 @@ export function ApprovalsScreen({
             role={permissions}
             tenant={tenant}
             store={store ?? preferences}
-            auth={{userId}}
+            auth={permissionLabels ? {userId, permissionLabels} : {userId}}
         >
             {children}
         </AdminStoryProvider>

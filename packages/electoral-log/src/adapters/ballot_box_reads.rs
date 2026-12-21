@@ -7,7 +7,9 @@
 use super::ballot_box::{canonical_uuid, BallotStatus};
 use super::postgres::PostgresStore;
 use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Utc};
 use tokio_postgres::Row;
+use uuid::Uuid;
 
 /// A stored ballot, without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +99,14 @@ pub struct VoterVotes {
     pub last_voted_at: i64,
 }
 
+/// A counted ballot as its receipt shows it, and the area it was cast in:
+/// nothing about its voter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedReceipt {
+    pub ballot_id: String,
+    pub area_id: String,
+}
+
 /// Valid ballots and the voters who cast them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Participation {
@@ -120,6 +130,78 @@ pub struct FirstValidVotes {
     pub votes: Vec<FirstValidVote>,
     /// The `after_seq` of the next read.
     pub next_seq: i64,
+}
+
+/// An election (or one of its ballot areas) belonging to an aggregate scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FirstVoteScope {
+    pub scope: i32,
+    pub election_id: Uuid,
+    pub area_id: Option<Uuid>,
+}
+
+/// The only outputs of the private timeline query; no voter, pseudonym or exact cast time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstVoteHour {
+    pub scope: i32,
+    pub start: DateTime<Utc>,
+    pub voters: i64,
+}
+
+// Subtract the elapsed wall time within the local hour from the original instant.
+// Unlike converting a truncated wall time back to UTC, this preserves both hours
+// when clocks repeat a local hour.
+const PRIVATE_FIRST_VOTE_HOURS: &str = "
+    WITH scopes(scope, election_id, area_id) AS (
+        SELECT * FROM unnest($2::int[], $3::uuid[], $4::uuid[])
+    ), watermark AS (
+        SELECT min(seq) AS pending_seq FROM ballot_box_pending WHERE election_event_id = $1
+    ), first_votes AS (
+        SELECT s.scope, min(b.accepted_at) AS at
+        FROM ballot_box_ballot b
+        JOIN sequent_backend.ballot_identity i USING (election_event_id)
+        JOIN scopes s ON b.election_id = s.election_id
+                     AND (s.area_id IS NULL OR b.area_id = s.area_id)
+        CROSS JOIN watermark
+        WHERE b.election_event_id = $1 AND i.mode = 'pseudonym' AND b.status = 'valid'
+          AND (watermark.pending_seq IS NULL OR b.seq < watermark.pending_seq)
+        GROUP BY s.scope, b.voter_id
+    )
+    SELECT scope, at - (local_at - date_trunc('hour', local_at)) AS bucket, count(*)
+    FROM (SELECT scope, at, at AT TIME ZONE $5 AS local_at FROM first_votes) h
+    GROUP BY scope, bucket ORDER BY scope, bucket";
+
+/// What a check of a ballot's inclusion in a tally reads of a ballot cast
+/// directly, without a receipt the ballot box signed: where it was cast, its
+/// Ballot ID (the full ballot hash), its stored form and its status. Never
+/// the voter, the row, its sequence, channel, time or network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectCastEvidence {
+    pub election_id: String,
+    pub area_id: String,
+    /// The full ballot hash the ballot was cast under.
+    pub ballot_id: String,
+    pub format: String,
+    pub content: String,
+    pub status: BallotStatus,
+}
+
+/// The columns of [`DirectCastEvidence`], in its order: no `voter_id`.
+pub(crate) const DIRECT_CAST_EVIDENCE_COLUMNS: &str =
+    "b.election_id::text, b.area_id::text, b.ballot_id, b.format, b.content, b.status";
+
+fn direct_cast_evidence(row: &Row) -> Result<DirectCastEvidence> {
+    let status: String = row.try_get(5)?;
+    Ok(DirectCastEvidence {
+        election_id: row.try_get(0)?,
+        area_id: row.try_get(1)?,
+        ballot_id: row.try_get(2)?,
+        format: row.try_get(3)?,
+        content: row.try_get(4)?,
+        status: status
+            .parse()
+            .map_err(|_| anyhow!("Unknown ballot status {status:?}"))?,
+    })
 }
 
 const STORED_BALLOT: &str = "id::text, ballot_id, election_id::text, area_id::text, voter_id, \
@@ -473,23 +555,25 @@ impl PostgresStore {
         rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
     }
 
-    /// The Ballot IDs of the ballots an election's tally counts (each voter's
-    /// latest valid ballot the sequencer has appended), as their receipts
-    /// show them: the receipt's Ballot ID when the ballot was cast with a
-    /// signed receipt, else the stored one. Ordered by Ballot ID, which
-    /// follows from a hash: never by voter, time or channel, and no voter is
-    /// read out.
-    pub async fn counted_receipt_ballot_ids(
+    /// The ballots an election's tally counts (each voter's latest valid
+    /// ballot the sequencer has appended), as their receipts show them: the
+    /// receipt's Ballot ID when the ballot was cast with a signed receipt,
+    /// else the stored one, with the area it was cast in. Ordered by Ballot
+    /// ID, which follows from a hash: never by voter, time or channel, and
+    /// no voter is read out.
+    pub async fn counted_receipts(
         &self,
         election_event_id: &str,
         election_id: &str,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<CountedReceipt>> {
         let rows = self
             .client()
             .await?
             .query(
-                "SELECT COALESCE(r.ballot_id, counted.ballot_id) AS receipt_id \
-                 FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id \
+                "SELECT COALESCE(r.ballot_id, counted.ballot_id) AS receipt_id, \
+                        counted.area_id::text \
+                 FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id, \
+                              b.area_id \
                        FROM ballot_box_ballot b \
                        WHERE b.election_event_id = $1::text::uuid \
                          AND b.election_id = $2::text::uuid AND b.status = $3 \
@@ -505,7 +589,45 @@ impl PostgresStore {
             )
             .await
             .context("Error reading the Ballot IDs of the counted ballots")?;
-        rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
+        rows.iter()
+            .map(|row| {
+                Ok(CountedReceipt {
+                    ballot_id: row.try_get(0)?,
+                    area_id: row.try_get(1)?,
+                })
+            })
+            .collect()
+    }
+
+    /// The ballot of an election event, in one of `election_ids`, stored
+    /// under Ballot ID `ballot_id` (a full ballot hash) and cast directly:
+    /// no received ballot of the event has that ballot hash, so no receipt
+    /// the ballot box signed names it. A Ballot ID is unique in its event, so
+    /// there is at most one. Never reads who cast it.
+    pub async fn direct_cast_evidence_in_event(
+        &self,
+        election_event_id: &str,
+        election_ids: &[String],
+        ballot_id: &str,
+    ) -> Result<Option<DirectCastEvidence>> {
+        self.client()
+            .await?
+            .query_opt(
+                &format!(
+                    "SELECT {DIRECT_CAST_EVIDENCE_COLUMNS} FROM ballot_box_ballot b \
+                     WHERE b.election_event_id = $1::text::uuid AND b.ballot_id = $2 \
+                       AND b.election_id::text = ANY($3) \
+                       AND NOT EXISTS (SELECT 1 FROM ballot_box_received r \
+                                       WHERE r.election_event_id = b.election_event_id \
+                                         AND r.ballot_hash = b.ballot_id)"
+                ),
+                &[&election_event_id, &ballot_id, &election_ids],
+            )
+            .await
+            .context("Error reading the direct cast evidence")?
+            .as_ref()
+            .map(direct_cast_evidence)
+            .transpose()
     }
 
     /// Valid ballots of an event, or of one of its elections, and their voters;
@@ -536,6 +658,43 @@ impl PostgresStore {
 }
 
 impl PostgresStore {
+    /// Distinct pseudonymous voters by the hour of their first valid cast in
+    /// each scope, independent of revotes, contests and the display date range.
+    /// A cast becomes visible once the sequencer reaches it, as for the
+    /// existing first-vote projection; its bucket remains its acceptance hour.
+    /// All minima and grouping by pseudonym stay in this event's ballot DB.
+    pub async fn private_first_vote_hours(
+        &self,
+        event: Uuid,
+        time_zone: &str,
+        scopes: &[FirstVoteScope],
+    ) -> Result<Vec<FirstVoteHour>> {
+        if scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = scopes.iter().map(|scope| scope.scope).collect();
+        let elections: Vec<_> = scopes.iter().map(|scope| scope.election_id).collect();
+        let areas: Vec<_> = scopes.iter().map(|scope| scope.area_id).collect();
+        let rows = self
+            .client()
+            .await?
+            .query(
+                PRIVATE_FIRST_VOTE_HOURS,
+                &[&event, &ids, &elections, &areas, &time_zone],
+            )
+            .await
+            .context("Could not count private first votes by hour")?;
+        rows.iter()
+            .map(|row| {
+                Ok(FirstVoteHour {
+                    scope: row.try_get(0)?,
+                    start: row.try_get(1)?,
+                    voters: row.try_get(2)?,
+                })
+            })
+            .collect()
+    }
+
     /// Each voter's earliest valid ballot per election among an event's ballots with
     /// a sequence number above `after_seq`, 0 to read them all, for monitoring. The
     /// read stops below the first ballot still waiting for the sequencer. The next
@@ -680,6 +839,30 @@ impl PostgresStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_cast_evidence_never_reads_the_voter_or_where_they_voted_from() {
+        let columns: Vec<&str> = DIRECT_CAST_EVIDENCE_COLUMNS
+            .split(',')
+            .map(|column| {
+                column
+                    .trim()
+                    .trim_start_matches("b.")
+                    .trim_end_matches("::text")
+            })
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "election_id",
+                "area_id",
+                "ballot_id",
+                "format",
+                "content",
+                "status",
+            ]
+        );
+    }
 
     #[test]
     fn the_sealed_tally_query_adds_ids_and_formats_to_the_same_selection() {

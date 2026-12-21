@@ -408,6 +408,13 @@ jobs:
           -- --ignored --exact
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed voter import regression
+        run: >-
+          cargo test
+          services::import::import_users::tests::ert_voters_with_a_blank_election_cell_are_stored_with_their_area_only
+          -- --ignored --exact
+        working-directory: packages/windmill
+
       - name: Run the PostgreSQL-backed electoral log signer tests
         shell: bash
         env:

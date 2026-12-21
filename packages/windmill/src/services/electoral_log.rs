@@ -194,6 +194,15 @@ impl ElectoralLogAdminContext {
             area_id: claims.hasura_claims.area_id.clone(),
         }
     }
+
+    /// The admin as the actor of the audit entries their request writes.
+    pub fn audit_actor(&self) -> crate::services::audit_log::AuditActor {
+        crate::services::audit_log::AuditActor {
+            user_id: Some(self.user_id.clone()),
+            username: self.username.clone(),
+            role: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

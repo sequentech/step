@@ -190,6 +190,127 @@ class OnPremSessionsTest {
     assertTrue(sessions.awaitResult(token, 5).orElseThrow().passed());
   }
 
+  /**
+   * A completed Liveness Plus result as the service sends it, whose overall verdict passes only if
+   * both attack checks do. {@code injection} is the injection check's verdict as JSON, {@code
+   * probability} its score, if any.
+   */
+  static JsonNode attackChecks(boolean presentationPassed, String injection, Double probability) {
+    JsonNode body =
+        TestJson.json(
+            result(
+                "completed",
+                presentationPassed && "true".equals(injection),
+                presentationPassed,
+                injection,
+                JPEG));
+    if (probability != null) {
+      body.withObject("/scan/processing_result").put("injection_attack_probability", probability);
+    }
+    return body;
+  }
+
+  @Test
+  void onlyTheAdvisoryPolicyPassesAFaceCheckWithoutTheInjectionCheck() {
+    // Passed, failed, failed scoring 0.0 as on the iPad mini of meta#15653, and not run.
+    String[] injections = {"true", "false", "false", "null"};
+    Double[] probabilities = {0.97, 0.31, 0.0, null};
+    for (InjectionCheckPolicy policy : InjectionCheckPolicy.values()) {
+      for (int i = 0; i < injections.length; i++) {
+        for (boolean presentation : new boolean[] {true, false}) {
+          String token = sessions.create(CASE_ID, SECRET, policy);
+          sessions.record(
+              token, SECRET, attackChecks(presentation, injections[i], probabilities[i]));
+
+          boolean expected =
+              presentation
+                  && ("true".equals(injections[i]) || policy == InjectionCheckPolicy.ADVISORY);
+          assertEquals(
+              expected,
+              sessions.awaitResult(token, 5).orElseThrow().passed(),
+              "%s, IAD %s (%s), PAD %s"
+                  .formatted(policy, injections[i], probabilities[i], presentation));
+        }
+      }
+    }
+  }
+
+  @Test
+  void anAdvisoryInjectionCheckStillNeedsThePresentationAttackCheck() {
+    String token = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(token, SECRET, TestJson.json(result("completed", false, false, "false", JPEG)));
+
+    assertFalse(sessions.awaitResult(token, 5).orElseThrow().passed());
+  }
+
+  @Test
+  void anAdvisoryInjectionCheckStillNeedsTheVerdictOfTheServiceWhenTheCheckPassed() {
+    String token = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(token, SECRET, TestJson.json(result("completed", false, true, "true", JPEG)));
+
+    assertFalse(sessions.awaitResult(token, 5).orElseThrow().passed());
+  }
+
+  @Test
+  void anAdvisoryInjectionCheckStillNeedsACompletedSessionWithItsImage() {
+    String aborted = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(aborted, SECRET, TestJson.json(result("aborted", false, true, "false", JPEG)));
+    String imageless = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(
+        imageless, SECRET, TestJson.json(result("completed", false, true, "false", null)));
+
+    assertFalse(sessions.awaitResult(aborted, 5).orElseThrow().passed());
+    assertFalse(sessions.awaitResult(imageless, 5).orElseThrow().passed());
+  }
+
+  @Test
+  void tokensRequireTheInjectionCheckUnlessCreatedWithAnotherPolicy() {
+    String token = sessions.create(CASE_ID, SECRET);
+    sessions.record(token, SECRET, attackChecks(true, "false", 0.0));
+
+    SessionResult result = sessions.awaitResult(token, 5).orElseThrow();
+    assertFalse(result.passed());
+    assertEquals(InjectionCheckPolicy.REQUIRED, result.injectionPolicy());
+  }
+
+  @Test
+  void theResultSaysWhatTheInjectionCheckSaidAndUnderWhichPolicy() {
+    String failed = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(failed, SECRET, attackChecks(true, "false", 0.0));
+    String skipped = sessions.create(CASE_ID, SECRET, InjectionCheckPolicy.ADVISORY);
+    sessions.record(skipped, SECRET, attackChecks(true, "null", null));
+    String invalid = sessions.create(CASE_ID, SECRET);
+    sessions.record(invalid, SECRET, attackChecks(true, "0.0", 1.5));
+
+    SessionResult advisory = sessions.awaitResult(failed, 5).orElseThrow();
+    assertTrue(advisory.passed());
+    assertEquals("false", advisory.injection());
+    assertEquals("0.0000", advisory.injectionScore());
+    assertEquals(InjectionCheckPolicy.ADVISORY, advisory.injectionPolicy());
+    SessionResult notRun = sessions.awaitResult(skipped, 5).orElseThrow();
+    assertEquals("missing", notRun.injection());
+    assertEquals("missing", notRun.injectionScore());
+    SessionResult unreadable = sessions.awaitResult(invalid, 5).orElseThrow();
+    assertFalse(unreadable.passed());
+    assertEquals("invalid", unreadable.injection());
+    assertEquals("invalid", unreadable.injectionScore());
+  }
+
+  @Test
+  void findsTheInjectionScoresOfAResultAndNoOtherNumber() {
+    JsonNode processing =
+        TestJson.json(
+            """
+            {"injection_attack_probability": 0.0, "presentation_attack_probability": 0.99,
+             "injection": {"score": 0.25, "label": "camera"}, "deepfake_probability": 0.9}
+            """);
+
+    assertEquals(
+        Map.of("injection.score", 0.25, "injection_attack_probability", 0.0),
+        OnPremSessions.injectionScores(processing));
+    assertEquals(Map.of(), OnPremSessions.injectionScores(TestJson.json("{}")));
+  }
+
   @Test
   void missingPresentationAttackCheckDoesNotPass() {
     String token = sessions.create(CASE_ID, SECRET);

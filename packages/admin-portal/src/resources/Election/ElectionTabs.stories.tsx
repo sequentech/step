@@ -260,7 +260,8 @@ export const LockedDownEvent: Story = {
     args: {eventLockedDown: true},
     parameters: dashboardDefects,
     play: async ({canvasElement}) => {
-        // The event's lockdown hides the approvals once the event has loaded.
+        // Approvals go on until voting stops, lockdown or not (meta#15671): once the event
+        // has loaded, its lockdown hides none of the election's tabs.
         await waitFor(() =>
             expect(readsOf(data)).toContain("getOne sequent_backend_election_event")
         )
@@ -270,6 +271,7 @@ export const LockedDownEvent: Story = {
                 tabLabel.data(),
                 tabLabel.voters(),
                 tabLabel.publish(),
+                tabLabel.approvals(),
                 tabLabel.tallySheets(),
             ])
         )

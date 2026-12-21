@@ -106,6 +106,9 @@ pub fn report_signing_action(report_type: &ReportType) -> Option<SigningAction> 
         | ReportType::BALLOT_IMAGES
         | ReportType::BALLOT_RECEIPT
         | ReportType::CREDENTIALS => None,
+        // A ZIP of slips, gated before generation by its own action
+        // (`GenerateVvpat`), not a signed PDF.
+        ReportType::VVPAT => None,
         // Downloaded from the tally for the SBEI to sign on paper: its
         // page has their signature boxes (known gap).
         ReportType::TRANSMISSION_REPORT => None,

@@ -169,6 +169,7 @@ const spanishTranslation: TranslationType = {
             printBlocked: "No está permitido imprimir la papeleta.",
         },
         a11y: {
+            loading: "Cargando…",
             skipToContent: "Saltar al contenido principal",
             helpAbout: "Ayuda sobre {{topic}}",
             previewMaterial: "Vista previa de {{title}}",
@@ -565,7 +566,7 @@ const spanishTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "No hay elecciones en las que pueda votar. Esto podría deberse a que el área no tiene ninguna pregunta asociada. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
+                    "Todavía no hay elecciones en las que pueda votar. Sus elecciones aún no tienen una papeleta publicada. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
                 electionEventNotPublished:
                     "El evento electoral aún no ha sido publicado. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
             },
@@ -575,6 +576,7 @@ const spanishTranslation: TranslationType = {
             },
             votingClosedAt: "La votación se cerró el {{close}} ({{localClose}}).",
             votingClosedOn: "La votación se cerró el {{close}}.",
+            votingNotOpen: "La votación no está abierta para esta papeleta en este momento.",
         },
         errors: {
             encoding: {

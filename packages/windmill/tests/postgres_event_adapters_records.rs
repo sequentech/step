@@ -1153,6 +1153,37 @@ async fn get_applications_by_election_fails_for_an_election_outside_the_event() 
 }
 
 #[tokio::test]
+async fn get_labelled_applications_returns_the_events_applications_with_their_own_labels() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let sibling = f.event_in(a.tenant).await;
+    let area = f.area(a, "Area", "Post").await;
+    let north = f.application(a, labelled(area, "north")).await;
+    let unlabelled = f.application(a, pending(area, 1)).await;
+    f.application(sibling, labelled(area, "north")).await;
+
+    let listed: Vec<(String, Option<String>)> =
+        application::get_labelled_applications(&tx, &a.tenant_id(), &a.event_id())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|labelled| (labelled.application.id, labelled.permission_label))
+            .collect();
+
+    assert_eq!(
+        sorted(listed),
+        sorted(vec![
+            (north.to_string(), Some("north".to_string())),
+            (unlabelled.to_string(), None),
+        ])
+    );
+    assert_invalid_uuid(application::get_labelled_applications(&tx, BAD_UUID, &a.event_id()).await);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn insert_applications_keeps_the_imported_ids_and_timestamps() {
     let mut client = connect().await;
     let tx = client.transaction().await.unwrap();

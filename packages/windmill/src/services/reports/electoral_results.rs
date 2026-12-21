@@ -29,12 +29,21 @@ pub const REPORT_TITLE: &str = "report_title";
 /// Names the report with the template's `report_options.report_title`, e.g.
 /// "Election Return"; the template keeps its own title when unset.
 pub fn with_report_title(data: &mut TemplateData, report_title: Option<&str>) {
+    insert_report_title(&mut data.execution_annotations, report_title);
+}
+
+/// Adds the `report_title` annotation when a non-blank title is set; leaves
+/// the annotations untouched otherwise, so untitled reports (and their
+/// hashes) stay byte-identical.
+pub fn insert_report_title(
+    execution_annotations: &mut std::collections::HashMap<String, String>,
+    report_title: Option<&str>,
+) {
     if let Some(title) = report_title
         .map(str::trim)
         .filter(|title| !title.is_empty())
     {
-        data.execution_annotations
-            .insert(REPORT_TITLE.to_string(), title.to_string());
+        execution_annotations.insert(REPORT_TITLE.to_string(), title.to_string());
     }
 }
 

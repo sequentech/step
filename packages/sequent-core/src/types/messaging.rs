@@ -457,9 +457,21 @@ pub enum MessageReason {
     #[strum(serialize = "The code expired before it could be sent")]
     CODE_EXPIRED_BEFORE_SENDING,
     /// An unknown outcome older than [`UNRESOLVED_AFTER_HOURS`]. Shown as
-    /// Unresolved: delivery couldn't be confirmed. Never a failure.
+    /// Unresolved: delivery couldn't be confirmed. Never a failure, except
+    /// for a code that can't be used any more
+    /// ([`MessageReason::CODE_EXPIRED_UNCONFIRMED`],
+    /// [`MessageReason::CODE_REPLACED_UNCONFIRMED`]).
     #[strum(serialize = "Delivery couldn't be confirmed")]
     UNRESOLVED,
+    /// A code whose outcome was still unknown when it expired: closed as
+    /// FAILED, after its own reason. Codes are never sent again.
+    #[strum(serialize = "The code expired before its delivery was confirmed")]
+    CODE_EXPIRED_UNCONFIRMED,
+    /// A code whose outcome was still unknown when a newer code went to the
+    /// same recipient: the newer one replaces it. Closed as FAILED, after
+    /// its own reason, and never sent again.
+    #[strum(serialize = "A newer code was sent before this one was confirmed")]
+    CODE_REPLACED_UNCONFIRMED,
     /// A send to selected voters that names none. Refused when scheduled.
     #[strum(serialize = "Select at least one voter")]
     SELECTED_WITHOUT_VOTERS,
@@ -532,6 +544,12 @@ impl MessageReason {
                 "The code expired before it could be sent"
             }
             UNRESOLVED => "Delivery couldn't be confirmed",
+            CODE_EXPIRED_UNCONFIRMED => {
+                "The code expired before its delivery was confirmed"
+            }
+            CODE_REPLACED_UNCONFIRMED => {
+                "A newer code was sent before this one was confirmed"
+            }
             SELECTED_WITHOUT_VOTERS => "Select at least one voter",
             UNSUPPORTED_PROVIDER => {
                 "Unsupported provider: replace this account"

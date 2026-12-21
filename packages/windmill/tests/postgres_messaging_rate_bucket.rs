@@ -615,6 +615,7 @@ async fn due_retry(client: &mut Client, delivery: &Delivery) -> MessageRecord {
             error: Some("provider unavailable".to_string()),
             failure: Some(FailureKind::TRANSIENT),
             billing_category: None,
+            expires_at: None,
         },
     )
     .await

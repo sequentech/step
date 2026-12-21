@@ -152,6 +152,7 @@ pub mod legacy_names;
 /// Images a page names by an Internet address: the build's warning, and
 /// embedding one in a workbook as a `data:` address.
 pub mod page_images;
+pub mod parameter_scope;
 pub mod paths;
 pub mod scanovate;
 
@@ -195,7 +196,13 @@ pub mod historical;
 
 #[cfg(feature = "election_config_templates")]
 mod historical_locations;
+/// The optional `ProjectTasks` sheet: a delivery project plan carried as the
+/// plan field `project_tasks` and the record-only root `projects_tasks.json`.
+/// Never an election schedule. Ungated: the plan, the workbook and the
+/// package contract share the value space.
+pub mod project_tasks;
 pub mod report;
+pub mod schedule_scope;
 pub mod schema;
 pub mod sheet;
 /// An event's signing rules and certificate checks as workbook sheets and as

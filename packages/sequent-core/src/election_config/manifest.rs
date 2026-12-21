@@ -955,14 +955,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
     }
 
     for report in &after.reports {
-        match before
-            .reports
-            .iter()
-            .find(|old| {
-                old.report_type == report.report_type
-                    && old.election == report.election
-            })
-        {
+        match before.reports.iter().find(|old| {
+            old.report_type == report.report_type
+                && old.election == report.election
+        }) {
             None => all.push(report_change(ChangeKind::Added, report)),
             Some(old) if old != report => {
                 all.push(report_change(ChangeKind::Changed, report))
@@ -971,14 +967,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
         }
     }
     for old in &before.reports {
-        if !after
-            .reports
-            .iter()
-            .any(|report| {
-                report.report_type == old.report_type
-                    && report.election == old.election
-            })
-        {
+        if !after.reports.iter().any(|report| {
+            report.report_type == old.report_type
+                && report.election == old.election
+        }) {
             all.push(report_change(ChangeKind::Removed, old));
         }
     }

@@ -7,7 +7,8 @@
 //! imported from, as a PDF and a CSV of the same rows. It names the
 //! configuration, its revision and manifest SHA-256, and lists the ballot
 //! designs, the report settings with their template digests, the approvals
-//! and every file of the package with its hash.
+//! and every file of the package with its hash, and how many rows each of
+//! these sections has.
 //!
 //! Read-only: it reads the stored manifest and touches no digest. An event
 //! not imported from a package has nothing to print and is refused.
@@ -50,6 +51,13 @@ pub struct ConfigurationRow {
     pub detail: String,
 }
 
+/// How many rows of the print a section has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionCount {
+    pub section: String,
+    pub count: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigurationPrint {
     pub configuration: String,
@@ -61,6 +69,9 @@ pub struct ConfigurationPrint {
     pub previous_manifest_sha256: Option<String>,
     pub produced_at: String,
     pub rows: Vec<ConfigurationRow>,
+    /// Each section's row count, in the order the rows list the sections.
+    #[serde(default)]
+    pub sections: Vec<SectionCount>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +108,24 @@ fn file_rows(prefix: &str, files: &[FileEntry], rows: &mut Vec<ConfigurationRow>
         ));
         file_rows(&path, &file.members, rows);
     }
+}
+
+/// Each section's row count, in the order the rows list the sections.
+pub fn section_counts(rows: &[ConfigurationRow]) -> Vec<SectionCount> {
+    let mut sections: Vec<SectionCount> = Vec::new();
+    for line in rows {
+        match sections
+            .iter_mut()
+            .find(|section| section.section == line.section)
+        {
+            Some(section) => section.count += 1,
+            None => sections.push(SectionCount {
+                section: line.section.clone(),
+                count: 1,
+            }),
+        }
+    }
+    sections
 }
 
 /// The print of a manifest whose digest is `manifest_sha256`.
@@ -156,6 +185,7 @@ pub fn print(manifest: &Manifest, manifest_sha256: &str) -> ConfigurationPrint {
             .as_ref()
             .map(|p| p.manifest_sha256.clone()),
         produced_at: manifest.produced.at.clone(),
+        sections: section_counts(&rows),
         rows,
     }
 }
@@ -360,6 +390,51 @@ mod tests {
     }
 
     #[test]
+    fn each_section_counts_its_rows_in_the_order_the_rows_list_them() {
+        let counts: Vec<(String, usize)> = print(&manifest(), "manifest-sha")
+            .sections
+            .into_iter()
+            .map(|section| (section.section, section.count))
+            .collect();
+        assert_eq!(
+            counts,
+            vec![
+                ("Ballot design".to_string(), 1),
+                ("Report".to_string(), 1),
+                ("File".to_string(), 2),
+            ]
+        );
+        let interleaved = [
+            row("File", "a", ""),
+            row("Report", "b", ""),
+            row("File", "c", ""),
+        ];
+        assert_eq!(
+            section_counts(&interleaved),
+            vec![
+                SectionCount {
+                    section: "File".into(),
+                    count: 2
+                },
+                SectionCount {
+                    section: "Report".into(),
+                    count: 1
+                },
+            ]
+        );
+        assert!(section_counts(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_print_stored_without_section_counts_still_reads() {
+        let mut stored = serde_json::to_value(print(&manifest(), "manifest-sha")).unwrap();
+        stored.as_object_mut().unwrap().remove("sections");
+        let read: ConfigurationPrint = serde_json::from_value(stored).unwrap();
+        assert!(read.sections.is_empty());
+        assert_eq!(read.rows.len(), 4);
+    }
+
+    #[test]
     fn every_csv_row_carries_the_revision_and_the_manifest_hash() {
         let print = print(&manifest(), "manifest-sha");
         let text = String::from_utf8(write_csv(&print, Vec::new(), None).unwrap()).unwrap();
@@ -385,5 +460,6 @@ mod tests {
             .unwrap();
         assert!(rendered.contains("Revision 7"));
         assert!(rendered.contains("manifest-sha"));
+        assert!(rendered.contains(r#"<td class="key">File</td><td class="value">1</td>"#));
     }
 }

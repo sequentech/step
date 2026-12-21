@@ -13,13 +13,13 @@ fn section() -> Value {
 }
 
 #[test]
-fn ovcs_section_has_enrollment_status_and_configuration_report() {
+fn ovcs_section_has_enrollment_status_configuration_report_and_vvpat() {
     let section = section();
     assert_eq!(section["id"], "ovcs");
     assert_eq!(section["release"], "ovcs");
     let reports = section["reports"].as_array().unwrap();
     let ids: Vec<_> = reports.iter().map(|r| r["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["enrollment_status", "configuration_report"]);
+    assert_eq!(ids, ["enrollment_status", "configuration_report", "vvpat"]);
     for report in reports {
         assert_eq!(report["release"], "ovcs");
         assert_eq!(report["exportTarget"], "database");
@@ -53,6 +53,21 @@ fn ovcs_section_has_enrollment_status_and_configuration_report() {
         .as_str()
         .unwrap()
         .contains("TOR 2.5.2.1"));
+    let vvpat = &reports[2];
+    let description = vvpat["description"].as_str().unwrap();
+    assert!(description.contains("Annex A D.5 5.2"));
+    assert!(description.contains("TOR 6.6.2"));
+    let names: Vec<_> = vvpat["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["One Post", "All Posts", "Per country"]);
+    // Condensed A4.
+    assert_eq!(vvpat["configuration"]["pdf_options"]["paper_width"], 8.27);
+    assert_eq!(vvpat["configuration"]["pdf_options"]["paper_height"], 11.69);
+    assert_eq!(vvpat["sourceExact"], true);
 }
 
 #[test]
@@ -91,6 +106,27 @@ fn ovcs_samples_render() {
                     html.contains("(All Posts)"),
                     scenario["name"] == "All Posts"
                 );
+            } else if report["id"] == "vvpat" {
+                // One slip per ballot, in ballot order, no tracker or voter.
+                let ballots = scenario["data"]["data"]["ballot_data"].as_array().unwrap();
+                assert_eq!(
+                    html.matches("class=\"vvpat-record\"").count(),
+                    ballots.len()
+                );
+                let at: Vec<usize> = ballots
+                    .iter()
+                    .map(|b| {
+                        html.find(&format!("data-ballot-id=\"{}\"", b["id"].as_str().unwrap()))
+                            .unwrap()
+                    })
+                    .collect();
+                assert!(at.windows(2).all(|w| w[0] < w[1]));
+                assert!(html.contains("VOTER VERIFIED PAPER AUDIT TRAIL"));
+                assert!(html.contains("SAMPLE, ALEX"));
+                assert!(html.contains("ABSTENTION"));
+                assert!(html.contains("NO VOTE"));
+                assert!(html.contains("NULL BALLOT"));
+                assert!(!html.to_lowercase().contains("tracker"));
             } else {
                 assert!(html.contains("EMS-OV Configuration Report"));
                 assert!(html.contains("event.zip"));
@@ -116,9 +152,14 @@ fn v10_export_emits_ovcs_database_rows() {
         assert_eq!(rows.as_array().unwrap().len(), 1, "{id}");
         assert_eq!(rows[0]["metadata"]["type"], id.to_uppercase());
         assert_eq!(rows[0]["reportType"], id);
+        let loop_over = if id == "vvpat" {
+            "{{#each ballot_data}}"
+        } else {
+            "{{#each rows}}"
+        };
         assert!(rows[0]["template"]["document"]
             .as_str()
             .unwrap()
-            .contains("{{#each rows}}"));
+            .contains(loop_over));
     }
 }

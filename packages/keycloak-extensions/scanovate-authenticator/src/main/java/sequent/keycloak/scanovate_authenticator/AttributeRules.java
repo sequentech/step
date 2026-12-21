@@ -40,6 +40,13 @@ public class AttributeRules {
   public static final String STORE_DATE_FORMAT = "storeDateFormat";
   public static final String NOW = "now";
 
+  /**
+   * The process of the values the viz-ocr service reads from the visual zone of the document, such
+   * as {@code /middle_name}, see {@link VizOcrClient}. Its rules are skipped when the service gave
+   * no confident value, so the voter's own value stays.
+   */
+  public static final String VIZ_PROCESS = "viz";
+
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   /** Supported validation rules. The expected value is read from the field named as the type. */
@@ -168,6 +175,9 @@ public class AttributeRules {
           StoreType.fromValue(typeName)
               .orElseThrow(() -> new ScanovateException("Unknown store type " + typeName));
       String process = rule.path(PROCESS).asText(null);
+      if (VIZ_PROCESS.equals(process) && !response.has(VIZ_PROCESS)) {
+        continue;
+      }
       String sourceValue = OcrResults.resolveText(response, process, path).orElse("");
 
       String value =
@@ -178,6 +188,22 @@ public class AttributeRules {
       stored.add(new StoredAttribute(attribute, value, type.value()));
     }
     return stored;
+  }
+
+  /**
+   * The attribute a store rule fills with the middle name viz-ocr reads ({@code {"process": "viz",
+   * "attributePath": "/middle_name"}}), if any: without such a rule the service is not called.
+   */
+  public static Optional<String> vizAttribute(JsonNode rules) {
+    for (JsonNode rule : rules) {
+      if (VIZ_PROCESS.equals(rule.path(PROCESS).asText(null))
+          && ("/" + VizOcrClient.MIDDLE_NAME).equals(rule.path(ATTRIBUTE_PATH).asText(null))
+          && rule.path(USER_ATTRIBUTE).isTextual()
+          && !rule.path(USER_ATTRIBUTE).asText().isBlank()) {
+        return Optional.of(rule.path(USER_ATTRIBUTE).asText());
+      }
+    }
+    return Optional.empty();
   }
 
   private static boolean passes(

@@ -53,14 +53,17 @@ export const reportTypeConfig: {
         electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
         associatedTemplateType: ETemplateType.ELECTORAL_RESULTS,
     },
+    // Generated from the tally: a Post's row, else the event-wide one,
+    // which All Posts uses.
     [EReportType.BALLOT_IMAGES]: {
         actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],
         templateRequired: false,
-        electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.BALLOT_IMAGES,
     },
-    // Generated for its Post after the tally: the receipts of every counted
-    // ballot, in one PDF. Never scheduled.
+    // Generated after the tally for the Post it names, or every Post: the
+    // receipts of every counted ballot, in one PDF. The template's
+    // report_options.country keeps one country. Never scheduled.
     [EReportType.BALLOT_RECEIPT]: {
         actions: [
             ReportActions.EDIT,
@@ -69,7 +72,7 @@ export const reportTypeConfig: {
             ReportActions.GENERATE,
         ],
         templateRequired: false,
-        electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.BALLOT_RECEIPT,
     },
     [EReportType.ACTIVITY_LOGS]: {

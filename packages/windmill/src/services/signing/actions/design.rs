@@ -16,7 +16,7 @@
 //! Publish, which still requires verified election keys.
 
 use super::configuration::{canonical_text, target_key};
-use super::{event_ids, gate, refuse, EffectProgress};
+use super::{event_ids, gate, refuse, refuse_with_reasons, EffectProgress};
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
 use crate::postgres::signing::SigningRequestRow;
 use crate::postgres::trusted_write;
@@ -58,7 +58,14 @@ async fn current_subject(
         &publication.id,
         publication.election_id.as_deref(),
     )
-    .map_err(|error| refuse("design-not-approved", error.to_string()))
+    .map_err(design_refusal)
+}
+
+/// A Design Publish its approval check refused, as a refusal that shows
+/// people why.
+pub(super) fn design_refusal(error: anyhow::Error) -> anyhow::Error {
+    let reason = error.to_string();
+    refuse_with_reasons("design-not-approved", reason.clone(), vec![reason])
 }
 
 /// Whether Design Publish can run now (`Proceed`, when Publish's rule needs

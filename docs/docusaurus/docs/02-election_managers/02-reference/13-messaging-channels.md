@@ -731,6 +731,13 @@ comes from, because the platform never stores message content:
 When a message isn't retried, its real failure reason stays visible, with
 the reason it isn't retried next to it.
 
+A message whose request never reached the provider (the provider's
+address couldn't be found or reached, or the request couldn't be signed)
+is sent once more right away, because the voter can't have it. A code is
+sent again only while it is still valid and no newer code was sent to the
+voter. If it still can't be sent, the message fails with the cause, for
+example *AWS wasn't reached: …*.
+
 A missing receipt is never treated as a failure, and a late report never
 moves a delivered message back.
 
@@ -746,6 +753,9 @@ message: for example, the provider didn't answer in time. Such a message is
 - An Unknown message older than 24 hours is shown as **Unresolved**:
   delivery couldn't be confirmed. It is not counted as failed, because it
   may have arrived.
+- An Unknown code becomes *Failed* once it can't be used any more: when it
+  expires, or when a newer code was sent to the same voter. Even if it
+  arrived, the voter can't use it. It is never resent.
 
 What to do with Unknown and Unresolved messages:
 
@@ -791,6 +801,10 @@ What to do with Unknown and Unresolved messages:
 | The worker stopped before recording the outcome | Message | May have been sent; shown as Unknown and never resent |
 | The code expired before it could be sent | Message | The code was too old to send |
 | Delivery couldn't be confirmed | Message | Unknown for more than 24 hours (Unresolved) |
+| The code expired before its delivery was confirmed | Message | An Unknown code expired: it can't be used, and it is never resent |
+| A newer code was sent before this one was confirmed | Message | An Unknown code was replaced by a newer code to the same voter: it can't be used, and it is never resent |
+| AWS wasn't reached: … | Message | The request never reached AWS (for example, its address couldn't be found or reached); it was sent once more right away, and failed again |
+| no answer from AWS: … | Message | The request may have reached AWS, but its answer was lost; shown as Unknown |
 | Not sent: the account isn't ready (…) | Message | The account wasn't ready for the purpose when the message was due; what is missing is named in brackets. Nothing was handed to the provider |
 | Not sent: the account stayed at its sending limit for too long | Message | A code, reset link or temporary password waited more than 5 seconds for the account's sending limit; nothing was handed to the provider |
 | The provider didn't answer in time: the message may have been sent | Message | The provider took too long to answer a code or Keycloak notice; shown as Unknown |

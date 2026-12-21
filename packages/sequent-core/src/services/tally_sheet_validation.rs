@@ -83,6 +83,33 @@ pub const UNKNOWN_COUNTING_ALGORITHM: &str = "unknown_counting_algorithm";
 /// Error code for a blank-vote count that exceeds the bucket containing it.
 pub const INVALID_TOTAL_BLANK_VOTES: &str = "invalid_total_blank_votes";
 
+/// The largest count tally processing holds: it adds counts up in a u64.
+pub const MAX_TALLY_COUNT: u64 = u64::MAX;
+
+/// Error code for a count that follows the contest's voting rules but is
+/// larger than tally processing can hold.
+pub const TALLY_COUNT_OUT_OF_RANGE: &str = "tally_count_out_of_range";
+
+/// A sum that follows the contest's voting rules but is larger than tally
+/// processing can hold. `field` names the sum: `total_valid_votes` for the
+/// candidate marks, `total_invalid` or `total_votes`.
+fn tally_count_out_of_range(
+    field: &str,
+    count: u128,
+) -> TallySheetValidationError {
+    error(
+        TALLY_COUNT_OUT_OF_RANGE,
+        format!(
+            "{field} ({count}) must not be greater than {MAX_TALLY_COUNT}, the largest count a tally holds"
+        ),
+        field,
+        HashMap::from([
+            ("count".to_string(), count.to_string()),
+            ("limit".to_string(), MAX_TALLY_COUNT.to_string()),
+        ]),
+    )
+}
+
 /// Message parameter naming the field whose bound was exceeded.
 const LIMIT_FIELD: &str = "limitField";
 /// Message parameter carrying that field's upper bound.
@@ -174,23 +201,11 @@ pub fn validate_area_contest_results(
         })
         .sum();
 
-    // Both counters originate from u64, so this u128 sum cannot saturate.
-    let expected_invalid = u128::from(implicit_invalid)
-        .saturating_add(u128::from(explicit_invalid));
-    if u128::from(total_invalid) != expected_invalid {
-        errors.push(error(
-            "invalid_total_invalid",
-            format!(
-                "total_invalid ({total_invalid}) must equal implicit_invalid ({implicit_invalid}) + explicit_invalid ({explicit_invalid})"
-            ),
-            "total_invalid",
-            HashMap::from([
-                ("totalInvalid".to_string(), total_invalid.to_string()),
-                ("implicitInvalid".to_string(), implicit_invalid.to_string()),
-                ("explicitInvalid".to_string(), explicit_invalid.to_string()),
-            ]),
-        ));
-    }
+    errors.extend(total_invalid_error(
+        total_invalid,
+        implicit_invalid,
+        explicit_invalid,
+    ));
 
     if total_blank_votes > total_valid_votes {
         errors.push(error(
@@ -231,24 +246,20 @@ pub fn validate_area_contest_results(
                 ("maxMarks".to_string(), max_marks.to_string()),
             ]),
         ));
-    }
-
-    let expected_total =
-        u128::from(total_valid_votes).saturating_add(u128::from(total_invalid));
-    if u128::from(total_votes) != expected_total {
-        errors.push(error(
-            "invalid_total_votes",
-            format!(
-                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid})"
-            ),
-            "total_votes",
-            HashMap::from([
-                ("totalVotes".to_string(), total_votes.to_string()),
-                ("totalValidVotes".to_string(), total_valid_votes.to_string()),
-                ("totalInvalid".to_string(), total_invalid.to_string()),
-            ]),
+    } else if candidate_votes_sum > u128::from(MAX_TALLY_COUNT) {
+        // Tally processing sums the marks in a u64, so a sum past
+        // MAX_TALLY_COUNT is rejected here instead of failing the tally later.
+        errors.push(tally_count_out_of_range(
+            "total_valid_votes",
+            candidate_votes_sum,
         ));
     }
+
+    errors.extend(total_votes_error(
+        total_votes,
+        total_valid_votes,
+        total_invalid,
+    ));
 
     // Census is validated as a required field by the CSV import pipeline and the
     // manual entry form; skip this check rather than treating an absent census as 0.
@@ -269,6 +280,67 @@ pub fn validate_area_contest_results(
     }
 
     errors
+}
+
+/// Checks `total_invalid` against implicit plus explicit invalid votes.
+/// Both counters originate from u64, so their u128 sum cannot saturate. A sum
+/// beyond the tally's range is reported as such: no `total_invalid` could
+/// match it.
+fn total_invalid_error(
+    total_invalid: u64,
+    implicit_invalid: u64,
+    explicit_invalid: u64,
+) -> Option<TallySheetValidationError> {
+    let expected_invalid = u128::from(implicit_invalid)
+        .saturating_add(u128::from(explicit_invalid));
+    if expected_invalid > u128::from(MAX_TALLY_COUNT) {
+        return Some(tally_count_out_of_range(
+            "total_invalid",
+            expected_invalid,
+        ));
+    }
+    (u128::from(total_invalid) != expected_invalid).then(|| {
+        error(
+            "invalid_total_invalid",
+            format!(
+                "total_invalid ({total_invalid}) must equal implicit_invalid ({implicit_invalid}) + explicit_invalid ({explicit_invalid})"
+            ),
+            "total_invalid",
+            HashMap::from([
+                ("totalInvalid".to_string(), total_invalid.to_string()),
+                ("implicitInvalid".to_string(), implicit_invalid.to_string()),
+                ("explicitInvalid".to_string(), explicit_invalid.to_string()),
+            ]),
+        )
+    })
+}
+
+/// Checks `total_votes` against valid plus invalid votes, reporting a sum
+/// beyond the tally's range as such.
+fn total_votes_error(
+    total_votes: u64,
+    total_valid_votes: u64,
+    total_invalid: u64,
+) -> Option<TallySheetValidationError> {
+    let expected_total =
+        u128::from(total_valid_votes).saturating_add(u128::from(total_invalid));
+    if expected_total > u128::from(MAX_TALLY_COUNT) {
+        return Some(tally_count_out_of_range("total_votes", expected_total));
+    }
+    (u128::from(total_votes) != expected_total).then(|| {
+        error(
+            "invalid_total_votes",
+            format!(
+                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid})"
+            ),
+            "total_votes",
+            HashMap::from([
+                ("totalVotes".to_string(), total_votes.to_string()),
+                ("totalValidVotes".to_string(), total_valid_votes.to_string()),
+                ("totalInvalid".to_string(), total_invalid.to_string()),
+            ]),
+        )
+    })
 }
 
 /// Builds the machine-readable and human-readable views of the same failure.
@@ -630,6 +702,39 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(codes, vec!["invalid_total_valid_votes"]);
+    }
+
+    #[test]
+    fn rejects_marks_beyond_the_counter_range_within_the_mark_bound() {
+        let candidate = |id: &str, votes: u64| {
+            (
+                id.to_string(),
+                CandidateResults {
+                    candidate_id: id.to_string(),
+                    total_votes: Some(votes),
+                },
+            )
+        };
+        let content = AreaContestResults {
+            area_id: "area-1".to_string(),
+            contest_id: "contest-1".to_string(),
+            total_votes: Some(u64::MAX),
+            total_valid_votes: Some(u64::MAX),
+            census: Some(u64::MAX),
+            candidate_results: HashMap::from([
+                candidate("candidate-1", u64::MAX),
+                candidate("candidate-2", 1),
+            ]),
+            ..AreaContestResults::default()
+        };
+
+        let codes = validate_area_contest_results(&content, Some(2))
+            .into_iter()
+            .map(|error| error.code)
+            .collect::<Vec<_>>();
+
+        // Two marks per ballot allow this sum, but the tally cannot hold it.
+        assert_eq!(codes, vec!["tally_count_out_of_range"]);
     }
 
     #[test]

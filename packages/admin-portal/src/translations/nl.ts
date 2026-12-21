@@ -76,6 +76,27 @@ const dutchTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importeren uit dit pakket",
+                help: "Wat de voorvertoning en de toepassing werkelijk importeren. Een uitgevinkt onderdeel wordt op deze tenant niet voorvertoond of gewijzigd, ook als het pakket het bevat, en het resultaat meldt het als overgeslagen. Wijzigen wist de huidige voorvertoning.",
+                section: "{{section}} importeren",
+                trusteesHelp:
+                    "Standaard uit. Zolang dit uit staat, wordt geen trustee of trusteesleutel geregistreerd of gewijzigd, en blokkeren beheerders die het pakket aan een trustee koppelt de voorvertoning.",
+                needsEvent: "Vereist het verkiezingsevenement: selecteer eerst de import daarvan.",
+                census: "Het kiesregister van het verkiezingsevenement importeren",
+                censusHelp:
+                    "Hoort bij het verkiezingsevenement: het ondertekende evenement wordt in zijn geheel geïmporteerd, dus het kiesregister kan niet apart worden geïmporteerd of weggelaten.",
+                summary: "{{selected}} van {{available}} onderdelen worden geïmporteerd",
+                summarySkipped: "Overgeslagen: {{sections}}",
+                summaryAll: "Alle onderdelen in het pakket worden geïmporteerd",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Overgeslagen",
+                },
+            },
             reset: {
                 title: "Gevarenzone",
                 explain:
@@ -93,6 +114,8 @@ const dutchTranslation: TranslationType = {
                 succeeded:
                     "De tenant is teruggezet. U kunt het configuratiepakket en de ondertekenaarslijst opnieuw importeren.",
                 failed: "De terugzetting is niet voltooid. De tenant blijft vergrendeld totdat een terugzetting voltooid is: voer haar opnieuw uit.",
+                failedUnchanged:
+                    "De terugzetting is geweigerd voordat er iets veranderde: de tenant is niet vergrendeld.",
                 previewFailed: "Kon niet lezen wat terugzetten zou verwijderen.",
                 retry: "Opnieuw proberen",
                 unknown:
@@ -108,7 +131,7 @@ const dutchTranslation: TranslationType = {
                     "De Gold-verificatie is niet voltooid, dus er is niets teruggezet. Verifieer opnieuw met Gold om terug te zetten.",
                 confirmWithGold: "Verifiëren met Gold en terugzetten",
                 erasePhrase:
-                    "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
+                    "Er zijn stembiljetten uitgebracht of stembussen verzegeld. Typ {{phrase}} om ze ook te wissen",
                 otherTenants:
                     "Dit is de beheertenant. De andere tenants blijven zoals ze zijn en blijven werken. Vink ze aan om er enkele met dit terugzetten te verwijderen, met alles erin:",
                 deleteTenant:
@@ -117,7 +140,12 @@ const dutchTranslation: TranslationType = {
                 deletesTenants:
                     "Het terugzetten verwijdert ook {{count}} tenant(s), met alles erin. Dit kan niet ongedaan worden gemaakt.",
                 deleteTenantLabel: "Typ {{slug}} om deze tenant te verwijderen",
-                confirmLabel: "Typ {{slug}} om te bevestigen",
+                confirmLabel: "Typ {{phrase}} om te bevestigen",
+                votingOpenIn: "Open in: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} stembiljet(ten) uitgebracht, {{sealed}} stembus(sen) verzegeld",
+                ballotsInDeletedEvents:
+                    "Verwijderde verkiezingsevenementen: {{cast}} stembiljet(ten) uitgebracht",
                 confirm: "Tenant terugzetten",
                 cancel: "Annuleren",
                 close: "Sluiten",
@@ -132,11 +160,19 @@ const dutchTranslation: TranslationType = {
                     voting_open: "De stemming is open in {{event}}. Sluit die eerst.",
                     locked_down: "{{event}} is vergrendeld.",
                     ballots:
-                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of stembussen verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
                     ballots_overridable:
-                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of stembussen verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
                     ballots_unknown:
                         "De stembiljetten kunnen nu niet worden geteld, dus het is niet bekend wat verwijderen zou wissen. Probeer het later opnieuw.",
+                    caller_access: {
+                        groups_deleted:
+                            "Uw account krijgt toegang via groepen die de terugzetting verwijdert ({{groups}}). Laat een beheerder wiens toegang uit behouden groepen komt de tenant terugzetten.",
+                        roles_lost:
+                            "Uw account zou rollen verliezen die de groepen het nu geven ({{roles}}). Laat een beheerder die die rollen houdt de tenant terugzetten.",
+                        emails_held:
+                            "Gebruikers hebben e-mailadressen die vóór de eerste import van andere gebruikers waren ({{emails}}), en de terugzetting kan ze niet vrijmaken. Wijzig de e-mailadressen van die gebruikers en zet daarna opnieuw terug.",
+                    },
                 },
             },
         },
@@ -179,6 +215,22 @@ const dutchTranslation: TranslationType = {
             noDetail: "De server gaf geen verdere details voor deze controle.",
             reasons: "Waarom het mislukte",
             noArea: "geen of een onbekend gebied",
+            peer: {
+                ambiguous:
+                    "Meerdere evenementen hebben de externe id {{externalId}}, dus er is geen voorgeselecteerd. Kies het juiste evenement op zijn ID.",
+                refused:
+                    "{{event}} kan niet het {{slot}} evenement van deze vergelijking zijn: {{reason}}. Kies een ander evenement of een andere vergelijking.",
+                signed: "het ondertekende pakket heeft het geïmporteerd als {{role}}",
+                externalId: "de externe id {{externalId}} markeert het als {{role}}",
+                pending:
+                    "Bezig met lezen hoe de ondertekende pakketten beide evenementen hebben geïmporteerd. De vergelijking kan worden uitgevoerd zodra dat bekend is.",
+                unresolved:
+                    "Kon niet lezen hoe de ondertekende pakketten deze evenementen hebben geïmporteerd, dus de vergelijking kan niet worden uitgevoerd. Probeer het opnieuw of kies een ander evenement.",
+                roles: {
+                    finalTest: "een eindtest",
+                    ert: "een ERT-oefening",
+                },
+            },
             rehearsal: {
                 label: "Vergelijking",
                 readOnly:
@@ -282,18 +334,20 @@ const dutchTranslation: TranslationType = {
                 voting_started: "{{scope}}: het kanaal {{channel}} is {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: het kanaal {{channel}} heeft vastgelegde stemdatums.",
+                lifecycle_unverifiable:
+                    "{{scope}} heeft geen stembiljetten en geen stemstatus, of een status die de levenscyclus niet kan opleveren: niet te verifiëren of er gestemd is.",
                 no_elections: "Het {{event}} evenement heeft geen verkiezingen.",
                 publication_missing: "Het {{event}} evenement heeft geen actieve publicatie.",
                 publication_mismatch:
-                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement komen niet overeen met alle ontwerpen van de ondertekende configuratie.",
+                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement zijn niet precies de ondertekende ontwerpen van de verkiezingen die ze publiceren.",
                 publication_empty:
                     "De gepubliceerde stembiljetontwerpen van het {{event}} evenement konden niet worden gecontroleerd aan de hand van een ondertekende configuratie.",
-                channels_open:
-                    "Het geteste evenement heeft nog stemkanalen die niet gesloten zijn.",
+                channels_open: "{{scope}} heeft de stemming geopend en nog niet volledig gesloten.",
                 seal_at_close_off:
                     "Het geteste evenement verzegelt de stembussen niet bij sluiting.",
-                no_expected_boxes:
-                    "De publicatie van het geteste evenement verwacht geen stembussen.",
+                no_expected_boxes: "{{scope}} heeft geen stembus om te verzegelen.",
+                no_election_voted:
+                    "Geen enkele verkiezing van het {{event}} evenement heeft ooit de stemming geopend.",
                 boxes_unsealed:
                     "Verkiezing {{election}} van het geteste evenement heeft {{unsealed}} onverzegelde stembussen.",
             },
@@ -434,13 +488,17 @@ const dutchTranslation: TranslationType = {
                 deleted: "“{{title}}” verwijderd.",
                 archived: "Project gearchiveerd.",
                 restored: "Project hersteld.",
+                minSpan:
+                    "Een taak kan niet korter dan een minuut duren. Het einde blijft na het begin.",
+                moveConflict:
+                    "“{{title}}” is niet verplaatst: {{actor}} heeft haar intussen gewijzigd. De tijdlijn toont nu hun versie.",
             },
             panel: {
                 details: "Taakgegevens",
                 edit: "Taak bewerken",
                 add: "Taak toevoegen",
                 close: "Taakgegevens sluiten",
-                hint: "Selecteer een taak op de tijdlijn om de gegevens hier te zien.",
+                hint: "Selecteer een taak op de tijdlijn om de gegevens onder haar rij te zien.",
                 noTasks: "Dit project heeft nog geen taken.",
             },
             conflict: {
@@ -506,6 +564,8 @@ const dutchTranslation: TranslationType = {
                 toFix_other: "{{count}} velden te corrigeren",
                 save: "Opslaan",
                 delete: "Verwijderen",
+                scheduleNote:
+                    "Deze taak komt uit de planning van een pakket. De volgende import van de planning zet de titel, het type en de datums terug.",
             },
             validation: {
                 title: "Voer een titel in van maximaal 200 tekens.",
@@ -538,16 +598,26 @@ const dutchTranslation: TranslationType = {
                 tasks_other: "{{count}} taken",
                 empty: "Nog geen taken.",
                 editHelp:
-                    "Wijs een taak aan of geef die focus voor een samenvatting; selecteer haar om eronder te bewerken. Sleep een balk of gebruik ← → om haar 24 uur te verplaatsen; voeg Shift toe om het einde te wijzigen.",
+                    "Wijs een taak aan of geef die focus voor een samenvatting; selecteer haar om haar onder haar rij te bewerken, of druk op F2 om haar te hernoemen. Sleep een balk of gebruik ← → om haar 24 uur te verplaatsen; sleep de begin- of eindrand, of voeg Shift toe aan de pijlen, om één uiteinde te wijzigen.",
                 viewHelp:
                     "Wijs een taak aan of geef die focus voor een samenvatting. Selecteer haar om de gegevens eronder te zien.",
                 touchEditHelp:
-                    "Tik op een taak om haar eronder te bewerken, of sleep een balk om haar hele dagen te verplaatsen.",
+                    "Tik op een taak om haar onder haar rij te bewerken. Sleep een balk om haar hele dagen te verplaatsen, of de rand van een geselecteerde balk om het begin of einde te wijzigen.",
                 touchViewHelp: "Tik op een taak om de gegevens eronder te zien.",
                 taskLabel: "{{title}}, van {{start}} tot {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, mijlpaal op {{at}}, {{status}}",
-                previewEdit: "Klik of druk op Enter om te bewerken",
+                previewEdit: "Klik of druk op Enter om te bewerken, F2 om te hernoemen",
                 previewView: "Klik of druk op Enter voor de gegevens",
+                resizeStart: "Sleep om het begin te wijzigen",
+                resizeEnd: "Sleep om het einde te wijzigen",
+                renameLabel: "“{{title}}” hernoemen. Enter slaat op, Escape annuleert.",
+                addTask: "Nieuwe taak",
+                addMilestone: "Nieuwe mijlpaal",
+                untitled: "Zonder titel",
+                unsaved: "niet opgeslagen",
+                unsavedLabel: "{{label}}; niet-opgeslagen wijzigingen, titel “{{title}}”",
+                fromSchedule: "Uit planning",
+                dragReadout: "Loslaten om op te slaan. Escape annuleert.",
             },
         },
         philippinePassport: "Filipijns Paspoort",
@@ -786,7 +856,7 @@ const dutchTranslation: TranslationType = {
                     publication:
                         "De officiële publicatie komt overeen met de ondertekende configuratie.",
                     tested_finished:
-                        "De stemkanalen van het geteste evenement zijn gesloten en alle verwachte stembussen zijn verzegeld.",
+                        "Elke geteste verkiezing die de stemming opende is gesloten en haar stembussen zijn verzegeld; ongebruikte verkiezingen hoeven dat niet.",
                 },
                 fields: {
                     report: "Gereedheidsrapport",
@@ -1060,14 +1130,15 @@ const dutchTranslation: TranslationType = {
                 election: "Verkiezing",
                 area: "Gebied",
                 filters: {
-                    all: "All",
-                    countries: "Countries",
-                    accountKind: "Account type",
-                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    all: "Alle",
+                    countries: "Landen",
+                    accountKind: "Accounttype",
+                    tallyAuthorization:
+                        "Alleen telling- en sluitingsautorisaties (SBEI-handtekeningen)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
-                        VOTER: "Voters",
+                        VOTER: "Kiezers",
                     },
                 },
                 withElectionEvents:
@@ -1128,7 +1199,7 @@ const dutchTranslation: TranslationType = {
                 MonitoringConfigChanged: "Monitoringinstellingen gewijzigd",
                 SigningRequestCreated: "Ondertekeningsverzoek aangemaakt",
                 SigningCertificateOpenFailed: "Ondertekeningscertificaat kon niet worden geopend",
-                SigningRequestSigned: "Goedkeuring ondertekend",
+                SigningRequestSigned: "Ondertekeningsverzoek ondertekend",
                 SigningSignatureRefused: "Handtekening geweigerd",
                 SigningCertificateRegistered: "Ondertekeningscertificaat geregistreerd",
                 SigningHandover: "Ondertekening overgedragen",
@@ -1782,6 +1853,37 @@ const dutchTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    title: "Setup locked since {{date}}",
+                    titleUnknown: "Setup locked",
+                    lockedList:
+                        "Locked: generating new ballot publications, signing rules, lifecycle policies, monitoring settings, schedule changes other than voting, deleting the event.",
+                    hiddenList:
+                        "Hidden during lockdown: areas, texts, messaging and the Publish tab.",
+                    stillWorks:
+                        "Still works: voting (online and kiosk), voters and approvals, opening/closing/extending voting, keys, tally, reports.",
+                    endsAt: "Ends {{date}}.",
+                    noEnd: "No end scheduled.",
+                    endAction: "End lockdown…",
+                    endDialogTitle: "End lockdown",
+                    endNowOption: "Now",
+                    endAtOption: "At a date and time",
+                    endConfirm:
+                        "Setup becomes editable again. This is logged. No approval is required.",
+                    endContinue: "Choose date and time…",
+                    now: {
+                        start: "Nu vergrendelen",
+                        end: "Vergrendeling nu beëindigen",
+                        startConfirm:
+                            "Dit verkiezingsevenement nu vergrendelen? De opzet (stembiljetten, gebieden, contests, kandidaten, configuratie en ondertekeningsregels) wordt binnen enkele seconden bevroren. Goedkeuringen, kiezers, stemdata, sleutels en telling blijven beschikbaar.",
+                        endConfirm:
+                            "De vergrendeling van dit verkiezingsevenement nu beëindigen? De opzet is binnen enkele seconden weer bewerkbaar.",
+                        startOk: "Vergrendelen",
+                        endOk: "Vergrendeling beëindigen",
+                        startScheduled:
+                            "Vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                        endScheduled:
+                            "Einde vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                    },
                     scheduleEnd: "Einde van de lockdown plannen",
                     replaceEnd: "Gepland einde wijzigen",
                     cancelEnd: "Gepland einde annuleren",
@@ -2607,6 +2709,7 @@ const dutchTranslation: TranslationType = {
                 "admin-dashboard-view": "Beheerdersdashboard Bekijken",
                 "monitoring-view": "Monitoringdashboards Bekijken",
                 "monitoring-configure": "Monitoringdashboards Configureren",
+                "monitoring-helpdesk-write": "Helpdeskmeldingen vastleggen en hun status wijzigen",
                 "election-event-signatures-tab": "Tabblad Handtekeningen Verkiezingsevenement",
                 "signing-rules-read": "Handtekeningen: beschermde acties bekijken",
                 "signing-rules-write": "Handtekeningen: beschermde acties bewerken",
@@ -2624,6 +2727,7 @@ const dutchTranslation: TranslationType = {
                 "sign-close-voting": "Ondertekenen: stemming sluiten",
                 "sign-generate-election-returns": "Ondertekenen: processen-verbaal genereren",
                 "sign-generate-reports": "Ondertekenen: andere verkiezingsrapporten genereren",
+                "sign-generate-vvpat": "Ondertekenen: de VVPAT genereren",
                 "sign-transmit-results": "Ondertekenen: resultaten verzenden",
                 "sign-approve-voter": "Ondertekenen: een inschrijvingsaanvraag goedkeuren",
                 "sign-authorize-manual-verification":
@@ -2944,10 +3048,23 @@ const dutchTranslation: TranslationType = {
                 subtitle: "Configuratie geplande gebeurtenis bewerken.",
                 delete: "Weet u zeker dat u deze geplande gebeurtenis wilt verwijderen?",
             },
+            lockedNote: "Locked: only voting rows can be changed.",
             fields: {
                 electionId: "Verkiezing",
                 eventProcessor: "Type",
                 stoppedAt: "Gestopt op",
+                status: "Status",
+                statusKind: {
+                    pending: "Pending",
+                    ran: "Ran",
+                    refused: "Geweigerd",
+                    skipped: "Geen wijziging",
+                    mixed: "Gemengde uitkomsten",
+                    unknownOutcome: "Geprobeerd (uitkomst onbekend)",
+                    cancelled: "Cancelled",
+                    overdue: "Overdue",
+                },
+                predictedOutcome: "Predicted outcome",
                 scheduledDate: "Gepland op",
             },
         },
@@ -3420,7 +3537,7 @@ const dutchTranslation: TranslationType = {
                 hsmUnavailable:
                     "De HSM kon uw bewaringsbestand nu niet openen. Probeer het over een paar minuten opnieuw.",
                 wrongFile:
-                    "Dit is niet het bewaringsbestand van uw trustee voor deze sleutelceremonie.",
+                    "Dit is niet het bewaringsbestand van uw trustee voor deze sleutelceremonie. Upload {{filename}}.",
                 custodyMismatch:
                     "Dit bestand past niet bij de manier waarop uw trustee zijn sleutels bewaart. Upload het bewaringsbestand dat u in de sleutelceremonie hebt gedownload.",
                 sealedKeysPending:
@@ -3481,7 +3598,15 @@ const dutchTranslation: TranslationType = {
                 filterTrustees: "Trustees filteren",
                 errorPermisionLabels:
                     "Sleutelceremonie kan niet worden aangemaakt: een of meer toestemmingslabels ontbreken.",
+                errorAllElectionsPermissionLabels:
+                    "Kies een verkiezing: gebruikers met toestemmingslabels kunnen geen sleutelceremonie voor alle verkiezingen aanmaken.",
+                errorTrusteeRunnerNotRegistered:
+                    "Er is geen sleutelceremonie aangemaakt: de HSM-runner van een of meer geselecteerde trustees heeft zijn huidige sleutels nog niet geregistreerd (bijvoorbeeld na een tenant-reset). Runners registreren zich binnen enkele minuten vanzelf opnieuw: wacht en maak de sleutelceremonie dan opnieuw aan.",
+                errorTenantResetting:
+                    "Er is geen sleutelceremonie aangemaakt: deze tenant wordt gereset. Wacht tot de reset klaar is en maak de sleutelceremonie dan opnieuw aan.",
                 automaticCeremonyToggle: "Automatische ceremonie",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
@@ -3572,6 +3697,39 @@ const dutchTranslation: TranslationType = {
                     incomplete: "Vereiste publicaties ontbreken op het prikbord.",
                 },
                 download: "Bewijs downloaden",
+                actions: "Verificatieacties",
+                inclusion: {
+                    title: "Opname van een stembiljet controleren",
+                    close: "Sluiten",
+                    description:
+                        "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat, of de volledige stembiljet-hash, om te controleren of het stembiljet tot de invoer behoort die deze telling heeft vastgelegd als geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
+                    ballotId: "Stembiljet-ID",
+                    check: "Opname controleren",
+                    checking: "De invoer van de telling wordt gecontroleerd…",
+                    included:
+                        "Opgenomen: elk wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, in de stembuszegel waarvan de telling vastlegde te tellen, in de ondertekende invoer van haar tellingsborden, of in beide. Een zegel alleen toont lidmaatschap van het bevroren manifest van de zegel, niet dat het stembiljet de borden van de beheerders heeft bereikt.",
+                    absent: "Niet opgenomen: geen enkel wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, volgens de stembuszegel waarvan de telling vastlegde te tellen, volgens de volledige ondertekende invoer van haar tellingsborden, of volgens beide. Een zegel alleen toont enkel dat het bevroren manifest van de zegel het stembiljet niet als geteld vermeldt, niet dat de borden van de beheerders zijn doorzocht of dat het er niet op staat.",
+                    malformed:
+                        "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",
+                    unavailable: {
+                        unresolved:
+                            "Opname kan niet worden gecontroleerd: deze verwijzing wijst geen enkel stembiljet van de verkiezingen en gebieden van deze telling aan, niet via één authentiek ondertekend ontvangstbewijs en, voor een volledige hash terwijl ontvangstbewijzen uit staan, ook niet als één stembiljet dat rechtstreeks onder die hash is uitgebracht.",
+                        not_cast:
+                            "Opname kan niet worden gecontroleerd: het stembiljet met deze ID is ontvangen maar nooit uitgebracht.",
+                        not_electoral:
+                            "Opname kan niet worden gecontroleerd: deze telling is een initialisatierapport, dat geen uitgebrachte stembiljetten telt.",
+                        sealed: "Opname kan niet worden gecontroleerd: dit stembiljet is verzegeld met de HSM-sleutel van het verkiezingsevenement en deze telling heeft geen stembuszegel bewaard om het mee te controleren.",
+                        inconsistent:
+                            "Opname kan niet worden gecontroleerd: de overzichten van de invoer van deze telling spreken elkaar tegen. Meld dit aan de auditors van de verkiezing.",
+                        partial:
+                            "Opname kan niet worden bevestigd: slechts enkele vragen van dit stembiljet behoren tot de invoer van deze telling.",
+                        no_evidence:
+                            "Opname kan niet worden gecontroleerd: deze telling heeft geen overzicht van haar invoer bewaard.",
+                        incomplete:
+                            "Opname kan niet worden gecontroleerd: het overzicht van de invoer van deze telling is onvolledig, dus afwezigheid kan niet worden vastgesteld.",
+                        error: "Opname kon niet worden gecontroleerd. Probeer het later opnieuw.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publiceren op de resultatenwebsite",
@@ -3716,6 +3874,7 @@ const dutchTranslation: TranslationType = {
                 "Upload uw Handtekening om het Transmissiepakket te ondertekenen. Dit is een optionele handeling.",
             exportElectionArea: "Genereer Transmissiepakket voor Gebied '{{name}}'",
             generateReport: "Genereer {{name}}",
+            downloadVvpat: "VVPAT downloaden",
             templateTitle: "Resultatensjabloon",
             templateSubTitle: "Overschrijf optioneel het resultatensjabloon.",
             keysCeremonyTitle: "Sleutelceremonie",
@@ -4022,8 +4181,16 @@ const dutchTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Sluiten",
                 title: "Sommige verkiezingen blijven gesloten",
+                publicationTitle_one: "{{count}} verkiezing staat niet in deze publicatie",
+                publicationTitle_other: "{{count}} verkiezingen staan niet in deze publicatie",
                 ballotBoxSealPolicy:
                     "{{name}} blijft gesloten: de stemming is gesloten en met Verzegelen bij sluiting is sluiten definitief.",
+                keysCeremonyMissing:
+                    "{{name}} heeft nog geen sleutelceremonie. Voer eerst de sleutelceremonie uit en genereer daarna de publicatie van het evenement opnieuw, of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
+                keysCeremonyUnfinished:
+                    "De sleutelceremonie van {{name}} is nog niet voltooid. Wanneer die klaar is, genereer dan de publicatie van het evenement opnieuw of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
+                noPublishedBallots:
+                    "{{name}} is niet geopend: er zijn geen gepubliceerde stembiljetten. Start de verkiezing vanaf het eigen tabblad Publiceren zodra de stembiljetten zijn gepubliceerd.",
                 other: "{{name}} is ongewijzigd gelaten ({{reason}}).",
             },
             dialog: {
@@ -4124,6 +4291,17 @@ const dutchTranslation: TranslationType = {
                 published: "Stembiljet gepubliceerd",
                 change_status: "Verkiezingsstatus gewijzigd",
             },
+            startNeedsPublication: {
+                event: "Voor het starten van de stemming is een publicatie van het evenement nodig: publiceer eerst het evenement, of start elke Post vanaf zijn eigen tabblad Publiceren.",
+                election:
+                    "Voor het starten van de stemming is een publicatie van deze Post nodig: publiceer die eerst.",
+            },
+            initializeNeedsKeysCeremony: "Voer eerst de sleutelceremonie voor deze Post uit.",
+            postPaused: {
+                column: "Status",
+                post: "Gepauzeerd",
+                event: "Gepauzeerd op evenementniveau",
+            },
             sealRefusals: {
                 startAgain:
                     "De stemming kan niet opnieuw starten: met Verzegelen bij sluiting blijft een gesloten stemming gesloten en zijn de stembussen verzegeld.",
@@ -4213,6 +4391,14 @@ const dutchTranslation: TranslationType = {
                     "Het totaal aantal ongeldige stemmen ({{totalInvalid}}) moet gelijk zijn aan impliciet ongeldige stemmen ({{implicitInvalid}}) plus expliciet ongeldige stemmen ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Het totaal aantal stemmen ({{totalVotes}}) moet gelijk zijn aan het totaal aantal geldige stemmen ({{totalValidVotes}}) plus het totaal aantal ongeldige stemmen ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Dit aantal ({{count}}) is groter dan een telling kan bevatten ({{limit}})",
+                candidateVotesOutOfRange:
+                    "De stemmen op kandidaten tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Impliciet plus expliciet ongeldige stemmen tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalVotesOutOfRange:
+                    "Het totaal aantal geldige plus ongeldige stemmen telt op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
                 unknownCountingAlgorithm:
                     "Het telalgoritme van deze stemming ({{countingAlgorithm}}) wordt niet herkend, waardoor het toegestane aantal kandidaatstemmen niet kan worden bepaald. Controleer de configuratie van de stemming.",
                 blankBallotsInconsistent:
@@ -4346,6 +4532,8 @@ const dutchTranslation: TranslationType = {
                 document: "Document",
                 pdfOptions: "PDF Opties",
                 reportOptions: "Rapport Opties",
+                activityLogsReportOptionsHint:
+                    'Activiteitenlogboeken: "country" bewaart alleen de items van één land (de naam of gebieds-id) en "account_kind" alleen die van "SBEI", "OFOV" of "VOTER". "log_view": "TALLY_AUTHORIZATION" drukt elke telling en sluiting van de stemming af met de SBEI-handtekeningen die deze hebben goedgekeurd. Laat ze weg om alle items van het rapport te bewaren.',
                 name: "Naam Sjabloon",
                 alias: "Alias Sjabloon",
                 type: "Type",
@@ -4356,6 +4544,7 @@ const dutchTranslation: TranslationType = {
                 INITIALIZATION_REPORT: "Initialisatierapport",
                 ELECTORAL_RESULTS: "Verkiezingsresultaten",
                 BALLOT_IMAGES: "Afbeeldingen Stembiljetten",
+                VVPAT: "VVPAT (papieren audittrail)",
                 BALLOT_RECEIPT: "Ontvangstbewijs Stembiljet",
                 ACTIVITY_LOGS: "Activiteitenlogs",
                 MANUAL_VERIFICATION: "Handmatige Verificatie",
@@ -4520,6 +4709,7 @@ const dutchTranslation: TranslationType = {
                 review: "Inschrijving beoordelen",
                 openRecord: "Inschrijving openen",
                 seeRule: "De regel bekijken die besliste",
+                middleFromRegistry: "Tweede voornaam uit de kiezerslijst",
                 unnamed: "Aanvrager zonder naam",
                 waiting: "Wacht al {{time}}",
                 applied: "Aangevraagd op {{date}}",
@@ -4574,9 +4764,7 @@ const dutchTranslation: TranslationType = {
                 policyTag: "Door het beleid van dit evenement naar een persoon gestuurd",
                 registryNow: "Register nu",
                 alreadyEnrolledBy: "Al ingeschreven · {{source}}",
-                sameWithoutMiddle: "Gelijk (geen tweede voornaam op paspoort)",
-                passportFirstName:
-                    "Het paspoort heeft geen tweede voornaam, dus alleen de voornaam wordt vergeleken: {{enrollment}} = {{registry}} (tweede voornaam {{middle}} niet gecontroleerd).",
+                middleNameOcr: "Gelezen uit het paspoort (niveau {{tier}})",
                 postWithArea: "{{post}} (gebied {{area}})",
                 recorded: {
                     title: "Bij inschrijving ({{date}})",
@@ -4652,6 +4840,8 @@ const dutchTranslation: TranslationType = {
                 registrySearch: "Niet in de lijst? Zoek in het register op naam of e-mailadres",
                 registryLoading: "Bezig met zoeken in het register",
                 registryError: "Er kon niet in het register worden gezocht.",
+                registryOutOfReach:
+                    "Uw machtigingslabels reiken niet tot de Post van deze inschrijving, dus de kiezers ervan kunnen niet in het register worden opgezocht.",
                 noCandidates:
                     "Geen kiezer in het register komt overeen. Probeer te zoeken op naam of e-mailadres.",
                 candidates: "Kiezers in het register",
@@ -4668,8 +4858,6 @@ const dutchTranslation: TranslationType = {
                 same: "Gelijk",
                 differs: "Anders",
                 compareNote: "Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
-                compareJoint:
-                    "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken. Een paspoort zonder tweede naam komt overeen met alleen de voornaam.",
                 applicationId: "Aanvraag-ID",
                 supportReference: "Ondersteuningsreferentie",
                 enrolledVoter: "Ingeschreven kiezer",
@@ -4770,7 +4958,7 @@ const dutchTranslation: TranslationType = {
                 loadError: "De goedkeuringsmatrix kon niet worden geladen.",
                 compared: "Wat we vergelijken",
                 comparedHelp:
-                    "Elke inschrijving wordt vergeleken met de kiezer die in het register is gevonden. Bij namen tellen hoofdletters, accenten en koppeltekens niet mee; bij rijbewijzen en zeemansboekjes worden voornaam en tweede naam samen vergeleken.",
+                    "Elke inschrijving wordt vergeleken met de kiezer die in het register is gevonden. Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
                 addCompared: "Nog een gegeven vergelijken",
                 rules: "Regels",
                 rulesHelp:
@@ -4827,8 +5015,6 @@ const dutchTranslation: TranslationType = {
                         "Uw wijzigingen tellen pas als u ze toepast. Tot dan gebruikt de simulatie het toegepaste voorbeeld met de regels op het scherm.",
                     apply: "Toepassen",
                     notRecorded: "Niet vastgelegd",
-                    withFirstName: "Vergeleken met de voornaam",
-                    notComparedForId: "Niet vergeleken voor dit document",
                     noLongerOffered: "{{id}} (niet meer aangeboden)",
                     simulation: "Huidige simulatie",
                     rulesOnScreen: "Regels op het scherm",
@@ -5070,6 +5256,7 @@ const dutchTranslation: TranslationType = {
                 notUpdated: "Nog niet geteld",
                 refresh: "elke {{seconds}} s",
                 export: "Exporteren",
+                helpdesk: "Helpdeskmeldingen",
                 editDashboard: "Dashboard bewerken",
                 preset: "Dashboardvoorinstelling",
                 reload: "Nieuwe cijfers ophalen",
@@ -5115,16 +5302,19 @@ const dutchTranslation: TranslationType = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "proefverkiezingen kunnen nog niet worden gemarkeerd",
                 CREDENTIAL_ISSUED_EVENT: "het uitgeven van inloggegevens wordt nog niet vastgelegd",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "eindtest en vergrendeling worden nog niet vastgelegd",
                 ATTACK_DETECTION_FEED: "er is geen bron voor aanvalsdetectie gekoppeld",
                 HELPDESK_INTEGRATION: "er is geen helpdesksysteem gekoppeld",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Pogingen met niet-geregistreerde gebruikersnamen horen bij geen enkele post en worden daarom alleen voor het hele evenement geteld.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Deze cijfers laten pogingen met niet-geregistreerde gebruikersnamen buiten beschouwing; die worden voor het hele evenement geteld.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5133,6 +5323,14 @@ const dutchTranslation: TranslationType = {
                     "Getekend met de nieuwste instellingen; de cijfers worden er bij de volgende telling mee geteld.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Getekend met de huidige instellingen: de instellingen waarmee de cijfers zijn geteld, worden niet meer bewaard.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Voorlopige cijfers: detecties worden geteld uit aanmeldgebeurtenissen volgens de eigen regels van Step totdat er een bron voor aanvalsdetectie is gekoppeld.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Voorlopige cijfers: meldingen die in Step zijn vastgelegd, totdat er een helpdesksysteem is gekoppeld.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Voorlopige cijfers: detecties worden geteld uit aanmeldgebeurtenissen volgens de eigen regels van Step totdat de bron voor aanvalsdetectie van {{owner}} is gekoppeld.",
             },
             unavailable: {
                 notConnected: "Niet gekoppeld · {{reason}}",
@@ -5236,6 +5434,56 @@ const dutchTranslation: TranslationType = {
                         "{{widget}} heeft de keuze ‘{{selector}}’ niet meer. Laad het dashboard opnieuw en exporteer opnieuw.",
                     unknownOption:
                         "De gekozen waarde voor ‘{{selector}}’ in {{widget}} wordt niet meer aangeboden. Kies deze opnieuw en exporteer.",
+                },
+            },
+            helpdesk: {
+                title: "Helpdeskmeldingen",
+                close: "Sluiten",
+                saved: "Opgeslagen. De cijfers van het dashboard volgen bij de volgende telling, binnen {{seconds}} seconden.",
+                timeZone: "Tijden zijn in {{timeZone}}.",
+                invalid: "Sommige waarden van de melding worden niet geaccepteerd.",
+                log: {
+                    title: "Melding vastleggen",
+                    post: "Post",
+                    region: "Regio",
+                    none: "Geen",
+                    category: "Categorie",
+                    categoryHelp: "Verplicht, maximaal {{max}} tekens.",
+                    reference: "Referentie",
+                    referenceHelp:
+                        "De referentie van de melding in een helpdesksysteem, als die er is.",
+                    status: "Status",
+                    submit: "Melding vastleggen",
+                },
+                list: {
+                    title: "Meldingen",
+                    filter: "Tonen",
+                    ALL: "Alle",
+                    PENDING: "Openstaand",
+                    RESOLVED: "Opgelost",
+                    empty: "Geen meldingen om te tonen.",
+                    loading: "Meldingen laden",
+                    failed: "De meldingen konden niet worden geladen.",
+                },
+                columns: {
+                    reference: "Referentie",
+                    post: "Post",
+                    region: "Regio",
+                    category: "Categorie",
+                    status: "Status",
+                    reported: "Gemeld",
+                    resolved: "Opgelost",
+                    actions: "Acties",
+                },
+                status: {
+                    OPEN: "Open",
+                    IN_PROGRESS: "In behandeling",
+                    RESOLVED: "Opgelost",
+                },
+                actions: {
+                    markInProgress: "Markeren als in behandeling",
+                    markResolved: "Markeren als opgelost",
+                    reopen: "Heropenen",
                 },
             },
             editor: {
@@ -5693,7 +5941,7 @@ const dutchTranslation: TranslationType = {
                     object: "opening van de stemming",
                     appliesTo: "Elke $t(signing.terms.post)",
                     description:
-                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post).",
+                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post); gestart voor het hele verkiezingsevenement, opent het dat evenement en de $t(signing.terms.posts) in het verzoek.",
                 },
                 "close-voting": {
                     label: "Stemming sluiten",
@@ -5723,6 +5971,15 @@ const dutchTranslation: TranslationType = {
                     appliesTo: "Elke $t(signing.terms.post)",
                     description:
                         "Gestart door de telling voor het Initialisatierapport en in Rapporten voor het deelnamerapport. Geeft het ondertekende rapport vrij.",
+                },
+                "generate-vvpat": {
+                    label: "De VVPAT genereren",
+                    short: "VVPAT",
+                    permissionName: "de VVPAT genereren",
+                    object: "VVPAT",
+                    appliesTo: "Elk verkiezingsevenement",
+                    description:
+                        "Gestart via Resultaten > Acties > VVPAT downloaden. Genereert de VVPAT (één papieren controlebewijs per stembiljet) om te downloaden.",
                 },
                 "transmit-results": {
                     label: "Resultaten verzenden",
@@ -6059,6 +6316,24 @@ const dutchTranslation: TranslationType = {
                 openDocument: "Het document openen",
                 configurationVersion: "Configuratieversie {{version}}",
                 configurationChanges: "Wijzigingen in deze versie",
+                ineligible: {
+                    "no-permission":
+                        "U kunt dit verzoek bekijken, maar u ondertekent deze actie niet.",
+                    "outside-post":
+                        "U kunt dit verzoek bekijken, maar het is voor een $t(signing.terms.post) waarvoor u niet ondertekent.",
+                    "requester":
+                        "U bent dit verzoek gestart, en de regel ervan staat niet toe dat degene die het startte het ondertekent.",
+                    "not-the-trustee":
+                        "U kunt dit verzoek bekijken, maar alleen de trustee ervan ondertekent het.",
+                    "no-trustee-link":
+                        "U kunt dit verzoek bekijken, maar niet ondertekenen: uw account is niet aan een trustee gekoppeld.",
+                    "key-disabled":
+                        "U kunt dit verzoek bekijken, maar niet ondertekenen: uw sleutel op de server is uitgeschakeld.",
+                },
+                cannotComplete_one:
+                    "Dit verzoek kan niet worden voltooid: het heeft nog {{count}} handtekening nodig, maar slechts {{available}} andere personen kunnen het ondertekenen.",
+                cannotComplete_other:
+                    "Dit verzoek kan niet worden voltooid: het heeft nog {{count}} handtekeningen nodig, maar slechts {{available}} andere personen kunnen het ondertekenen.",
             },
             dialog: {
                 title: "Ondertekenen: {{object}}",
@@ -6200,6 +6475,7 @@ const dutchTranslation: TranslationType = {
                     expired:
                         "Dit verzoek is verlopen. Handtekeningen die ervoor zijn gezet, tellen niet meer. Start het opnieuw om te ondertekenen.",
                     failed: "Alle handtekeningen zijn binnen, maar de actie is mislukt. Het logboek bevat de details.",
+                    refused: "Alle handtekeningen zijn binnen, maar de actie is geweigerd:",
                     details: "Details",
                     close: "Het verzoekpaneel sluiten",
                 },
@@ -6237,6 +6513,7 @@ const dutchTranslation: TranslationType = {
                 voter_id: "Kiezersaccount",
                 initiation_id: "Verificatieverzoek",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Kiesgebied van de kiezer",
                 requester_id: "Account van de aanvrager",
                 secret_attributes: "Namen van beschermde kenmerken",
@@ -6276,6 +6553,7 @@ const dutchTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":
@@ -6312,12 +6590,17 @@ const dutchTranslation: TranslationType = {
                 off: "Uit",
                 openRequest: "Het ondertekeningsverzoek openen",
                 downloadSigned: "Ondertekende pdf downloaden",
+                sign: "Ondertekenen",
+                awaitingChip: "Wacht {{signatures}}/{{required}}",
+                signed: "Ondertekend",
+                copyCode: "Code kopiëren",
                 downloadReportPdf: "Rapport als pdf downloaden",
                 print: "Afdrukken",
                 transmit: "Resultaten verzenden",
                 sendTo: "Verzenden naar {{count}} bestemmingen",
                 awaiting: "{{item}}: wacht op handtekeningen",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6348,6 +6631,12 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                dismiss: "Verbergen",
+                dismissHint:
+                    "Uit mijn lijst verbergen. Het verzoek, de handtekeningen en de lijsten van andere ondertekenaars veranderen niet.",
+                showDismissed: "Verborgen tonen ({{count}})",
+                hideDismissed: "Verborgen niet tonen",
+                restore: "Terugzetten in mijn lijst",
                 open: "Openen",
                 postNotice:
                     "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",
@@ -6380,16 +6669,18 @@ const dutchTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Ondertekende sluitingstijd",
-                deadline: "{{election}}: {{time}} · geautoriseerd door configuratie {{code}}.",
-                explanation:
-                    "Deze ondertekende sluitingstijd blijft bindend als het bewerkbare schema wordt gewijzigd of verwijderd. De planner sluit de geautoriseerde kanalen die nog open zijn.",
+                title: "Automatische sluiting voor {{election}}",
+                notice: "De stemming sluit automatisch op {{time}} (sluiting ondertekend in configuratie {{code}} door {{signers}}). Het schema wijzigen verandert dit niet; daarvoor is een nieuwe ondertekende configuratie nodig.",
+                noticeNoSigners:
+                    "De stemming sluit automatisch op {{time}} (configuratie {{code}}). Het schema wijzigen verandert dit niet; daarvoor is een nieuwe configuratie nodig.",
+                channels: "Kanalen: {{channels}}.",
                 reached:
-                    "Deze ondertekende sluitingstijd is verstreken. Controleer de huidige stemstatus en het auditlog; de verwerking is nog niet geregistreerd.",
-                processed: "Ondertekende sluitingstijd verwerkt om {{time}}.",
+                    "Dit tijdstip is verstreken, maar de sluiting is nog niet geregistreerd. Controleer de stemstatus en het auditlog.",
+                processed: "Ondertekende sluiting uitgevoerd op {{time}}",
+                result: "Gepland voor {{time}} (ondertekend in configuratie {{code}} door {{signers}}). De stemstatus en het auditlog tonen wat er is gewijzigd.",
+                resultNoSigners:
+                    "Gepland voor {{time}} (configuratie {{code}}). De stemstatus en het auditlog tonen wat er is gewijzigd.",
                 signedAt: "Ondertekende sluitingstijd: {{time}}.",
-                channels: "Kanalen die nog onder deze sluitingstijd vallen: {{channels}}.",
-                result: "Raadpleeg de stemstatus en het auditlog voor de daadwerkelijke wijzigingen en het volledige resultaat.",
                 unavailable:
                     "Ondertekende sluitingstijden konden niet worden geladen. Controleer het gepubliceerde schema en het auditlog.",
             },
@@ -6404,6 +6695,8 @@ const dutchTranslation: TranslationType = {
                 cronZone: "De planning loopt in de primaire tijdzone van het evenement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} is geen van de geconfigureerde tijdzones van het evenement. Kies er een.",
+                pastVotingTime:
+                    "Dit tijdstip ligt in het verleden of is minder dan {{minutes}} minuten weg, en het openen of sluiten van de stemming vereist handtekeningen, dus de planner voert het mogelijk niet op tijd uit. Als het niet wordt uitgevoerd, gebruik dan de ondertekende actie {{action}}.",
             },
             schedule: {
                 allElections: "Alle verkiezingen",
@@ -7205,6 +7498,9 @@ const dutchTranslation: TranslationType = {
                 WORKER_STOPPED_AFTER_SENDING:
                     "Het proces stopte voordat de uitkomst was vastgelegd",
                 CODE_EXPIRED_BEFORE_SENDING: "De code verliep voordat hij kon worden verzonden",
+                CODE_EXPIRED_UNCONFIRMED: "De code verliep voordat de bezorging werd bevestigd",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Er is een nieuwere code verzonden voordat deze werd bevestigd",
                 CAPACITY_BUSY: "Niet verzonden: het account zat te lang aan zijn verzendlimiet",
                 PROVIDER_ANSWER_LATE:
                     "De provider antwoordde niet op tijd: het bericht is mogelijk verzonden",

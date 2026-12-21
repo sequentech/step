@@ -55,7 +55,8 @@
           "middle_name": "",
           "suffix": "",
           "username": "sample-voter-001",
-          "record_missing": false
+          "record_missing": false,
+          "date_voted": "2028-04-14T10:05:00+02:00"
         },
         {
           "number": 2,
@@ -64,12 +65,15 @@
           "middle_name": "Santos",
           "suffix": "Jr.",
           "username": "sample-voter-002",
-          "record_missing": false
+          "record_missing": false,
+          "date_voted": "2028-04-18T19:40:00+02:00"
         }
       ],
       "voted": 2,
       "not_voted": 2,
       "total": 4,
+      "voting_privilege_voted": 0,
+      "time_zone": "Europe/Madrid",
       "first": 1,
       "last": 2
     },
@@ -97,12 +101,15 @@
           "middle_name": "",
           "suffix": "",
           "username": "sample-voter-003",
-          "record_missing": false
+          "record_missing": false,
+          "date_voted": "2028-04-20T07:30:00+09:00"
         }
       ],
       "voted": 1,
       "not_voted": 2,
       "total": 3,
+      "voting_privilege_voted": 0,
+      "time_zone": "Asia/Tokyo",
       "first": 1,
       "last": 1
     },
@@ -130,7 +137,8 @@
           "middle_name": "",
           "suffix": "",
           "username": "sample-voter-004",
-          "record_missing": false
+          "record_missing": false,
+          "date_voted": "2028-04-22T21:15:00-04:00"
         },
         {
           "number": 2,
@@ -139,12 +147,15 @@
           "middle_name": "",
           "suffix": "",
           "username": "sample-voter-005",
-          "record_missing": false
+          "record_missing": false,
+          "date_voted": "2028-05-02T08:50:00-04:00"
         }
       ],
       "voted": 2,
       "not_voted": 0,
       "total": 2,
+      "voting_privilege_voted": 0,
+      "time_zone": "America/New_York",
       "first": 1,
       "last": 2
     },
@@ -168,6 +179,8 @@
       "voted": 0,
       "not_voted": 3,
       "total": 3,
+      "voting_privilege_voted": 0,
+      "time_zone": "Asia/Dubai",
       "first": 0,
       "last": 0
     }

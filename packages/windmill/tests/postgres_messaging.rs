@@ -11,21 +11,23 @@ use chrono::{Duration, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::types::messaging::{
     AccountCheck, AccountLimits, AccountSender, CredentialName, MessageAttemptState,
-    MessageChannel, MessagePurpose, MessengerLinkState, ProviderApproval, ReadinessPolicy,
+    MessageChannel, MessagePurpose, MessageReason, MessengerLinkState, ProviderApproval,
+    ReadinessPolicy, UNRESOLVED_AFTER_HOURS,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::messaging::{
-    count_event_messages, expire_messenger_links, find_message_by_provider_id,
-    get_bulk_send_payload, get_messaging_account, get_messaging_account_by_webhook_key,
-    get_messenger_link_by_reference, get_pending_messenger_link, insert_message,
-    insert_messaging_account, insert_messenger_link, last_get_started_at, latest_attempt_ids,
-    list_attempts, list_due_retries, list_messaging_accounts, list_reconcilable_unknown,
-    list_stale_queued, list_unlogged, mark_dispatched, mark_logged, record_bulk_send,
-    record_credentials_replaced, record_messenger_contact, transition_message,
-    update_messaging_account, update_messaging_account_status, update_messenger_link,
-    AccountSettings, ChannelFilter, LedgerCount, NewMessage, NewMessengerLink, StateChange,
+    close_unknown_codes, count_event_messages, expire_messenger_links, find_message_by_provider_id,
+    get_bulk_send_payload, get_message, get_messaging_account,
+    get_messaging_account_by_webhook_key, get_messenger_link_by_reference,
+    get_pending_messenger_link, insert_message, insert_messaging_account, insert_messenger_link,
+    last_get_started_at, latest_attempt_ids, list_attempts, list_due_retries,
+    list_messaging_accounts, list_reconcilable_unknown, list_stale_queued, list_unlogged,
+    mark_dispatched, mark_logged, newer_code_exists, record_bulk_send, record_credentials_replaced,
+    record_messenger_contact, transition_message, update_messaging_account,
+    update_messaging_account_status, update_messenger_link, AccountSettings, ChannelFilter,
+    LedgerCount, NewMessage, NewMessengerLink, StateChange,
 };
 use windmill::services::election_event_statistics::update_election_event_statistics;
 use windmill::services::election_statistics::update_election_statistics;
@@ -279,6 +281,7 @@ fn attempt(world: &World, logical_key: &str, attempt: i32) -> NewMessage {
         error: None,
         failure: None,
         billing_category: None,
+        expires_at: None,
     }
 }
 
@@ -955,5 +958,121 @@ async fn a_bulk_send_keeps_what_was_sent() {
             .unwrap(),
         None
     );
+    tx.rollback().await.unwrap();
+}
+
+/// An attempt of `purpose` to `digest`, UNKNOWN since it was sent
+/// `minutes_ago`, with a code valid for `expires_in` more minutes (negative:
+/// expired; `None`: expiry not kept).
+async fn unknown(
+    tx: &Transaction<'_>,
+    world: &World,
+    key: &str,
+    purpose: MessagePurpose,
+    digest: &str,
+    minutes_ago: i32,
+    expires_in: Option<i64>,
+) -> Uuid {
+    let mut message = attempt(world, key, 1);
+    message.purpose = Some(purpose);
+    message.destination_digest = digest.to_string();
+    message.expires_at = expires_in.map(|minutes| Utc::now() + Duration::minutes(minutes));
+    let record = insert_message(tx, &message).await.unwrap().unwrap();
+    tx.execute(
+        "UPDATE sequent_backend.message
+         SET state = 'UNKNOWN', error = 'no answer from AWS: dispatch failure',
+             dispatched_at = now(), created_at = now() - make_interval(mins => $2)
+         WHERE id = $1",
+        &[&record.id, &minutes_ago],
+    )
+    .await
+    .unwrap();
+    record.id
+}
+
+async fn row(
+    tx: &Transaction<'_>,
+    id: &Uuid,
+) -> (String, Option<String>, Option<String>, bool, bool) {
+    let row = tx
+        .query_one(
+            "SELECT state, error, failure, last_reconciled_at IS NOT NULL,
+                    next_retry_at IS NOT NULL
+             FROM sequent_backend.message WHERE id = $1",
+            &[id],
+        )
+        .await
+        .unwrap();
+    (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4))
+}
+
+#[tokio::test]
+async fn an_unknown_code_closes_once_expired_or_replaced_and_nothing_else_does() {
+    use MessagePurpose::{NOTICE, OTP};
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = world(&tx, 0x5781).await;
+    let expired = unknown(&tx, &world, "keycloak:otp:a", OTP, "digest-a", 10, Some(-1)).await;
+    let valid = unknown(&tx, &world, "keycloak:otp:b", OTP, "digest-b", 10, Some(5)).await;
+    let replaced = unknown(&tx, &world, "keycloak:otp:c1", OTP, "digest-c", 10, Some(5)).await;
+    let newer = unknown(&tx, &world, "keycloak:otp:c2", OTP, "digest-c", 2, Some(5)).await;
+    let notice = unknown(&tx, &world, "send:d1", NOTICE, "digest-d", 30 * 60, None).await;
+    unknown(&tx, &world, "send:d2", NOTICE, "digest-d", 2, None).await;
+    let no_expiry = unknown(
+        &tx,
+        &world,
+        "keycloak:otp:e",
+        OTP,
+        "digest-e",
+        25 * 60,
+        None,
+    )
+    .await;
+    let recent_no_expiry = unknown(&tx, &world, "keycloak:otp:f", OTP, "digest-f", 10, None).await;
+    for (id, replaced_by_newer) in [(replaced, true), (newer, false), (valid, false)] {
+        let record = get_message(&tx, &id).await.unwrap().unwrap();
+        assert_eq!(
+            newer_code_exists(&tx, &record).await.unwrap(),
+            replaced_by_newer
+        );
+    }
+
+    let now = Utc::now();
+    let expired_before = now - Duration::hours(UNRESOLVED_AFTER_HOURS);
+    let mut closed = close_unknown_codes(&tx, now, expired_before, 100)
+        .await
+        .unwrap();
+    closed.sort_by_key(|(id, _)| *id);
+    let mut expected = vec![
+        (expired, MessageReason::CODE_EXPIRED_UNCONFIRMED),
+        (replaced, MessageReason::CODE_REPLACED_UNCONFIRMED),
+        (no_expiry, MessageReason::CODE_EXPIRED_UNCONFIRMED),
+    ];
+    expected.sort_by_key(|(id, _)| *id);
+    assert_eq!(closed, expected);
+    for (id, reason) in &expected {
+        assert_eq!(
+            row(&tx, id).await,
+            (
+                "FAILED".to_string(),
+                Some(format!(
+                    "no answer from AWS: dispatch failure; {}",
+                    reason.as_str()
+                )),
+                Some("PERMANENT".to_string()),
+                true,
+                false,
+            )
+        );
+    }
+    for id in [valid, newer, notice, recent_no_expiry] {
+        let (state, _, _, reconciled, _) = row(&tx, &id).await;
+        assert_eq!((state.as_str(), reconciled), ("UNKNOWN", false));
+    }
+    assert!(close_unknown_codes(&tx, now, expired_before, 100)
+        .await
+        .unwrap()
+        .is_empty());
     tx.rollback().await.unwrap();
 }

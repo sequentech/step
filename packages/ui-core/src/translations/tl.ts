@@ -223,6 +223,8 @@ const tagalogTranslation: TranslationType = {
                 "Magsisimula ang halalan sa loob ng {{years}} taon, {{months}} buwan, {{weeks}} linggo, {{days}} araw, {{hours}} oras, {{minutes}} minuto, {{seconds}} segundo",
             openElection: "Bukas na",
             closedElection: "Sarado",
+            pausedElection: "Naka-pause",
+            notStartedElection: "Hindi pa nagsisimula",
             voted: "Nakaboto",
             notVoted: "Hindi pa nakaboto",
             resultsButton: "Mga Resulta ng Balota",
@@ -1068,6 +1070,40 @@ const tagalogTranslation: TranslationType = {
                     "unreadable": {
                         lead: "Hindi mabasa ang plan",
                         text: "Hindi mabasa ang plan — {{error}}",
+                    },
+                },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Hindi kilalang uri ng gawain",
+                        text: "Hindi kilalang uri ng gawain — ang uri ay task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Tinanggihan ang file ng mga gawain",
+                        text: "Tinanggihan ang file ng mga gawain — hindi pumasa sa mga pagsusuri ang mga gawain ng proyekto sa package: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Kulang o umuulit na column ng gawain",
+                        text: "Kulang o umuulit na column ng gawain — kailangan ng tab na ProjectTasks ang bawat isa sa id, kind, title, start, end nang eksaktong isang beses.",
+                    },
+                    "text-required": {
+                        lead: "Halaga ng gawain na hindi teksto",
+                        text: "Halaga ng gawain na hindi teksto — dapat teksto ang mga cell ng ProjectTasks. Isulat ang mga petsa bilang ISO 8601 timestamp na may offset, tulad ng 2027-03-01T09:00:00+01:00, para hindi ito gawing petsa ng spreadsheet.",
+                    },
+                    "too-many": {
+                        lead: "Sobrang dami ng gawain ng proyekto",
+                        text: "Sobrang dami ng gawain ng proyekto — {{message}}. Hatiin ang trabaho sa mas kaunting gawain.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos ng gawain na walang header",
+                        text: "Datos ng gawain na walang header — {{message}}. Lagyan ng header ang column na iyon o burahin ang laman.",
+                    },
+                    "unknown-column": {
+                        lead: "Hindi kilalang column ng ProjectTasks",
+                        text: "Hindi kilalang column ng ProjectTasks — ang tab na ProjectTasks ay may mga column na id, kind, title, start, end lamang. Palitan ang pangalan nito o burahin.",
+                    },
+                    "unreadable": {
+                        lead: "Hindi mabasa ang mga gawain ng proyekto",
+                        text: "Hindi mabasa ang mga gawain ng proyekto — {{message}}",
                     },
                 },
                 "reports": {

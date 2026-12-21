@@ -4,14 +4,7 @@
 
 import React, {useContext, useEffect, useMemo, useState} from "react"
 import {useTranslation} from "react-i18next"
-import {
-    Identifier,
-    useDataProvider,
-    useGetList,
-    useGetOne,
-    useNotify,
-    useRefresh,
-} from "react-admin"
+import {Identifier, useGetList, useGetOne, useNotify, useRefresh} from "react-admin"
 import {Link as RouterLink} from "react-router-dom"
 import {useMutation, useQuery} from "@apollo/client"
 import {useQuery as useLookup} from "@tanstack/react-query"
@@ -60,9 +53,12 @@ import {ILogRow} from "@/components/logs/LogEntryDialog"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
 import {ApprovalRecordedComparison} from "./ApprovalRecordedComparison"
 import {ApprovalStatusChip} from "./ApprovalChips"
+import {AdmittedVoterLink} from "./AdmittedVoterLink"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {convertToCamelCase} from "./UtilsApprovals"
 import {useSupportReference} from "./useSupportReference"
+import {ERegistryLookup, lookupStatus} from "./registryLookup"
+import {usePostRegistry} from "./useRegistryLookup"
 import {
     EIdentityMethod,
     conditionLabels,
@@ -87,7 +83,6 @@ import {
     enrolledVoterId,
     initials,
     joinList,
-    jointNames,
     listAnnotation,
     rankCandidates,
     recordedOutcome,
@@ -118,6 +113,7 @@ const CANDIDATES_SHOWN = 5
 /** The audit log entries searched for the edit of a registry voter. */
 const EDIT_LOG_SIZE = 100
 const KEYCLOAK_ADMIN_EVENT = "KeycloakAdminEvent"
+const MIDDLE_NAME = "middleName"
 
 /** The Logs tab showing the identity provider's administration events, where voter edits are. */
 const voterEditsLogTarget = (electionEventId: string) => ({
@@ -244,40 +240,6 @@ const Footer = styled("div")(({theme}) => ({
     boxShadow: "0 -2px 6px rgba(15, 5, 76, 0.08)",
 }))
 
-/** The voter an approved enrollment admitted, linked to the Voters tab filtered to them. */
-const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = ({
-    electionEventId,
-    voterId,
-}) => {
-    const {t} = useTranslation()
-    const [tenantId] = useTenantStore()
-    const {data} = useGetList<IRegistryVoter & {id: string}>("user", {
-        filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
-        pagination: {page: 1, perPage: 1},
-        sort: {field: "id", order: "ASC"},
-    })
-    const voter = data?.find((candidate) => candidate.id === voterId)
-    if (!voter?.username) {
-        return null
-    }
-    return (
-        <Box sx={{marginTop: "12px"}}>
-            <Overline sx={{margin: "0 0 4px"}}>
-                {t("approvalsScreen.review.enrolledVoter")}
-            </Overline>
-            <Link
-                component={RouterLink}
-                to={voterLinkTarget(electionEventId, voter.username)}
-                title={String(t("approvalsScreen.review.openVoter"))}
-                color="inherit"
-                sx={{fontWeight: 600}}
-            >
-                {voterNameAndUsername(voter)}
-            </Link>
-        </Box>
-    )
-}
-
 export interface ViewApprovalProps {
     electionEventId: string
     electionId?: string
@@ -299,7 +261,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const authContext = useContext(AuthContext)
     const notify = useNotify()
     const refresh = useRefresh()
-    const dataProvider = useDataProvider()
     const openSigning = useSignedAction()
     const supportReference = useSupportReference(currApprovalId ? String(currApprovalId) : null)
 
@@ -359,25 +320,14 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const status = String(task?.status ?? "").toUpperCase()
     const isAccepted = status === IApplicationsStatus.ACCEPTED
 
-    // The registry is searched as the enrollment flow searches it: the whole election event's
-    // enabled voters, not one election's.
-    const findVoters = async (filters: VoterFilter[]): Promise<IRegistryVoter[]> => {
-        const pages = await Promise.all(
-            filters.map((filter) =>
-                dataProvider.getList<IRegistryVoter & {id: string}>("user", {
-                    filter: {
-                        tenant_id: tenantId,
-                        election_event_id: electionEventId,
-                        enabled: true,
-                        ...filter,
-                    },
-                    pagination: {page: 1, perPage: LOOKUP_SIZE},
-                    sort: {field: "id", order: "ASC"},
-                })
-            )
+    // The registry is searched as the enrollment flow searches it, the election event's enabled
+    // voters, as far as the reviewer's permission labels reach: their elections of the Post.
+    const registry = usePostRegistry(electionEventId, task?.permission_label)
+    const findVoters = (filters: VoterFilter[]): Promise<IRegistryVoter[]> =>
+        registry.find(
+            filters.map((filter) => ({enabled: true, ...filter})),
+            LOOKUP_SIZE
         )
-        return pages.flatMap((page) => page.data)
-    }
     const closestFilters: VoterFilter[] = useMemo(
         () => (task ? candidateFilters(task, comparedFields) : []),
         [task, comparedFields]
@@ -386,14 +336,27 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
         () => (lookedUp ? searchFilters(lookedUp) : []),
         [lookedUp]
     )
+    const canLookUp = !!task && !isAccepted && registry.status === ERegistryLookup.DONE
     const closestLookup = useLookup({
-        queryKey: ["approval-candidates", electionEventId, currApprovalId, closestFilters],
-        enabled: !!task && !isAccepted && closestFilters.length > 0,
+        queryKey: [
+            "approval-candidates",
+            electionEventId,
+            currApprovalId,
+            closestFilters,
+            registry.scopes,
+        ],
+        enabled: canLookUp && closestFilters.length > 0,
         queryFn: () => findVoters(closestFilters),
     })
     const searchLookup = useLookup({
-        queryKey: ["approval-search", electionEventId, currApprovalId, searchedFilters],
-        enabled: !!task && !isAccepted && searchedFilters.length > 0,
+        queryKey: [
+            "approval-search",
+            electionEventId,
+            currApprovalId,
+            searchedFilters,
+            registry.scopes,
+        ],
+        enabled: canLookUp && searchedFilters.length > 0,
         queryFn: () => findVoters(searchedFilters),
     })
     const lookup = lookedUp ? searchLookup : closestLookup
@@ -483,7 +446,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const canDecide = !isAccepted
     const identity = decision?.identity ?? null
     const typedByHand = identity === EIdentityMethod.MANUAL_ENTRY
-    const namesTogether = jointNames(data)
     const chosenCandidate = candidates.find((candidate) => candidate.voter.id === chosen)
     const best = candidates.find((candidate) => !candidate.alreadyEnrolled)
     const officer = decidedBy(task)
@@ -763,14 +725,19 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
 
     const detailRows = (profileAttributes ?? []).flatMap((attribute) => {
         const key = convertToCamelCase(attribute.name ?? "")
-        const value = data[key]
-        return attribute.name && value
+        const value = data[key] ?? ""
+        // The middle name is always listed, also when the enrollment has none.
+        return attribute.name && (value || key === MIDDLE_NAME)
             ? [
                   <tr key={attribute.name}>
                       <th scope="row">
                           {t(getAttributeLabel(attribute.display_name ?? attribute.name))}
                       </th>
-                      <td>{t(value, {defaultValue: displayValue(value, i18n.language)})}</td>
+                      <td>
+                          {value
+                              ? t(value, {defaultValue: displayValue(value, i18n.language)})
+                              : displayValue(value, i18n.language)}
+                      </td>
                   </tr>,
               ]
             : []
@@ -783,7 +750,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             fieldLabel={fieldLabel}
             decidedAt={formatDate(task.created_at)}
             outcome={ruleText}
-            jointNames={namesTogether}
         />
     ) : null
 
@@ -1036,6 +1002,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                         <AdmittedVoterLink
                             electionEventId={electionEventId}
                             voterId={admittedVoterId}
+                            postLabel={task.permission_label}
                         />
                     )}
                     {decision && (
@@ -1190,9 +1157,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                                 }}
                                 search={search}
                                 onSearch={setSearch}
-                                loading={lookup.isLoading}
-                                failed={lookup.isError}
-                                jointNames={namesTogether}
+                                lookup={lookupStatus(registry.status, lookup)}
                             />
                         </>
                     )}

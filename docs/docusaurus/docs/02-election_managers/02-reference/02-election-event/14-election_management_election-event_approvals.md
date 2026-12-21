@@ -90,9 +90,7 @@ completed approval and its result) is in the election event's **Logs** with the 
 support reference, and in the voter's **User's Logs**.
 
 The registry comparison on this page ignores capital letters, accents and hyphens in the same way
-the rules do, and compares first and middle name together for a driver's license, a seafarer's
-book and a passport read by the scanner. A passport that doesn't give the middle name is matched
-by the first name alone.
+the rules do, and lists and compares the first name and the middle name apart for every ID type.
 
 ## Approval matrix
 
@@ -102,18 +100,14 @@ shows its version and who saved it, and has three parts.
 ### What we compare
 
 The voter details that are compared with the registry voter, for example first name, middle name,
-last name, date of birth and embassy. Names ignore capital letters, accents and hyphens. For a
-driver's license and a seafarer's book, first and middle name are compared together: the first name
-carries the result and the middle name has none of its own. So are those of a passport read by the
-scanner, which reads the single given names field of its machine-readable zone. A Philippine
-passport prints the middle name only above that zone, so the scanner doesn't read it; other
-passports write every given name there. The given names of a passport therefore match the registry
-voter's first name, alone or joined with the middle name: `JUAN CARLOS` and `JUAN CARLOS SANTOS`
-both match the voter Juan Carlos, middle name Santos, and `JUAN CARLOS REYES` doesn't. Two registry
-voters who differ only in the middle name both match such a passport, and the enrollment goes to a
-person. A passport enrollment with a middle name of its own, typed apart, compares the two apart.
+last name, date of birth and embassy. Names ignore capital letters, accents, hyphens and dots. The
+middle name is always compared on its own, for every ID type, and gives its own result: a registry
+voter with a middle name doesn't match an enrollment without one or with another, and a voter and
+an enrollment without a middle name match. A middle name that differs counts as one of the details
+that differ. It never keeps the enrollment from finding the registry voter: the enrollment is
+compared with the voter and goes to the rules with that difference, for example to a person.
 Approving a passport enrollment never changes the voter's first and middle names: the voter keeps
-the registry's middle name, which the voter's details, this review and the reports show.
+the registry's names, which the voter's details, this review and the reports show.
 
 Select a detail to stop or start comparing it, and **Compare another detail** to add any other
 voter attribute. Conditions on a detail that is no longer compared are removed from the rules.
@@ -237,9 +231,6 @@ recorded:
 - A compared detail that the decision didn't record, for example one compared only since, is shown
   as **Not recorded**. It is never assumed to be the same: the rules treat it as differing in
   conditions on that detail, and don't count it among the details that differ.
-- When the enrollment's ID gives first and middle name together (seafarer's book, driver's
-  license, passport without a middle name), the middle name shows **Compared with the first
-  name**. This follows the enrollment's ID type as it is now.
 - When the recorded decision can't be read, the panel says so first and simulates the sample
   enrollment, headed **Sample enrollment — not their recorded details**.
 

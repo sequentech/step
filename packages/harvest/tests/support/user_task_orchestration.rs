@@ -3,13 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::adapters::memory::user_tasks::{InMemoryUserTasks, UserTaskCall};
+use crate::adapters::memory::user_tasks::{
+    InMemoryUserTasks, UserTaskCall, UserTasksState,
+};
 use crate::test_claims::Claims;
 use sequent_core::types::permissions::Permissions::*;
 use serde_json::json;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::import::import_users::{
     GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+    TrusteePolicy,
 };
 
 fn claims(roles: &[Permissions]) -> JwtClaims {
@@ -79,6 +82,82 @@ async fn privacy_export_persists_a_bounded_participation_grant() {
     assert_eq!(grant["actor_id"], "user-a");
     assert_eq!(grant["command_id"], "document-1");
     assert_eq!(grant["election_ids"], json!(["election-a"]));
+}
+
+fn labelled_claims(labels: &[&str]) -> JwtClaims {
+    Claims::new("tenant-a", "user-a")
+        .username("operator-a")
+        .roles([VOTER_READ.to_string()])
+        .permission_labels(labels)
+        .build()
+}
+
+fn event_export_input() -> ExportUsersBody {
+    ExportUsersBody {
+        election_id: None,
+        ..export_input(Some("event-a"), false)
+    }
+}
+
+fn export_grant(state: &UserTasksState, task: usize) -> serde_json::Value {
+    state.tasks[task].annotations.as_ref().unwrap()
+        ["participation_authorization"]
+        .clone()
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_missing_a_post_is_refused_before_its_task(
+) {
+    let tasks = InMemoryUserTasks::default();
+    let error =
+        export(&tasks, labelled_claims(&["post-a"]), event_export_input())
+            .await
+            .unwrap_err();
+    assert_eq!(error.0, Status::Forbidden);
+    let state = tasks.snapshot();
+    assert!(state.tasks.is_empty());
+    assert_eq!(state.document_count, 0);
+    assert!(state.export_attempts.is_empty());
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_reaching_every_post_keeps_to_the_event_level_list(
+) {
+    let tasks = InMemoryUserTasks::default();
+    export(
+        &tasks,
+        labelled_claims(&["post-a", "post-b"]),
+        event_export_input(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        export_grant(&tasks.snapshot(), 0)["election_areas"],
+        json!([
+            {"area_id": "area-a", "election_alias": "election-a"},
+            {"area_id": "area-b", "election_alias": "election-b"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn unlabelled_and_per_election_exports_carry_no_voter_scope() {
+    let tasks = InMemoryUserTasks::default();
+    export(&tasks, claims(&[VOTER_READ]), event_export_input())
+        .await
+        .unwrap();
+    export(
+        &tasks,
+        labelled_claims(&["post-a"]),
+        export_input(Some("event-a"), false),
+    )
+    .await
+    .unwrap();
+    let state = tasks.snapshot();
+    for task in 0..2 {
+        assert!(export_grant(&state, task).get("election_areas").is_none());
+    }
+    assert_eq!(state.election_area_link_reads, 0);
 }
 
 #[tokio::test]
@@ -160,7 +239,7 @@ async fn tenant_imports_store_an_empty_event_and_force_the_admin_flag() {
         json!({
             "tenant_id":"tenant-a", "document_id":"source-document", "election_event_id":null,
             "is_admin":true, "may_write_secret_attributes":false, "secret_write_initiator":null,
-            "privileges":{"group_assignment":"DefaultGroupOnly","permission_labels":"Forbidden"},
+            "privileges":{"group_assignment":"DefaultGroupOnly","permission_labels":"Forbidden","trustee":"Forbidden"},
             "sha256":"abababababababababababababababababababababababababababababababab",
             "audit_actor":{"user_id":"user-a", "username":"operator-a", "role":"user"}
         })
@@ -201,6 +280,7 @@ async fn voter_imports_replace_untrusted_admin_and_secret_write_flags() {
     input.privileges = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
     };
     input.audit_actor = Some(AuditActor {
         user_id: Some("forged-user".into()),
@@ -249,49 +329,43 @@ async fn permitted_voter_imports_bind_secret_writes_to_the_authenticated_actor()
 }
 
 /// The privileges sent with the import follow the permissions of the caller:
-/// the create permission alone grants neither other groups nor labels.
+/// the create permission alone grants neither other groups, labels nor the
+/// trustee.
 #[tokio::test]
 async fn imports_carry_the_privileges_the_callers_permissions_give() {
+    use GroupAssignmentPolicy::{AnyGroup, DefaultGroupOnly};
+    use PermissionLabelPolicy as Labels;
+    use TrusteePolicy as Trustee;
     for (roles, event_id, expected) in [
         (
             vec![USER_CREATE],
             None,
-            (
-                GroupAssignmentPolicy::DefaultGroupOnly,
-                PermissionLabelPolicy::Forbidden,
-            ),
+            (DefaultGroupOnly, Labels::Forbidden, Trustee::Forbidden),
         ),
         (
             vec![USER_CREATE, USER_WRITE],
             None,
-            (
-                GroupAssignmentPolicy::DefaultGroupOnly,
-                PermissionLabelPolicy::Forbidden,
-            ),
+            (DefaultGroupOnly, Labels::Forbidden, Trustee::Forbidden),
         ),
         (
             vec![USER_CREATE, USER_WRITE, ROLE_WRITE],
             None,
-            (
-                GroupAssignmentPolicy::AnyGroup,
-                PermissionLabelPolicy::Forbidden,
-            ),
+            (AnyGroup, Labels::Forbidden, Trustee::Forbidden),
         ),
         (
             vec![USER_CREATE, PERMISSION_LABEL_WRITE],
             None,
-            (
-                GroupAssignmentPolicy::DefaultGroupOnly,
-                PermissionLabelPolicy::Allowed,
-            ),
+            (DefaultGroupOnly, Labels::Allowed, Trustee::Forbidden),
+        ),
+        (
+            vec![USER_CREATE, TRUSTEE_WRITE],
+            None,
+            (DefaultGroupOnly, Labels::Forbidden, Trustee::Allowed),
         ),
         (
             vec![VOTER_CREATE, USER_WRITE, ROLE_WRITE, PERMISSION_LABEL_WRITE],
             Some("event-a"),
-            (
-                GroupAssignmentPolicy::AnyGroup,
-                PermissionLabelPolicy::Allowed,
-            ),
+            (AnyGroup, Labels::Allowed, Trustee::Forbidden),
         ),
     ] {
         let tasks = InMemoryUserTasks::default();
@@ -300,7 +374,7 @@ async fn imports_carry_the_privileges_the_callers_permissions_give() {
             .unwrap();
         let sent = tasks.snapshot().import_attempts[0].0.privileges;
         assert_eq!(
-            (sent.group_assignment, sent.permission_labels),
+            (sent.group_assignment, sent.permission_labels, sent.trustee),
             expected,
             "{roles:?}"
         );
@@ -327,10 +401,30 @@ async fn an_import_that_fails_to_enqueue_is_marked_failed_and_cannot_block_readi
         tasks.snapshot().failed_tasks,
         vec![(
             "task-1".into(),
-            "Failed to enqueue user import: BrokerFailure(broker offline)"
+            "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again."
                 .into()
         )]
     );
+}
+
+#[tokio::test]
+async fn an_uncertain_dispatch_does_not_overwrite_a_worker_success() {
+    let tasks = InMemoryUserTasks::default();
+    tasks.fail_on(UserTaskCall::SendImport, "unconfirmed delivery");
+    tasks.complete_import_before_send_error();
+    let output = import(
+        &tasks,
+        claims(&[VOTER_CREATE]),
+        import_input(Some("event-a")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output.task_execution.id, "task-1");
+    assert_ne!(output.task_execution.execution_status, "FAILED");
+    let state = tasks.snapshot();
+    assert_eq!(state.tasks[0].execution_status, "SUCCESS");
+    assert!(state.failed_tasks.is_empty());
+    assert_eq!(state.import_attempts.len(), 1);
 }
 
 #[tokio::test]
@@ -349,7 +443,7 @@ async fn an_import_with_no_broker_connection_is_marked_failed() {
     assert_eq!(state.connection_count, 1);
     assert!(state.import_attempts.is_empty());
     assert_eq!(state.tasks[0].execution_status, "FAILED");
-    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Failed to enqueue user import: BrokerFailure(task queues unreachable)".into())]);
+    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again.".into())]);
 }
 
 #[tokio::test]
@@ -366,9 +460,7 @@ async fn an_import_enqueue_failure_that_cannot_be_recorded_returns_an_internal_e
     .await
     .unwrap_err();
     assert_eq!(error.0, Status::InternalServerError);
-    assert!(error.1.contains(
-        "Failed to mark unqueued user import failed: ledger offline"
-    ));
+    assert_eq!(error.1, "Could not record the Import Voters task failure.");
 }
 
 #[tokio::test]

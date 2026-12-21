@@ -18,7 +18,7 @@ import {
     type ISigningApi,
 } from "@/lib/signing/api"
 import {canonicalJson} from "@/lib/signing/request"
-import {CertificateCheckId} from "@/lib/signing/types"
+import {CertificateCheckId, SignerEligibility, SigningCompletionState} from "@/lib/signing/types"
 import {
     SERVER_HELD_SIGNING_RESUME_KEY,
     ServerHeldSigningAttempt,
@@ -362,4 +362,82 @@ it.each([
     await waitFor(() => expect((sign as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(sign)
     expect(await within(dialog).findByText(message)).toBeTruthy()
+})
+
+describe("a viewer who may not sign the request", () => {
+    const chairperson = {
+        user_id: "03000000-0000-4000-8000-000000000003",
+        username: "sbei-canberra-1",
+        display_name: "Chairperson",
+        title: "Chairperson",
+        signed_at: "2026-11-30T05:00:00Z",
+        certificate_subject: null,
+        member_key_id: "07000000-0000-4000-8000-000000000007",
+    }
+    const pollClerk = {
+        user_id: "08000000-0000-4000-8000-000000000008",
+        username: "sbei-canberra-2",
+        display_name: "Poll Clerk",
+        title: "Poll Clerk",
+        signed_at: null,
+        certificate_subject: null,
+    }
+    // The demo admin carries CANBERRA's label but no trustee: the server
+    // leaves them out of the report's signers.
+    const unlinkedAdmin = {
+        ...panelFor("generate-reports", {document_sha256: "b".repeat(64)}, [
+            chairperson,
+            pollClerk,
+        ]),
+        viewer_eligibility: SignerEligibility.NoTrusteeLink,
+        completion: {state: SigningCompletionState.CanComplete} as const,
+    }
+
+    it("sees it read-only, with the reason instead of a Sign button", async () => {
+        setup({panel: unlinkedAdmin})
+        await screen.findByText("signing.panel.ineligible.no-trustee-link")
+        expect(screen.queryByRole("button", {name: "signing.panel.sign"})).toBeNull()
+    })
+
+    it("gets no Sign button even if listed among the signers", async () => {
+        const listed = {
+            ...unlinkedAdmin,
+            signers: [
+                ...unlinkedAdmin.signers,
+                {
+                    user_id: member,
+                    username: "admin",
+                    display_name: "Admin",
+                    title: null,
+                    signed_at: null,
+                    certificate_subject: null,
+                },
+            ],
+        }
+        setup({panel: listed})
+        await screen.findByText("signing.panel.ineligible.no-trustee-link")
+        expect(screen.queryByRole("button", {name: "signing.panel.sign"})).toBeNull()
+    })
+
+    it("is told when too few people who may sign remain to complete it", async () => {
+        setup({
+            panel: {
+                ...unlinkedAdmin,
+                signers: [chairperson],
+                completion: {
+                    state: SigningCompletionState.CannotComplete,
+                    needed: 1,
+                    available: 0,
+                },
+            },
+        })
+        await screen.findByText("signing.panel.cannotComplete")
+    })
+
+    it("sees nothing more when they may sign it", async () => {
+        setup({panel: {...closeVoting, viewer_eligibility: SignerEligibility.Eligible}})
+        await screen.findByRole("button", {name: "signing.panel.sign"})
+        expect(screen.queryByText(/signing.panel.ineligible/)).toBeNull()
+        expect(screen.queryByText("signing.panel.cannotComplete")).toBeNull()
+    })
 })

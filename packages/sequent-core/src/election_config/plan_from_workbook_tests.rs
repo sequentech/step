@@ -1570,6 +1570,145 @@ fn a_scoped_schedule_round_trips_without_opening_other_elections() {
     }
 }
 
+/// A row is targeted twice: to an event member and, independently, to a
+/// Post (or its whole event). Neither target can disappear on a wizard save.
+#[test]
+fn scoped_event_windows_survive_the_wizard_without_becoming_a_shared_window() {
+    use serde_json::json;
+    let scheduled = |kind, member, post, when| {
+        vec![
+            ("event_type", json!(kind)),
+            ("election_event_type", json!(member)),
+            ("election.external_id", json!(post)),
+            ("scheduled_datetime", json!(when)),
+        ]
+    };
+    let open = "START_VOTING_PERIOD";
+    let close = "END_VOTING_PERIOD";
+    let first = "2027-01-01T09:00:00Z";
+    let second = "2027-01-02T09:00:00Z";
+    let third = "2027-01-03T09:00:00Z";
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![vec![("external_id", json!("canberra"))]],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let wb = workbook(vec![
+        scheduled(open, "live", "", third),
+        scheduled(open, " ErT ", "", first),
+        scheduled(close, "ert", "", second),
+        scheduled(open, "FTL", "canberra", second),
+    ]);
+    let read =
+        plan_from_workbook(&wb).expect("the three windows are independent");
+    assert!(read.plan.schedule.voting_opens.is_none());
+    assert!(read.plan.schedule.voting_closes.is_none());
+    let saved = super::super::architect::as_written(&read.plan);
+    assert_eq!(
+        saved.version, 8,
+        "an old writer must not erase the event target"
+    );
+    let reopened = super::super::architect::read_plan(
+        &serde_json::to_string(&*saved).unwrap(),
+    )
+    .unwrap();
+    let roundtrip = to_workbook(&reopened.plan, &reopened.sources).unwrap();
+    assert_eq!(
+        roundtrip.rows("scheduledevents"),
+        wb.rows("scheduledevents")
+    );
+    let policy_problems =
+        super::super::architect::validate_plan(&read.plan, &read.sources);
+    assert!(policy_problems.errors().any(|p| p
+        .at
+        .as_ref()
+        .is_some_and(|at| at.column.as_deref() == Some("election_event_type"))
+        && p.message.contains("FTL")
+        && p.message.contains("not enabled")));
+    for (rows, column) in [
+        (
+            vec![
+                scheduled(open, "ert", "", first),
+                scheduled(open, "", "", second),
+            ],
+            "event_type",
+        ),
+        (
+            vec![scheduled(open, "unsupported", "", first)],
+            "election_event_type",
+        ),
+        (
+            vec![
+                scheduled(open, "ert", "", third),
+                scheduled(close, "ert", "", second),
+            ],
+            "scheduled_datetime",
+        ),
+        (
+            vec![
+                scheduled(open, "ert", "", first),
+                scheduled(close, "ert", "canberra", second),
+            ],
+            "election.external_id",
+        ),
+    ] {
+        let problems = errors_of(&workbook(rows));
+        assert!(
+            problems.iter().any(|p| p.at.as_ref().is_some_and(|at| at
+                .row
+                .is_some()
+                && (at.column.as_deref() == Some(column)
+                    || column == "event_type" && p.code == Code::DuplicateId))),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
+fn clearing_the_last_event_target_can_leave_a_shared_event_wide_window() {
+    use super::super::architect::{
+        as_written, validate_plan, BLUEPRINT_VERSION_WITHOUT_COMPANIONS,
+    };
+    let mut plan = sound();
+    let opens = plan.schedule.voting_opens.take().expect("opening");
+    let closes = plan.schedule.voting_closes.take().expect("closing");
+    plan.platform.push(sheet_of(
+        "ScheduledEvents",
+        vec![
+            vec![
+                ("event_type", serde_json::json!("START_VOTING_PERIOD")),
+                (
+                    "scheduled_datetime",
+                    serde_json::json!(opens.to_rfc3339().unwrap()),
+                ),
+                ("election_event_type", serde_json::json!("live")),
+            ],
+            vec![
+                ("event_type", serde_json::json!("END_VOTING_PERIOD")),
+                (
+                    "scheduled_datetime",
+                    serde_json::json!(closes.to_rfc3339().unwrap()),
+                ),
+            ],
+        ],
+    ));
+    let report = validate_plan(&plan, &beside());
+    assert!(!report.errors().any(|p| p.path.contains("ScheduledEvents") || p.path == "schedule"), "{report}");
+    plan.platform.last_mut().unwrap().rows[0]
+        .cells
+        .retain(|(key, _)| key != "election_event_type");
+    let report = validate_plan(&plan, &beside());
+    assert!(!report.errors().any(|p| p.path.contains("ScheduledEvents") || p.path == "schedule"), "{report}");
+    assert_eq!(
+        as_written(&plan).version,
+        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
+    );
+}
+
 /// Enrollment opens for one election or for the whole event, and closes for
 /// the whole event: the plan carries those rows to the package, beside the
 /// event-wide voting window, rather than leaving them in the source file.
@@ -2572,5 +2711,51 @@ fn an_imported_lockdown_schedule_is_kept_for_the_whole_event() {
             refused.iter().any(|p| p.message.contains(needle)),
             "{needle}: {refused:?}"
         );
+    }
+}
+
+#[test]
+fn scoped_parameter_copy_survives_the_wizard_without_becoming_shared() {
+    use super::super::architect::{as_written, read_plan_value, validate_plan};
+    use serde_json::json;
+    let key =
+        "keycloak_event_realm.localizationTexts.en.scanovateTipConnection";
+    let row = |key, value, target| {
+        vec![
+            ("type", json!("event")),
+            ("key", json!(key)),
+            ("value", json!(value)),
+            ("election_event_type", json!(target)),
+        ]
+    };
+    let original = minimal(vec![sheet_of(
+        "Parameters",
+        vec![
+            row(key, "Rehearsal help", "ert"),
+            row(key, "Official help", "live"),
+            row("election_event.description", "Final test", "ftl"),
+        ],
+    )]);
+    let opened = plan_from_workbook(&original).unwrap();
+    assert!(!opened.plan.keycloak_messages.contains_key("en"));
+    let saved = serde_json::to_value(&*as_written(&opened.plan)).unwrap();
+    assert_eq!(saved["version"], 9);
+    let reopened = read_plan_value(saved).unwrap();
+    let workbook = to_workbook(&reopened.plan, &reopened.sources).unwrap();
+    assert_eq!(workbook.rows("parameters"), original.rows("parameters"));
+    assert!(validate_plan(&reopened.plan, &reopened.sources)
+        .errors()
+        .any(|p| p.message.contains("not enabled")));
+    for rows in [
+        vec![row("tenant_id", "private", "ert")],
+        vec![row("election_event.description", "bad", "tfl")],
+        vec![row(key, "shared", ""), row(key, "local", "ert")],
+        vec![row(key, "first", "live"), row(key, "second", "LIVE")],
+    ] {
+        assert!(plan_from_workbook(&minimal(vec![sheet_of(
+            "Parameters",
+            rows
+        )]))
+        .is_err());
     }
 }

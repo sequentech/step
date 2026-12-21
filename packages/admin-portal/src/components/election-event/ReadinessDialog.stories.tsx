@@ -93,6 +93,8 @@ const meta = {
                     data: {
                         readiness_check: {
                             preflight: true,
+                            // Neither event is a signed package's companion.
+                            roles: {official: null, tested: null},
                             unreachable:
                                 args.preflight === "gap"
                                     ? [

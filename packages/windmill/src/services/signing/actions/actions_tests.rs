@@ -4,12 +4,18 @@
 
 //! What the protected actions sign, without a database.
 
-use super::configuration::{ballots_change, canonical_text, CHANGED, FIRST_VERSION, NO_CHANGES};
-use super::initialize::is_initialization;
+use super::configuration::{
+    ballots_change, canonical_text, publication_refusal, CHANGED, FIRST_VERSION, NO_CHANGES,
+};
+use super::design::design_refusal;
+use super::initialize::{is_initialization, tally_refusal};
 use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
+use crate::domain::tally_ceremony::TallyValidationError;
 use crate::postgres::signing_actions::AreaElection;
+use crate::services::ballot_styles::ballot_publication::BallotPublicationValidationError;
+use crate::services::signing::requests::{execution_failure, execution_refusal};
 use crate::services::signing::{InvalidReason, SigningError};
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::SigningAction;
@@ -266,10 +272,170 @@ fn a_refusal_keeps_its_code_and_the_point_of_no_return_is_marked_once_passed() {
     assert!(progress.reached_outside());
 }
 
+/// meta#15797: a Post's publication refused after both signatures said only
+/// "The action could not run.", and the reasons were in no log anyone found.
+#[test]
+fn a_refused_publication_keeps_each_validation_reason_in_its_result() {
+    let reasons = vec![
+        "the ballot of CANBERRA in center:01010008:context:CANBERRA PE:test is not the approved design: its digest is 1f, and the signed configuration says 2e".to_string(),
+        "the ballot of SYDNEY in center:01010008:context:CANBERRA PE:test is not in the signed configuration".to_string(),
+    ];
+    let error = publication_refusal(BallotPublicationValidationError::new(reasons.clone()).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused publication");
+    assert_eq!(refused.code, "publication-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "publication-invalid",
+            "message": "The action could not run.",
+            "reasons": reasons,
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(
+        publication_refusal(anyhow::anyhow!("the database went away"))
+            .downcast_ref::<EffectRefused>()
+            .is_none()
+    );
+    let plain = refuse("state-changed", "The Post changed.");
+    let plain = plain.downcast_ref::<EffectRefused>().expect("a refusal");
+    assert_eq!(
+        execution_refusal(&plain.code, &plain.reasons),
+        execution_failure("state-changed")
+    );
+}
+
+/// meta#15840: Initialize voting on a Post without a keys ceremony was
+/// refused as "The action could not run.", and only the service's log said
+/// why.
+#[test]
+fn a_refused_initialization_keeps_its_reason_in_its_result() {
+    let reason = "The selected elections have no keys ceremony";
+    let error = tally_refusal(TallyValidationError::new(reason).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused initialization");
+    assert_eq!(refused.code, "tally-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "tally-invalid",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(tally_refusal(anyhow::anyhow!("the database went away"))
+        .downcast_ref::<EffectRefused>()
+        .is_none());
+}
+
+#[test]
+fn a_refused_design_publish_keeps_its_reason_in_its_result() {
+    let reason = "Design Publish needs an event imported from a signed configuration; import a \
+                  signed revision first";
+    let error = design_refusal(anyhow::anyhow!(reason));
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused Design Publish");
+    assert_eq!(refused.code, "design-not-approved");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "design-not-approved",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
+    );
+}
+
 #[test]
 fn a_task_reads_its_celery_arguments() {
     let ids: Vec<String> = (0..4).map(|_| Uuid::new_v4().to_string()).collect();
     let task = SignedActionTask::parse(&ids[0], &ids[1], &ids[2], &ids[3]).unwrap();
     assert_eq!(task.request_id.to_string(), ids[2]);
     assert!(SignedActionTask::parse(&ids[0], &ids[1], "not-a-uuid", &ids[3]).is_err());
+}
+
+/// rc.66: an initialization report whose manifest post found the key service
+/// down failed for good (`effect-partial`) though its effect rolled back.
+#[test]
+fn a_report_release_the_key_service_could_not_sign_is_tried_again() {
+    use super::{failure_code, EFFECT_PARTIAL};
+    use electoral_log::signer::SignerUnavailable;
+    use sequent_core::signing::SigningAction;
+
+    let unavailable = || {
+        anyhow::Error::new(SignerUnavailable::new("the key service is unreachable"))
+            .context("Error posting the report's hash manifest to the electoral log")
+    };
+    let partial = Some((EFFECT_PARTIAL.to_owned(), Vec::new()));
+    // A report release: left for the sweeper.
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::GenerateReports),
+        None
+    );
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::GenerateElectionReturns),
+        None
+    );
+    // Any other failure after acting still fails it.
+    assert_eq!(
+        failure_code(
+            &anyhow::anyhow!("Error uploading the signed report"),
+            true,
+            SigningAction::GenerateReports
+        ),
+        partial
+    );
+    // rc.66: closing voting whose board entry found the key service down
+    // rolled back (the Post still open): left for the sweeper, as is opening.
+    let close_unavailable = || {
+        anyhow::Error::new(SignerUnavailable::new("the key service is unreachable"))
+            .context("error posting to the electoral log")
+    };
+    assert_eq!(
+        failure_code(&close_unavailable(), true, SigningAction::CloseVoting),
+        None
+    );
+    assert_eq!(
+        failure_code(&close_unavailable(), true, SigningAction::OpenVoting),
+        None
+    );
+    // Closing voting that failed otherwise after acting still fails it.
+    assert_eq!(
+        failure_code(
+            &anyhow::anyhow!("Error updating election voting status"),
+            true,
+            SigningAction::CloseVoting
+        ),
+        partial
+    );
+    // An action left out (approving a voter changes Keycloak outside the
+    // transaction) keeps failing as before.
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::ApproveVoter),
+        partial
+    );
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::TransmitResults),
+        partial
+    );
+    // Before acting, and refusals, are unchanged.
+    assert_eq!(
+        failure_code(&unavailable(), false, SigningAction::CloseVoting),
+        None
+    );
+    assert_eq!(
+        failure_code(
+            &refuse("revision-changed", "changed"),
+            true,
+            SigningAction::GenerateReports
+        ),
+        Some(("revision-changed".to_owned(), Vec::new()))
+    );
 }
