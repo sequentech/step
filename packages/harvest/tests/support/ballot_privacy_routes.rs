@@ -470,10 +470,30 @@ fn authorized_resolution_is_private_durable_and_unavailable_after_purge() {
             .as_array()
             .expect("ballot details include public log entry metadata");
         assert_eq!(display_entries.len(), 2);
-        let stored = store
+        // The received ballot's evidence on the event's board; the cast on the
+        // voter's ballot board.
+        let mut stored = store
             .query(&board, &electoral_log::LogQuery::default())
             .await
             .unwrap();
+        let ballot_board = store
+            .voter_ballot_board(&event.election_event_id, &code)
+            .await
+            .unwrap();
+        let displayed_ids: Vec<&Value> =
+            display_entries.iter().map(|entry| &entry["id"]).collect();
+        let casts: Vec<_> = store
+            .query(&ballot_board, &electoral_log::LogQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|row| {
+                row.statement_kind == "CastVote"
+                    && displayed_ids.contains(&&json!(row.id.to_string()))
+            })
+            .collect();
+        assert_eq!(casts.len(), 1);
+        stored.extend(casts);
         for row in &stored {
             let displayed = display_entries
                 .iter()
@@ -638,7 +658,9 @@ fn authorized_resolution_is_private_durable_and_unavailable_after_purge() {
             .query(&board, &electoral_log::LogQuery::default())
             .await
             .unwrap();
-        assert_eq!(records.len(), 3);
+        // The received ballot's evidence and the resolution, once; the cast is
+        // on the voter's ballot board.
+        assert_eq!(records.len(), 2);
         let resolution = records
             .iter()
             .find(|row| row.statement_kind == "PseudonymResolved")
@@ -1279,7 +1301,7 @@ async fn signed_private_ballot(
             },
             &authority,
         )?;
-        let evidence = windmill::services::vote_privacy::cast_evidence(
+        let cast_record = windmill::services::vote_privacy::cast_record(
             &cast, &tenant, "ONLINE", &authority,
         )?;
         let outcome = store
@@ -1311,7 +1333,7 @@ async fn signed_private_ballot(
                 },
                 None,
                 SignedCast {
-                    cast: (&evidence).try_into()?,
+                    cast: cast_record,
                     preceding: vec![binding],
                 },
             )

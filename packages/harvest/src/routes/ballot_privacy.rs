@@ -637,7 +637,7 @@ pub async fn ballot_box_entry(
     let channel = proof_channel(received.status, channel)?;
     let board = get_election_event_board(event.bulletin_board_reference)
         .ok_or_else(|| unavailable("Event log unavailable"))?;
-    let entries = store
+    let mut entries = store
         .query(
             &board,
             &LogQuery {
@@ -659,6 +659,41 @@ pub async fn ballot_box_entry(
         )
         .await
         .map_err(unavailable)?;
+    // The cast is the ballot's record on the voter's ballot board, under the
+    // ballot's full hash.
+    let ballot_board = store
+        .voter_ballot_board(&event.id, &received.voter_id)
+        .await
+        .map_err(unavailable)?;
+    entries.extend(
+        store
+            .query(
+                &ballot_board,
+                &LogQuery {
+                    filters: vec![
+                        Filter::Text(
+                            TextColumn::BallotId,
+                            SqlCompOperators::Equal,
+                            received.ballot_hash.clone(),
+                        ),
+                        Filter::Text(
+                            TextColumn::ElectionId,
+                            SqlCompOperators::Equal,
+                            body.election_id.clone(),
+                        ),
+                        Filter::Text(
+                            TextColumn::StatementKind,
+                            SqlCompOperators::Equal,
+                            "CastVote".into(),
+                        ),
+                    ],
+                    limit: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(unavailable)?,
+    );
     let find = |kind: &str| {
         entries
             .iter()

@@ -404,9 +404,10 @@ fn a_closed_box_is_sealed_published_verified_and_counted_from_its_seal() {
         );
         assert_eq!(stored.elegible_voters, 3);
 
-        // The seal's record follows every CastVote record of the box on the
-        // log, and the tally's verification is on it once.
-        let kinds: Vec<String> = database
+        // The seal's record is on the event's board; the box's CastVote records
+        // are on its ballot boards, every one accepted before the seal. The
+        // tally's verification is on the event's board once.
+        let records = database
             .store
             .query(
                 &board,
@@ -419,22 +420,34 @@ fn a_closed_box_is_sealed_published_verified_and_counted_from_its_seal() {
                 },
             )
             .await
-            .unwrap()
-            .into_iter()
-            .map(|record| record.statement_kind)
-            .collect();
-        let sealed_at = kinds
-            .iter()
-            .position(|kind| *kind == StatementType::BallotBoxSealed.to_string())
             .unwrap();
-        let cast_votes: Vec<usize> = kinds
+        let sealed = records
             .iter()
-            .enumerate()
-            .filter(|(_, kind)| **kind == StatementType::CastVote.to_string())
-            .map(|(position, _)| position)
-            .collect();
-        assert_eq!(cast_votes.len(), 5);
-        assert!(cast_votes.iter().all(|position| *position < sealed_at));
+            .find(|record| record.statement_kind == StatementType::BallotBoxSealed.to_string())
+            .unwrap();
+        assert!(records
+            .iter()
+            .all(|record| record.statement_kind != StatementType::CastVote.to_string()));
+        let mut cast_votes = 0;
+        for ballot_board in database
+            .store
+            .ballot_boards(&event.to_string())
+            .await
+            .unwrap()
+        {
+            for record in database
+                .store
+                .query(&ballot_board, &LogQuery::default())
+                .await
+                .unwrap()
+            {
+                if record.statement_kind == StatementType::CastVote.to_string() {
+                    cast_votes += 1;
+                    assert!(record.created <= sealed.created);
+                }
+            }
+        }
+        assert_eq!(cast_votes, 5);
         let verified = database
             .store
             .query(

@@ -274,6 +274,22 @@ pub fn cast_evidence(
     Ok(message)
 }
 
+/// The ballot-board record of a pseudonymous cast of `received`: its evidence,
+/// under the pseudonym as the record's voter, as readers find a voter's
+/// ballots. The signed message names no voter, so that a ballot's proof shows
+/// none.
+pub fn cast_record(
+    received: &electoral_log::adapters::ballot_box_received::ReceivedBallot,
+    tenant: &str,
+    voting_channel: &str,
+    key: &electoral_log::signer::SharedSigner,
+) -> Result<electoral_log::ElectoralLogMessage> {
+    let evidence = cast_evidence(received, tenant, voting_channel, key)?;
+    let mut record: electoral_log::ElectoralLogMessage = (&evidence).try_into()?;
+    record.user_id = Some(received.voter_id.clone());
+    Ok(record)
+}
+
 pub async fn queue_message(
     event: &str,
     delivery_id: &str,
@@ -375,6 +391,45 @@ mod tests {
         row.presentation.as_mut().unwrap()["voter_signing_policy"] =
             serde_json::json!("no-signature");
         assert!(require_signed_receipts(&row, None).is_err());
+    }
+    /// The cast's record is the ballot on its ballot board: it names the
+    /// pseudonym as its voter, as readers find a voter's ballots; its signed
+    /// message names no voter.
+    #[test]
+    fn a_pseudonymous_casts_record_names_its_pseudonym_as_its_voter() {
+        use electoral_log::adapters::ballot_box_received::{ReceivedBallot, ReceivedStatus};
+        let now = chrono::Utc::now();
+        let received = ReceivedBallot {
+            id: "1".into(),
+            election_event_id: "00000000-0000-4000-8000-000000000001".into(),
+            election_id: "00000000-0000-4000-8000-000000000003".into(),
+            area_id: "00000000-0000-4000-8000-000000000004".into(),
+            voter_id: "7QKM-2HXD".into(),
+            ballot_id: "ABCD-EFGH".into(),
+            ballot_hash: "ab".repeat(32),
+            content: "{}".into(),
+            voter_signing_pk: "voter-key".into(),
+            voter_ballot_signature: "voter-signature".into(),
+            received_at: now,
+            key_id: "receipt-key".into(),
+            received_signature: "received-signature".into(),
+            status: ReceivedStatus::Cast,
+            cast_at: Some(now),
+            cast_signature: Some("cast-signature".into()),
+            cast_receipt_signature: Some("cast-receipt-signature".into()),
+        };
+        let key = electoral_log::signer::software(
+            voting_crypto::signing::SigningKey::generate().unwrap(),
+        );
+        let record = cast_record(&received, "tenant", "ONLINE", &key).unwrap();
+        assert_eq!(record.user_id.as_deref(), Some("7QKM-2HXD"));
+        assert_eq!(record.username.as_deref(), Some("7QKM-2HXD"));
+        assert_eq!(record.ballot_id, Some(received.ballot_hash.clone()));
+        use voting_crypto::RecordDeserialize;
+        let signed =
+            electoral_log::messages::message::Message::record_deserialize(&record.message).unwrap();
+        assert_eq!(signed.user_id, None);
+        assert_eq!(signed.username.as_deref(), Some("7QKM-2HXD"));
     }
     #[test]
     fn privacy_defaults_preserve_explicit_network_policy_and_other_settings() {

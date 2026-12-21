@@ -348,14 +348,13 @@ fn private_cast_records(
         },
         signing.signer,
     )?;
-    let evidence = crate::services::vote_privacy::cast_evidence(
-        &cast,
-        signing.tenant_id,
-        accept.voting_channel,
-        signing.signer,
-    )?;
     Ok(SignedCast {
-        cast: (&evidence).try_into()?,
+        cast: crate::services::vote_privacy::cast_record(
+            &cast,
+            signing.tenant_id,
+            accept.voting_channel,
+            signing.signer,
+        )?,
         preceding: vec![binding],
     })
 }
