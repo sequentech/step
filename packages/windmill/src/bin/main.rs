@@ -15,6 +15,8 @@ use std::sync::LazyLock;
 use tokio::runtime::Builder;
 use tracing::{event, Level};
 use windmill::services::celery_app::{self as celery_cfg, Queue};
+use windmill::services::electoral_log_outbox::{DeliverySettings, RelaySettings};
+use windmill::services::electoral_log_queue::DispatcherSettings;
 use windmill::services::probe::{setup_probe, AppName};
 use windmill::services::tasks_semaphore::init_semaphore;
 
@@ -111,6 +113,8 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
             heartbeat,
             ..
         } => {
+            RelaySettings::from_env().context("Invalid electoral log relay settings")?;
+            DeliverySettings::from_env().context("Invalid electoral log delivery settings")?;
             celery_cfg::set_config(celery_cfg::CeleryConfig {
                 prefetch_count,
                 acks_late,
@@ -121,6 +125,7 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
 
             let celery_app = celery_cfg::get_celery_app().await;
             celery_app.display_pretty().await;
+            DispatcherSettings::from_env().context("Invalid electoral log dispatcher settings")?;
             let queues: Vec<String> = queues_input
                 .iter()
                 .map(|queue_name| {
@@ -137,6 +142,8 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
             if !duplicates.is_empty() {
                 return Err(anyhow!("Found duplicate queues: {:?}", duplicates));
             }
+            let queues = celery_cfg::durable_electoral_log_consumer_queues(queues, &slug);
+            let vec_str: Vec<&str> = queues.iter().map(AsRef::as_ref).collect();
             celery_cfg::set_queues(queues.clone());
             celery_cfg::set_is_app_active(true);
             celery_app.consume_from(&vec_str[..]).await?;

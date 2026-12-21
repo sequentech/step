@@ -12,17 +12,7 @@ SPDX-License-Identifier: AGPL-3.0-only
     <#if section = "header">
         ${msg("oid4vpLoginTitle")}
     <#elseif section = "form">
-        <form id="oid4vpForm"
-              action="${formActionUrl!''}"
-              method="post">
-            <input type="hidden" id="state" name="state" value="${state!''}"/>
-            <input type="hidden" id="requestHandle" value="${requestHandle!''}"/>
-            <input type="hidden" id="crossDeviceRequestHandle" value="${crossDeviceRequestHandle!''}"/>
-            <input type="hidden" id="vp_token" name="vp_token"/>
-            <input type="hidden" id="response" name="response"/>
-            <input type="hidden" id="error" name="error"/>
-            <input type="hidden" id="error_description" name="error_description"/>
-        </form>
+      <div id="oid4vp-login">
 
         <#-- Same-device redirect button -->
         <#if (sameDeviceEnabled!false) && (sameDeviceWalletUrl!'')?has_content>
@@ -52,22 +42,26 @@ SPDX-License-Identifier: AGPL-3.0-only
             </div>
         </#if>
 
-        <#assign hasAlternativeProvider = false>
-        <#if social.providers?? && social.providers?size gt 0>
-            <#list social.providers as p>
-                <#if p.alias != (currentBrokerAlias!'')>
-                    <#assign hasAlternativeProvider = true>
-                    <#break>
-                </#if>
-            </#list>
+        <#-- Time left before the link and the QR code stop working -->
+        <#if (sameDeviceWalletUrl!'')?has_content || (crossDeviceWalletUrl!'')?has_content>
+            <#assign expiresIn = requestUriExpiresInSeconds!0>
+            <p id="oid4vp-request-uri-countdown"
+               class="${properties.kcFormGroupClass!}"
+               role="timer"
+               data-expires-in-seconds="${expiresIn?c}"
+               data-expired-url="${requestUriExpiredUrl!''}">
+                ${msg("oid4vpLinkExpiresIn")}
+                <span id="oid4vp-request-uri-remaining">${(expiresIn / 60)?floor?c}:${(expiresIn % 60)?string("00")}</span>
+            </p>
+            <script nonce="${cspNonce!}" src="${url.resourcesPath}/js/oid4vp-request-uri-countdown.js"></script>
         </#if>
 
         <#if (crossDeviceStatusUrl!'')?has_content && (crossDeviceEnabled!false)>
             <div id="oid4vp-cross-device-sse-config"
                  data-status-url="${crossDeviceStatusUrl!''}"
-                 data-request-handle="${crossDeviceRequestHandle!''}"
                  hidden></div>
             <script nonce="${cspNonce!}" src="${url.resourcesPath}/js/oid4vp-cross-device-sse.js"></script>
         </#if>
+      </div>
     </#if>
 </@layout.registrationLayout>
