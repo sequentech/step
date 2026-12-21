@@ -294,7 +294,7 @@ $$;
 -- box, whatever writes it. Statement triggers, so that a batch of votes is checked
 -- once: the first statement waits for the boxes' seals in progress, in key order;
 -- the second, with a snapshot taken after the wait, reads their seals.
-CREATE OR REPLACE FUNCTION ballot_box_seal_guard() RETURNS trigger
+CREATE OR REPLACE FUNCTION ballot_box_records_seal_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     events UUID[] := '{}';
@@ -350,7 +350,7 @@ BEGIN
 END;
 $$;
 -- TRUNCATE skips the statement triggers above: refused while any box is sealed.
-CREATE OR REPLACE FUNCTION ballot_box_seal_guard_truncate() RETURNS trigger
+CREATE OR REPLACE FUNCTION ballot_box_records_seal_guard_truncate() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM ballot_box_seal) THEN
@@ -374,28 +374,38 @@ BEGIN
         CREATE TRIGGER ballot_box_seal_permanence_truncate BEFORE TRUNCATE ON ballot_box_seal
             FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_permanence();
     END IF;
+    -- Each trigger is created once, and again if it runs another function: older
+    -- releases had a row-level ballot_box_seal_guard() of their own.
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
-                   AND tgname = 'ballot_box_seal_guard_insert') THEN
+                   AND tgname = 'ballot_box_seal_guard_insert'
+                   AND tgfoid = 'ballot_box_records_seal_guard()'::regprocedure) THEN
+        DROP TRIGGER IF EXISTS ballot_box_seal_guard_insert ON electoral_log_messages;
         CREATE TRIGGER ballot_box_seal_guard_insert AFTER INSERT ON electoral_log_messages
             REFERENCING NEW TABLE AS new_rows
-            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_records_seal_guard();
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
-                   AND tgname = 'ballot_box_seal_guard_update') THEN
+                   AND tgname = 'ballot_box_seal_guard_update'
+                   AND tgfoid = 'ballot_box_records_seal_guard()'::regprocedure) THEN
+        DROP TRIGGER IF EXISTS ballot_box_seal_guard_update ON electoral_log_messages;
         CREATE TRIGGER ballot_box_seal_guard_update AFTER UPDATE ON electoral_log_messages
             REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
-            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_records_seal_guard();
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
-                   AND tgname = 'ballot_box_seal_guard_delete') THEN
+                   AND tgname = 'ballot_box_seal_guard_delete'
+                   AND tgfoid = 'ballot_box_records_seal_guard()'::regprocedure) THEN
+        DROP TRIGGER IF EXISTS ballot_box_seal_guard_delete ON electoral_log_messages;
         CREATE TRIGGER ballot_box_seal_guard_delete AFTER DELETE ON electoral_log_messages
             REFERENCING OLD TABLE AS old_rows
-            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_records_seal_guard();
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
-                   AND tgname = 'ballot_box_seal_guard_truncate') THEN
+                   AND tgname = 'ballot_box_seal_guard_truncate'
+                   AND tgfoid = 'ballot_box_records_seal_guard_truncate()'::regprocedure) THEN
+        DROP TRIGGER IF EXISTS ballot_box_seal_guard_truncate ON electoral_log_messages;
         CREATE TRIGGER ballot_box_seal_guard_truncate BEFORE TRUNCATE ON electoral_log_messages
-            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard_truncate();
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_records_seal_guard_truncate();
     END IF;
 END;
 $$;

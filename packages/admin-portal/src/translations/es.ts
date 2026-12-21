@@ -1694,6 +1694,7 @@ const spanishTranslation: TranslationType = {
                 CastVoteSealKeyPublished:
                     "Publicación de la clave de cifrado de los votos emitidos",
                 BallotDatabaseSealed: "Base de datos de votos sellada",
+                BallotStatusChanged: "Estado del voto cambiado",
             },
             signingActivity: {
                 row: {

@@ -112,6 +112,7 @@ export const EVENT_LOG_STATEMENT_KINDS = [
     "ForensicRead",
     "CastVoteSealKeyPublished",
     "BallotDatabaseSealed",
+    "BallotStatusChanged",
 ] as const
 
 /**

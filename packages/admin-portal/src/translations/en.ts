@@ -1821,6 +1821,7 @@ const englishTranslation = {
                 ForensicRead: "Forensic read",
                 CastVoteSealKeyPublished: "Cast ballot encryption key published",
                 BallotDatabaseSealed: "Ballot database sealed",
+                BallotStatusChanged: "Ballot status changed",
             },
             signingActivity: {
                 row: {

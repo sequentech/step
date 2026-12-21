@@ -1232,6 +1232,7 @@ const galegoTranslation: TranslationType = {
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicación da chave de cifrado dos votos emitidos",
                 BallotDatabaseSealed: "Base de datos de votos selada",
+                BallotStatusChanged: "Estado do voto cambiado",
             },
             signingActivity: {
                 row: {

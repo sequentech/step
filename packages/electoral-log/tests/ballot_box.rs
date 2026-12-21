@@ -1396,6 +1396,21 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
             "{statement}"
         );
     }
+    // An older release's schema, applied to the same database, redefines its own
+    // row-level `ballot_box_seal_guard()`; the records' guard doesn't use it.
+    let error = client
+        .batch_execute(&format!(
+            "BEGIN; \
+             CREATE OR REPLACE FUNCTION ballot_box_seal_guard() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$; \
+             CREATE OR REPLACE FUNCTION ballot_box_seal_guard_truncate() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$; \
+             DELETE FROM electoral_log_messages WHERE id = {sealed_record}; ROLLBACK"
+        ))
+        .await
+        .unwrap_err();
+    client.batch_execute("ROLLBACK").await?;
+    assert_eq!(sealed_error_message(&error), Some("ballot_box_sealed"));
     let mut repeatable = store.client().await?;
     let tx = repeatable
         .build_transaction()

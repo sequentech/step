@@ -1235,6 +1235,7 @@ const basqueTranslation: TranslationType = {
                 ForensicRead: "Irakurketa forentsea",
                 CastVoteSealKeyPublished: "Emandako botoak zifratzeko gakoa argitaratu da",
                 BallotDatabaseSealed: "Boto-datu-basea zigilatuta",
+                BallotStatusChanged: "Botoaren egoera aldatuta",
             },
             signingActivity: {
                 row: {

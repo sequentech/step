@@ -1243,6 +1243,7 @@ const frenchTranslation: TranslationType = {
                 ForensicRead: "Lecture forensique",
                 CastVoteSealKeyPublished: "Publication de la clé de chiffrement des votes exprimés",
                 BallotDatabaseSealed: "Base de données des bulletins scellée",
+                BallotStatusChanged: "Statut du bulletin modifié",
             },
             signingActivity: {
                 row: {

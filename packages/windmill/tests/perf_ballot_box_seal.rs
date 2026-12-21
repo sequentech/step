@@ -9,7 +9,7 @@
 //! their records, the close, every `seal_box`, the steps of the largest seal
 //! (read, selection with the Ballot ID check and hashing, manifest build,
 //! signing), the publication of the largest record, and the overhead of the
-//! `ballot_box_seal_guard` trigger on votes (the same votes with the trigger
+//! `ballot_box_seal_guard_insert` trigger on votes (the same votes with the trigger
 //! enabled and disabled).
 //!
 //! Ignored: run it by hand with `HASURA_DB__*` and `ELECTORAL_LOG_PG_*` set

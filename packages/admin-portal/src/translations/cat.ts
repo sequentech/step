@@ -1317,6 +1317,7 @@ const catalanTranslation: TranslationType = {
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicació de la clau de xifratge dels vots emesos",
                 BallotDatabaseSealed: "Base de dades de vots segellada",
+                BallotStatusChanged: "Estat del vot canviat",
             },
             signingActivity: {
                 row: {

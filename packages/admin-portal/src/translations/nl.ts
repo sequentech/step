@@ -1243,6 +1243,7 @@ const dutchTranslation: TranslationType = {
                 CastVoteSealKeyPublished:
                     "Versleutelingssleutel voor uitgebrachte stemmen gepubliceerd",
                 BallotDatabaseSealed: "Stemmendatabase verzegeld",
+                BallotStatusChanged: "Status van stem gewijzigd",
             },
             signingActivity: {
                 row: {

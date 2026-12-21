@@ -1245,6 +1245,7 @@ const tagalogTranslation: TranslationType = {
                 CastVoteSealKeyPublished:
                     "Inilathala ang susi sa pag-encrypt ng mga naihulog na balota",
                 BallotDatabaseSealed: "Selyado ang database ng mga balota",
+                BallotStatusChanged: "Binago ang katayuan ng balota",
             },
             signingActivity: {
                 row: {
