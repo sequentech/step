@@ -405,10 +405,30 @@ async fn an_import_that_fails_to_enqueue_is_marked_failed_and_cannot_block_readi
         tasks.snapshot().failed_tasks,
         vec![(
             "task-1".into(),
-            "Failed to enqueue user import: BrokerFailure(broker offline)"
+            "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again."
                 .into()
         )]
     );
+}
+
+#[tokio::test]
+async fn an_uncertain_dispatch_does_not_overwrite_a_worker_success() {
+    let tasks = InMemoryUserTasks::default();
+    tasks.fail_on(UserTaskCall::SendImport, "unconfirmed delivery");
+    tasks.complete_import_before_send_error();
+    let output = import(
+        &tasks,
+        claims(&[VOTER_CREATE]),
+        import_input(Some("event-a")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output.task_execution.id, "task-1");
+    assert_ne!(output.task_execution.execution_status, "FAILED");
+    let state = tasks.snapshot();
+    assert_eq!(state.tasks[0].execution_status, "SUCCESS");
+    assert!(state.failed_tasks.is_empty());
+    assert_eq!(state.import_attempts.len(), 1);
 }
 
 #[tokio::test]
@@ -427,7 +447,7 @@ async fn an_import_with_no_broker_connection_is_marked_failed() {
     assert_eq!(state.connection_count, 1);
     assert!(state.import_attempts.is_empty());
     assert_eq!(state.tasks[0].execution_status, "FAILED");
-    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Failed to enqueue user import: BrokerFailure(task queues unreachable)".into())]);
+    assert_eq!(state.failed_tasks, vec![("task-1".into(), "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again.".into())]);
 }
 
 #[tokio::test]
@@ -444,9 +464,7 @@ async fn an_import_enqueue_failure_that_cannot_be_recorded_returns_an_internal_e
     .await
     .unwrap_err();
     assert_eq!(error.0, Status::InternalServerError);
-    assert!(error.1.contains(
-        "Failed to mark unqueued user import failed: ledger offline"
-    ));
+    assert_eq!(error.1, "Could not record the Import Voters task failure.");
 }
 
 #[tokio::test]
