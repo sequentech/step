@@ -4,8 +4,8 @@
 //! An election event's electoral-log database, on the PostgreSQL server that
 //! `ELECTORAL_LOG_PG_*` names, created through the same process-wide event
 //! databases the services use, with the event's board and ballot box. Votes
-//! go in through `accept_ballot` and reach the board through the sequencer's
-//! steps. Include it with `#[path = "support/event_database.rs"] mod
+//! go in through `accept_ballot`, which appends each to one of the event's
+//! ballot boards. Include it with `#[path = "support/event_database.rs"] mod
 //! event_database;`.
 //!
 //! Those event databases keep their connections in one pool per process, and
@@ -24,13 +24,10 @@ use std::sync::OnceLock;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
-use windmill::services::ballot_box::ballot_record;
 use windmill::services::electoral_log_board::{get_event_board, get_event_databases};
 
 /// The slug of the boards the tests create.
 const BOARD_SLUG: &str = "sealtest";
-/// The ballots one sequencer pass appends.
-const SEQUENCER_BATCH: i64 = 1000;
 /// The format of the ballots the tests cast.
 pub const FORMAT: &str = "hashable-ballot";
 
@@ -65,6 +62,8 @@ pub struct Vote<'a> {
 pub struct EventDatabase {
     pub store: PostgresStore,
     pub board: String,
+    /// The signer of the ballot box's records.
+    pub signer: electoral_log::signer::SharedSigner,
     tenant: Uuid,
     event: Uuid,
 }
@@ -85,6 +84,7 @@ impl EventDatabase {
         EventDatabase {
             store,
             board,
+            signer: electoral_log::signer::software(SigningKey::generate().unwrap()),
             tenant,
             event,
         }
@@ -116,7 +116,7 @@ impl EventDatabase {
                 voter_country: None,
                 username: Some(vote.voter),
                 allowed_votes: 0,
-            })
+            }, &self.signer)
             .await
             .unwrap()
     }
@@ -143,38 +143,30 @@ impl EventDatabase {
                 &id,
                 BallotStatus::Pending,
                 BallotStatus::Rejected,
+                "discarded",
+                &self.signer,
             )
             .await
             .unwrap());
     }
 
-    /// Appends the records of every accepted ballot to the board, signed
-    /// with `key`, as the sequencer does; returns how many.
-    pub async fn sequence(&self, key: &SigningKey) -> usize {
-        let event = self.event.to_string();
-        let mut appended = 0;
-        loop {
-            let pending = self
-                .store
-                .pending_ballots(&event, SEQUENCER_BATCH)
-                .await
-                .unwrap();
-            if pending.is_empty() {
-                return appended;
-            }
-            let signer = electoral_log::signer::software(key.clone());
-            let entries: Vec<_> = pending
-                .iter()
-                .map(|ballot| ballot_record(&self.board, &event, ballot, &signer).unwrap())
-                .collect();
-            self.store
-                .append(&self.board, &mut entries.into_iter().map(anyhow::Ok))
-                .await
-                .unwrap();
-            let seqs: Vec<i64> = pending.iter().map(|ballot| ballot.seq).collect();
-            self.store.remove_pending(&event, &seqs).await.unwrap();
-            appended += seqs.len();
-        }
+    /// How many cast-vote records the event's ballot boards hold. A ballot's
+    /// record is appended when it is accepted, so there is nothing left for a
+    /// sequencer to do; `_key` is kept for the callers.
+    pub async fn sequence(&self, _key: &SigningKey) -> usize {
+        let count: i64 = self
+            .store
+            .client()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT count(*) FROM cast_vote_records WHERE election_event_id = $1::text::uuid",
+                &[&self.event.to_string()],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        count as usize
     }
 
     /// Drops the event's database.

@@ -15,7 +15,7 @@ use crate::services::electoral_log_board::{
 };
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
-use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, PendingBallot};
+use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome};
 use electoral_log::adapters::ballot_box_status::VoterBallotState;
 use electoral_log::adapters::events::{ActivityMark, BallotActivity};
 use electoral_log::adapters::postgres::PostgresStore;
@@ -105,9 +105,13 @@ pub async fn get_allowed_votes(
     Ok(allowed.unwrap_or(1))
 }
 
-/// Accept a vote into the event's ballot box. The event is marked first, so that the
-/// sequencer and the review of pending votes visit it.
-pub async fn accept_ballot(ballot: &AcceptBallot<'_>) -> Result<AcceptOutcome> {
+/// Accept a vote into the event's ballot box: its cast-vote record, signed with
+/// `signer`, is on one of the event's ballot boards once this returns it accepted.
+/// The event is marked first, so that the review of pending votes visits it.
+pub async fn accept_ballot(
+    ballot: &AcceptBallot<'_>,
+    signer: &SharedSigner,
+) -> Result<AcceptOutcome> {
     let databases = get_event_databases().await?;
     databases
         .mark_ballot_activity(ballot.election_event_id, ActivityMark::Throttled)
@@ -115,8 +119,40 @@ pub async fn accept_ballot(ballot: &AcceptBallot<'_>) -> Result<AcceptOutcome> {
     databases
         .store(ballot.election_event_id)
         .await?
-        .accept_ballot(ballot)
+        .accept_ballot(ballot, signer)
         .await
+}
+
+/// How long a ballot box's signer is reused before it is read again.
+const SIGNER_TTL: Duration = Duration::from_secs(300);
+
+/// The signer of an event's ballot-box records: the key of the event's board, read
+/// once per [`SIGNER_TTL`] and process, since every vote needs it.
+pub async fn ballot_box_signer(tenant_id: &str, election_event_id: &str) -> Result<SharedSigner> {
+    type Signers = std::sync::Mutex<HashMap<(String, String), (Instant, SharedSigner)>>;
+    static SIGNERS: std::sync::LazyLock<Signers> = std::sync::LazyLock::new(Default::default);
+    let key = (tenant_id.to_string(), election_event_id.to_string());
+    if let Some((read_at, signer)) = SIGNERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+    {
+        if read_at.elapsed() < SIGNER_TTL {
+            return Ok(signer.clone());
+        }
+    }
+    let mut client = get_hasura_pool().await.get().await?;
+    let transaction = client.build_transaction().read_only(true).start().await?;
+    let event = get_election_event_by_id(&transaction, tenant_id, election_event_id).await?;
+    let board = get_election_event_board(event.bulletin_board_reference)
+        .context("Election event has no electoral-log board")?;
+    let signer = get_board_signer(&transaction, tenant_id, Some(election_event_id), &board).await?;
+    transaction.commit().await?;
+    SIGNERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key, (Instant::now(), signer.clone()));
+    Ok(signer)
 }
 
 /// Mark an event so that the sequencer visits it at its next run, before waiting for
@@ -128,52 +164,10 @@ pub async fn request_sequencer(election_event_id: &str) -> Result<()> {
         .await
 }
 
-/// Delivery ID of an accepted ballot's cast-vote record, so that appending it again
-/// stores nothing new.
-pub fn ballot_delivery_id(election_event_id: &str, seq: i64) -> String {
-    format!("ballot-box:{election_event_id}:{seq}")
-}
-
-fn stored_hash(bytes: &[u8]) -> Result<Hash> {
-    bytes
-        .try_into()
-        .context("A stored ballot hash does not have 64 bytes")
-}
-
-/// The cast-vote record of an accepted ballot, signed with the event's
-/// protocol-manager key.
-pub fn ballot_record(
-    board: &str,
-    election_event_id: &str,
-    ballot: &PendingBallot,
-    signing_key: &SharedSigner,
-) -> Result<LogEntry> {
-    let log = ElectoralLog::for_voter_with_signer(board, &ballot.voter_id, signing_key.clone());
-    let message = Message::cast_vote_with_channel_message(
-        EventIdString(election_event_id.to_string()),
-        ElectionIdString(Some(ballot.election_id.clone())),
-        PseudonymHash::new(stored_hash(&ballot.pseudonym_hash)?),
-        CastVoteHash::new(stored_hash(&ballot.ballot_hash)?),
-        &log.sd,
-        VoterIpString(format!("ip: {}", ballot.voter_ip.as_deref().unwrap_or(""))),
-        VoterCountryString(format!(
-            "country: {}",
-            ballot.voter_country.as_deref().unwrap_or("")
-        )),
-        VotingChannelString(ballot.voting_channel.clone()),
-        Some(ballot.voter_id.clone()),
-        ballot.username.clone(),
-        ballot.area_id.clone(),
-    )?;
-    Ok(LogEntry {
-        delivery_id: ballot_delivery_id(election_event_id, ballot.seq),
-        message: (&message).try_into()?,
-    })
-}
-
-/// Append the records of an event's accepted ballots to its board, oldest first,
-/// until none wait or the run's time budget is spent. Returns how many it appended,
-/// or `None` when another sequencer is working on the event.
+/// Append an event's privacy evidence waiting for its board, oldest first, until none
+/// waits or the run's time budget is spent. Returns how many it appended, or `None`
+/// when another sequencer is working on the event. Ballots never wait: a ballot is
+/// on its ballot board once accepted.
 #[instrument(err)]
 pub async fn sequence_event(tenant_id: &str, election_event_id: &str) -> Result<Option<usize>> {
     let (board, signing_key) = {
@@ -211,8 +205,6 @@ async fn append_pending(
 ) -> Result<usize> {
     let started = Instant::now();
     let mut appended = 0;
-    let private = store.ballot_identity(election_event_id).await?
-        == electoral_log::adapters::privacy::BallotIdentity::Pseudonym;
     let scope = crate::services::electoral_log_deferral::scope_key(tenant_id, election_event_id);
 
     loop {
@@ -288,88 +280,7 @@ async fn append_pending(
                 .await?;
             appended += audit.len();
         }
-        let pending = store
-            .pending_ballots(election_event_id, SEQUENCER_BATCH)
-            .await?;
-        if pending.is_empty() {
-            break;
-        }
-        let received: HashMap<(String, String, String), _> = if private {
-            store
-                .received_ballots_for_hashes(
-                    election_event_id,
-                    &pending
-                        .iter()
-                        .map(|b| b.ballot_id.clone())
-                        .collect::<Vec<_>>(),
-                )
-                .await?
-                .into_iter()
-                .map(|r| {
-                    (
-                        (
-                            r.election_id.clone(),
-                            r.voter_id.clone(),
-                            r.ballot_hash.clone(),
-                        ),
-                        r,
-                    )
-                })
-                .collect()
-        } else {
-            HashMap::new()
-        };
-        // One signing call for the whole batch (see `signer::batch`): the
-        // builders are pure (no writes, no randomness), so they may run twice.
-        let entries = electoral_log::signer::batch(signing_key, |signing_key| {
-            let mut entries = Vec::with_capacity(pending.len() * 2);
-            for ballot in &pending {
-                if private {
-                    let received = received
-                        .get(&(
-                            ballot.election_id.clone(),
-                            ballot.voter_id.clone(),
-                            ballot.ballot_id.clone(),
-                        ))
-                        .context("A pseudonymous cast requires its received ballot")?;
-                    // Even when receive/cast commit after our queue-empty check,
-                    // append the binding first. Stable delivery IDs deduplicate it
-                    // if it was already appended or its outbox is retried later.
-                    entries.push(crate::services::vote_privacy::received_log_entry(
-                        tenant_id,
-                        &electoral_log::adapters::privacy::PendingReceivedBallot {
-                            id: 0,
-                            queued_at: received.received_at,
-                            kind: electoral_log::adapters::privacy::ReceivedEvidenceKind::Received,
-                            ballot: received.clone(),
-                        },
-                        signing_key,
-                    )?);
-                    entries.push(crate::services::vote_privacy::cast_log_entry(
-                        received,
-                        tenant_id,
-                        election_event_id,
-                        ballot,
-                        signing_key,
-                    )?);
-                } else {
-                    entries.push(ballot_record(
-                        board,
-                        election_event_id,
-                        ballot,
-                        signing_key,
-                    )?);
-                }
-            }
-            Ok(entries)
-        })?;
-        store
-            .append(board, &mut entries.into_iter().map(anyhow::Ok))
-            .await?;
-        let seqs: Vec<i64> = pending.iter().map(|ballot| ballot.seq).collect();
-        store.remove_pending(election_event_id, &seqs).await?;
-        appended += seqs.len();
-        if started.elapsed() > SEQUENCER_BUDGET {
+        if audit.is_empty() || started.elapsed() > SEQUENCER_BUDGET {
             break;
         }
     }
@@ -455,13 +366,14 @@ pub async fn get_voters_who_participated(
         .collect())
 }
 
-/// Reject a voter's pending and valid votes in an election event. Returns how
-/// many it rejected.
+/// Reject a voter's pending and valid votes in an election event, for `reason`.
+/// Returns how many it rejected.
 pub async fn reject_voter_ballots(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     voter_id: &str,
+    reason: &str,
 ) -> Result<i64> {
     let event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
     let identity = if crate::services::vote_privacy::identity_mode(&event)?
@@ -478,10 +390,11 @@ pub async fn reject_voter_ballots(
     } else {
         voter_id.to_owned()
     };
+    let signer = ballot_box_signer(tenant_id, election_event_id).await?;
     get_event_ballot_box(hasura_transaction, tenant_id, election_event_id)
         .await?
         .store
-        .reject_voter_ballots(election_event_id, &identity)
+        .reject_voter_ballots(election_event_id, &identity, reason, &signer)
         .await
 }
 
@@ -600,10 +513,11 @@ mod tests {
         );
     }
 
-    /// The sequencer and its admission gate against the real test databases.
+    /// Accepted votes against the real test databases: each is on its event's
+    /// ballot boards once accepted, and the sequencer has none to append.
     #[tokio::test]
     #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL and PGMQ_TEST_DATABASE_URL"]
-    async fn the_sequencer_appends_each_accepted_ballot_once_in_order() -> Result<()> {
+    async fn accepted_ballots_are_on_their_ballot_boards_and_never_wait() -> Result<()> {
         let config = std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?;
         let queue_url = std::env::var("PGMQ_TEST_DATABASE_URL")?;
         anyhow::ensure!(
@@ -636,6 +550,7 @@ mod tests {
         store.create_board(&board).await?;
         store.create_ballot_box(&event).await?;
         let key = SigningKey::generate()?;
+        let signer = electoral_log::signer::software(key.clone());
         for (index, voter) in ["v1", "v2", "v3"].iter().enumerate() {
             let ballot_id = format!("{index:064x}");
             let outcome = store
@@ -652,28 +567,17 @@ mod tests {
                     ballot_hash: &[9; 64],
                     voting_channel: "ONLINE",
                     status: BallotStatus::Valid,
-                    voter_ip: Some("192.0.2.1"),
+                    voter_ip: None,
                     voter_country: None,
                     username: Some(voter),
                     allowed_votes: 1,
-                })
+                }, &signer)
                 .await?;
             assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
         }
 
-        assert_eq!(
-            append_pending(
-                &store,
-                &board,
-                &uuid::Uuid::nil().to_string(),
-                &event,
-                &electoral_log::signer::software(key.clone())
-            )
-            .await?,
-            3
-        );
+        // Nothing waits for the sequencer: the votes are on their boards.
         assert_eq!(store.pending_count(&event).await?, 0);
-        // Nothing waits, so a second run appends nothing.
         assert_eq!(
             append_pending(
                 &store,
@@ -685,25 +589,28 @@ mod tests {
             .await?,
             0
         );
-
-        let records = store
+        assert!(store
             .query(&board, &electoral_log::LogQuery::default())
-            .await?;
-        assert_eq!(records.len(), 3);
-        assert!(records
-            .iter()
-            .all(|record| record.statement_kind == "CastVote"));
-        let users: Vec<_> = records
-            .iter()
-            .map(|record| record.user_id.clone())
-            .collect();
-        assert!(users.contains(&Some("v1".to_string())) && users.contains(&Some("v3".to_string())));
+            .await?
+            .is_empty());
 
-        // A record appended twice is stored once.
-        let again = store.pending_ballots(&event, 10).await?;
-        assert!(again.is_empty());
-        let report = store.audit(&board, &[]).await?;
-        assert!(report.is_clean(), "{:?}", report.findings());
+        let mut users = vec![];
+        for ballot_board in store.ballot_boards(&event).await? {
+            let records = store
+                .query(&ballot_board, &electoral_log::LogQuery::default())
+                .await?;
+            assert!(records
+                .iter()
+                .all(|record| record.statement_kind.starts_with("CastVote")));
+            users.extend(records.iter().map(|record| record.user_id.clone()));
+            let report = store.audit(&ballot_board, &[]).await?;
+            assert!(report.is_clean(), "{:?}", report.findings());
+        }
+        users.sort();
+        assert_eq!(
+            users,
+            ["v1", "v2", "v3"].map(|voter| Some(voter.to_string()))
+        );
 
         store.delete_board(&board).await?;
         store.drop_ballot_box(&event).await?;

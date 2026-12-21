@@ -67,7 +67,7 @@ pub async fn accept(store: &PostgresStore, ballot: Ballot<'_>) -> String {
             voter_country: None,
             username: None,
             allowed_votes: 0,
-        })
+        }, &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()))
         .await
         .expect("accepted ballot");
     match outcome {

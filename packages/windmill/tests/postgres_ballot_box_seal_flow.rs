@@ -48,6 +48,11 @@ use sequent_core::signing::{RequesterSigning, SigningAction, SigningRequirement,
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A signer for the ballot box's records.
+fn w_signer() -> electoral_log::signer::SharedSigner {
+    electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap())
+}
 use std::sync::{Mutex, Once};
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
@@ -1755,7 +1760,7 @@ fn a_cast_into_a_sealed_box_gets_the_closed_voting_error() {
         let refusal = w
             .database
             .store
-            .reject_voter_ballots(&w.event.to_string(), "voter-a")
+            .reject_voter_ballots(&w.event.to_string(), "voter-a", "discarded", &w_signer())
             .await
             .unwrap_err();
         assert!(is_ballot_box_sealed(&refusal), "{refusal:#}");
@@ -2773,10 +2778,10 @@ async fn get_for_box(w: &World, election: Uuid, area: Uuid) -> BallotBoxSeal {
         .unwrap()
 }
 
-/// The sealer asks the sequencer for the box's accepted ballots that aren't
-/// on the log yet and waits: a seal is ordered after every ballot it holds.
+/// A box's accepted ballots are on its event's ballot boards once accepted, so
+/// the sealer never waits for the sequencer.
 #[test]
-fn ballots_not_on_the_log_yet_wait_for_the_sequencer() {
+fn a_seal_never_waits_for_ballots_to_reach_the_log() {
     event_database::run(async {
         let w = world(Options::default()).await;
         let (election, area) = (w.election(), w.areas[0]);
@@ -2803,76 +2808,33 @@ fn ballots_not_on_the_log_yet_wait_for_the_sequencer() {
         let environment = TestEnvironment::new(&[("voter-a", 1)]);
         let seal = seal_row(&w, election).await;
         let mut client = w.client().await;
-        assert_eq!(
-            seal_box(&mut client, &environment, &seal.id).await.unwrap(),
-            SealOutcome::WaitingForSequencer(1)
-        );
-        assert_eq!(environment.sequencer_requests.load(Ordering::SeqCst), 1);
-        let row = seal_row(&w, election).await;
-        assert_eq!(row.status, BallotBoxSealStatus::Pending);
-        assert_eq!(row.waiting_reason.as_deref(), Some("sequencer:1"));
-        // The sequencer appends it; the seal follows its record.
-        w.database.sequence(&w.key).await;
         assert_eq!(
             seal_box(&mut client, &environment, &seal.id).await.unwrap(),
             SealOutcome::Sealed
         );
-        let cast_vote = w
+        assert_eq!(environment.sequencer_requests.load(Ordering::SeqCst), 0);
+        // The ballot's record is on one of the event's ballot boards.
+        let boards = w
             .database
             .store
-            .delivered(w.board(), &format!("ballot-box:{}:{seq}", w.event))
-            .await
-            .unwrap()
-            .expect("the ballot's record");
-        let sealed = seal_log_record(&w, election).await;
-        assert!(cast_vote.record.leaf_index < sealed.leaf_index);
-        w.finish().await;
-    })
-}
-
-/// A ballot the sequencer took off its queue without its record on the
-/// board is an incident: the seal fails.
-#[test]
-fn a_ballot_without_its_cast_vote_record_fails_the_seal() {
-    event_database::run(async {
-        let w = world(Options::default()).await;
-        let (election, area) = (w.election(), w.areas[0]);
-        let (content, ballot_id) = ballot("a");
-        let seq = match w
-            .database
-            .try_cast(
-                &Vote {
-                    election,
-                    area,
-                    voter: "voter-a",
-                    content: &content,
-                    ballot_id: &ballot_id,
-                    channel: "ONLINE",
-                },
-                BallotStatus::Valid,
-            )
-            .await
-        {
-            AcceptOutcome::Accepted { seq, .. } => seq,
-            other => panic!("{other:?}"),
-        };
-        w.database
-            .store
-            .remove_pending(&w.event.to_string(), &[seq])
+            .ballot_boards(&w.event.to_string())
             .await
             .unwrap();
-        close_election(&w, election, Some(&w.user)).await;
-        let environment = TestEnvironment::new(&[("voter-a", 1)]);
-        let seal = seal_row(&w, election).await;
-        let mut client = w.client().await;
-        assert_eq!(
-            seal_box(&mut client, &environment, &seal.id).await.unwrap(),
-            SealOutcome::Failed(unrecorded_reason(1))
-        );
-        assert_eq!(
-            log_entries(&w, StatementType::BallotBoxSealFailed, election, area).await,
-            1
-        );
+        let on_boards: i64 = w
+            .database
+            .store
+            .client()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT count(*) FROM electoral_log_messages \
+                 WHERE board_name = ANY($1) AND id = $2 AND ballot_content IS NOT NULL",
+                &[&boards, &seq],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(on_boards, 1);
         w.finish().await;
     })
 }
@@ -3021,7 +2983,7 @@ fn a_discard_of_ballots_in_a_sealed_box_is_refused_whole() {
         let refusal = w
             .database
             .store
-            .reject_voter_ballots(&event, "voter-a")
+            .reject_voter_ballots(&event, "voter-a", "discarded", &w_signer())
             .await
             .unwrap_err();
         assert!(is_sealed_refusal(&refusal) && is_ballot_box_sealed(&refusal));
@@ -3494,7 +3456,7 @@ fn attempts_record_why_and_configuration_errors_are_retried() {
         assert_eq!(
             w.database
                 .store
-                .reject_voter_ballots(&w.event.to_string(), "voter-b")
+                .reject_voter_ballots(&w.event.to_string(), "voter-b", "discarded", &w_signer())
                 .await
                 .unwrap(),
             1

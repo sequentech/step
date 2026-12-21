@@ -1226,6 +1226,12 @@ async fn accept_into_ballot_box(
         username: username.as_deref(),
         allowed_votes,
     };
+    let signer = crate::services::ballot_box::ballot_box_signer(
+        ids.tenant_id,
+        ids.election_event_id,
+    )
+    .await
+    .map_err(|e| CastVoteError::BallotSignFailed(format!("{e:#}")))?;
     let _phase = CastVotePhase::start("accept");
     let stored = async {
         Ok::<_, CastVoteError>(match received {
@@ -1236,9 +1242,10 @@ async fn accept_into_ballot_box(
                     .unwrap_or_default()
                     .network_data_policy
                     .unwrap_or_default();
-                let network = if crate::services::vote_privacy::identity_mode(election_event)
+                let private = crate::services::vote_privacy::identity_mode(election_event)
                     .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
-                    == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym
+                    == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym;
+                let network = if private
                     && forensic
                         == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore
                 {
@@ -1250,13 +1257,20 @@ async fn accept_into_ballot_box(
                 };
                 let (outcome, cast_at, receipt) =
                     crate::services::cast_ballot::accept_received_cast_with_network(
-                        &accept, received, network,
+                        &accept,
+                        received,
+                        network,
+                        &crate::services::cast_ballot::CastSigner {
+                            tenant_id: ids.tenant_id,
+                            signer: &signer,
+                            private,
+                        },
                     )
                     .await?;
                 (outcome, Some((cast_at, receipt)))
             }
             None => (
-                accept_ballot(&accept)
+                accept_ballot(&accept, &signer)
                     .await
                     .map_err(|e| CastVoteError::InsertFailed(format!("{e:#}")))?,
                 None,

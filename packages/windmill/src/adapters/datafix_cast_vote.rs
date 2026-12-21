@@ -97,13 +97,15 @@ impl DatafixVotes for PgDatafixVotes {
 
     async fn compare_and_set(
         &self,
-        _tenant_id: &str,
+        tenant_id: &str,
         election_event_id: &str,
         voter_id: &str,
         cast_vote_id: &Uuid,
         expected: CastVoteStatus,
         next: CastVoteStatus,
     ) -> anyhow::Result<bool> {
+        let signer =
+            crate::services::ballot_box::ballot_box_signer(tenant_id, election_event_id).await?;
         get_event_store(election_event_id)
             .await?
             .set_ballot_status(
@@ -112,6 +114,8 @@ impl DatafixVotes for PgDatafixVotes {
                 &cast_vote_id.to_string(),
                 ballot_status(expected),
                 ballot_status(next),
+                "Datafix answered the vote",
+                &signer,
             )
             .await
             .map_err(|err| {
@@ -360,7 +364,7 @@ mod postgres_wiring_tests {
                 voter_country: None,
                 username: None,
                 allowed_votes: 0,
-            })
+            }, &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()))
             .await
             .unwrap()
         else {

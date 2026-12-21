@@ -2784,6 +2784,7 @@ mod batch_build_tests {
             election_id: None,
             area_id: None,
             ballot_id: None,
+            ballot: None,
         })
         .unwrap()
     }

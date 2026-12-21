@@ -243,42 +243,35 @@ pub fn received_log_entry(
     })
 }
 
-pub fn cast_log_entry(
+/// The signed evidence of a pseudonymous cast of `received`, cast as its fields
+/// say: its record names the pseudonym, never the voter.
+pub fn cast_evidence(
     received: &electoral_log::adapters::ballot_box_received::ReceivedBallot,
     tenant: &str,
-    event: &str,
-    ballot: &electoral_log::adapters::ballot_box::PendingBallot,
+    voting_channel: &str,
     key: &electoral_log::signer::SharedSigner,
-) -> Result<electoral_log::LogEntry> {
+) -> Result<electoral_log::messages::message::Message> {
     use electoral_log::messages::{message::Message, privacy::BallotCastEvidence};
-    ensure!(
-        received.election_event_id == event
-            && received.election_id == ballot.election_id
-            && received.voter_id == ballot.voter_id
-            && received.ballot_hash == ballot.ballot_id,
-        "The received ballot must match the cast scope"
-    );
-    let receipt = crate::services::cast_ballot::stored_receipt(&received)
+    let receipt = crate::services::cast_ballot::stored_receipt(received)
         .context("A pseudonymous cast must have a cast receipt")?;
-    let message = Message::privacy_cast_vote_message(
-        &ballot.voter_id,
+    let mut message = Message::privacy_cast_vote_message(
+        &received.voter_id,
         BallotCastEvidence {
             tenant_id: tenant.into(),
-            election_event_id: event.into(),
-            election_id: ballot.election_id.clone(),
+            election_event_id: received.election_event_id.clone(),
+            election_id: received.election_id.clone(),
             pseudonym_hash: hex::encode(voting_crypto::hash::hash_to_array(
-                ballot.voter_id.as_bytes(),
+                received.voter_id.as_bytes(),
             )?),
             ballot_id: received.ballot_id.clone(),
             cast_receipt_json: serde_json::to_string(&receipt)?,
-            voting_channel: ballot.voting_channel.clone(),
+            voting_channel: voting_channel.to_string(),
         },
         key.as_ref(),
     )?;
-    Ok(electoral_log::LogEntry {
-        delivery_id: crate::services::ballot_box::ballot_delivery_id(event, ballot.seq),
-        message: (&message).try_into()?,
-    })
+    // Looked up, like every cast ballot, by its full ballot hash.
+    message.ballot_id = Some(received.ballot_hash.clone());
+    Ok(message)
 }
 
 pub async fn queue_message(

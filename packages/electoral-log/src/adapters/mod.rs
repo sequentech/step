@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod ballot_box;
+pub mod ballot_box_locator;
 pub mod ballot_box_reads;
 pub mod ballot_box_received;
 pub mod ballot_box_seal;

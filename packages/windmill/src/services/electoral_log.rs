@@ -2862,77 +2862,73 @@ fn cast_vote_page(limit: Option<i64>, offset: Option<i64>) -> (i64, i64) {
     )
 }
 
-/// Returns the entries for statement_kind = "CastVote" or, with a ballot_id_filter, the
-/// voter's own entry which ballot_id starts with it. The filter is restricted to an even
-/// number of hex characters, so that can be converted to a byte array
+/// Returns the cast votes of the election, from its event's ballot boards, or, with a
+/// ballot_id_filter, the voter's own latest cast vote whose Ballot ID starts with it.
+/// The filter is restricted to an even number of hex characters, so that can be
+/// converted to a byte array.
 #[instrument(skip_all)]
 pub async fn list_cast_vote_messages(
     input: GetElectoralLogBody,
     ballot_id_filter: &str,
     user_id: &str,
-    username: &str,
+    _username: &str,
 ) -> Result<CastVoteMessagesOutput> {
-    let ballot_id_filter = normalize_ballot_id_filter(ballot_id_filter)?;
-    let ballot_id_filter = ballot_id_filter.as_str();
-    check_cast_vote_order_by(input.order_by.as_ref())?;
-    // The limits are used to cut the output after filtering the ballot id.
-    let (output_limit, mut offset) = cast_vote_page(input.limit, input.offset);
-    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-    let board_name = get_event_board(
-        input.tenant_id.as_str(),
-        input.election_event_id.as_str(),
-        &slug,
-    );
-    info!("database name = {board_name}");
-    let order_by = input.order_by.clone();
-    let election_id = input.election_id.clone().unwrap_or_default();
-
-    let limit: i64 = match ballot_id_filter.is_empty() {
-        false => ELECTORAL_LOG_ROWS_LIMIT as i64, // When there is a filter, need to fetch all entries by batches.
-        true => output_limit,
+    use electoral_log::adapters::ballot_box_locator::{
+        LocatedCastVote, LocatorDirection, LocatorOrder,
     };
-    let mut list: Vec<CastVoteEntry> = Vec::with_capacity(MAX_ROWS_PER_PAGE); // Filtered messages.
-    let (cols_match_count, cols_match_select) =
-        get_cols_match_count_and_select(&election_id, user_id, ballot_id_filter);
-    let mut client = get_board_client().await?;
-    let total = client
-        .count_electoral_log_messages(&board_name, Some(cols_match_count))
+    let ballot_id_filter = normalize_ballot_id_filter(ballot_id_filter)?;
+    check_cast_vote_order_by(input.order_by.as_ref())?;
+    let (limit, offset) = cast_vote_page(input.limit, input.offset);
+    let election_id = input.election_id.clone().unwrap_or_default();
+    let election = (!election_id.is_empty()).then_some(election_id.as_str());
+    let store = crate::services::electoral_log_board::get_event_store(&input.election_event_id)
+        .await?;
+    let total = store
+        .count_cast_votes(&input.election_event_id, election)
         .await?
         .to_u64()
         .unwrap_or(0) as usize;
-    let mut filter_matched = false; // Exit at the first match if the filter is not empty
-    while (list.len() as i64) < output_limit && (offset < total as i64) && !filter_matched {
-        let electoral_log_messages = client
-            .get_electoral_log_messages_filtered(
-                &board_name,
-                Some(cols_match_select.clone()),
-                None,
-                None,
-                Some(limit),
-                Some(offset),
-                order_by.clone(),
-            )
-            .await
-            .map_err(|err| anyhow!("Failed to get filtered messages: {:?}", err))?;
-
-        let t_entries = electoral_log_messages.len();
-        info!("Got {t_entries} entries. Offset: {offset}, limit: {limit}, total: {total}");
-        for message in electoral_log_messages.iter() {
-            list.push(CastVoteEntry::from_elog_message(message));
-            // If there is a filter, exit at the first match
-            filter_matched = !ballot_id_filter.is_empty();
-            if (list.len() as i64) >= output_limit || filter_matched {
-                break;
-            }
-        }
-        // A short batch is the last one, so a filter without a match costs
-        // one read, not one per batch of the election's cast votes.
-        if (t_entries as i64) < limit {
-            break;
-        }
-        offset += limit;
-    }
-
+    let entry = |vote: LocatedCastVote| CastVoteEntry {
+        statement_timestamp: vote.statement_timestamp,
+        statement_kind: StatementType::CastVote.to_string(),
+        ballot_id: vote.ballot_id,
+    };
+    let list = if ballot_id_filter.is_empty() {
+        let order: Vec<(LocatorOrder, LocatorDirection)> = input
+            .order_by
+            .iter()
+            .flatten()
+            .map(|(field, direction)| {
+                let field = match field {
+                    OrderField::Id => LocatorOrder::Id,
+                    OrderField::StatementTimestamp => LocatorOrder::StatementTimestamp,
+                    OrderField::StatementKind => LocatorOrder::StatementKind,
+                    OrderField::BallotId => LocatorOrder::BallotId,
+                    other => return Err(anyhow!("Cast votes cannot be sorted by {other}")),
+                };
+                Ok((
+                    field,
+                    match direction {
+                        OrderDirection::Asc => LocatorDirection::Ascending,
+                        OrderDirection::Desc => LocatorDirection::Descending,
+                    },
+                ))
+            })
+            .collect::<Result<_>>()?;
+        store
+            .cast_votes_page(&input.election_event_id, election, &order, limit, offset)
+            .await?
+            .into_iter()
+            .map(entry)
+            .collect()
+    } else {
+        store
+            .voter_cast_vote(&input.election_event_id, election, user_id, &ballot_id_filter)
+            .await?
+            .into_iter()
+            .map(entry)
+            .collect()
+    };
     Ok(CastVoteMessagesOutput { list, total })
 }
 
@@ -2974,6 +2970,7 @@ mod password_change_tests {
             election_id: None,
             area_id: None,
             ballot_id: None,
+            ballot: None,
         }
     }
 
@@ -3161,6 +3158,7 @@ mod postgres_wiring_tests {
                 election_id: Some("election-id".to_string()),
                 area_id: Some("area-id".to_string()),
                 ballot_id: Some(format!("{index:02x}").repeat(BALLOT_ID_LENGTH_BYTES)),
+                ballot: None,
             },
         }
     }
@@ -3288,6 +3286,7 @@ mod cast_vote_entry_tests {
             election_id: Some("election-id".to_string()),
             area_id: Some("area-id".to_string()),
             ballot_id: Some("abcd".to_string()),
+            ballot: None,
         }
     }
 
