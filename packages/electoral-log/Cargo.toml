@@ -27,7 +27,7 @@ tokio = { version = "1.38", features = ["test-util", "rt-multi-thread", "macros"
 hex = "0.4"
 serde_json = "1.0"
 base64 = "0.22"
-uuid = { version = "1", features = ["serde", "v4", "v7"] }
+uuid = { version = "1", features = ["serde"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 
 # logging
@@ -53,7 +53,7 @@ required-features = ["native"]
 # Pure canonical statements and verification also run in the browser.
 [features]
 default = ["native"]
-native = ["dep:trellis", "dep:clap", "dep:async-trait", "dep:deadpool-postgres", "dep:tokio-postgres", "dep:futures-util", "dep:openssl", "dep:postgres-openssl", "dep:tokio", "dep:tracing-log", "dep:tracing-subscriber", "dep:tracing-tree", "uuid/v4"]
+native = ["dep:trellis", "dep:clap", "dep:async-trait", "dep:deadpool-postgres", "dep:tokio-postgres", "dep:futures-util", "dep:openssl", "dep:postgres-openssl", "dep:tokio", "dep:tracing-log", "dep:tracing-subscriber", "dep:tracing-tree", "uuid/v4", "uuid/v7"]
 
 [[bin]]
 name = "electoral-log-admin"
