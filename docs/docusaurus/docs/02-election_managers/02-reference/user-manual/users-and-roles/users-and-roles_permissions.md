@@ -87,6 +87,7 @@ user can access, so setting them needs the same permissions as changing them on 
 | Import a CSV with a non-empty `permission_labels` value | The create permission and `permission-label-write` |
 | Set the `trustee` attribute while creating a user | The create permission and `trustee-write` |
 | Import a CSV with a non-empty `trustee` value | The create permission and `trustee-write` |
+| Apply a configuration package that gives a new administrator a `trustee` | The permissions the package already needs and `trustee-write` |
 
 The `trustee` attribute names the trustee a user acts as in the key and tally ceremonies. Changing it
 on an existing user also needs `trustee-write`; an edit that sends back the user's current value
