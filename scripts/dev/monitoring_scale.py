@@ -629,6 +629,22 @@ DELETE_BALLOTS = (
 )
 
 
+def ballots_partition(event_id: str) -> str:
+    """The event's partition of the stored ballots."""
+    return "ballot_box_ballot_" + str(uuid.UUID(event_id)).replace("-", "")
+
+
+def append_only_guard(event_id: str, enabled: bool) -> str:
+    """Switches the append-only guard of the event's stored ballots on or
+    off. Stored ballots are never deleted; the synthetic ballots this tool
+    seeded are, by the database's owner, inside the cleanup transaction."""
+    action = "ENABLE" if enabled else "DISABLE"
+    return (
+        f"ALTER TABLE {ballots_partition(event_id)} "
+        f"{action} TRIGGER ballot_box_write_guard"
+    )
+
+
 def ballot_row(vote: Mapping[str, Any]) -> tuple[Any, ...]:
     """The insert parameters of a planned vote: hashes stand in for the
     voter's pseudonym and the ballot's hash."""
@@ -847,7 +863,9 @@ class Stack:
             ballot_box.execute(
                 DELETE_VOTERS, (self.event_id, MARKER, self.event_id)
             )
+            ballot_box.execute(append_only_guard(self.event_id, False))
             votes = ballot_box.execute(DELETE_BALLOTS, (self.event_id, MARKER)).rowcount
+            ballot_box.execute(append_only_guard(self.event_id, True))
         return (
             votes,
             data["delete_sequent_backend_applications"]["affected_rows"],

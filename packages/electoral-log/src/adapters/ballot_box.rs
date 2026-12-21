@@ -120,6 +120,9 @@ const VOTERS: &str = "ballot_box_voter";
 const RECEIVED: &str = "ballot_box_received";
 /// The TRUNCATE guard of an event's ballots partition.
 const TRUNCATE_GUARD: &str = "ballot_box_seal_guard_truncate";
+/// The TRUNCATE guard of an event's ballots and received ballots partitions: stored
+/// ballots are append-only.
+const APPEND_ONLY_TRUNCATE_GUARD: &str = "ballot_box_write_guard_truncate";
 /// How long dropping a ballot box waits for another event's partition of the same
 /// table to finish detaching: PostgreSQL detaches one at a time per table.
 const DETACH_WAIT: Duration = Duration::from_secs(120);
@@ -428,19 +431,29 @@ impl PostgresStore {
                     .await?;
             }
             // Statement triggers of the partitioned table are not cloned to partitions.
+            let mut guards = Vec::new();
             if parent == BALLOTS {
+                guards.push((TRUNCATE_GUARD, format!("{TRUNCATE_GUARD}('{event}')")));
+            }
+            if parent == BALLOTS || parent == RECEIVED {
+                guards.push((
+                    APPEND_ONLY_TRUNCATE_GUARD,
+                    format!("{APPEND_ONLY_TRUNCATE_GUARD}()"),
+                ));
+            }
+            for (guard, function) in guards {
                 let guarded = transaction
                     .query_opt(
                         "SELECT 1 FROM pg_trigger WHERE tgrelid = $1::text::regclass AND tgname = $2",
-                        &[&partition, &TRUNCATE_GUARD],
+                        &[&partition, &guard],
                     )
                     .await?
                     .is_some();
                 if !guarded {
                     transaction
                         .batch_execute(&format!(
-                            "CREATE TRIGGER {TRUNCATE_GUARD} BEFORE TRUNCATE ON {partition} \
-                             FOR EACH STATEMENT EXECUTE FUNCTION {TRUNCATE_GUARD}('{event}')"
+                            "CREATE TRIGGER {guard} BEFORE TRUNCATE ON {partition} \
+                             FOR EACH STATEMENT EXECUTE FUNCTION {function}"
                         ))
                         .await?;
                 }

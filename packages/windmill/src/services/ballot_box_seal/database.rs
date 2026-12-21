@@ -377,6 +377,15 @@ async fn manifest_of(
     }))
 }
 
+/// Why the ballot database isn't sealed when cast-vote records on the board
+/// have no ballot in the database.
+pub fn orphaned_reason(orphaned: i64) -> String {
+    format!(
+        "{orphaned} cast-vote record(s) on the bulletin board have no ballot in the ballot \
+         database"
+    )
+}
+
 /// Builds the manifest now and appends its signed statement to the board,
 /// admitted for the electoral log's order like a box seal.
 async fn sign(
@@ -388,6 +397,16 @@ async fn sign(
     delivery_id: &str,
     boxes: &BTreeSet<(String, String)>,
 ) -> Result<Signed> {
+    // Each box seal matched every ballot of its box with its cast-vote record;
+    // a record whose ballot isn't in the database is a ballot that went missing.
+    let orphaned = with_timeout(
+        "Checking the cast-vote records' ballots",
+        store.orphaned_records_count(board, event),
+    )
+    .await?;
+    if orphaned > 0 {
+        return Ok(Signed::NotReady(orphaned_reason(orphaned)));
+    }
     let manifest = match manifest_of(store, (tenant, event), boxes, None).await? {
         Ok(manifest) => manifest,
         Err(reason) => return Ok(Signed::NotReady(reason)),

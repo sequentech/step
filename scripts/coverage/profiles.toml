@@ -224,6 +224,9 @@ DOC_RENDERER_BACKEND = "inplace"
 
 [profiles.wrap-map-err]
 package = "wrap-map-err"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 consumer_packages = ["windmill"]
 features = []
 limitations = [
@@ -320,6 +323,9 @@ ELECTORAL_LOG_PG_SSLMODE = "disable"
 
 [profiles.windmill]
 package = "windmill"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 features = ["operational-signing-candidate"]
 test_arguments = [
     "--include-ignored",
@@ -535,6 +541,9 @@ package = "electoral-log"
 features = []
 database_tests = ["postgres", "ballot_box", "events", "provisioning", "console", "privacy", "privacy_receipts"]
 database_test_skips = ["matched_receipt_and_cast_storage_cost"]
+# Each revision's suites get an empty database: a schema the head installs
+# (its triggers, say) must not reach the base's run.
+fresh_database = "ELECTORAL_LOG_TEST_DATABASE_URL"
 limitations = [
     "Default-feature profile; inline tests remain counted.",
     "Includes PostgreSQL storage, ballot box, event database, provisioning, console and privacy contracts on a disposable local server; storage-cost and scale benchmarks are not coverage tests.",

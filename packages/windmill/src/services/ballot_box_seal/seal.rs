@@ -27,7 +27,8 @@
 //! isn't closed, or ballots the sequencer hasn't appended yet. Only a ballot
 //! whose Ballot ID doesn't match its content (or that has no content or no
 //! Ballot ID, or whose channel is none of the voting channels), a ballot the
-//! sequencer removed from its queue without its record on the board, an
+//! sequencer removed from its queue that doesn't match its record on the
+//! board (none, or one of another election, area or Ballot ID), an
 //! event without a bulletin board, or a seal record of the box already on
 //! the bulletin board fails the seal: the seal is stored `failed` with its
 //! `BallotBoxSealFailed` ERROR record, in the same transaction, and the box
@@ -644,11 +645,13 @@ async fn seal_prepared(client: &mut DbClient, prepared: Prepared) -> Result<Seal
     Ok(SealOutcome::Sealed)
 }
 
-/// Why a seal fails when ballots of the box have no cast-vote record on the
-/// board although the sequencer is done with them.
+/// Why a seal fails when ballots of the box don't match a cast-vote record on
+/// the board although the sequencer is done with them: there is none, or it
+/// names another election, area or Ballot ID.
 pub fn unrecorded_reason(unrecorded: i64) -> String {
     format!(
-        "{unrecorded} ballot(s) of the ballot box have no cast-vote record on the bulletin board"
+        "{unrecorded} ballot(s) of the ballot box don't match a cast-vote record on the \
+         bulletin board"
     )
 }
 
@@ -1720,7 +1723,7 @@ mod tests {
     fn an_unrecorded_ballot_is_named_in_the_reason() {
         assert_eq!(
             unrecorded_reason(2),
-            "2 ballot(s) of the ballot box have no cast-vote record on the bulletin board"
+            "2 ballot(s) of the ballot box don't match a cast-vote record on the bulletin board"
         );
     }
 

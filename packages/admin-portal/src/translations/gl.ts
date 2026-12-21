@@ -1639,7 +1639,8 @@ const galegoTranslation: TranslationType = {
                     alreadyOnBoard: "Xa hai un selo desta urna no taboleiro de anuncios.",
                     noBoard: "O evento electoral non ten taboleiro de anuncios.",
                     unknownChannel: "Unha papeleta ten unha canle de votación descoñecida.",
-                    unrecorded: "Unha papeleta non ten rexistro de voto no taboleiro de anuncios.",
+                    unrecorded:
+                        "Unha papeleta non ten un rexistro de voto que coincida no taboleiro de anuncios.",
                 },
                 incident: {
                     title_one: "Non se puido selar {{count}} urna",

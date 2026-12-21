@@ -367,8 +367,8 @@ async fn check_recorded(log: &SealedBoxLog, ballot_box: &SealedBox<'_>) -> Resul
         .await?;
     if unrecorded > 0 {
         return Err(anyhow!(
-            "Refusing to count the ballot box of {}, {}: {unrecorded} ballot(s) have no \
-             cast-vote record in the electoral log",
+            "Refusing to count the ballot box of {}, {}: {unrecorded} ballot(s) don't match \
+             a cast-vote record in the electoral log",
             ballot_box.election_name,
             ballot_box.area_name
         ));

@@ -1653,7 +1653,8 @@ const frenchTranslation: TranslationType = {
                         "Un scellé de cette urne figure déjà sur le tableau d'affichage.",
                     noBoard: "L'événement électoral n'a pas de tableau d'affichage.",
                     unknownChannel: "Un bulletin a un canal de vote inconnu.",
-                    unrecorded: "Un bulletin n'a pas d'entrée de vote sur le tableau d'affichage.",
+                    unrecorded:
+                        "Un bulletin n'a pas d'entrée de vote correspondante sur le tableau d'affichage.",
                 },
                 incident: {
                     title_one: "{{count}} urne n'a pas pu être scellée",

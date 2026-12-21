@@ -2224,7 +2224,7 @@ const englishTranslation = {
                     alreadyOnBoard: "A seal for this ballot box is already on the bulletin board.",
                     noBoard: "The election event has no bulletin board.",
                     unknownChannel: "A ballot has an unknown voting channel.",
-                    unrecorded: "A ballot has no cast-vote record on the bulletin board.",
+                    unrecorded: "A ballot has no matching cast-vote record on the bulletin board.",
                 },
                 incident: {
                     title_one: "{{count}} ballot box could not be sealed",

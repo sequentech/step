@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -145,6 +146,46 @@ def execute(
     if returncode:
         raise CoverageError(f"Command failed with exit {returncode}; see {log}")
     return log.read_text(errors="replace")
+
+
+def database_url(url: str, name: str) -> str:
+    """`url`, with its server and settings, naming the database `name`."""
+    return urllib.parse.urlunsplit(urllib.parse.urlsplit(url)._replace(path=f"/{name}"))
+
+
+@contextlib.contextmanager
+def fresh_database(variable: str, environment: dict[str, str], output: Path):
+    """Point `variable`'s database URL at a new, empty database on the same
+    server for the duration, and drop it after.
+
+    The head and base revisions run their database suites one after the other
+    on one server. A suite that installs a schema leaves it there: without its
+    own database, the second revision would run against the first one's
+    triggers and constraints, and a schema that tightens fails the other
+    revision's tests."""
+    server = environment.get(variable)
+    if not server:
+        raise CoverageError(f"fresh_database names {variable}, which is not set")
+    name = "coverage_" + hashlib.sha256(str(output).encode()).hexdigest()[:16]
+
+    def psql(statement: str, log: str) -> None:
+        execute(
+            ["psql", server, "-v", "ON_ERROR_STOP=1", "-c", statement],
+            output / log,
+            environment,
+        )
+
+    psql(f'CREATE DATABASE "{name}"', "database-create.log")
+    environment[variable] = database_url(server, name)
+    try:
+        yield
+    finally:
+        environment[variable] = server
+        try:
+            psql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)', "database-drop.log")
+        except CoverageError as error:
+            # The measurement's own outcome matters more than the cleanup's.
+            print(f"Could not drop the coverage database {name}: {error}", flush=True)
 
 
 def git_output(*arguments: str) -> str:
@@ -292,6 +333,11 @@ def measure(
     """Measure one configured package; return 1 for a failed strict target."""
     config = tomllib.loads(CONFIG.read_text())
     profile = config["profiles"][profile_name]
+    # A profile may build fewer crates at once: the Windmill library and its
+    # unit tests, compiled side by side, need more memory than a runner has.
+    build_jobs = profile.get("build_jobs", 2)
+    if type(build_jobs) is not int or build_jobs < 1:
+        raise ValueError(f"{profile_name}: build_jobs must be a positive integer")
     package = WORKSPACE / profile["package"]
     parent = (output_root or ROOT / "coverage") / profile_name
     parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +353,7 @@ def measure(
     # measurements finish. Use the same bounded build profile for both revisions.
     environment.update(
         CARGO_TERM_COLOR="never",
-        CARGO_BUILD_JOBS="2",
+        CARGO_BUILD_JOBS=str(build_jobs),
         CARGO_INCREMENTAL="0",
         CARGO_PROFILE_DEV_DEBUG="0",
         CARGO_PROFILE_TEST_DEBUG="0",
@@ -399,6 +445,7 @@ def measure(
                 "test_arguments": profile.get("test_arguments", []),
                 "database_tests": database_tests,
                 "database_test_skips": profile.get("database_test_skips", []),
+                "fresh_database": profile.get("fresh_database"),
                 "test_environment": profile.get("test_environment", {}),
                 "command_timeout_seconds": command_timeout_seconds(environment),
                 "build_environment": {
@@ -458,9 +505,17 @@ def measure(
             database_command.extend(["--", "--ignored", "--test-threads=1"])
             for name in profile.get("database_test_skips", []):
                 database_command.extend(["--skip", name])
-            database_log = execute(
-                database_command, output / "database-tests.log", environment
-            )
+            fresh = profile.get("fresh_database")
+            if fresh is not None and not isinstance(fresh, str):
+                raise CoverageError("fresh_database must name an environment variable")
+            with (
+                fresh_database(fresh, environment, output)
+                if fresh
+                else contextlib.nullcontext()
+            ):
+                database_log = execute(
+                    database_command, output / "database-tests.log", environment
+                )
             if not any(
                 int(count) > 0
                 for count in re.findall(

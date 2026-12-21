@@ -424,6 +424,16 @@ impl World {
     }
 }
 
+/// The Ballot ID of the ballot with `content`: the first half of its
+/// SHA-512, in hexadecimal, as a cast's Ballot ID is of its cast-vote hash.
+fn id(content: &str) -> String {
+    let hash = ballot_hash(content).unwrap();
+    hash[..hash.len() / 2]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// A stored ballot.
 struct Stored {
     voter: String,
@@ -447,7 +457,7 @@ impl Stored {
     fn ballot_id(&self) -> String {
         self.ballot_id_override
             .clone()
-            .unwrap_or_else(|| format!("id-{}", self.content))
+            .unwrap_or_else(|| id(&self.content))
     }
 
     fn entry(&self, disposition: SealDisposition, weight: u64) -> SealEntry {
@@ -589,7 +599,7 @@ fn a_tampered_ballot_is_rejected() {
             if stored.content == "dave" {
                 // The stored content changes; its Ballot ID stays.
                 stored.content = "dave-tampered".into();
-                stored.ballot_id_override = Some("id-dave".into());
+                stored.ballot_id_override = Some(id("dave"));
             }
             w.cast(&stored).await;
         }
@@ -597,7 +607,10 @@ fn a_tampered_ballot_is_rejected() {
         assert_rejected(
         &w,
         &tx,
-        "1 sealed ballot is missing (Ballot IDs id-dave); 1 ballot is not in the seal (Ballot IDs id-dave)",
+        &format!(
+            "1 sealed ballot is missing (Ballot IDs {dave}); 1 ballot is not in the seal (Ballot IDs {dave})",
+            dave = id("dave")
+        ),
     )
     .await;
         w.finish().await;
@@ -617,7 +630,10 @@ fn a_duplicated_manifest_entry_is_rejected() {
         assert_rejected(
             &w,
             &tx,
-            "1 sealed ballot is missing (Ballot IDs id-alice-new)",
+            &format!(
+                "1 sealed ballot is missing (Ballot IDs {})",
+                id("alice-new")
+            ),
         )
         .await;
         w.finish().await;
@@ -634,7 +650,12 @@ fn a_ballot_outside_the_seal_is_rejected() {
         let entries = cast_all(&w).await;
         w.cast(&Stored::new("eve", "valid", "eve", "ONLINE")).await;
         w.seal(&tx, w.manifest(entries, 4), &w.key).await;
-        assert_rejected(&w, &tx, "1 ballot is not in the seal (Ballot IDs id-eve)").await;
+        assert_rejected(
+            &w,
+            &tx,
+            &format!("1 ballot is not in the seal (Ballot IDs {})", id("eve")),
+        )
+        .await;
         w.finish().await;
     })
 }
@@ -712,7 +733,7 @@ fn a_counted_ballot_with_a_weight_of_zero_is_rejected() {
         let w = World::new(&tx, "seal-at-close").await;
         let mut entries = cast_all(&w).await;
         for entry in entries.iter_mut() {
-            if entry.ballot_id == "id-dave" {
+            if entry.ballot_id == id("dave") {
                 entry.weight = 0;
             }
         }
@@ -991,18 +1012,27 @@ fn a_ballot_changed_past_the_guard_after_the_seal_is_rejected() {
         let entries = cast_all(&w).await;
         w.seal(&tx, w.manifest(entries, 4), &w.key).await;
         let change = "UPDATE ballot_box_ballot SET content = 'dave-changed'
-         WHERE election_event_id = $1::text::uuid AND ballot_id = 'id-dave'";
-        let event = w.event.to_string();
+         WHERE election_event_id = $1::text::uuid AND ballot_id = $2";
+        let (event, dave) = (w.event.to_string(), id("dave"));
         let event_client = w.database.store.client().await.unwrap();
         // The guard refuses the change.
-        let refusal = event_client.execute(change, &[&event]).await.unwrap_err();
+        let refusal = event_client
+            .execute(change, &[&event, &dave])
+            .await
+            .unwrap_err();
         assert!(is_ballot_box_sealed(&anyhow::Error::new(refusal)));
         // Past the guard, it is stored.
         event_client
             .batch_execute("SET session_replication_role = replica")
             .await
             .unwrap();
-        assert_eq!(event_client.execute(change, &[&event]).await.unwrap(), 1);
+        assert_eq!(
+            event_client
+                .execute(change, &[&event, &dave])
+                .await
+                .unwrap(),
+            1
+        );
         event_client
             .batch_execute("SET session_replication_role = DEFAULT")
             .await
@@ -1010,7 +1040,10 @@ fn a_ballot_changed_past_the_guard_after_the_seal_is_rejected() {
         assert_rejected(
         &w,
         &tx,
-        "1 sealed ballot is missing (Ballot IDs id-dave); 1 ballot is not in the seal (Ballot IDs id-dave)",
+        &format!(
+            "1 sealed ballot is missing (Ballot IDs {dave}); 1 ballot is not in the seal (Ballot IDs {dave})",
+            dave = id("dave")
+        ),
     )
     .await;
         w.finish().await;

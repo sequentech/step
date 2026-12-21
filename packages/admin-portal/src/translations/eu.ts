@@ -1643,7 +1643,8 @@ const basqueTranslation: TranslationType = {
                     alreadyOnBoard: "Hautestontzi honen zigilu bat badago jada iragarki-taulan.",
                     noBoard: "Hauteskunde-gertaerak ez du iragarki-taularik.",
                     unknownChannel: "Boto batek boto-kanal ezezagun bat du.",
-                    unrecorded: "Boto batek ez du boto-emate erregistrorik iragarki-taulan.",
+                    unrecorded:
+                        "Boto batek ez du bat datorren boto-emate erregistrorik iragarki-taulan.",
                 },
                 incident: {
                     title_one: "{{count}} hautestontzi ezin izan da zigilatu",

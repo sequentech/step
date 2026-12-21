@@ -12,7 +12,9 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -189,6 +191,121 @@ issue = "https://github.com/sequentech/meta/issues/13292"
         self.assertEqual(summary["tests_passed"], 5)
         self.assertEqual(summary["database_tests"], ["privacy"])
 
+    def test_a_fresh_database_holds_the_database_suites_and_is_dropped_after(self):
+        server = "postgresql://test:test@127.0.0.1:3322/test?sslmode=disable"
+        self.config.write_text(
+            self.config.read_text().replace(
+                'package = "sequent-core"',
+                'package = "sequent-core"\ndatabase_tests = ["privacy"]\n'
+                'fresh_database = "ELECTORAL_LOG_TEST_DATABASE_URL"',
+            )
+            + f"[profiles.sequent-core.test_environment]\n"
+            f'ELECTORAL_LOG_TEST_DATABASE_URL = "{server}"\n'
+        )
+        suite = self.workspace / "sequent-core/tests/privacy.rs"
+        suite.parent.mkdir()
+        suite.write_text("// PostgreSQL contract tests\n")
+        observed = []
+        original = self.tool_output
+
+        def tool_output(command, log, environment, failing=False):
+            url = environment["ELECTORAL_LOG_TEST_DATABASE_URL"]
+            if command[0] == "psql":
+                self.assertEqual(command[1], server)
+                observed.append(command[-1])
+                return ""
+            if "--ignored" in command:
+                observed.append(url)
+                if failing:
+                    raise run.CoverageError("database suite failed")
+                return "test result: ok. 2 passed; 0 failed; 0 ignored;"
+            self.assertEqual(url, server)
+            return original(command, log, environment)
+
+        with patch.object(run, "execute", side_effect=tool_output):
+            self.assertEqual(run.measure("sequent-core", True, True), 0)
+        create, suite_url, drop = observed
+        name = re.fullmatch(r'CREATE DATABASE "(coverage_[0-9a-f]{16})"', create)[1]
+        self.assertEqual(
+            suite_url,
+            f"postgresql://test:test@127.0.0.1:3322/{name}?sslmode=disable",
+        )
+        self.assertEqual(drop, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+        # A failing suite still drops its database.
+        observed.clear()
+        with patch.object(
+            run,
+            "execute",
+            side_effect=lambda cmd, log, env: tool_output(cmd, log, env, failing=True),
+        ):
+            self.assertEqual(run.measure("sequent-core", True, True), 2)
+        self.assertEqual(len(observed), 3)
+        self.assertTrue(observed[2].startswith("DROP DATABASE IF EXISTS"))
+
+    def test_a_fresh_database_needs_a_set_variable_and_survives_a_failed_drop(self):
+        variable = "STEP_COVERAGE_FRESH_DATABASE_TEST_URL"
+        original = self.config.read_text()
+        suite = self.workspace / "sequent-core/tests/privacy.rs"
+        suite.parent.mkdir()
+        suite.write_text("// PostgreSQL contract tests\n")
+        default_output = self.tool_output
+
+        def configure(fresh: str, server: str | None = None) -> None:
+            environment = (
+                f'[profiles.sequent-core.test_environment]\n{variable} = "{server}"\n'
+                if server
+                else ""
+            )
+            self.config.write_text(
+                original.replace(
+                    'package = "sequent-core"',
+                    'package = "sequent-core"\ndatabase_tests = ["privacy"]\n'
+                    f"fresh_database = {fresh}",
+                )
+                + environment
+            )
+
+        def measure(failing_drop: bool = False) -> tuple[int, dict, str]:
+            def tool_output(command, log, environment):
+                if command[0] == "psql":
+                    if failing_drop and command[-1].startswith("DROP"):
+                        raise CoverageError("server went away")
+                    return ""
+                if "--ignored" in command:
+                    return "test result: ok. 2 passed; 0 failed; 0 ignored;"
+                return default_output(command, log, environment)
+
+            before = set(self.root.glob("coverage/sequent-core/*/summary.json"))
+            printed = io.StringIO()
+            with (
+                patch.dict(os.environ),
+                patch.object(run, "execute", side_effect=tool_output),
+                contextlib.redirect_stdout(printed),
+            ):
+                os.environ.pop(variable, None)
+                code = run.measure("sequent-core", True, True)
+            created = set(self.root.glob("coverage/sequent-core/*/summary.json"))
+            summary = json.loads((created - before).pop().read_text())
+            return code, summary, printed.getvalue()
+
+        configure("[1]")
+        code, summary, _ = measure()
+        self.assertEqual(code, 2)
+        self.assertIn("must name an environment variable", summary["error"])
+
+        configure(f'"{variable}"')
+        code, summary, _ = measure()
+        self.assertEqual(code, 2)
+        self.assertIn(f"{variable}, which is not set", summary["error"])
+
+        # A drop that fails is reported, and the measurement still counts.
+        configure(f'"{variable}"', "postgresql://test:test@127.0.0.1:3322/test")
+        code, summary, printed = measure(failing_drop=True)
+        self.assertEqual(code, 0)
+        self.assertIn("Could not drop the coverage database coverage_", printed)
+        self.assertIn("server went away", printed)
+
     def test_database_suite_missing_from_head_is_an_error_before_cargo_runs(self):
         self.config.write_text(
             self.config.read_text().replace(
@@ -334,6 +451,47 @@ ELECTORAL_LOG_PG_PROVISIONING_USER = ""
                 "ELECTORAL_LOG_PG_PROVISIONING_USER": "",
             },
         )
+
+    def test_builds_two_crates_at_once_unless_the_profile_says_otherwise(
+        self,
+    ) -> None:
+        code, summary = self.attempt()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["build_environment"]["CARGO_BUILD_JOBS"], "2")
+        for summary_file in self.root.glob("coverage/sequent-core/*/summary.json"):
+            shutil.rmtree(summary_file.parent)
+        self.command_environments = []
+        self.config.write_text(
+            self.config.read_text().replace(
+                'package = "sequent-core"\n',
+                'package = "sequent-core"\nbuild_jobs = 1\n',
+                1,
+            )
+        )
+        code, summary = self.attempt()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["build_environment"]["CARGO_BUILD_JOBS"], "1")
+        self.assertTrue(
+            all(env["CARGO_BUILD_JOBS"] == "1" for env in self.command_environments)
+        )
+
+    def test_a_build_job_count_below_one_fails_before_cargo_runs(self) -> None:
+        for value in ("0", '"1"', "true"):
+            with self.subTest(build_jobs=value):
+                self.config.write_text(
+                    self.config.read_text().replace(
+                        'package = "sequent-core"\n',
+                        f'package = "sequent-core"\nbuild_jobs = {value}\n',
+                        1,
+                    )
+                )
+                with patch.object(run, "execute", side_effect=self.tool_output):
+                    with self.assertRaisesRegex(ValueError, "build_jobs"):
+                        run.measure("sequent-core", False, offline=True)
+                self.assertEqual(self.command_environments, [])
+                self.config.write_text(
+                    self.config.read_text().replace(f"build_jobs = {value}\n", "", 1)
+                )
 
     def test_offline_mode_applies_to_probes_tests_and_report_commands(self) -> None:
         self.attempt()

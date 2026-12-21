@@ -64,8 +64,8 @@ use windmill::postgres::signing::{get_signing_request, SigningRequestRow};
 use windmill::postgres::trusted_write;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::ballot_box_seal::database::{
-    database_record_document_id, database_seal_delivery_id, seal_database, seal_database_of,
-    DatabaseSealOutcome, DATABASE_RECORD_NAME,
+    database_record_document_id, database_seal_delivery_id, orphaned_reason, seal_database,
+    seal_database_of, DatabaseSealOutcome, DATABASE_RECORD_NAME,
 };
 use windmill::services::ballot_box_seal::publish::{
     publish_box, record_document_id, PublishOutcome,
@@ -4440,6 +4440,64 @@ fn the_ballot_database_is_sealed_once_every_box_is_published() {
                 .unwrap(),
             DatabaseSealOutcome::AlreadyPublished
         );
+        w.finish().await;
+    })
+}
+
+/// A ballot deleted past the guards before its box is sealed leaves a box
+/// whose seal and row counts agree with what is left; its cast-vote record
+/// on the board keeps the ballot database from being sealed.
+#[test]
+fn a_ballot_deleted_before_its_seal_keeps_the_database_unsealed() {
+    event_database::run(async {
+        let w = world(Options::default()).await;
+        let (election, full, empty) = (w.election(), w.areas[0], w.areas[1]);
+        publish_style(&w, empty).await;
+        cast(&w, election, full, "voter-alice", BallotStatus::Valid, "a1").await;
+        cast(&w, election, full, "voter-bob", BallotStatus::Valid, "b1").await;
+        let event_client = w.database.store.client().await.unwrap();
+        let delete = "DELETE FROM ballot_box_ballot
+             WHERE election_event_id = $1::text::uuid AND voter_id = 'voter-bob'";
+        let event = w.event.to_string();
+        // The guard refuses it.
+        let refusal = event_client.execute(delete, &[&event]).await.unwrap_err();
+        assert!(
+            format!("{refusal:?}").contains("ballot_box_append_only"),
+            "{refusal:?}"
+        );
+        // Past the guard, it is gone.
+        event_client
+            .batch_execute("SET session_replication_role = replica")
+            .await
+            .unwrap();
+        assert_eq!(event_client.execute(delete, &[&event]).await.unwrap(), 1);
+        event_client
+            .batch_execute("SET session_replication_role = DEFAULT")
+            .await
+            .unwrap();
+        close_election(&w, election, Some(&w.user)).await;
+        let environment = TestEnvironment::new(&[("voter-alice", 1), ("voter-bob", 1)]);
+        let seals = w.seals(election).await;
+        let mut client = w.client().await;
+        for seal in &seals {
+            assert_eq!(
+                seal_box(&mut client, &environment, &seal.id).await.unwrap(),
+                SealOutcome::Sealed
+            );
+            assert_eq!(
+                publish_box(&mut client, &environment, &seal.id)
+                    .await
+                    .unwrap(),
+                PublishOutcome::Published
+            );
+        }
+        assert_eq!(
+            seal_database(&mut client, &environment, &w.tenant, &w.event)
+                .await
+                .unwrap(),
+            DatabaseSealOutcome::NotReady(orphaned_reason(1))
+        );
+        assert_eq!(database_seal_entries(&w).await, 0);
         w.finish().await;
     })
 }

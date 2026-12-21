@@ -2093,7 +2093,8 @@ const spanishTranslation: TranslationType = {
                     alreadyOnBoard: "Ya hay un sello de esta urna en el tablón de anuncios.",
                     noBoard: "El evento electoral no tiene tablón de anuncios.",
                     unknownChannel: "Una papeleta tiene un canal de votación desconocido.",
-                    unrecorded: "Una papeleta no tiene registro de voto en el tablón de anuncios.",
+                    unrecorded:
+                        "Una papeleta no tiene un registro de voto que coincida en el tablón de anuncios.",
                 },
                 incident: {
                     title_one: "No se pudo sellar {{count}} urna",
