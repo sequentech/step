@@ -99,24 +99,27 @@ impl EventDatabase {
             vote.area.to_string(),
         );
         self.store
-            .accept_ballot(&AcceptBallot {
-                election_event_id: &event,
-                election_id: &election,
-                area_id: &area,
-                voter_id: vote.voter,
-                ballot_id: vote.ballot_id,
-                format: FORMAT,
-                content: vote.content,
-                voter_signature: None,
-                pseudonym_hash: &ballot_hash(vote.voter).unwrap(),
-                ballot_hash: &ballot_hash(vote.content).unwrap(),
-                voting_channel: vote.channel,
-                status,
-                voter_ip: None,
-                voter_country: None,
-                username: Some(vote.voter),
-                allowed_votes: 0,
-            }, &self.signer)
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: &event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: vote.voter,
+                    ballot_id: vote.ballot_id,
+                    format: FORMAT,
+                    content: vote.content,
+                    voter_signature: None,
+                    pseudonym_hash: &ballot_hash(vote.voter).unwrap(),
+                    ballot_hash: &ballot_hash(vote.content).unwrap(),
+                    voting_channel: vote.channel,
+                    status,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: Some(vote.voter),
+                    allowed_votes: 0,
+                },
+                &self.signer,
+            )
             .await
             .unwrap()
     }

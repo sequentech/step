@@ -554,24 +554,27 @@ mod tests {
         for (index, voter) in ["v1", "v2", "v3"].iter().enumerate() {
             let ballot_id = format!("{index:064x}");
             let outcome = store
-                .accept_ballot(&AcceptBallot {
-                    election_event_id: &event,
-                    election_id: &election,
-                    area_id: &area,
-                    voter_id: voter,
-                    ballot_id: &ballot_id,
-                    format: "hashable-ballot",
-                    content: "ciphertext",
-                    voter_signature: None,
-                    pseudonym_hash: &[index as u8; 64],
-                    ballot_hash: &[9; 64],
-                    voting_channel: "ONLINE",
-                    status: BallotStatus::Valid,
-                    voter_ip: None,
-                    voter_country: None,
-                    username: Some(voter),
-                    allowed_votes: 1,
-                }, &signer)
+                .accept_ballot(
+                    &AcceptBallot {
+                        election_event_id: &event,
+                        election_id: &election,
+                        area_id: &area,
+                        voter_id: voter,
+                        ballot_id: &ballot_id,
+                        format: "hashable-ballot",
+                        content: "ciphertext",
+                        voter_signature: None,
+                        pseudonym_hash: &[index as u8; 64],
+                        ballot_hash: &[9; 64],
+                        voting_channel: "ONLINE",
+                        status: BallotStatus::Valid,
+                        voter_ip: None,
+                        voter_country: None,
+                        username: Some(voter),
+                        allowed_votes: 1,
+                    },
+                    &signer,
+                )
                 .await?;
             assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));
         }

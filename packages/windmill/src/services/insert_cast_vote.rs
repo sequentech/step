@@ -1226,12 +1226,10 @@ async fn accept_into_ballot_box(
         username: username.as_deref(),
         allowed_votes,
     };
-    let signer = crate::services::ballot_box::ballot_box_signer(
-        ids.tenant_id,
-        ids.election_event_id,
-    )
-    .await
-    .map_err(|e| CastVoteError::BallotSignFailed(format!("{e:#}")))?;
+    let signer =
+        crate::services::ballot_box::ballot_box_signer(ids.tenant_id, ids.election_event_id)
+            .await
+            .map_err(|e| CastVoteError::BallotSignFailed(format!("{e:#}")))?;
     let _phase = CastVotePhase::start("accept");
     let stored = async {
         Ok::<_, CastVoteError>(match received {
@@ -1242,9 +1240,10 @@ async fn accept_into_ballot_box(
                     .unwrap_or_default()
                     .network_data_policy
                     .unwrap_or_default();
-                let private = crate::services::vote_privacy::identity_mode(election_event)
-                    .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
-                    == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym;
+                let private =
+                    crate::services::vote_privacy::identity_mode(election_event).map_err(|_| {
+                        CastVoteError::BallotSignFailed("Invalid privacy policy".into())
+                    })? == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym;
                 let network = if private
                     && forensic
                         == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore

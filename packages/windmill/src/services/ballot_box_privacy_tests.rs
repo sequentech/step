@@ -197,7 +197,9 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
                     cast_signature: &cast_signature,
                     cast_receipt_signature: &cast_receipt.cast_receipt_signature,
                 },
-                &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()),
+                &electoral_log::signer::software(
+                    voting_crypto::signing::SigningKey::generate().unwrap(),
+                ),
             )
             .await?;
         assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));

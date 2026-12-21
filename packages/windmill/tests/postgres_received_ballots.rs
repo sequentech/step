@@ -368,7 +368,9 @@ async fn cast(
                 cast_signature,
                 cast_receipt_signature,
             },
-            &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()),
+            &electoral_log::signer::software(
+                voting_crypto::signing::SigningKey::generate().unwrap(),
+            ),
         )
         .await
         .unwrap()

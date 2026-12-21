@@ -16,7 +16,9 @@ use crate::services::insert_cast_vote::{
 use crate::services::receive_ballot::{format_signed_time, truncate_to_milliseconds};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
-use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, AcceptReceived, SignedCast};
+use electoral_log::adapters::ballot_box::{
+    AcceptBallot, AcceptOutcome, AcceptReceived, SignedCast,
+};
 use electoral_log::adapters::ballot_box_reads::BallotIdMatch;
 use electoral_log::adapters::ballot_box_received::{ReceivedBallot, ReceivedStatus};
 use electoral_log::adapters::events::ActivityMark;
@@ -384,17 +386,17 @@ pub(crate) async fn accept_received_cast_with_network(
     let delivery_id = format!("cast:{}:{}", received.election_event_id, received.ballot_id);
     let forensic = network.map(|(ip, country, user_agent)| {
         electoral_log::adapters::privacy::ForensicNetworkRecord {
-                        election_event_id: accept.election_event_id,
-                        election_id: Some(accept.election_id),
-                        area_id: Some(accept.area_id),
-                        event_kind: "cast",
-                        delivery_id: &delivery_id,
-                        pseudonym: accept.voter_id,
-                        ballot_id: Some(&received.ballot_id),
-                        ip,
-                        country,
-                        user_agent,
-                        recorded_at: cast_at,
+            election_event_id: accept.election_event_id,
+            election_id: Some(accept.election_id),
+            area_id: Some(accept.area_id),
+            event_kind: "cast",
+            delivery_id: &delivery_id,
+            pseudonym: accept.voter_id,
+            ballot_id: Some(&received.ballot_id),
+            ip,
+            country,
+            user_agent,
+            recorded_at: cast_at,
         }
     });
     let outcome = if signing.private {

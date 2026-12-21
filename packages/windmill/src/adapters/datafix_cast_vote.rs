@@ -347,24 +347,29 @@ mod postgres_wiring_tests {
         store.create_ballot_box(&event).await.unwrap();
         let format = BallotFormat::HashableBallot.to_string();
         let AcceptOutcome::Accepted { id, .. } = store
-            .accept_ballot(&AcceptBallot {
-                election_event_id: &event,
-                election_id: &election,
-                area_id: &area,
-                voter_id: "voter",
-                ballot_id: "0abc12",
-                format: &format,
-                content: "ciphertext",
-                voter_signature: None,
-                pseudonym_hash: &[0; 64],
-                ballot_hash: &[0; 64],
-                voting_channel: "ONLINE",
-                status: BallotStatus::Pending,
-                voter_ip: None,
-                voter_country: None,
-                username: None,
-                allowed_votes: 0,
-            }, &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()))
+            .accept_ballot(
+                &AcceptBallot {
+                    election_event_id: &event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: "voter",
+                    ballot_id: "0abc12",
+                    format: &format,
+                    content: "ciphertext",
+                    voter_signature: None,
+                    pseudonym_hash: &[0; 64],
+                    ballot_hash: &[0; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Pending,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 0,
+                },
+                &electoral_log::signer::software(
+                    voting_crypto::signing::SigningKey::generate().unwrap(),
+                ),
+            )
             .await
             .unwrap()
         else {

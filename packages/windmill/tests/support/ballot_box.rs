@@ -50,24 +50,29 @@ pub async fn accept(store: &PostgresStore, ballot: Ballot<'_>) -> String {
     );
     let format = BallotFormat::HashableBallot.to_string();
     let outcome = store
-        .accept_ballot(&AcceptBallot {
-            election_event_id: &event,
-            election_id: &election,
-            area_id: &area,
-            voter_id: ballot.voter_id,
-            ballot_id: ballot.ballot_id,
-            format: &format,
-            content: ballot.content,
-            voter_signature: None,
-            pseudonym_hash: &[0; 64],
-            ballot_hash: &[0; 64],
-            voting_channel: "ONLINE",
-            status: BallotStatus::Valid,
-            voter_ip: None,
-            voter_country: None,
-            username: None,
-            allowed_votes: 0,
-        }, &electoral_log::signer::software(voting_crypto::signing::SigningKey::generate().unwrap()))
+        .accept_ballot(
+            &AcceptBallot {
+                election_event_id: &event,
+                election_id: &election,
+                area_id: &area,
+                voter_id: ballot.voter_id,
+                ballot_id: ballot.ballot_id,
+                format: &format,
+                content: ballot.content,
+                voter_signature: None,
+                pseudonym_hash: &[0; 64],
+                ballot_hash: &[0; 64],
+                voting_channel: "ONLINE",
+                status: BallotStatus::Valid,
+                voter_ip: None,
+                voter_country: None,
+                username: None,
+                allowed_votes: 0,
+            },
+            &electoral_log::signer::software(
+                voting_crypto::signing::SigningKey::generate().unwrap(),
+            ),
+        )
         .await
         .expect("accepted ballot");
     match outcome {

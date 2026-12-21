@@ -2881,8 +2881,8 @@ pub async fn list_cast_vote_messages(
     let (limit, offset) = cast_vote_page(input.limit, input.offset);
     let election_id = input.election_id.clone().unwrap_or_default();
     let election = (!election_id.is_empty()).then_some(election_id.as_str());
-    let store = crate::services::electoral_log_board::get_event_store(&input.election_event_id)
-        .await?;
+    let store =
+        crate::services::electoral_log_board::get_event_store(&input.election_event_id).await?;
     let total = store
         .count_cast_votes(&input.election_event_id, election)
         .await?
@@ -2923,7 +2923,12 @@ pub async fn list_cast_vote_messages(
             .collect()
     } else {
         store
-            .voter_cast_vote(&input.election_event_id, election, user_id, &ballot_id_filter)
+            .voter_cast_vote(
+                &input.election_event_id,
+                election,
+                user_id,
+                &ballot_id_filter,
+            )
             .await?
             .into_iter()
             .map(entry)
