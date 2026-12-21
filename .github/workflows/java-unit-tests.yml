@@ -42,6 +42,25 @@ jobs:
           printf '%s  %s\n' "$(cat "$RUNNER_TEMP/maven.sha512")" "$RUNNER_TEMP/maven.tar.gz" | sha512sum --check
           tar -xzf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/apache-maven-3.9.9/bin" >> "$GITHUB_PATH"
+      # .mvn/maven.config retries each download and bounds each request. When
+      # Maven Central still refuses (429) or drops a download, run again, up to
+      # 3 times; -U stops Maven trusting its cached record of the failure. Any
+      # other failure, a failing test included, fails at once.
       - name: Run ${{ matrix.package }} contracts
         working-directory: packages/${{ matrix.package }}
-        run: mvn -B -ntp test
+        # bash sets pipefail, so the status is Maven's, not tee's.
+        shell: bash
+        run: |
+          force=
+          for attempt in 1 2 3; do
+            status=0
+            mvn -B -ntp $force test 2>&1 | tee "$RUNNER_TEMP/mvn.log" || status=$?
+            [ "$status" -eq 0 ] && exit 0
+            if [ "$attempt" -eq 3 ] \
+              || ! grep -q -e 'status code: 429' -e 'Could not transfer artifact' "$RUNNER_TEMP/mvn.log"; then
+              exit "$status"
+            fi
+            echo "::warning::Maven could not download a dependency (attempt $attempt of 3); trying again"
+            sleep $((attempt * 30))
+            force=-U
+          done
