@@ -766,9 +766,12 @@ unready_services() {
     compose ps --all --format '{{.Service}}\t{{.State}}\t{{.Health}}\t{{.ExitCode}}' 2>/dev/null |
         awk -F '\t' '!(($2 == "running" && ($3 == "" || $3 == "healthy")) || ($2 == "exited" && $4 == 0)) { print $1 }'
 }
-if ! compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
-    ${extra_services[@]+"${extra_services[@]}"}; then
-    [[ $(unready_services) == graphql-engine ]] || exit 1
+# A failed start keeps compose's own exit status, whether or not Hasura is given a second wait.
+stack_status=0
+compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
+    ${extra_services[@]+"${extra_services[@]}"} || stack_status=$?
+if ((stack_status != 0)); then
+    [[ $(unready_services) == graphql-engine ]] || exit "$stack_status"
     echo 'Hasura alone was not ready when the stack started; waiting for it once more.' >&2
     { service_health; hasura_startup; } >&2 || true
     compose up --detach --wait --wait-timeout 300 --no-build --pull never graphql-engine
