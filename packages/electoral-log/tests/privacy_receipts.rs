@@ -14,6 +14,10 @@ use electoral_log::adapters::postgres::PostgresStore;
 use electoral_log::adapters::privacy::{BallotIdentity, ReceivedEvidenceKind};
 use uuid::Uuid;
 
+/// The schema, applied once per test process: applying it while other tests vote
+/// takes locks that can deadlock with theirs.
+static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
 /// A signer for the ballot box's records.
 fn test_signer() -> electoral_log::signer::SharedSigner {
     electoral_log::signer::software(
@@ -34,7 +38,7 @@ impl Fixture {
     }
     async fn with_identity(identity: BallotIdentity) -> Result<Self> {
         let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-        store.initialize().await?;
+        SCHEMA.get_or_try_init(|| store.initialize()).await?;
         let event = Uuid::new_v4().to_string();
         store.create_ballot_box(&event).await?;
         let pseudonym = if identity == BallotIdentity::Pseudonym {

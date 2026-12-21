@@ -17,6 +17,10 @@ use electoral_log::adapters::privacy::{
 };
 use uuid::Uuid;
 
+/// The schema, applied once per test process: applying it while other tests vote
+/// takes locks that can deadlock with theirs.
+static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
 /// A signer for the ballot box's records.
 fn test_signer() -> electoral_log::signer::SharedSigner {
     electoral_log::signer::software(
@@ -28,7 +32,7 @@ fn test_signer() -> electoral_log::signer::SharedSigner {
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let other_election = Uuid::new_v4().to_string();
@@ -396,7 +400,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
 async fn privacy_delivery_queue_preserves_original_bytes_and_scoped_acknowledgements() -> Result<()>
 {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let other = Uuid::new_v4().to_string();
     store
@@ -474,7 +478,7 @@ async fn privacy_delivery_queue_preserves_original_bytes_and_scoped_acknowledgem
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn private_receipt_documents_require_exact_event_document_and_pseudonym() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let other_event = Uuid::new_v4().to_string();
     let document = Uuid::new_v4().to_string();
@@ -524,7 +528,7 @@ async fn private_receipt_documents_require_exact_event_document_and_pseudonym() 
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn participation_flags_cover_the_accepted_voters_and_a_purge_empties_them() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let area = Uuid::new_v4().to_string();

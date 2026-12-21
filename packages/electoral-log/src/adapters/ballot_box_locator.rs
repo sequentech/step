@@ -81,7 +81,10 @@ impl PostgresStore {
         Ok(self
             .client()
             .await?
-            .query_one(&format!("SELECT count(*) {CAST_VOTES}"), &[&event, &election])
+            .query_one(
+                &format!("SELECT count(*) {CAST_VOTES}"),
+                &[&event, &election],
+            )
             .await
             .context("Error counting the cast votes")?
             .try_get(0)?)

@@ -730,7 +730,10 @@ fn verify_record(row: &tokio_postgres::Row, system_pk: &VerificationKey) -> Resu
         voting_channel: row.try_get(16)?,
         status: row.try_get(17)?,
     };
-    let content = ballot.content.clone().context("a cast vote without its ballot")?;
+    let content = ballot
+        .content
+        .clone()
+        .context("a cast vote without its ballot")?;
     let record = ElectoralLogMessage {
         id: 0,
         created: row.try_get(2)?,
@@ -769,7 +772,10 @@ fn verify_record(row: &tokio_postgres::Row, system_pk: &VerificationKey) -> Resu
         delivery_id: row.try_get(1)?,
         message: record,
     };
-    anyhow::ensure!(leaf_hash(&log, &entry)? == stored, "a record unlike its leaf");
+    anyhow::ensure!(
+        leaf_hash(&log, &entry)? == stored,
+        "a record unlike its leaf"
+    );
     Ok(content.len())
 }
 

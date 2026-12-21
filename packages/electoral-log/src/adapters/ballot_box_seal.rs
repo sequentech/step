@@ -3,7 +3,8 @@
 
 //! Ballot box seals in the event's database. A seal, sealed or failed, is stored with
 //! its record on the event's board in one transaction, and from then on the box takes
-//! no writes: the `ballot_box_seal_guard` trigger of `ballot_box_ballot` refuses them.
+//! no writes: the `ballot_box_seal_guard_*` triggers of `electoral_log_messages` refuse
+//! any cast-vote or status record of it, inserted, changed or deleted.
 //!
 //! The sealer works in one READ COMMITTED transaction of the event's database: it
 //! takes the box's seal lock with [`try_lock_ballot_box`], which waits for no write

@@ -6,8 +6,8 @@
 //! hash, the seal record (public or restricted) and the pure checks that
 //! windmill's sealer, the tally and `step-cli verify-ballot-box-seal` share.
 //!
-//! A ballot box is the `ballot_box_ballot` rows of one (event, election,
-//! area). The manifest lists every one of them, in any status, and its
+//! A ballot box is the cast-vote records of one (event, election, area) on
+//! the event's ballot boards. The manifest lists every one of them, in any status, and its
 //! SHA-512 (the seal hash) goes to the event's electoral log in a signed
 //! `BallotBoxSealed` statement.
 
@@ -105,7 +105,7 @@ pub struct SealEntry {
     /// (see [`ballot_hash`]). Hex in JSON.
     #[serde(with = "hash_hex")]
     pub ballot_hash: Hash,
-    /// The stored `ballot_box_ballot.ballot_id`, verbatim.
+    /// The cast-vote record's `ballot_id`, verbatim.
     pub ballot_id: String,
     pub disposition: SealDisposition,
     /// Multiplicity for a counted ballot (1, the delegate count or the vote

@@ -192,6 +192,7 @@ fn record(position: u64, delivery_id: String) -> LogEntry {
             election_id: cast_vote.then(|| election_id(voter)),
             area_id: Some(area_id(voter)),
             ballot_id: cast_vote.then(|| ballot_id(voter)),
+            ballot: None,
         },
     }
 }

@@ -64,19 +64,38 @@ CREATE TABLE IF NOT EXISTS electoral_log_messages (
 -- The signed statement's event type (USER, SYSTEM) and log type (INFO, ERROR),
 -- copied out of `message` so that lists can filter by them. They are not part of
 -- a record's commitment.
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS event_type TEXT;
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS log_type TEXT;
+-- An ALTER TABLE locks its table out even when it changes nothing, and the schema
+-- can be applied again while votes are appended: each runs only when its columns are
+-- missing.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'electoral_log_messages'
+                     AND column_name = 'log_type') THEN
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS event_type TEXT;
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS log_type TEXT;
+    END IF;
+END;
+$$;
 -- The ballot a cast-vote record carries and the status a ballot-status record
 -- gives it (`BallotColumns`). Unlike the types above, they are part of the
 -- record's commitment: its leaf is in format v3. Ballots are encrypted or sealed,
 -- so their content is stored uncompressed.
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_format TEXT;
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_content TEXT;
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voter_signature BYTEA;
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voting_channel TEXT;
-ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_status TEXT
-    CHECK (ballot_status IN ('valid', 'pending', 'rejected'));
-ALTER TABLE electoral_log_messages ALTER COLUMN ballot_content SET STORAGE EXTERNAL;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'electoral_log_messages'
+                     AND column_name = 'ballot_status') THEN
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_format TEXT;
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_content TEXT;
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voter_signature BYTEA;
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voting_channel TEXT;
+        ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_status TEXT
+            CHECK (ballot_status IN ('valid', 'pending', 'rejected'));
+        ALTER TABLE electoral_log_messages ALTER COLUMN ballot_content SET STORAGE EXTERNAL;
+    END IF;
+END;
+$$;
 CREATE INDEX IF NOT EXISTS electoral_log_board_cursor ON electoral_log_messages (board_name, id);
 CREATE INDEX IF NOT EXISTS electoral_log_cast_vote ON electoral_log_messages (board_name, statement_kind, election_id, id);
 CREATE INDEX IF NOT EXISTS electoral_log_voter ON electoral_log_messages (board_name, user_id, ballot_id, id);
@@ -100,8 +119,10 @@ CREATE TABLE IF NOT EXISTS ballot_box_board (
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_area ON electoral_log_messages
     (board_name, (election_id::uuid), (area_id::uuid), user_id, id DESC)
     WHERE ballot_content IS NOT NULL;
+-- By Ballot ID first: the check that a batch's Ballot IDs are not cast yet looks
+-- each one up on every board of the event at once.
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_id ON electoral_log_messages
-    (board_name, ballot_id) WHERE ballot_content IS NOT NULL;
+    (ballot_id, board_name) WHERE ballot_content IS NOT NULL;
 -- Ballots accepted as pending, for the review of those still pending.
 CREATE INDEX IF NOT EXISTS electoral_log_ballot_pending ON electoral_log_messages (board_name, id)
     WHERE ballot_content IS NOT NULL AND ballot_status = 'pending';
@@ -112,6 +133,14 @@ CREATE INDEX IF NOT EXISTS electoral_log_ballot_status ON electoral_log_messages
 -- per cast-vote record, with the ballot's UUID from its delivery ID
 -- (`ballot-box:<event>:<uuid>`) and its status from its latest record. `seq` is
 -- the record's ID, which orders a voter's votes since they share a board.
+-- Replaced only when its version changes: replacing a view locks out its readers
+-- until the schema's transaction commits, and votes read it while they hold locks
+-- that the rest of the schema waits for. Bump the version with any change.
+DO $view$
+BEGIN
+    IF obj_description(to_regclass('cast_vote_records'), 'pg_class')
+       IS DISTINCT FROM 'cast_vote_records v1' THEN
+        EXECUTE $sql$
 CREATE OR REPLACE VIEW cast_vote_records AS
 SELECT b.election_event_id,
        m.id AS seq,
@@ -137,7 +166,12 @@ LEFT JOIN LATERAL (
       AND s.ballot_id = m.ballot_id AND s.ballot_content IS NULL
       AND s.ballot_status IS NOT NULL
     ORDER BY s.id DESC LIMIT 1
-) latest ON true;
+) latest ON true
+$sql$;
+        COMMENT ON VIEW cast_vote_records IS 'cast_vote_records v1';
+    END IF;
+END;
+$view$;
 CREATE TABLE IF NOT EXISTS ballot_box_voter (
     election_event_id UUID NOT NULL,
     election_id UUID NOT NULL,
@@ -249,6 +283,79 @@ BEGIN
     END IF;
 END;
 $$;
+-- A sealed box's ballots can't change: no record of a ballot board that has a ballot
+-- status, a cast vote or a status change, is inserted, updated or deleted in a sealed
+-- box, whatever writes it. Statement triggers, so that a batch of votes is checked
+-- once: the first statement waits for the boxes' seals in progress, in key order;
+-- the second, with a snapshot taken after the wait, reads their seals.
+CREATE OR REPLACE FUNCTION ballot_box_seal_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    events UUID[] := '{}';
+    elections UUID[] := '{}';
+    areas UUID[] := '{}';
+    more RECORD;
+    sealed RECORD;
+BEGIN
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        SELECT COALESCE(array_agg(b.election_event_id), '{}'),
+               COALESCE(array_agg(r.election_id::uuid), '{}'),
+               COALESCE(array_agg(r.area_id::uuid), '{}')
+        INTO events, elections, areas
+        FROM new_rows r JOIN ballot_box_board b ON b.board_name = r.board_name
+        WHERE r.ballot_status IS NOT NULL;
+    END IF;
+    IF TG_OP IN ('DELETE', 'UPDATE') THEN
+        SELECT COALESCE(array_agg(b.election_event_id), '{}') AS events,
+               COALESCE(array_agg(r.election_id::uuid), '{}') AS elections,
+               COALESCE(array_agg(r.area_id::uuid), '{}') AS areas
+        INTO more
+        FROM old_rows r JOIN ballot_box_board b ON b.board_name = r.board_name
+        WHERE r.ballot_status IS NOT NULL;
+        events := events || more.events;
+        elections := elections || more.elections;
+        areas := areas || more.areas;
+    END IF;
+    IF cardinality(events) = 0 THEN
+        RETURN NULL;
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'ballot_box_seal_requires_read_committed'
+            USING ERRCODE = '42501',
+                  DETAIL = format('Ballot box writes must run at READ COMMITTED, not %s.',
+                                  current_setting('transaction_isolation'));
+    END IF;
+    PERFORM pg_advisory_xact_lock_shared(k) FROM (
+        SELECT DISTINCT hashtextextended(ballot_box_seal_lock_key(e, l, a), 0) AS k
+        FROM UNNEST(events, elections, areas) AS u(e, l, a) ORDER BY 1
+    ) ordered;
+    SELECT s.election_id, s.area_id INTO sealed
+    FROM UNNEST(events, elections, areas) AS u(e, l, a)
+    JOIN ballot_box_seal s ON s.election_event_id = u.e AND s.election_id = u.l
+        AND s.area_id = u.a
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'ballot_box_sealed'
+            USING ERRCODE = '42501',
+                  DETAIL = format('The ballot box of election %s, area %s is sealed.',
+                                  sealed.election_id, sealed.area_id);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- TRUNCATE skips the statement triggers above: refused while any box is sealed.
+CREATE OR REPLACE FUNCTION ballot_box_seal_guard_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM ballot_box_seal) THEN
+        RAISE EXCEPTION 'ballot_box_sealed'
+            USING ERRCODE = '42501',
+                  DETAIL = format('%s holds sealed ballot boxes and can''t be truncated.',
+                                  TG_TABLE_NAME);
+    END IF;
+    RETURN NULL;
+END;
+$$;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'ballot_box_seal'::regclass
@@ -260,6 +367,29 @@ BEGIN
                    AND tgname = 'ballot_box_seal_permanence_truncate') THEN
         CREATE TRIGGER ballot_box_seal_permanence_truncate BEFORE TRUNCATE ON ballot_box_seal
             FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_permanence();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
+                   AND tgname = 'ballot_box_seal_guard_insert') THEN
+        CREATE TRIGGER ballot_box_seal_guard_insert AFTER INSERT ON electoral_log_messages
+            REFERENCING NEW TABLE AS new_rows
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
+                   AND tgname = 'ballot_box_seal_guard_update') THEN
+        CREATE TRIGGER ballot_box_seal_guard_update AFTER UPDATE ON electoral_log_messages
+            REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
+                   AND tgname = 'ballot_box_seal_guard_delete') THEN
+        CREATE TRIGGER ballot_box_seal_guard_delete AFTER DELETE ON electoral_log_messages
+            REFERENCING OLD TABLE AS old_rows
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'electoral_log_messages'::regclass
+                   AND tgname = 'ballot_box_seal_guard_truncate') THEN
+        CREATE TRIGGER ballot_box_seal_guard_truncate BEFORE TRUNCATE ON electoral_log_messages
+            FOR EACH STATEMENT EXECUTE FUNCTION ballot_box_seal_guard_truncate();
     END IF;
 END;
 $$;
@@ -306,8 +436,16 @@ CREATE TABLE IF NOT EXISTS sequent_backend.ballot_evidence_pending (
     kind TEXT NOT NULL CHECK (kind IN ('received', 'audited')),
     UNIQUE (election_event_id, received_id, kind)
 );
-ALTER TABLE sequent_backend.ballot_evidence_pending
-    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'sequent_backend' AND table_name = 'ballot_evidence_pending'
+                     AND column_name = 'created_at') THEN
+        ALTER TABLE sequent_backend.ballot_evidence_pending
+            ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+    END IF;
+END;
+$$;
 CREATE INDEX IF NOT EXISTS ballot_evidence_pending_event
     ON sequent_backend.ballot_evidence_pending (election_event_id, id);
 CREATE TABLE IF NOT EXISTS sequent_backend.privacy_message_pending (

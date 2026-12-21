@@ -287,7 +287,14 @@ impl PostgresStore {
         let records = ballots
             .iter()
             .map(|ballot| {
-                status_record(&event, voter_id, ballot, BallotStatus::Rejected, reason, system)
+                status_record(
+                    &event,
+                    voter_id,
+                    ballot,
+                    BallotStatus::Rejected,
+                    reason,
+                    system,
+                )
             })
             .collect::<Result<Vec<_>>>()?;
         append_in(&tx, &board, &records).await?;
@@ -434,7 +441,9 @@ mod tests {
     #[test]
     fn queries_name_the_pending_status_as_the_partial_index_does() {
         assert_eq!(PENDING, BallotStatus::Pending.to_string());
-        assert!(PENDING_BALLOT.ends_with(&format!("cast_status = '{PENDING}' AND status = '{PENDING}'")));
+        assert!(PENDING_BALLOT.ends_with(&format!(
+            "cast_status = '{PENDING}' AND status = '{PENDING}'"
+        )));
         assert!(include_str!("../../schema.sql").contains(&format!(
             "WHERE ballot_content IS NOT NULL AND ballot_status = '{PENDING}'"
         )));

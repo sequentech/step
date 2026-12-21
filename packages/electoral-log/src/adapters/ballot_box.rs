@@ -22,9 +22,9 @@ use crate::messages::newtypes::{
     CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, VoterCountryString,
     VoterIpString, VotingChannelString,
 };
+use crate::messages::statement::StatementBody;
 use crate::ports::ElectoralLogStore;
 use crate::signer::SharedSigner;
-use voting_crypto::hash::Hash;
 use anyhow::{anyhow, ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 use strum_macros::{Display, EnumString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_postgres::error::SqlState;
+use voting_crypto::hash::Hash;
+use voting_crypto::RecordDeserialize;
 
 /// Status of a cast ballot: the one its latest record gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
@@ -139,7 +141,7 @@ pub struct SignedCast {
 enum Records<'a> {
     /// The plain cast-vote record, signed with this signer.
     Sign(&'a SharedSigner),
-    Signed(SignedCast),
+    Signed(Box<SignedCast>),
 }
 
 /// What happened to a vote.
@@ -248,11 +250,19 @@ SELECT count(*) FROM locked
 
 /// The batch's Ballot IDs already cast in the event, read once their locks are
 /// held, by a statement of its own as [`SEALED_OF_BOXES`] is.
+/// One lookup per Ballot ID, which `electoral_log_ballot_id` serves whatever the
+/// table's statistics say; as one scan for all of them, the planner can prefer
+/// another index and take 10 to 20 times longer.
 const CAST_BALLOT_IDS: &str = r#"
-SELECT DISTINCT m.ballot_id FROM electoral_log_messages m
-WHERE m.ballot_id = ANY($2::text[]) AND m.ballot_content IS NOT NULL
-  AND m.board_name IN (SELECT board_name FROM ballot_box_board
-                       WHERE election_event_id = $1::text::uuid)
+WITH boards AS MATERIALIZED (
+    SELECT array_agg(board_name) AS names FROM ballot_box_board
+    WHERE election_event_id = $1::text::uuid
+)
+SELECT u.id FROM (SELECT DISTINCT id FROM UNNEST($2::text[]) AS i(id)) u, boards
+WHERE EXISTS (
+    SELECT 1 FROM electoral_log_messages m
+    WHERE m.ballot_id = u.id AND m.ballot_content IS NOT NULL AND m.board_name = ANY(boards.names)
+)
 "#;
 
 /// Marks the received ballots a batch casts, if they wait to be cast: returns those
@@ -413,6 +423,20 @@ pub(crate) enum Decision {
     Refused,
     ReceivedRefused,
     Outcome(AcceptOutcome),
+}
+
+/// The ballot hash a stored cast-vote record's statement signs, when it is an
+/// ordinary cast vote; `None` for a pseudonymous cast's evidence, which signs
+/// the cast receipt instead.
+pub fn signed_ballot_hash(message: &[u8]) -> Result<Option<Vec<u8>>> {
+    let message = Message::record_deserialize(message)?;
+    Ok(match &message.statement.body {
+        StatementBody::CastVote(_, _, hash, ..)
+        | StatementBody::CastVoteWithChannel(_, _, hash, ..) => {
+            Some(hash.0.clone().to_inner().to_vec())
+        }
+        _ => None,
+    })
 }
 
 /// The appenders of the store's process, by board, and the ballot boards of the
@@ -636,7 +660,11 @@ impl PostgresStore {
     }
 
     /// The ballot board of a voter of an event.
-    pub async fn voter_ballot_board(&self, election_event_id: &str, voter_id: &str) -> Result<String> {
+    pub async fn voter_ballot_board(
+        &self,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> Result<String> {
         let event = canonical_uuid(election_event_id)?;
         let known = self
             .appenders()
@@ -690,7 +718,8 @@ impl PostgresStore {
         received: &AcceptReceived<'_>,
         system: &SharedSigner,
     ) -> Result<AcceptOutcome> {
-        self.accept(ballot, Records::Sign(system), Some(received), None).await
+        self.accept(ballot, Records::Sign(system), Some(received), None)
+            .await
     }
 
     /// Cast and capture permitted network data atomically. A failed cast leaves
@@ -722,7 +751,8 @@ impl PostgresStore {
             record.ballot_id == Some(ballot.ballot_id),
             "Forensic ballot metadata does not match the cast"
         );
-        self.accept(ballot, Records::Sign(system), None, Some(record)).await
+        self.accept(ballot, Records::Sign(system), None, Some(record))
+            .await
     }
 
     /// Accept a vote that casts a received ballot, as `accept_received_ballot`
@@ -744,8 +774,13 @@ impl PostgresStore {
                 "Forensic receipt metadata does not match the cast"
             );
         }
-        self.accept(ballot, Records::Signed(signed), Some(received), forensic)
-            .await
+        self.accept(
+            ballot,
+            Records::Signed(Box::new(signed)),
+            Some(received),
+            forensic,
+        )
+        .await
     }
 
     async fn accept(
@@ -764,7 +799,10 @@ impl PostgresStore {
                 let CastRecord(cast) = CastRecord::cast_vote(ballot, &election, &area, system)?;
                 (cast, vec![])
             }
-            Records::Signed(SignedCast { cast, preceding }) => (cast, preceding),
+            Records::Signed(signed) => {
+                let SignedCast { cast, preceding } = *signed;
+                (cast, preceding)
+            }
         };
         ensure!(
             cast.user_id.as_deref() == Some(ballot.voter_id),
@@ -1008,10 +1046,7 @@ async fn received_refused_outcome(
 /// within [`BATCH_WAIT`] of the first, holding back a voter's second vote in an
 /// election, or a second vote with the same Ballot ID, for the next batch so that
 /// they keep their order. `None` once no vote can come.
-async fn next_batch(
-    votes: &mut mpsc::Receiver<Vote>,
-    held: &mut Vec<Vote>,
-) -> Option<Vec<Vote>> {
+async fn next_batch(votes: &mut mpsc::Receiver<Vote>, held: &mut Vec<Vote>) -> Option<Vec<Vote>> {
     let mut batch = Vec::new();
     let mut voters = HashSet::new();
     let mut ballots = HashSet::new();
@@ -1047,7 +1082,11 @@ async fn next_batch(
 /// that started it, with its senders, is dropped. A batch that fails is tried again
 /// vote by vote, so that a vote that fails, for example on its network data, fails
 /// alone and its caller gets its error.
-async fn ballot_appender(pool: deadpool_postgres::Pool, board: String, mut votes: mpsc::Receiver<Vote>) {
+async fn ballot_appender(
+    pool: deadpool_postgres::Pool,
+    board: String,
+    mut votes: mpsc::Receiver<Vote>,
+) {
     let mut held = Vec::new();
     while let Some(batch) = next_batch(&mut votes, &mut held).await {
         let mut replies = Vec::with_capacity(batch.len());
@@ -1093,7 +1132,10 @@ async fn decide_batch(
     let mut client = pool.get().await?;
     let tx = client.transaction().await?;
     let mut decisions: Vec<Option<Decision>> = votes.iter().map(|_| None).collect();
-    let event = votes.first().map(|vote| vote.event.clone()).unwrap_or_default();
+    let event = votes
+        .first()
+        .map(|vote| vote.event.clone())
+        .unwrap_or_default();
     ensure!(
         votes.iter().all(|vote| vote.event == event),
         "A ballot board holds one election event's votes"
@@ -1105,15 +1147,23 @@ async fn decide_batch(
     )
     .await?;
     let column = |field: fn(&Vote) -> &str, wanted: &[usize]| -> Vec<String> {
-        wanted.iter().map(|&i| field(&votes[i]).to_string()).collect()
+        wanted
+            .iter()
+            .map(|&i| field(&votes[i]).to_string())
+            .collect()
     };
     let open = |decisions: &Vec<Option<Decision>>| -> Vec<usize> {
-        (0..votes.len()).filter(|&i| decisions[i].is_none()).collect()
+        (0..votes.len())
+            .filter(|&i| decisions[i].is_none())
+            .collect()
     };
 
     // 1. Seals: wait for a seal in progress, then refuse the votes of sealed boxes.
     let wanted = open(&decisions);
-    let (elections, areas) = (column(|v| &v.election, &wanted), column(|v| &v.area, &wanted));
+    let (elections, areas) = (
+        column(|v| &v.election, &wanted),
+        column(|v| &v.area, &wanted),
+    );
     tx.query_one(SEALED_BOXES, &[&event, &elections, &areas])
         .await
         .context("Error waiting for the seals of the batch's ballot boxes")?;
@@ -1321,7 +1371,10 @@ async fn decide_batch(
         .map(|record| (record.delivery_id, record.id))
         .collect();
     for &i in &accepted {
-        let cast = votes[i].entries.last().context("A vote has no cast-vote record")?;
+        let cast = votes[i]
+            .entries
+            .last()
+            .context("A vote has no cast-vote record")?;
         let seq = *stored
             .get(&cast.delivery_id)
             .context("A cast-vote record was not appended")?;
@@ -1330,7 +1383,9 @@ async fn decide_batch(
             id: votes[i].id.hyphenated().to_string(),
         });
     }
-    tx.commit().await.context("Error committing a batch of votes")?;
+    tx.commit()
+        .await
+        .context("Error committing a batch of votes")?;
     decisions
         .into_iter()
         .map(|decision| decision.context("A vote of the batch was not decided"))
@@ -1375,7 +1430,10 @@ mod tests {
 
     #[test]
     fn a_voter_always_goes_to_the_same_board_and_voters_spread_over_all() {
-        assert_eq!(ballot_board_index("voter-1", 4), ballot_board_index("voter-1", 4));
+        assert_eq!(
+            ballot_board_index("voter-1", 4),
+            ballot_board_index("voter-1", 4)
+        );
         let used: HashSet<i32> = (0..200)
             .map(|n| ballot_board_index(&format!("voter-{n}"), 4))
             .collect();

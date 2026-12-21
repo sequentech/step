@@ -57,9 +57,22 @@ async fn store() -> Result<PostgresStore> {
 }
 
 /// Delete the ballot boards of an event whose sealed ballot box is kept, so that
-/// its records do not stay in the database that the tests share.
+/// its records do not stay in the database that the tests share. The seal guard
+/// refuses deleting a sealed box's records, so they go with triggers off, as only
+/// a superuser can.
 async fn discard_sealed_ballot_boards(store: &PostgresStore, event: &str) -> Result<()> {
-    for board in store.ballot_boards(event).await? {
+    let boards = store.ballot_boards(event).await?;
+    let mut client = store.client().await?;
+    let tx = client.transaction().await?;
+    tx.batch_execute("SET LOCAL session_replication_role = replica")
+        .await?;
+    tx.execute(
+        "DELETE FROM electoral_log_messages WHERE board_name = ANY($1)",
+        &[&boards],
+    )
+    .await?;
+    tx.commit().await?;
+    for board in boards {
         store.delete_board(&board).await?;
     }
     Ok(())
@@ -1352,13 +1365,65 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
 
     let client = store.client().await?;
 
+    // Its records can't be written directly either: not changed, deleted or
+    // copied. (The tests share their database, so truncating is not tried.)
+    let sealed_record: i64 = client
+        .query_one(
+            "SELECT seq FROM cast_vote_records WHERE id = $1::text::uuid",
+            &[&sealed_id],
+        )
+        .await?
+        .get(0);
+    for statement in [
+        format!("UPDATE electoral_log_messages SET ballot_status = 'rejected' WHERE id = {sealed_record}"),
+        format!("DELETE FROM electoral_log_messages WHERE id = {sealed_record}"),
+        format!(
+            "CREATE TEMP TABLE copied ON COMMIT DROP AS \
+                 SELECT * FROM electoral_log_messages WHERE id = {sealed_record}; \
+             UPDATE copied SET id = nextval(pg_get_serial_sequence('electoral_log_messages', 'id')), \
+                 delivery_id = delivery_id || ':copy'; \
+             INSERT INTO electoral_log_messages SELECT * FROM copied"
+        ),
+    ] {
+        let error = client
+            .batch_execute(&format!("BEGIN; {statement}; ROLLBACK"))
+            .await
+            .unwrap_err();
+        client.batch_execute("ROLLBACK").await?;
+        assert_eq!(
+            sealed_error_message(&error),
+            Some("ballot_box_sealed"),
+            "{statement}"
+        );
+    }
+    let mut repeatable = store.client().await?;
+    let tx = repeatable
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .start()
+        .await?;
+    let error = tx
+        .batch_execute(&format!(
+            "DELETE FROM electoral_log_messages WHERE id = {sealed_record}"
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        sealed_error_message(&error),
+        Some("ballot_box_seal_requires_read_committed")
+    );
+    drop(tx);
+    assert_eq!(
+        store.voter_ballots(&event, "voter-a").await?[0].status,
+        BallotStatus::Valid
+    );
+
     // Seals are permanent.
     for statement in [
         format!(
             "UPDATE ballot_box_seal SET failure_reason = 'x' WHERE election_event_id = '{event}'"
         ),
         format!("DELETE FROM ballot_box_seal WHERE election_event_id = '{event}'"),
-        "TRUNCATE ballot_box_seal".to_string(),
     ] {
         let error = client.batch_execute(&statement).await.unwrap_err();
         assert_eq!(
@@ -1366,6 +1431,30 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
             Some("ballot_box_seal_permanent"),
             "{statement}"
         );
+    }
+    // The truncate waits for every transaction that read the seals, those of other
+    // tests' votes included, and queued it would hold back their seal checks: it
+    // gives up its place in the queue each time instead, until it gets the lock.
+    let started = std::time::Instant::now();
+    loop {
+        let error = client
+            .batch_execute(
+                "BEGIN; SET LOCAL lock_timeout = '100ms'; TRUNCATE ballot_box_seal; ROLLBACK",
+            )
+            .await
+            .unwrap_err();
+        client.batch_execute("ROLLBACK").await?;
+        if error.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+            && started.elapsed() < std::time::Duration::from_secs(60)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
+        }
+        assert_eq!(
+            sealed_error_message(&error),
+            Some("ballot_box_seal_permanent")
+        );
+        break;
     }
 
     // Reads of the seals.
@@ -2242,7 +2331,7 @@ async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() 
 fn store_seeing(schema: &str) -> Result<PostgresStore> {
     let mut config: tokio_postgres::Config =
         std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?;
-    config.options(&format!("-c search_path={schema}"));
+    config.options(format!("-c search_path={schema}"));
     PostgresStore::new(config)
 }
 

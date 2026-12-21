@@ -13,6 +13,10 @@ use std::time::Instant;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
+/// The schema, applied once per test process: applying it while other tests vote
+/// takes locks that can deadlock with theirs.
+static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
 #[tokio::test]
 #[ignore = "explicit large isolated database smoke benchmark"]
 async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> {
@@ -22,7 +26,7 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
     let elections: i64 = 104;
     let sample_ballots = voters.min(104_000) as i64;
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     store.create_ballot_box(&event).await?;
     store
@@ -331,7 +335,7 @@ async fn explain_indexed(
 #[ignore = "explicit isolated PostgreSQL address-index regression"]
 async fn forensic_address_lookup_is_indexed_at_large_address_cardinality() -> Result<()> {
     let store = PostgresStore::new(std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?)?;
-    store.initialize().await?;
+    SCHEMA.get_or_try_init(|| store.initialize()).await?;
     let event = Uuid::new_v4().to_string();
     let election = Uuid::new_v4().to_string();
     let area = Uuid::new_v4().to_string();
