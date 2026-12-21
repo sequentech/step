@@ -952,6 +952,45 @@ async fn independent_boards_import_with_explicit_main_board_and_verified_links()
     result
 }
 
+/// An event's export carries its ballot boards with its main board, and the
+/// copy imports them into a new event that has a ballot box of its own.
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn an_event_with_a_ballot_box_imports_into_another_with_its_own() -> Result<()> {
+    let databases = databases()?;
+    let tenant = Uuid::new_v4();
+    let events = [(); 2].map(|_| Uuid::new_v4());
+    let result = async {
+        let source = databases
+            .create_event(&tenant.to_string(), &events[0].to_string())
+            .await?;
+        let main = board(&tenant, &events[0]);
+        source.create_board(&main).await?;
+        source.create_ballot_box(&events[0].to_string()).await?;
+        source
+            .append(&main, &mut entries(0..2).into_iter().map(anyhow::Ok))
+            .await?;
+        let (records, mut manifest) = export(&source).await?;
+        manifest.format = EXPORT_FORMAT_V2.into();
+        manifest.board_log_uid = Some(source.journal().checkpoint(&main).await?.log_uid);
+        let target = databases
+            .create_event(&tenant.to_string(), &events[1].to_string())
+            .await?;
+        target.create_board(&board(&tenant, &events[1])).await?;
+        target.create_ballot_box(&events[1].to_string()).await?;
+        let imported = import(&target, &manifest, &records, &[]).await?;
+        assert_eq!(imported.len(), manifest.logs.len());
+        Ok(())
+    }
+    .await;
+    for event in events {
+        databases
+            .drop_event(&tenant.to_string(), &event.to_string())
+            .await?;
+    }
+    result
+}
+
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
 async fn retired_privacy_retention_is_bounded_and_keeps_the_log_read_only() -> Result<()> {
