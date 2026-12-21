@@ -10,7 +10,7 @@
 
 use super::postgres::{insert_records, PostgresStore, COLUMNS};
 use crate::{
-    domain::{ElectoralLogMessage, LogEntry},
+    domain::{BallotColumns, ElectoralLogMessage, LogEntry},
     messages::{
         message::Message,
         newtypes::{ElectoralLogCheckpointReason, ElectoralLogContinuation},
@@ -50,6 +50,9 @@ pub struct ExportedRecord {
     pub election_id: Option<String>,
     pub area_id: Option<String>,
     pub ballot_id: Option<String>,
+    /// The ballot a cast-vote record carries, or a ballot-status record's status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ballot: Option<BallotColumns>,
 }
 
 impl ExportedRecord {
@@ -70,6 +73,7 @@ impl ExportedRecord {
             election_id: record.election_id,
             area_id: record.area_id,
             ballot_id: record.ballot_id,
+            ballot: record.ballot,
         }
     }
 
@@ -100,6 +104,7 @@ impl ExportedRecord {
                 election_id: self.election_id.clone(),
                 area_id: self.area_id.clone(),
                 ballot_id: self.ballot_id.clone(),
+                ballot: self.ballot.clone(),
             },
         })
     }
@@ -555,6 +560,13 @@ mod tests {
                 election_id: Some("e".into()),
                 area_id: None,
                 ballot_id: Some("b".into()),
+                ballot: Some(BallotColumns {
+                    format: Some("plain".into()),
+                    content: Some("ballot".into()),
+                    voter_signature: Some(vec![7]),
+                    voting_channel: Some("ONLINE".into()),
+                    status: "pending".into(),
+                }),
             },
         };
         let exported = ExportedRecord::new(&log, entry.clone());

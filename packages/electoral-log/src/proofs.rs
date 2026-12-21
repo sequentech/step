@@ -16,6 +16,9 @@ use voting_crypto::signing::{Signature, VerificationKey};
 
 /// Domain tag of the record-commitment format. Changing the encoding requires a new tag.
 pub const LEAF_FORMAT_V2: &str = "sequent-electoral-log-v2";
+/// Domain tag of the commitment to a record that carries a ballot, or a ballot's
+/// status: [`LEAF_FORMAT_V2`]'s fields and the ballot's columns.
+pub const LEAF_FORMAT_V3: &str = "sequent-electoral-log-v3";
 
 /// The log a record is committed to: its board name and its identity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -42,8 +45,37 @@ impl LogIdentity {
 /// base64(message), version, user_id, username, election_id, area_id, ballot_id]`,
 /// with the UUID hyphenated in lowercase, base64 with padding and absent values as
 /// `null`.
+///
+/// A record that carries a ballot ([`crate::domain::BallotColumns`]) commits instead
+/// to `[LEAF_FORMAT_V3, …the same fields…, format, content, base64(voter_signature),
+/// voting_channel, status]`.
 pub fn leaf_hash(log: &LogIdentity, entry: &LogEntry) -> Result<Vec<u8>> {
     let record = &entry.message;
+    if let Some(ballot) = &record.ballot {
+        let preimage = serde_json::to_vec(&serde_json::json!([
+            LEAF_FORMAT_V3,
+            &log.name,
+            log.uid.hyphenated().to_string(),
+            &entry.delivery_id,
+            record.created,
+            &record.sender_pk,
+            record.statement_timestamp,
+            &record.statement_kind,
+            STANDARD.encode(&record.message),
+            &record.version,
+            &record.user_id,
+            &record.username,
+            &record.election_id,
+            &record.area_id,
+            &record.ballot_id,
+            &ballot.format,
+            &ballot.content,
+            ballot.voter_signature.as_ref().map(|s| STANDARD.encode(s)),
+            &ballot.voting_channel,
+            &ballot.status,
+        ]))?;
+        return Ok(Sha256::digest(preimage).to_vec());
+    }
     let preimage = serde_json::to_vec(&(
         LEAF_FORMAT_V2,
         &log.name,
@@ -158,7 +190,7 @@ impl RecordProof {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ElectoralLogMessage;
+    use crate::domain::{BallotColumns, ElectoralLogMessage};
 
     fn identity() -> LogIdentity {
         LogIdentity {
@@ -183,7 +215,54 @@ mod tests {
                 election_id: Some("election-a".into()),
                 area_id: None,
                 ballot_id: Some("00ff".into()),
+                ballot: None,
             },
+        }
+    }
+
+    fn ballot_entry() -> LogEntry {
+        let mut entry = entry();
+        entry.message.ballot = Some(BallotColumns {
+            format: Some("plain".into()),
+            content: Some("{\"choices\":[1]}".into()),
+            voter_signature: Some(vec![1, 2]),
+            voting_channel: Some("ONLINE".into()),
+            status: "valid".into(),
+        });
+        entry
+    }
+
+    /// Historical proofs depend on these exact bytes; never update this vector in place.
+    #[test]
+    fn v3_leaf_encoding_is_stable() {
+        let preimage = r#"["sequent-electoral-log-v3","tenantboard","0b6f1c7e-2a3d-4e5f-8a9b-0c1d2e3f4a5b","delivery-1",1700000000,"sender-pk",1700000001,"CastVote","AP+AJwA=","2","user-1","O'Brien","election-a",null,"00ff","plain","{\"choices\":[1]}","AQI=","ONLINE","valid"]"#;
+        assert_eq!(
+            leaf_hash(&identity(), &ballot_entry()).unwrap(),
+            Sha256::digest(preimage.as_bytes()).to_vec()
+        );
+    }
+
+    /// A record that carries a ballot commits to every ballot column too.
+    #[test]
+    fn ballot_leaves_commit_to_every_ballot_column() {
+        let hash = |entry: &LogEntry| leaf_hash(&identity(), entry).unwrap();
+        let original = hash(&ballot_entry());
+        assert_ne!(original, hash(&entry()));
+        let changes: [fn(&mut BallotColumns); 9] = [
+            |b| b.format = None,
+            |b| b.format = Some("sealed".into()),
+            |b| b.content = None,
+            |b| b.content = Some("{\"choices\":[2]}".into()),
+            |b| b.voter_signature = None,
+            |b| b.voter_signature = Some(vec![1, 3]),
+            |b| b.voting_channel = None,
+            |b| b.voting_channel = Some("KIOSK".into()),
+            |b| b.status = "rejected".into(),
+        ];
+        for change in changes {
+            let mut changed = ballot_entry();
+            change(changed.message.ballot.as_mut().unwrap());
+            assert_ne!(hash(&changed), original, "{changed:?}");
         }
     }
 

@@ -66,6 +66,17 @@ CREATE TABLE IF NOT EXISTS electoral_log_messages (
 -- a record's commitment.
 ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS event_type TEXT;
 ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS log_type TEXT;
+-- The ballot a cast-vote record carries and the status a ballot-status record
+-- gives it (`BallotColumns`). Unlike the types above, they are part of the
+-- record's commitment: its leaf is in format v3. Ballots are encrypted or sealed,
+-- so their content is stored uncompressed.
+ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_format TEXT;
+ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_content TEXT;
+ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voter_signature BYTEA;
+ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS voting_channel TEXT;
+ALTER TABLE electoral_log_messages ADD COLUMN IF NOT EXISTS ballot_status TEXT
+    CHECK (ballot_status IN ('valid', 'pending', 'rejected'));
+ALTER TABLE electoral_log_messages ALTER COLUMN ballot_content SET STORAGE EXTERNAL;
 CREATE INDEX IF NOT EXISTS electoral_log_board_cursor ON electoral_log_messages (board_name, id);
 CREATE INDEX IF NOT EXISTS electoral_log_cast_vote ON electoral_log_messages (board_name, statement_kind, election_id, id);
 CREATE INDEX IF NOT EXISTS electoral_log_voter ON electoral_log_messages (board_name, user_id, ballot_id, id);

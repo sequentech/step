@@ -1119,6 +1119,42 @@ impl Message {
         )
     }
 
+    /// A cast ballot's new status, signed by the system. The record names the
+    /// ballot's voter and Ballot ID, as its cast-vote record does, so that readers
+    /// find a ballot's records together.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ballot_status_changed_message(
+        event: EventIdString,
+        election_id: &str,
+        area_id: &str,
+        voter_id: &str,
+        ballot_id: &str,
+        status: BallotStatusChange,
+        reason: String,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let body = StatementBody::BallotStatusChanged(
+            ElectionIdString(Some(election_id.to_string())),
+            AreaIdString(area_id.to_string()),
+            ballot_id.to_string(),
+            status,
+            reason,
+        );
+        let head = StatementHead::from_body(event, &body);
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            Some(voter_id.to_string()),
+            None,
+            Some(election_id.to_string()),
+            Some(area_id.to_string()),
+            Some(ballot_id.to_string()),
+        )
+    }
+
     /// The ERROR entry of a ballot box that could not be sealed; the box
     /// stays locked (VOTE-FREEZE).
     pub fn ballot_box_seal_failed_message(
@@ -1389,6 +1425,7 @@ impl TryFrom<&Message> for ElectoralLogMessage {
             election_id: message.election_id.clone(),
             area_id: message.area_id.clone(),
             ballot_id: message.ballot_id.clone(),
+            ballot: None,
         })
     }
 }
