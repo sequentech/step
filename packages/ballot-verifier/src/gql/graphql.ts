@@ -885,6 +885,11 @@ export type PrepareBallotPublicationPreviewOutput = {
     task_execution?: Maybe<Tasks_Execution_Type>
 }
 
+export type PublicLocateBallotOutput = {
+    __typename?: "PublicLocateBallotOutput"
+    status: Scalars["String"]["output"]
+}
+
 export type PublishBallotOutput = {
     __typename?: "PublishBallotOutput"
     ballot_publication_id: Scalars["uuid"]["output"]
@@ -5113,6 +5118,8 @@ export type Query_Root = {
     list_user_roles: Array<KeycloakRole>
     /** log an event in immudb */
     logEvent?: Maybe<LogEventOutput>
+    /** Tells anyone whether a Ballot ID is in the ballot box, when the event allows it */
+    public_locate_ballot: PublicLocateBallotOutput
     /** Resolve the active results website publication for authenticated viewers */
     resolveResultsPublication?: Maybe<ResolveResultsPublicationOutput>
     reveal_voter_secret_attribute: RevealVoterSecretAttributeOutput
@@ -5492,6 +5499,13 @@ export type Query_RootLogEventArgs = {
     election_event_id: Scalars["String"]["input"]
     message_type: Scalars["String"]["input"]
     user_id?: InputMaybe<Scalars["String"]["input"]>
+}
+
+export type Query_RootPublic_Locate_BallotArgs = {
+    ballot_id: Scalars["String"]["input"]
+    election_event_id: Scalars["String"]["input"]
+    election_id: Scalars["String"]["input"]
+    tenant_id: Scalars["String"]["input"]
 }
 
 export type Query_RootResolveResultsPublicationArgs = {
