@@ -251,15 +251,9 @@ async fn attempt(
     };
     let written = with_connection(pool, async |client| {
         let transaction = state_transaction(client).await?;
-        let written = set_vote_notification_state(
-            &transaction,
-            &voter.tenant_id,
-            &voter.election_event_id,
-            &claimed.carrier,
-            &claimed.claim,
-            &state,
-        )
-        .await?;
+        let written =
+            set_vote_notification_state(&transaction, &claimed.carrier, &claimed.claim, &state)
+                .await?;
         transaction.commit().await?;
         Ok(written)
     })
@@ -308,15 +302,7 @@ pub(super) async fn lock_voter(transaction: &Transaction<'_>, voter: &Voter) -> 
 /// Writes the notification state of a vote, as long as it is still as it was
 /// read.
 async fn set_state(transaction: &Transaction<'_>, vote: &Vote, state: &State) -> Result<bool> {
-    set_vote_notification_state(
-        transaction,
-        &vote.tenant_id,
-        &vote.election_event_id,
-        &vote.id,
-        &vote.notification,
-        state,
-    )
-    .await
+    set_vote_notification_state(transaction, &vote.id, &vote.notification, state).await
 }
 
 /// The delay before the next attempt for something `since` old.

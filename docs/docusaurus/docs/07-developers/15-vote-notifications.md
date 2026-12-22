@@ -562,8 +562,8 @@ Three migrations add [the state](#the-state) to `cast_vote`:
 The first and the last one hold the table while they read all of it, and so
 does `1795400000000_cast_vote_notification_pending_index`, which a deployment
 that never had notifications runs before them: with many votes, run them
-outside a voting period. They all give up after waiting 5 seconds for the
-table, and can be run again.
+while there is no voting and no tally. They all give up after waiting 5
+seconds for the table, and can be run again.
 
 Only a vote that is notified of names the new columns when it is stored, so
 a deployment without notifications can update Hasura and Harvest in any

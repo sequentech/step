@@ -8,9 +8,13 @@
 use super::notify::Notified;
 use super::status::{self, State, Status, GRACE};
 use super::test_fixture::{one_key, Fixture, MockEndpoint, DAY};
+use crate::postgres::cast_vote::{
+    get_due_vote_notification_voters, get_voter_votes_for_notification, set_vote_notification_state,
+};
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
 use chrono::{Duration as ChronoDuration, Utc};
+use sequent_core::ballot::VotingStatusChannel;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -81,6 +85,63 @@ async fn the_outcome_is_written_on_the_vote_that_carries_it() {
         settled(Status::Expired, "voter-3")
     );
     assert_eq!(endpoint.bodies().len(), 2);
+}
+
+/// When an election opens, the planner has statistics on the votes of other
+/// events only. An index that starts with the tenant and the event then looks
+/// better to it than the primary key.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_is_written_without_reading_the_others_of_a_new_event() {
+    let old = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let new = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let mut client = new.pool.get().await.unwrap();
+    // It is never committed.
+    let transaction = client.transaction().await.unwrap();
+    let cast = async |fixture: &Fixture| {
+        for number in 0..500 {
+            fixture
+                .insert_vote(
+                    &transaction,
+                    &format!("voter-{number}"),
+                    fixture.election,
+                    CastVoteStatus::Valid,
+                    VotingStatusChannel::ONLINE,
+                    None,
+                )
+                .await;
+        }
+    };
+    let execute = async |sql: &str| transaction.batch_execute(sql).await.unwrap();
+    execute("DELETE FROM sequent_backend.cast_vote").await;
+    cast(&old).await;
+    execute("ANALYZE sequent_backend.cast_vote").await;
+    cast(&new).await;
+
+    let votes_read = async || -> i64 {
+        transaction
+            .query_one(
+                "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables \
+                 WHERE relid = 'sequent_backend.cast_vote'::regclass",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    };
+    let before = votes_read().await;
+    let votes = get_voter_votes_for_notification(&transaction, &new.tenant, &new.event, "voter-7")
+        .await
+        .unwrap();
+    assert_eq!(votes.len(), 1);
+    assert_eq!(votes_read().await - before, 1);
+    let settled = State::settled(Status::NotDue, None);
+    let written =
+        set_vote_notification_state(&transaction, &votes[0].id, &votes[0].notification, &settled)
+            .await
+            .unwrap();
+    assert!(written);
+    assert_eq!(votes_read().await - before, 2);
 }
 
 #[tokio::test]
@@ -240,6 +301,37 @@ async fn the_review_lists_the_voters_due_the_longest_first() {
     }
     assert_eq!(listed_of(&[&fixture], 100_000).await, expected);
     fixture.delete_votes().await;
+}
+
+/// As when the tasks of all the votes of an event with nine elections were
+/// lost.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_review_lists_as_many_voters_when_each_has_several_votes() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let overdue = GRACE.as_secs_f64() + 1.0;
+    for voter in 0..20 {
+        for _ in 0..9 {
+            let vote = fixture
+                .vote(&format!("voter-{voter}"), fixture.election)
+                .await;
+            fixture.age(vote, overdue).await;
+        }
+    }
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    // The votes other tests left take turns too. This is never committed.
+    transaction
+        .execute(
+            "DELETE FROM sequent_backend.cast_vote WHERE tenant_id <> $1",
+            &[&fixture.tenant],
+        )
+        .await
+        .unwrap();
+    let due = get_due_vote_notification_voters(&transaction, GRACE, 20)
+        .await
+        .unwrap();
+    assert_eq!(due.len(), 20);
 }
 
 /// The voters of the tenants of `fixtures` that a review lists, in its order.

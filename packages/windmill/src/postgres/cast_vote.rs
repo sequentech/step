@@ -978,11 +978,14 @@ pub async fn get_voter_votes_for_notification(
 
 /// Writes `state` as the notification state of a vote, as long as it is still
 /// `seen`, the one read with it. Returns whether it was written.
+///
+/// The vote is found by its ID alone. With the tenant and the election event
+/// in the condition, the planner takes an index that starts with them while it
+/// has no statistics on the event, as when an election opens, and reads all
+/// the votes of the event.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn set_vote_notification_state(
     hasura_transaction: &Transaction<'_>,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
     cast_vote_id: &Uuid,
     seen: &NotificationState,
     state: &NotificationState,
@@ -992,16 +995,14 @@ pub async fn set_vote_notification_state(
             r#"
                 UPDATE sequent_backend.cast_vote
                 SET
-                    notification_status = $4,
-                    notification_next_attempt_at = $5,
-                    notification_id = $6
+                    notification_status = $2,
+                    notification_next_attempt_at = $3,
+                    notification_id = $4
                 WHERE
-                    tenant_id = $1 AND
-                    election_event_id = $2 AND
-                    id = $3 AND
-                    notification_status IS NOT DISTINCT FROM $7 AND
-                    notification_next_attempt_at IS NOT DISTINCT FROM $8 AND
-                    notification_id IS NOT DISTINCT FROM $9
+                    id = $1 AND
+                    notification_status IS NOT DISTINCT FROM $5 AND
+                    notification_next_attempt_at IS NOT DISTINCT FROM $6 AND
+                    notification_id IS NOT DISTINCT FROM $7
             "#,
         )
         .await
@@ -1011,8 +1012,6 @@ pub async fn set_vote_notification_state(
         .execute(
             &statement,
             &[
-                tenant_id,
-                election_event_id,
                 cast_vote_id,
                 &state.status.map(|status| status.to_string()),
                 &state.next_attempt_at,
@@ -1028,7 +1027,7 @@ pub async fn set_vote_notification_state(
 }
 
 /// A voter with a vote whose notification is due.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueVoter {
     pub tenant_id: Uuid,
     pub election_event_id: Uuid,
@@ -1040,8 +1039,8 @@ pub struct DueVoter {
 /// ago. The tenants take turns, each with the voters whose votes have been
 /// due the longest first.
 ///
-/// It reads up to `limit` votes of a tenant in each of the two cases, so it
-/// gives fewer voters when they have several each.
+/// It reads up to ten votes of a tenant for each of them in each of the two
+/// cases, so it can give fewer voters when they have more votes than that.
 ///
 /// The statement names the pending status literally, not as a parameter, so
 /// that the planner can match the condition of

@@ -354,8 +354,6 @@ async fn a_decision_waits_for_the_one_in_progress() {
     let id = Some(fixture.notification_id("voter-1"));
     assert!(set_vote_notification_state(
         &transaction,
-        &fixture.tenant,
-        &fixture.event,
         &revote,
         &undecided,
         &State::pending(id, Utc::now() + CLAIM),

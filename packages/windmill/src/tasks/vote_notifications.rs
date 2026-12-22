@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::postgres::cast_vote::{get_due_vote_notification_voters, DueVoter};
+use crate::postgres::cast_vote::get_due_vote_notification_voters;
 use crate::services::celery_app::{get_celery_app, try_get_celery_app, Queue};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::users::get_username_by_id;
@@ -16,11 +16,10 @@ use celery::Celery;
 use deadpool_postgres::Pool;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use sequent_core::services::keycloak::get_event_realm;
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::time::{interval, Instant, MissedTickBehavior};
+use tokio::time::{interval, timeout, MissedTickBehavior};
 use tracing::{debug, error, info, instrument, warn};
 use uuid::Uuid;
 
@@ -30,11 +29,11 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// database that votes are stored in gets all the notifications the endpoint
 /// missed at once.
 const REVIEW_RATE: usize = 300;
+/// Most voters one review sends tasks for, less the tasks that still wait in
+/// the queue: those of 50 seconds.
+const REVIEW_LIMIT: usize = 50 * REVIEW_RATE;
 /// Longest a review sends tasks, so that a run ends before the next.
-const REVIEW_TIME: Duration = Duration::from_secs(50);
-/// Most tasks one review sends, less those that still wait in the queue, and
-/// most due votes of a tenant it reads at once.
-const REVIEW_LIMIT: usize = REVIEW_TIME.as_secs() as usize * REVIEW_RATE;
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(55);
 /// Tasks a review sends to the broker at once.
 const REVIEW_CONCURRENCY: usize = 50;
 /// How long a task the review sends waits to be taken. A task taken later is
@@ -142,7 +141,7 @@ pub async fn send_notify_voter(
         voter_id.to_string(),
         username.clone(),
     );
-    let sent = tokio::time::timeout(SEND_TIMEOUT, async {
+    let sent = timeout(SEND_TIMEOUT, async {
         let celery_app = try_get_celery_app().await?;
         anyhow::Ok(celery_app.send_task(task).await?)
     })
@@ -174,7 +173,19 @@ pub async fn review_vote_notifications() -> Result<()> {
         return Ok(());
     }
     let pool = get_hasura_pool().await;
-    let send = |voter: DueVoter| {
+    let voters = with_connection(&pool, async |client| {
+        let transaction = client.transaction().await?;
+        get_due_vote_notification_voters(&transaction, GRACE, limit as i64).await
+    })
+    .await?;
+    if voters.is_empty() {
+        return Ok(());
+    }
+    info!(
+        voters = voters.len(),
+        "Sending the task of the voters with a due vote notification"
+    );
+    send_paced(voters, |voter| {
         let task = notify_voter::new(
             voter.tenant_id.to_string(),
             voter.election_event_id.to_string(),
@@ -188,66 +199,32 @@ pub async fn review_vote_notifications() -> Result<()> {
             sent.context("Error sending the vote notification task")?;
             Ok(())
         }
-    };
-    let voters = send_due(limit, || due_voters(&pool), send).await?;
-    if voters > 0 {
-        info!(
-            voters,
-            "Sent the task of the voters with a due vote notification"
-        );
-    }
+    })
+    .await?;
     Ok(())
 }
 
-/// The voters of the votes that have been due the longest.
-async fn due_voters(pool: &Pool) -> anyhow::Result<Vec<DueVoter>> {
-    with_connection(pool, async |client| {
-        let transaction = client.transaction().await?;
-        get_due_vote_notification_voters(&transaction, GRACE, REVIEW_LIMIT as i64).await
-    })
-    .await
-}
-
-/// Calls `send` once for each voter `list` gives, in order, [`REVIEW_RATE`]
-/// of them a second, until it has for `limit` or [`REVIEW_TIME`] is over.
-/// Stops at the first error. Returns how many voters there were.
-///
-/// `list` gives the voters of a limited number of votes, and one voter can
-/// have many of them. It is asked again for the voters behind those, until
-/// it gives less than a second's worth of new ones: any others are left to
-/// the next review.
-async fn send_due<L, S>(
-    limit: usize,
-    list: impl Fn() -> L,
-    send: impl Fn(DueVoter) -> S,
-) -> anyhow::Result<usize>
+/// Calls `send` for each of `items`, in order, for [`REVIEW_RATE`] of them a
+/// second. Stops at the first error, or after [`REVIEW_TIMEOUT`].
+async fn send_paced<T, F>(items: Vec<T>, send: impl Fn(T) -> F) -> anyhow::Result<()>
 where
-    L: Future<Output = anyhow::Result<Vec<DueVoter>>>,
-    S: Future<Output = anyhow::Result<()>>,
+    F: Future<Output = anyhow::Result<()>>,
 {
-    let start = Instant::now();
+    let mut items = items.into_iter();
     let mut seconds = interval(Duration::from_secs(1));
     seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut sent = HashSet::new();
-    loop {
-        let mut voters = list().await?;
-        voters.retain(|voter| !sent.contains(voter));
-        voters.truncate(limit - sent.len());
-        for voters in voters.chunks(REVIEW_RATE) {
+    let sent = timeout(REVIEW_TIMEOUT, async {
+        while items.len() > 0 {
             seconds.tick().await;
-            if start.elapsed() >= REVIEW_TIME {
-                return Ok(sent.len());
-            }
-            stream::iter(voters.iter().cloned())
+            stream::iter(items.by_ref().take(REVIEW_RATE))
                 .map(Ok)
                 .try_for_each_concurrent(REVIEW_CONCURRENCY, &send)
                 .await?;
-            sent.extend(voters.iter().cloned());
         }
-        if voters.len() < REVIEW_RATE {
-            return Ok(sent.len());
-        }
-    }
+        Ok(())
+    })
+    .await;
+    sent.unwrap_or_else(|_| Err(anyhow!("Timed out with {} tasks left to send", items.len())))
 }
 
 /// The tasks in the communication queue that no worker has taken.
@@ -268,9 +245,8 @@ async fn waiting_tasks(celery_app: &Celery) -> anyhow::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
-    use std::collections::VecDeque;
-    use tokio::time::sleep;
+    use std::cell::RefCell;
+    use tokio::time::{sleep, Instant};
 
     /// As from a Harvest that has not reached the broker yet.
     #[tokio::test]
@@ -280,146 +256,52 @@ mod tests {
         send_notify_voter(&id, &id, &id, &None).await;
     }
 
-    fn voter(number: usize) -> DueVoter {
-        DueVoter {
-            tenant_id: Uuid::nil(),
-            election_event_id: Uuid::nil(),
-            voter_id: number.to_string(),
-        }
-    }
-
-    /// Voters with a number of due votes each, which their task settles at
-    /// once.
-    struct Backlog {
-        start: Instant,
-        votes: RefCell<VecDeque<DueVoter>>,
-        /// Who a task was sent for, and at which second.
-        sent: RefCell<Vec<(u64, DueVoter)>>,
-    }
-
-    impl Backlog {
-        fn new(voters: usize, votes_each: usize) -> Self {
-            let votes = (0..voters).flat_map(|number| vec![voter(number); votes_each]);
-            Self {
-                start: Instant::now(),
-                votes: RefCell::new(votes.collect()),
-                sent: RefCell::default(),
-            }
-        }
-
-        async fn list(&self) -> anyhow::Result<Vec<DueVoter>> {
-            let votes = self.votes.borrow();
-            let mut voters: Vec<DueVoter> = votes.iter().take(REVIEW_LIMIT).cloned().collect();
-            voters.dedup();
-            Ok(voters)
-        }
-
-        async fn send(&self, voter: DueVoter) -> anyhow::Result<()> {
-            let mut votes = self.votes.borrow_mut();
-            while votes.front() == Some(&voter) {
-                votes.pop_front();
-            }
-            let second = self.start.elapsed().as_secs();
-            self.sent.borrow_mut().push((second, voter));
-            Ok(())
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_full_review_is_spread_over_the_minute_until_the_next() {
-        let backlog = Backlog::new(REVIEW_LIMIT + 1, 1);
-        let voters = send_due(REVIEW_LIMIT, || backlog.list(), |voter| backlog.send(voter));
-        assert_eq!(voters.await.unwrap(), REVIEW_LIMIT);
-        assert!(backlog.start.elapsed() < Duration::from_secs(55));
+        let start = Instant::now();
+        let sent = RefCell::new(Vec::new());
+        send_paced((0..REVIEW_LIMIT).collect(), |item| {
+            sent.borrow_mut().push((start.elapsed().as_secs(), item));
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
 
-        let sent = backlog.sent.into_inner();
-        let in_order = (0..REVIEW_LIMIT).map(voter);
-        assert!(sent.iter().map(|(_, voter)| voter.clone()).eq(in_order));
+        let sent = sent.into_inner();
+        assert!(sent.iter().map(|(_, item)| *item).eq(0..REVIEW_LIMIT));
         for second in sent.chunk_by(|(one, _), (other, _)| one == other) {
             assert_eq!(second.len(), REVIEW_RATE);
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_review_goes_on_behind_the_voters_with_many_votes() {
-        let backlog = Backlog::new(5_000, 9);
-        assert!(backlog.list().await.unwrap().len() < 2_000);
-        let voters = send_due(REVIEW_LIMIT, || backlog.list(), |voter| backlog.send(voter));
-        assert_eq!(voters.await.unwrap(), 5_000);
-        assert_eq!(backlog.sent.into_inner().len(), 5_000);
-    }
-
-    /// As while their endpoint is down.
-    #[tokio::test(start_paused = true)]
-    async fn voters_who_stay_due_are_sent_once_a_review() {
-        let start = Instant::now();
-        let sent = Cell::new(0);
-        let voters = send_due(
-            REVIEW_LIMIT,
-            || async { Ok((0..1_000).map(voter).collect()) },
-            |_| {
-                sent.set(sent.get() + 1);
-                async { Ok(()) }
-            },
-        );
-        assert_eq!(voters.await.unwrap(), 1_000);
-        assert_eq!(sent.get(), 1_000);
-        assert!(start.elapsed() < Duration::from_secs(5));
-    }
-
-    /// Lists of `number` voters each, none of them listed before.
-    struct NewVoters {
-        number: usize,
-        lists: Cell<usize>,
-    }
-
-    impl NewVoters {
-        async fn list(&self) -> anyhow::Result<Vec<DueVoter>> {
-            let first = self.lists.replace(self.lists.get() + 1) * self.number;
-            Ok((first..first + self.number).map(voter).collect())
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_review_leaves_the_few_who_come_due_meanwhile_to_the_next() {
-        let new = NewVoters {
-            number: 10,
-            lists: Cell::default(),
-        };
-        let voters = send_due(REVIEW_LIMIT, || new.list(), |_| async { Ok(()) });
-        assert_eq!(voters.await.unwrap(), 10);
-        assert_eq!(new.lists.get(), 1);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_review_ends_before_the_next_when_the_broker_is_slow() {
-        let new = NewVoters {
-            number: 1_000,
-            lists: Cell::default(),
-        };
         let start = Instant::now();
-        let send = |_| async {
+        let sent = RefCell::new(0);
+        let outcome = send_paced((0..REVIEW_LIMIT).collect(), |_| async {
             sleep(Duration::from_secs(1)).await;
+            *sent.borrow_mut() += 1;
             Ok(())
-        };
-        let voters = send_due(REVIEW_LIMIT, || new.list(), send).await.unwrap();
-        assert!((1..REVIEW_LIMIT).contains(&voters), "{voters}");
+        })
+        .await;
+        assert!(outcome.is_err());
         assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(sent.into_inner() > REVIEW_RATE);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_review_that_cannot_send_its_tasks_stops() {
-        let sent = Cell::new(0);
-        let voters = send_due(
-            REVIEW_LIMIT,
-            || async { Ok((0..REVIEW_LIMIT).map(voter).collect()) },
-            |_| {
-                sent.set(sent.get() + 1);
-                let is_up = sent.get() <= REVIEW_RATE;
-                async move { is_up.then_some(()).context("the broker is down") }
-            },
-        );
-        assert!(voters.await.is_err());
-        assert!(sent.get() < 2 * REVIEW_RATE);
+        let sent = RefCell::new(0);
+        let outcome = send_paced((0..REVIEW_LIMIT).collect(), |item| {
+            *sent.borrow_mut() += 1;
+            async move {
+                (item < REVIEW_RATE)
+                    .then_some(())
+                    .context("the broker is down")
+            }
+        })
+        .await;
+        assert!(outcome.is_err());
+        assert!(sent.into_inner() < 2 * REVIEW_RATE);
     }
 }

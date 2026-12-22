@@ -3,10 +3,11 @@
 
 -- The tenants take turns, so that the votes of one whose endpoint is down
 -- do not keep the others' waiting. Each half reads the tenant's part of
--- idx_cast_vote_notification_due_by_tenant in its order and stops at the
--- limit, so a run costs the same however many votes are waiting. The second
--- half orders by a column that is always NULL in it: the planner matches the
--- index's order only when all its columns are named.
+-- idx_cast_vote_notification_due_by_tenant in its order and stops at ten
+-- votes for each voter to be listed, so a run costs the same however many
+-- votes are waiting, and lists as many voters when each has several. The
+-- second half orders by a column that is always NULL in it: the planner
+-- matches the index's order only when all its columns are named.
 WITH due AS (
     SELECT
         tenant.id AS tenant_id,
@@ -26,7 +27,7 @@ WITH due AS (
               AND notification_next_attempt_at <= now()
               AND voter_id_string IS NOT NULL
             ORDER BY notification_next_attempt_at
-            LIMIT $2
+            LIMIT 10 * $2::bigint
         )
         UNION ALL
         (
@@ -41,7 +42,7 @@ WITH due AS (
               AND created_at < now() - make_interval(secs => $1)
               AND voter_id_string IS NOT NULL
             ORDER BY notification_next_attempt_at, created_at
-            LIMIT $2
+            LIMIT 10 * $2::bigint
         )
     ) AS vote
     GROUP BY tenant.id, vote.election_event_id, vote.voter_id_string
