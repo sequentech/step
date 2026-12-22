@@ -12,6 +12,7 @@ use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
 use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
@@ -229,23 +230,57 @@ async fn the_review_lists_the_voters_due_the_longest_first() {
         }
         expected.push(voter);
     }
+    // Others are listed too: the tenants take turns.
     for limit in 1..=6 {
-        let listed: Vec<String> = fixture
-            .due_anywhere(limit)
-            .await
-            .into_iter()
-            .map(|voter| voter.voter_id)
-            .collect();
-        assert_eq!(listed, expected[..limit as usize]);
+        let listed = listed_of(&[&fixture], limit).await;
+        assert!(
+            !listed.is_empty() && expected.starts_with(&listed),
+            "{listed:?}"
+        );
     }
-    fixture
-        .client
-        .execute(
-            "DELETE FROM sequent_backend.cast_vote WHERE election_event_id = $1",
-            &[&fixture.event],
-        )
-        .await
-        .unwrap();
+    assert_eq!(listed_of(&[&fixture], 100_000).await, expected);
+    fixture.delete_votes().await;
+}
+
+/// The voters of the tenants of `fixtures` that a review lists, in its order.
+async fn listed_of(fixtures: &[&Fixture], limit: i64) -> Vec<String> {
+    let tenants: Vec<Uuid> = fixtures.iter().map(|fixture| fixture.tenant).collect();
+    let due = fixtures[0].due_anywhere(limit).await;
+    due.into_iter()
+        .filter(|voter| tenants.contains(&voter.tenant_id))
+        .map(|voter| voter.voter_id)
+        .collect()
+}
+
+/// While an endpoint is down, more voters of its tenant can be due than a
+/// review lists, all of them for longer than another tenant's.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_tenants_take_turns_in_the_review() {
+    let busy = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let other = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    // A century ago, before what other tests leave in the database.
+    let mut age = 100.0 * 365.0 * DAY as f64;
+    for (fixture, voter) in [
+        (&busy, "busy-1"),
+        (&busy, "busy-2"),
+        (&busy, "busy-3"),
+        (&other, "other-1"),
+        (&other, "other-2"),
+    ] {
+        let vote = fixture.vote(voter, fixture.election).await;
+        fixture.age(vote, age).await;
+        age -= 3600.0;
+    }
+    let fixtures = [&busy, &other];
+    assert_eq!(listed_of(&fixtures, 2).await, ["busy-1", "other-1"]);
+    assert_eq!(
+        listed_of(&fixtures, 100_000).await,
+        ["busy-1", "other-1", "busy-2", "other-2", "busy-3"]
+    );
+    for fixture in fixtures {
+        fixture.delete_votes().await;
+    }
 }
 
 /// How a plan reads the votes: for each scan of `cast_vote`, the node above
@@ -282,6 +317,6 @@ async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
     let mut scans = Vec::new();
     vote_scans("", &plan[0]["Plan"], &mut scans);
     // No sort between the limit and the index.
-    let in_order = ("Limit", Some("idx_cast_vote_notification_due"));
+    let in_order = ("Limit", Some("idx_cast_vote_notification_due_by_tenant"));
     assert_eq!(scans, [in_order, in_order], "{plan:#}");
 }

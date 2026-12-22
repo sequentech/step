@@ -637,6 +637,17 @@ impl Fixture {
         notifications
     }
 
+    /// Deletes the votes, for those that would come first in other tests.
+    pub(super) async fn delete_votes(&self) {
+        self.client
+            .execute(
+                "DELETE FROM sequent_backend.cast_vote WHERE election_event_id = $1",
+                &[&self.event],
+            )
+            .await
+            .unwrap();
+    }
+
     /// What one review finds: up to `limit` voters with a due vote, of the
     /// fixture's election event.
     pub(super) async fn due(&self, limit: i64) -> Vec<String> {

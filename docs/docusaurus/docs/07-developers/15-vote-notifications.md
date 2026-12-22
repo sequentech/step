@@ -226,9 +226,10 @@ can arrive more than once.
    These are the notifications to be sent again, the votes whose
    confirmation was awaited, and the votes whose task could not be sent
    after the commit, was lost with the broker, or could not read or write
-   the database. It sends the task of each voter, 300 a second and the
-   voters due the longest first: up to 15,000 a run, less the tasks still in
-   the queue. A task the review sends is dropped if no worker takes it within
+   the database. It sends the task of each voter, 300 a second and up to
+   15,000 a run, less the tasks still in the queue. The tenants take turns,
+   each with the voters due the longest first, so a tenant whose endpoint is
+   down does not keep the others' waiting. A task the review sends is dropped if no worker takes it within
    90 seconds; a voter still due is found by a later review. Retries go out
    with the first review after they are due.
 
@@ -538,12 +539,11 @@ Upgrade such a tenant when none of its votes is pending. The review of the
 new version settles as `not_due` the pending votes of an election event whose
 notifications are off.
 
-Two migrations add the columns of [the state](#the-state) to `cast_vote`:
+Three migrations add [the state](#the-state) to `cast_vote`:
 
 - `1796400000000_cast_vote_notification_columns` adds `notification_status`
   and `notification_next_attempt_at`, and the partial index
-  `idx_cast_vote_notification_due` on the pending votes, which the review's
-  scan uses. It copies the state of the votes cast while the state was kept
+  `idx_cast_vote_notification_due` on the pending votes. It copies the state of the votes cast while the state was kept
   in their annotations (`pending`, `delivered`; `failed` and `expired`
   become `failed`), and drops the index `idx_cast_vote_notification_pending`
   of an earlier migration. Their pending votes are decided on by the next
@@ -551,11 +551,13 @@ Two migrations add the columns of [the state](#the-state) to `cast_vote`:
 - `1797933600000_cast_vote_notification_id` adds `notification_id`. The
   votes settled before it have none, so a voter who was notified of then and
   votes again is notified of once more, with the same `notification_id`.
+- `1797940800000_cast_vote_notification_due_by_tenant` replaces that index
+  with `idx_cast_vote_notification_due_by_tenant`, which the review's scan
+  uses to read each tenant's votes apart.
 
-The first one holds the table while it copies the state and builds the
-index, which reads the whole table: on a deployment with many votes, run it
-outside a voting period. Both give up after waiting 5 seconds for the table,
-and can be run again.
+The first and the last one hold the table while they read all of it: on a
+deployment with many votes, run them outside a voting period. The three give
+up after waiting 5 seconds for the table, and can be run again.
 
 Only a vote that is notified of names the new columns when it is stored, so
 a deployment without notifications can update Hasura and Harvest in any

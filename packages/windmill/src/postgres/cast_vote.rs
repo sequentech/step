@@ -279,8 +279,8 @@ pub async fn insert_cast_vote(
 mod tests {
     use super::*;
 
-    /// The condition of `idx_cast_vote_notification_due` (migration
-    /// `1796400000000_cast_vote_notification_columns`).
+    /// The condition of `idx_cast_vote_notification_due_by_tenant` (migration
+    /// `1797940800000_cast_vote_notification_due_by_tenant`).
     #[test]
     fn the_due_votes_are_found_by_the_condition_of_their_index() {
         let statement = include_str!("sql/get_due_vote_notification_voters.sql");
@@ -1037,10 +1037,12 @@ pub struct DueVoter {
 
 /// Up to `limit` voters with a pending vote that is due: its next attempt's
 /// time has come, or it was never attempted and was cast more than `grace`
-/// ago. The voters whose votes have been due the longest come first.
+/// ago. The tenants take turns, each with the voters whose votes have been
+/// due the longest first.
 ///
 /// The statement names the pending status literally, not as a parameter, so
-/// that the planner can match the condition of `idx_cast_vote_notification_due`.
+/// that the planner can match the condition of
+/// `idx_cast_vote_notification_due_by_tenant`.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_due_vote_notification_voters(
     hasura_transaction: &Transaction<'_>,
