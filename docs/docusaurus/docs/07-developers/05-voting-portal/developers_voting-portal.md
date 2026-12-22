@@ -54,15 +54,15 @@ the whole request, which puts the Ballot ID next to the caller's address.
 
 The action takes no credentials, so harvest bounds what it may use:
 
-- Each process runs at most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` lookups at
-  once (default `4`), and never more than a quarter of its database pool, so
-  lookups cannot take the connections that casting a vote needs. A pool of
-  fewer than 8 connections runs one lookup at a time.
-- Further requests wait up to 1 second for their turn, without a database
-  connection, and are then refused as `busy`.
-- A lookup waits at most 2 seconds for a connection, and its query is cancelled
-  after 2 seconds. A connection that stops answering is dropped after 4
-  seconds.
+- Each process keeps at most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` database
+  connections for lookups (default `4`), one per lookup. They are opened when
+  first needed and are separate from the pool that other requests use, so
+  lookups cannot take the connections that casting a vote needs. The database
+  must have room for that many more connections per harvest process.
+- Further requests wait up to 1 second for a connection and are then refused as
+  `busy`.
+- The database ends a lookup's query after 2 seconds. A connection that does not
+  answer is closed after 3 seconds.
 
 Set `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` to `0` and restart harvest to turn
 the public lookup off in the whole deployment.
@@ -73,6 +73,30 @@ later". **Limit unauthenticated requests to Hasura's GraphQL endpoint per client
 address** at the proxy or gateway that publishes it. One request can carry many
 lookups, as GraphQL aliases or as a batch of operations, so limit the size of
 those requests too: the page sends less than 1 KB.
+
+### Serving many visitors
+
+Many more people may open the page than vote in the portal, so each visit is
+kept cheap:
+
+- **A small page.** The page is a build of its own, `public-ballot-locator.html`
+  and `public-ballot-locator.js`: the second configuration in the Voting
+  Portal's `webpack.config.cjs`. It is compiled from the sources of `ui-core`
+  and `ui-essentials`, because their bundles can only be included whole, and it
+  has no router, Apollo Client or WebAssembly. The web server
+  (`packages/default.conf`) and the development server send it for the page's
+  address. All other addresses load the voters' application.
+- **A size limit.** The build fails when the script exceeds 870 KB before
+  compression. Check what an import brings along before raising the limit.
+- **Few requests.** A visit loads the page, its script, `global-settings.json`
+  and the event's `election_event_config.json`. It asks for a lookup only when
+  there is a Ballot ID to check. The request has no custom headers, because
+  browsers would then send a second one (a CORS preflight) before each lookup.
+- **One query per lookup.** Harvest reads the policy and the ballot box in one
+  prepared statement. The query searches by Ballot ID first, using the index
+  `idx_cast_vote_ballot_id`. Keep that order if you change it: PostgreSQL takes
+  an election that its statistics don't include yet for empty, and without the
+  `MATERIALIZED` step it could read all the ballots of that election.
 
 ### Logs of the public lookup
 
@@ -94,6 +118,10 @@ a deployment where an event enabled the policy:
   check is not available.
 - Deploy Hasura and harvest before the Voting Portal. Until Hasura has the
   action, the page asks visitors to try again later.
+- Enable the policy only once every Voting Portal instance runs the new version.
+  An older one answers requests for `/public-ballot-locator.js` with its
+  `index.html`, and a CDN may keep that answer for hours. If that happened, purge
+  the file from the CDN.
 
 ## Dedicated kiosk URLs
 
