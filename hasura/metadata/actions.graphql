@@ -37,19 +37,6 @@ type Query {
 }
 
 type Query {
-    get_idp_area_mappings(election_event_id: String!): GetIdpAreaMappingsOutput!
-}
-
-type Query {
-    match_idp_area_key(
-        election_event_id: String!
-        idp_alias: String!
-        mapper_id: String!
-        key: String!
-    ): IdpAreaMappingMatch!
-}
-
-type Query {
     get_realm_password_policy(election_event_id: String!): RealmPasswordPolicy!
 }
 
@@ -201,25 +188,6 @@ type Mutation {
         user_id: String!
         role_id: String!
     ): SetUserRoleOutput
-}
-
-type Mutation {
-    export_idp_area_mapping(
-        election_event_id: String!
-        idp_alias: String!
-        mapper_id: String!
-    ): ExportIdpAreaMappingOutput
-}
-
-type Mutation {
-    import_idp_area_mapping(
-        election_event_id: String!
-        idp_alias: String!
-        mapper_id: String!
-        document_id: String!
-        sha256: String
-        mode: IdpAreaMappingImportMode!
-    ): IdpAreaMappingImport
 }
 
 type Mutation {
@@ -900,30 +868,6 @@ enum EarlyVotingPolicy {
 enum ReportEncryptionPolicy {
     unencrypted
     configured_password
-}
-
-enum IdpAreaMappingStorage {
-    MAPPER
-    REALM
-}
-
-enum IdpAreaMappingImportMode {
-    VALIDATE
-    APPLY
-}
-
-enum IdpAreaMappingErrorKind {
-    MISSING_COLUMNS
-    MALFORMED_ROW
-    INVALID_KEY
-    CONFLICTING_KEY
-    OVERLAPPING_RANGE
-    UNKNOWN_AREA
-    AMBIGUOUS_AREA_NAME
-    AREA_NAME_MISMATCH
-    EMPTY_FILE
-    FILE_TOO_LARGE
-    SHARED_TABLE
 }
 
 enum OrderDirection {
@@ -2015,48 +1959,6 @@ type DeleteCertificateAuthorityOutput {
 
 type GetRealmAttributesOutput {
     attributes: jsonb!
-}
-
-type IdpAreaMapping {
-    idp_alias: String!
-    mapper_id: String!
-    mapper_name: String!
-    sources: [String!]!
-    separator: String!
-    storage: IdpAreaMappingStorage!
-    key_count: Int!
-    mapped_area_count: Int!
-    unmapped_area_count: Int!
-    unknown_area_count: Int!
-    error: String
-}
-
-type GetIdpAreaMappingsOutput {
-    mappings: [IdpAreaMapping!]!
-}
-
-type IdpAreaMappingMatch {
-    area_id: String
-    area_name: String
-}
-
-type ExportIdpAreaMappingOutput {
-    document_id: String!
-}
-
-type IdpAreaMappingError {
-    line: Int
-    kind: IdpAreaMappingErrorKind!
-    value: String!
-}
-
-type IdpAreaMappingImport {
-    applied: Boolean!
-    key_count: Int!
-    mapped_area_count: Int!
-    unmapped_area_count: Int!
-    error_count: Int!
-    errors: [IdpAreaMappingError!]!
 }
 
 type RealmPasswordPolicy {

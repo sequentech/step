@@ -21,16 +21,6 @@ export function useAreaPermissions() {
     const canImportArea = authContext.isAuthorized(true, tenantId, IPermissions.AREA_IMPORT)
     const canExportArea = authContext.isAuthorized(true, tenantId, IPermissions.AREA_EXPORT)
     const canUpsertArea = authContext.isAuthorized(true, tenantId, IPermissions.AREA_UPSERT)
-    const canReadIdpMapping = authContext.isAuthorized(
-        true,
-        tenantId,
-        IPermissions.KEYCLOAK_REALM_ATTRIBUTES_READ
-    )
-    const canEditIdpMapping = authContext.isAuthorized(
-        true,
-        tenantId,
-        IPermissions.KEYCLOAK_REALM_ATTRIBUTES_WRITE
-    )
 
     const showAreaColumns = authContext.isAuthorized(true, tenantId, IPermissions.EE_AREAS_COLUMNS)
     const showAreaFilters = authContext.isAuthorized(true, tenantId, IPermissions.EE_AREAS_FILTERS)
@@ -46,8 +36,6 @@ export function useAreaPermissions() {
         canImportArea,
         canExportArea,
         canUpsertArea,
-        canReadIdpMapping,
-        canEditIdpMapping,
         showAreaColumns,
         showAreaFilters,
     }

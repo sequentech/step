@@ -9,10 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -172,45 +168,5 @@ class LookupTableTest {
     LookupTable table = parse("a = 01..10\nb = 001..010");
     assertEquals("a", table.lookup("05"));
     assertEquals("b", table.lookup("005"));
-  }
-
-  /** The cases the backend's parser (sequent-core) must agree on. */
-  private static JsonNode sharedCases(String kind) throws IOException {
-    try (InputStream cases =
-        LookupTableTest.class.getResourceAsStream("/lookup-table-cases.json")) {
-      return new ObjectMapper().readTree(cases).get(kind);
-    }
-  }
-
-  private static LookupTable parse(JsonNode testCase) {
-    return LookupTable.parse(
-        testCase.get("table").asText(),
-        MapperSettings.CaseMode.valueOf(testCase.get("case").asText())::apply);
-  }
-
-  @Test
-  void readsTheSharedValidCases() throws IOException {
-    for (JsonNode testCase : sharedCases("valid")) {
-      String name = testCase.get("name").asText();
-      LookupTable table = parse(testCase);
-      assertEquals(testCase.get("size").asInt(), table.size(), name);
-      testCase
-          .get("lookups")
-          .properties()
-          .forEach(
-              lookup ->
-                  assertEquals(
-                      lookup.getValue().textValue(),
-                      table.lookup(lookup.getKey()),
-                      name + ": " + lookup.getKey()));
-    }
-  }
-
-  @Test
-  void rejectsTheSharedInvalidCases() throws IOException {
-    for (JsonNode testCase : sharedCases("invalid")) {
-      assertThrows(
-          LookupTable.ParseException.class, () -> parse(testCase), testCase.get("name").asText());
-    }
   }
 }

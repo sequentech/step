@@ -916,58 +916,6 @@ const tagalogTranslation: TranslationType = {
                         "Hindi mo maaaring ipagpatuloy ang seremonya dahil ang tally session ay hindi konektado o ang pagsisimula ng seremonya ay hindi pinapayagan.",
                 },
             },
-            idpAreaMapping: {
-                title: "Pagtatalaga ng Lugar ayon sa IdP",
-                subtitle: "Lugar ng mga botanteng nagla-log in sa pamamagitan ng identity provider",
-                empty: "Walang identity provider ng halalang ito ang nagtatalaga ng lugar sa mga botante. Magdagdag muna ng area mapper sa identity provider sa Keycloak.",
-                loadError: "Error sa pag-load ng pagtatalaga ng lugar",
-                keyFormat: "Format ng key:",
-                summary:
-                    "Mga key at range: {{keys}}. Mga lugar na may key: {{areas}}. Mga lugar na walang key: {{unmapped}}.",
-                invalidTable:
-                    "Hindi makakapag-log in ang mga botante sa pagtatalagang ito: {{error}}",
-                unknownAreas: "Mga lugar sa pagtatalagang ito na wala sa halalan: {{areas}}.",
-                storedInMapper:
-                    "Binabasa ng bawat pag-log in ang pagtatalagang ito mula sa database, na mabagal kapag malaki. Upang manatili ito sa memorya, i-export ito at i-import muli.",
-                key: "Key",
-                findArea: "Hanapin ang lugar",
-                noArea: "Walang lugar para sa key na ito",
-                matchError: "Error sa paghahanap ng key",
-                export: "I-export ang CSV",
-                exportError: "Error sa pag-export ng pagtatalaga ng lugar",
-                import: "Mag-import ng CSV",
-                importError: "Error sa pag-import ng pagtatalaga ng lugar",
-                importSuccess: "Napalitan ang pagtatalaga ng lugar",
-                fileFormat:
-                    "Kailangan ng CSV file ang column na key, at ang column na area_id o area_name. Maaaring range ang isang key, tulad ng 09:0001..0420.",
-                fileErrors: "May mga error ang file, kaya walang binago. Mga error: {{errors}}.",
-                line: "Linya {{line}}:",
-                confirm: {
-                    title: "Palitan ang pagtatalaga ng lugar?",
-                    replaces:
-                        "Papalitan ng file ang buong pagtatalaga. Dito kukunin ng mga botante ang kanilang lugar sa susunod nilang pag-log in.",
-                    votingInProgress:
-                        "Kasalukuyang may botohan: maaaring magkaroon ng ibang lugar ang mga botanteng nakapag-log in na.",
-                    ok: "Palitan",
-                },
-                errors: {
-                    MISSING_COLUMNS:
-                        "Kailangan ng file ang column na key, at ang column na area_id o area_name.",
-                    MALFORMED_ROW: "Kailangan ng row ang isang key at isang lugar.",
-                    INVALID_KEY: "Hindi wasto ang key na '{{value}}'.",
-                    CONFLICTING_KEY: "Nakatalaga na sa ibang lugar ang key na '{{value}}'.",
-                    OVERLAPPING_RANGE: "Nag-o-overlap sa ibang range ang range na '{{value}}'.",
-                    UNKNOWN_AREA: "Wala sa halalang ito ang lugar na '{{value}}'.",
-                    AMBIGUOUS_AREA_NAME:
-                        "May ilang lugar na pinangalanang '{{value}}'. Gamitin ang column na area_id.",
-                    AREA_NAME_MISMATCH:
-                        "Hindi tugma ang pangalang '{{value}}' sa lugar sa area_id.",
-                    EMPTY_FILE: "Walang row ang file.",
-                    FILE_TOO_LARGE: "Masyadong malaki ang pagtatalaga.",
-                    SHARED_TABLE:
-                        "Ginagamit ng mapper na '{{value}}' ang parehong pagtatalaga at hindi nito mabasa ang file na ito.",
-                },
-            },
             importAreas: {
                 title: "Mag-import ng mga Lugar",
                 subtitle: "Mag-import ng data ng mga lugar",

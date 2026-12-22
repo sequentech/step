@@ -35,7 +35,6 @@ pub mod export;
 pub mod folders;
 pub mod generate_preview_url;
 pub mod google_meet;
-pub mod idp_area_mapping;
 pub mod import;
 pub mod insert_cast_vote;
 pub mod join;

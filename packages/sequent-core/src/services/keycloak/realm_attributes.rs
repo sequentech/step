@@ -81,29 +81,9 @@ impl KeycloakAdminClient {
         realm: &str,
         updates: HashMap<String, String>,
     ) -> Result<()> {
-        validate_realm_attributes(&updates)?;
-        self.merge_realm_attributes(realm, updates).await
-    }
-
-    /// Stores a lookup table, which `update_realm_attributes` refuses because
-    /// it can't check its contents.
-    #[instrument(skip(self, table), err)]
-    pub(super) async fn set_lookup_table(
-        self,
-        realm: &str,
-        attribute: String,
-        table: String,
-    ) -> Result<()> {
-        self.merge_realm_attributes(realm, HashMap::from([(attribute, table)]))
-            .await
-    }
-
-    async fn merge_realm_attributes(
-        self,
-        realm: &str,
-        updates: HashMap<String, String>,
-    ) -> Result<()> {
         validate_keycloak_path_segment(realm)?;
+        validate_realm_attributes(&updates)?;
+
         let mut current_realm = self
             .client
             .realm_get(realm)
@@ -155,7 +135,7 @@ pub fn validate_realm_attributes(
             bail!("Realm attribute names cannot contain control characters");
         }
         if is_lookup_table_attribute(key) {
-            bail!("Realm attribute {key} holds a lookup table, which is changed in the election event's areas");
+            bail!("Realm attribute {key} holds a lookup table, which can't be edited as text");
         }
         // Empty values remove the attribute and redacted placeholders keep the
         // stored value, so neither carries a value to validate.

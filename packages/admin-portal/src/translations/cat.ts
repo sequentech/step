@@ -917,59 +917,6 @@ const catalanTranslation: TranslationType = {
                         "No podeu continuar amb la cerimònia perquè la sessió de recompte no està connectada o l'inici de la cerimònia no està permès.",
                 },
             },
-            idpAreaMapping: {
-                title: "Assignació d'àrees per IdP",
-                subtitle: "Àrea dels votants que inicien sessió amb un proveïdor d'identitat",
-                empty: "Cap proveïdor d'identitat d'aquest esdeveniment electoral assigna àrees als seus votants. Afegeix primer un mapador d'àrees al proveïdor d'identitat a Keycloak.",
-                loadError: "Error en carregar l'assignació d'àrees",
-                keyFormat: "Format de la clau:",
-                summary:
-                    "Claus i rangs: {{keys}}. Àrees amb clau: {{areas}}. Àrees sense clau: {{unmapped}}.",
-                invalidTable:
-                    "Els votants no poden iniciar sessió amb aquesta assignació: {{error}}",
-                unknownAreas:
-                    "Àrees d'aquesta assignació que no són a l'esdeveniment electoral: {{areas}}.",
-                storedInMapper:
-                    "Cada inici de sessió llegeix aquesta assignació de la base de dades, cosa que és lenta si és gran. Per mantenir-la en memòria, exporta-la i importa-la de nou.",
-                key: "Clau",
-                findArea: "Cerca l'àrea",
-                noArea: "No hi ha cap àrea per a aquesta clau",
-                matchError: "Error en cercar la clau",
-                export: "Exporta CSV",
-                exportError: "Error en exportar l'assignació d'àrees",
-                import: "Importa CSV",
-                importError: "Error en importar l'assignació d'àrees",
-                importSuccess: "Assignació d'àrees reemplaçada",
-                fileFormat:
-                    "El fitxer CSV necessita una columna key i una columna area_id o area_name. Una clau pot ser un rang, com ara 09:0001..0420.",
-                fileErrors:
-                    "El fitxer té errors, així que no s'ha canviat res. Errors: {{errors}}.",
-                line: "Línia {{line}}:",
-                confirm: {
-                    title: "Vols reemplaçar l'assignació d'àrees?",
-                    replaces:
-                        "El fitxer reemplaça tota l'assignació. Els votants n'obtenen l'àrea en el proper inici de sessió.",
-                    votingInProgress:
-                        "La votació està en curs: els votants que ja han iniciat sessió poden rebre una àrea diferent.",
-                    ok: "Reemplaça",
-                },
-                errors: {
-                    MISSING_COLUMNS:
-                        "El fitxer necessita una columna key i una columna area_id o area_name.",
-                    MALFORMED_ROW: "La fila necessita una clau i una àrea.",
-                    INVALID_KEY: "La clau '{{value}}' no és vàlida.",
-                    CONFLICTING_KEY: "La clau '{{value}}' ja està assignada a una altra àrea.",
-                    OVERLAPPING_RANGE: "El rang '{{value}}' se solapa amb un altre rang.",
-                    UNKNOWN_AREA: "L'àrea '{{value}}' no és en aquest esdeveniment electoral.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Diverses àrees es diuen '{{value}}'. Fes servir la columna area_id.",
-                    AREA_NAME_MISMATCH: "El nom '{{value}}' no correspon a l'àrea d'area_id.",
-                    EMPTY_FILE: "El fitxer no té files.",
-                    FILE_TOO_LARGE: "L'assignació és massa gran.",
-                    SHARED_TABLE:
-                        "El mapador '{{value}}' fa servir la mateixa assignació i no pot llegir aquest fitxer.",
-                },
-            },
             importAreas: {
                 title: "Importar Àrees",
                 subtitle: "Importar dades d'àrees",

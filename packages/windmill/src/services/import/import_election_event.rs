@@ -3412,7 +3412,7 @@ mod imported_realm_sanitization_tests {
         );
     }
 
-    /// The area mapper's table, moved to the realm as the admin portal does.
+    /// The area mapper's table, moved to the realm.
     fn with_realm_table(mut realm: RealmRepresentation, mapper_id: &str) -> RealmRepresentation {
         let mapper = realm
             .identity_provider_mappers
