@@ -6,11 +6,11 @@
 //! and saving its settings, and reading how the notifications of an election
 //! event went.
 
-use crate::postgres::cast_vote::count_cast_vote_notification_markers;
+use crate::postgres::cast_vote::count_vote_notification_states;
 use crate::postgres::tenant::{get_tenant_setting, set_tenant_setting};
-use crate::services::vote_notifications::keys::{public_keys, PublicKey};
-use crate::services::vote_notifications::marker::Status;
+use crate::services::vote_notifications::keys::{public_keys, KeyRing, PublicKey};
 use crate::services::vote_notifications::settings::{Settings, SETTINGS_KEY};
+use crate::services::vote_notifications::status::Status;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -52,9 +52,10 @@ fn as_object(value: &Value) -> Result<Value> {
     Ok(object)
 }
 
-/// The tenant's settings, or nothing when it has none. Settings that cannot
-/// be read are returned as they are, without keys, so that they can be
-/// corrected.
+/// The tenant's settings, or nothing when it has none, with the public keys
+/// that a notification could be signed with: a key that cannot be read is
+/// left out. Settings that cannot be read are returned as they are, without
+/// keys, so that they can be corrected.
 #[instrument(skip(transaction), err)]
 pub async fn stored_settings(
     transaction: &Transaction<'_>,
@@ -64,9 +65,9 @@ pub async fn stored_settings(
         return Ok(None);
     };
     let keys = match Settings::parse(&value) {
-        Ok(settings) => public_keys(transaction, tenant_id, &settings.keys)
+        Ok(settings) => KeyRing::load(transaction, tenant_id, &settings.keys)
             .await
-            .unwrap_or_default(),
+            .public_keys(),
         Err(_) => Vec::new(),
     };
     Ok(Some(StoredSettings {
@@ -109,16 +110,16 @@ pub async fn save_settings(
     })
 }
 
-/// How the notifications of an election event went: the votes in each
-/// status of their marker.
+/// How the notifications of an election event went: its votes by the status
+/// of their notification.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counts {
     pub pending: i64,
     pub delivered: i64,
     pub failed: i64,
     pub expired: i64,
-    /// Votes that gave no notification: the voter had ballots left to cast,
-    /// or another of their votes is the one that notified.
+    /// Votes that carry no notification: the voter had ballots left to
+    /// cast, or another of their votes carries it.
     pub not_due: i64,
     /// When the oldest vote whose notification is still pending was cast.
     pub oldest_pending: Option<DateTime<Utc>>,
@@ -147,7 +148,7 @@ pub async fn counts(
 ) -> Result<Counts> {
     let mut counts = Counts::default();
     for (status, votes, oldest) in
-        count_cast_vote_notification_markers(transaction, tenant_id, election_event_id).await?
+        count_vote_notification_states(transaction, tenant_id, election_event_id).await?
     {
         // A status this version does not know is not counted.
         if let Ok(status) = Status::from_str(&status) {

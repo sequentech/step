@@ -19,6 +19,7 @@ import SequentCoreLibInit, {
     get_ballot_style_slates_js,
     get_ballot_style_slates_coverage_js,
     apply_slate_js,
+    is_election_open_for_voting_js,
     IVotingScreenBackPolicy,
 } from "sequent-core"
 import {
@@ -74,8 +75,12 @@ import {
     ISlateCoverage,
     ISlate,
     ISlateChoices,
+    IElectionStatus,
+    IElectionEventStatus,
+    IVotingChannelsConfig,
 } from ".."
 import {SLATES_ANNOTATION} from "../types/Slates"
+import type {IAreaPresentation} from "../types/AreaPresentation"
 
 export type {
     IPermission,
@@ -605,3 +610,31 @@ export const getVotingScreenBackPolicyValues = (): IVotingScreenBackPolicy[] => 
         throw error
     }
 }
+
+export interface IVotingAvailability {
+    electionStatus?: Partial<IElectionStatus> | null
+    eventStatus?: Partial<IElectionEventStatus> | null
+    channels?: Partial<IVotingChannelsConfig> | null
+    areaPresentation?: IAreaPresentation | null
+    isKiosk: boolean
+}
+
+/**
+ * Whether a new ballot can be started in an election now. The rule is
+ * sequent-core's, shared with the vote notifications of the backend. The
+ * server checks grace periods when the ballot is submitted.
+ */
+export const isElectionOpenForVoting = ({
+    electionStatus,
+    eventStatus,
+    channels,
+    areaPresentation,
+    isKiosk,
+}: IVotingAvailability): boolean =>
+    is_election_open_for_voting_js(
+        electionStatus ?? null,
+        eventStatus ?? null,
+        channels ?? null,
+        areaPresentation ?? null,
+        isKiosk
+    )

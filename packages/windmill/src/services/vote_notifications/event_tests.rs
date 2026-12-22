@@ -2,58 +2,34 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! When a voter has cast all their ballots, as the voter event of a vote
-//! says it, against the database of [`super::test_fixture`].
+//! When a voter has cast all their ballots, as their committed votes say it,
+//! against the database of [`super::test_fixture`].
 
 use super::event::tests::style_eml;
-use super::event::{finishing, required_elections, voter_votes, Finishing, Vote};
+use super::event::AreaElections;
 use super::notify::Notified;
 use super::test_fixture::{one_key, Fixture, MockEndpoint, DAY};
-use crate::postgres::cast_vote::get_cast_vote_for_notification;
 use crate::services::cast_votes::CastVoteStatus;
+use chrono::{Duration as ChronoDuration, Utc};
+use sequent_core::ballot::VotingStatusChannel;
+use serde_json::json;
 use uuid::Uuid;
 
-/// An endpoint nothing is sent to: these tests read the event only.
+/// An endpoint nothing is sent to: these tests read the votes only.
 const NO_ENDPOINT: &str = "http://receiver.invalid/";
 
 impl Fixture {
-    async fn load(&self, vote: Uuid) -> Vote {
+    /// The elections of the fixture's area that have a ballot.
+    async fn area_elections(&self) -> Vec<Uuid> {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let vote = get_cast_vote_for_notification(&transaction, &self.tenant, &self.event, &vote)
-            .await
-            .unwrap()
-            .unwrap();
-        transaction.commit().await.unwrap();
-        vote
-    }
-
-    /// The elections the voter of `vote` must cast a ballot in, in a session
-    /// authorized for `authorized` elections.
-    async fn required(&self, vote: &Vote, authorized: Option<&[String]>) -> Vec<Uuid> {
-        let mut client = self.pool.get().await.unwrap();
-        let transaction = client.transaction().await.unwrap();
-        let required = required_elections(&transaction, vote, authorized)
+        let area = AreaElections::load(&transaction, &self.tenant, &self.event, &self.area)
             .await
             .unwrap();
         transaction.commit().await.unwrap();
-        required
-    }
-
-    /// Whether the voter of `vote` has cast all their ballots, in a session
-    /// authorized for `authorized` elections: now, and before the vote.
-    async fn finished(&self, vote: Uuid, authorized: Option<&[String]>) -> (bool, bool) {
-        let vote = self.load(vote).await;
-        let required = self.required(&vote, authorized).await;
-        let mut client = self.pool.get().await.unwrap();
-        let transaction = client.transaction().await.unwrap();
-        let votes = voter_votes(&transaction, &vote).await.unwrap();
-        let finishing = finishing(&required, &votes, &vote.id);
-        transaction.commit().await.unwrap();
-        (
-            finishing != Finishing::None,
-            finishing == Finishing::Earlier,
-        )
+        let mut elections: Vec<Uuid> = area.elections.iter().map(|election| election.id).collect();
+        elections.sort();
+        elections
     }
 
     /// Sets the contests of the ballot styles of `election`, each acclaimed
@@ -84,32 +60,25 @@ async fn a_voter_has_finished_once_every_election_published_for_the_area_has_a_v
     fixture.publish(false, &[(unpublished, fixture.area)]).await;
     // A style of an election published twice counts once.
     fixture.publish(true, &[(second, fixture.area)]).await;
-
-    let vote = fixture.vote("voter-1", first).await;
-    let loaded = fixture.load(vote).await;
-    let mut required = fixture.required(&loaded, None).await;
-    required.sort();
     let mut expected = vec![first, second];
     expected.sort();
-    assert_eq!(required, expected);
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
+    assert_eq!(fixture.area_elections().await, expected);
 
+    fixture.vote("voter-1", first).await;
+    assert_eq!(fixture.completion("voter-1").await, None);
     // Another voter's vote in the second election finishes nobody.
-    let other = fixture.vote("voter-2", second).await;
-    assert_eq!(fixture.finished(other, None).await, (false, false));
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
+    fixture.vote("voter-2", second).await;
+    assert_eq!(fixture.completion("voter-1").await, None);
+    assert_eq!(fixture.completion("voter-2").await, None);
 
-    // The vote that finishes: all ballots are cast with it, not before it.
+    // The vote that finishes: all ballots are cast with it. Revotes after it
+    // change nothing.
     let finishing = fixture.vote("voter-1", second).await;
-    assert_eq!(fixture.finished(finishing, None).await, (true, false));
-    // A revote in either election finds them cast before it too.
+    assert_eq!(fixture.completion("voter-1").await, Some(finishing));
     for election in [second, first] {
-        let revote = fixture.vote("voter-1", election).await;
-        assert_eq!(fixture.finished(revote, None).await, (true, true));
+        fixture.vote("voter-1", election).await;
+        assert_eq!(fixture.completion("voter-1").await, Some(finishing));
     }
-    // Read again later, the first vote sees the voter's later votes; before
-    // it there was none.
-    assert_eq!(fixture.finished(vote, None).await, (true, false));
 }
 
 #[tokio::test]
@@ -127,30 +96,31 @@ async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vo
         Uuid::new_v4().to_string(),
         "not-an-id".to_string(),
     ];
-    let vote = fixture.vote("scoped", first).await;
-    assert_eq!(fixture.finished(vote, Some(&scoped)).await, (true, false));
+    let vote = fixture
+        .vote_with("scoped", first, CastVoteStatus::Valid, Some(&scoped))
+        .await;
+    assert_eq!(fixture.completion("scoped").await, Some(vote));
     // A session authorized for both, and one whose authorized elections are
     // not known, still have one to vote in.
     let both = [first.to_string(), second.to_string()];
-    assert_eq!(fixture.finished(vote, Some(&both)).await, (false, false));
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
-    // A session authorized for none of the area's elections finishes
-    // nothing: there is nothing to have finished.
-    let none = [Uuid::new_v4().to_string()];
-    assert_eq!(fixture.finished(vote, Some(&none)).await, (false, false));
-    assert_eq!(fixture.finished(vote, Some(&[])).await, (false, false));
+    fixture
+        .vote_with("both", first, CastVoteStatus::Valid, Some(&both))
+        .await;
+    assert_eq!(fixture.completion("both").await, None);
+    fixture.vote("unknown", first).await;
+    assert_eq!(fixture.completion("unknown").await, None);
 
-    // The vote's marker carries the session's elections to the notification.
+    // The vote carries the session's elections to the notification.
     let endpoint = MockEndpoint::start(&[]).await;
     let sending = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let other = sending.add_election().await;
-    let unscoped = sending.vote("unscoped", sending.election).await;
+    sending.vote("unscoped", sending.election).await;
     assert_eq!(
-        sending.notify(unscoped, "unscoped").await,
+        sending.notify("unscoped").await,
         Notified::Nothing("no_notification")
     );
     let authorized = [sending.election.to_string()];
-    let vote = sending
+    sending
         .vote_with(
             "scoped",
             sending.election,
@@ -158,13 +128,15 @@ async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vo
             Some(&authorized),
         )
         .await;
-    assert_eq!(sending.notify(vote, "scoped").await, Notified::Delivered);
+    assert_eq!(sending.notify("scoped").await, Notified::Delivered);
     // A later vote in the other election, in a session whose elections are
-    // not known, has both to count: for it the voter had one left before,
-    // so it sends the notification again, with the same ID.
-    let later = sending.vote("scoped", other).await;
-    assert_eq!(sending.notify(later, "scoped").await, Notified::Delivered);
-    assert_eq!(endpoint.bodies().len(), 2);
+    // not known: the voter was notified of already.
+    sending.vote("scoped", other).await;
+    assert_eq!(
+        sending.notify("scoped").await,
+        Notified::Nothing("already_notified")
+    );
+    assert_eq!(endpoint.bodies().len(), 1);
 }
 
 #[tokio::test]
@@ -179,17 +151,17 @@ async fn an_election_whose_contests_are_all_acclaimed_needs_no_vote() {
     fixture.set_contests(partly, &[true, false]).await;
 
     // The election with one contest left to vote on still needs its vote.
-    let vote = fixture.vote("voter-1", voted).await;
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
+    fixture.vote("voter-1", voted).await;
+    assert_eq!(fixture.completion("voter-1").await, None);
     // The fully acclaimed one never has a vote, and is not waited for.
     let vote = fixture.vote("voter-1", partly).await;
-    assert_eq!(fixture.finished(vote, None).await, (true, false));
+    assert_eq!(fixture.completion("voter-1").await, Some(vote));
 
     // An election with no contests, or with a ballot style that cannot be
     // read, is waited for: neither says there is no ballot.
     let empty = fixture.add_election().await;
     fixture.set_contests(empty, &[]).await;
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
+    assert_eq!(fixture.completion("voter-1").await, None);
     fixture
         .client
         .execute(
@@ -199,9 +171,65 @@ async fn an_election_whose_contests_are_all_acclaimed_needs_no_vote() {
         )
         .await
         .unwrap();
-    assert_eq!(fixture.finished(vote, None).await, (false, false));
+    assert_eq!(fixture.completion("voter-1").await, None);
     let vote = fixture.vote("voter-1", empty).await;
-    assert_eq!(fixture.finished(vote, None).await, (true, false));
+    assert_eq!(fixture.completion("voter-1").await, Some(vote));
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn an_election_that_was_not_open_at_the_vote_is_not_waited_for() {
+    let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
+    let open = fixture.election;
+    let closed = fixture.add_election().await;
+    let later = fixture.add_election().await;
+    let at = |minutes: i64| json!(Utc::now() + ChronoDuration::minutes(minutes));
+    // Closed ten minutes ago, and opening in ten minutes.
+    fixture
+        .set_election_status(
+            closed,
+            json!({
+                "voting_status": "CLOSED",
+                "voting_period_dates": {
+                    "first_started_at": at(-60), "last_started_at": at(-60),
+                    "first_stopped_at": at(-10), "last_stopped_at": at(-10),
+                },
+            }),
+        )
+        .await;
+    fixture
+        .set_election_status(later, json!({"voting_status": "NOT_STARTED"}))
+        .await;
+
+    // The voting portal sends a voter who voted in the open election to the
+    // end of voting: they have finished.
+    let vote = fixture.vote("voter-1", open).await;
+    assert_eq!(fixture.completion("voter-1").await, Some(vote));
+    // A vote cast while the closed election was still open needed one there.
+    let early = fixture.vote("voter-2", open).await;
+    fixture.age(early, 30.0 * 60.0).await;
+    assert_eq!(fixture.completion("voter-2").await, None);
+    // A vote accepted in a grace period, after its election closed, counts
+    // for it: here it finishes a voter whose earlier vote left it to vote
+    // in.
+    let before = fixture.vote("voter-3", open).await;
+    fixture.age(before, 30.0 * 60.0).await;
+    let grace = fixture.vote("voter-3", closed).await;
+    assert_eq!(fixture.completion("voter-3").await, Some(grace));
+
+    // A kiosk vote reads the kiosk channel, which none of them opened: its
+    // own election is the only one it needs.
+    let kiosk = fixture
+        .insert_vote(
+            &fixture.client,
+            "voter-4",
+            later,
+            CastVoteStatus::Valid,
+            VotingStatusChannel::KIOSK,
+            None,
+        )
+        .await;
+    assert_eq!(fixture.completion("voter-4").await, Some(kiosk));
 }
 
 #[tokio::test]
@@ -216,13 +244,13 @@ async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
     for (cast, election) in elections.iter().enumerate() {
         let vote = fixture.vote("voter-1", *election).await;
         let last = cast == elections.len() - 1;
-        assert_eq!(fixture.finished(vote, None).await, (last, false));
+        assert_eq!(fixture.completion("voter-1").await, last.then_some(vote));
         let expected = if last {
             Notified::Delivered
         } else {
             Notified::Nothing("no_notification")
         };
-        assert_eq!(fixture.notify(vote, "voter-1").await, expected);
+        assert_eq!(fixture.notify("voter-1").await, expected);
     }
     assert_eq!(endpoint.bodies().len(), 1);
 }
@@ -234,39 +262,40 @@ async fn only_valid_votes_count() {
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let second = fixture.add_election().await;
 
-    let first = fixture.vote("voter-1", fixture.election).await;
+    fixture.vote("voter-1", fixture.election).await;
     // A vote still to be confirmed, and one that was discarded, leave their
     // election without a vote.
     let pending = fixture
         .vote_as("voter-1", second, CastVoteStatus::InProgress)
         .await;
-    assert_eq!(fixture.finished(first, None).await, (false, false));
-    assert_eq!(fixture.finished(pending, None).await, (false, false));
-    fixture.set_status(pending, CastVoteStatus::Discarded).await;
-    assert_eq!(fixture.finished(pending, None).await, (false, false));
+    assert_eq!(fixture.completion("voter-1").await, None);
     assert_eq!(
-        fixture.notify(pending, "voter-1").await,
-        Notified::Nothing("vote_not_valid")
+        fixture.notify("voter-1").await,
+        Notified::Nothing("waiting_for_confirmation")
+    );
+    fixture.set_status(pending, CastVoteStatus::Discarded).await;
+    assert_eq!(fixture.completion("voter-1").await, None);
+    fixture.come_due(pending).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("no_notification")
     );
 
     // A revote that is still in progress does not take the voter's earlier
     // valid vote in the election away, and is not what finishes them.
     let valid = fixture.vote("voter-1", second).await;
+    assert_eq!(fixture.completion("voter-1").await, Some(valid));
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
     let revote = fixture
         .vote_as("voter-1", second, CastVoteStatus::InProgress)
         .await;
-    assert_eq!(fixture.finished(valid, None).await, (true, false));
-    assert_eq!(fixture.notify(valid, "voter-1").await, Notified::Delivered);
-    assert!(matches!(
-        fixture.notify(revote, "voter-1").await,
-        Notified::Retry(_)
-    ));
+    assert_eq!(fixture.completion("voter-1").await, Some(valid));
     // Once it is valid it is a revote like any other.
     fixture.set_status(revote, CastVoteStatus::Valid).await;
-    assert_eq!(fixture.finished(revote, None).await, (true, true));
+    assert_eq!(fixture.completion("voter-1").await, Some(valid));
     assert_eq!(
-        fixture.notify(revote, "voter-1").await,
-        Notified::Nothing("duplicate")
+        fixture.notify("voter-1").await,
+        Notified::Nothing("already_notified")
     );
     assert_eq!(endpoint.bodies().len(), 1);
 }

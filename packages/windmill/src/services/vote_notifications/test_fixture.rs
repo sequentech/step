@@ -4,29 +4,31 @@
 
 //! The fixture of the vote notification tests against a real PostgreSQL and
 //! a mock endpoint, with synthetic data only: settings in a tenant's
-//! settings, keys in the secrets and synthetic votes with their markers. Run
-//! the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
-//! services::vote_notifications -- --include-ignored --test-threads=1`. The
-//! database has no foreign keys enforced: the votes name areas that have no
-//! row.
+//! settings, keys in the secrets and synthetic votes with their notification
+//! state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
+//! windmill --lib services::vote_notifications -- --include-ignored
+//! --test-threads=1`. The database has no foreign keys enforced: the votes
+//! name areas that have no row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
-use super::event::Vote;
+use super::event::{notification_id, Areas, Vote};
 use super::keys::{store, testing, KeyAlgorithm, KeyConfig, PublicKey};
-use super::marker::{Marker, Overdue, MARKER_ANNOTATION, OVERDUE_AFTER};
-use super::notify::{http_client, notification_id, notify_vote, Notified, VoteCast};
+use super::notify::{http_client, notify_voter, Notified, Voter};
 use super::reconcile::notifications;
 use super::settings::{self, Settings, SETTINGS_KEY};
+use super::status::{self, State, Status, GRACE};
 use super::webhook::Notification;
 use crate::postgres::cast_vote::{
-    get_valid_cast_votes_for_notification, take_overdue_cast_vote_notifications,
+    get_due_vote_notification_voters, get_valid_cast_votes_for_notification,
+    get_voter_votes_for_notification, DueVoter,
 };
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
 use crate::services::vault::ENV_LOCK;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use deadpool_postgres::Pool;
+use deadpool_postgres::{GenericClient, Pool};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
     TenantVoteNotificationPolicy, VoteNotificationPolicy, VoteNotificationRevotePolicy,
     VOTE_NOTIFICATION_POLICY_KEY, VOTE_NOTIFICATION_REVOTE_POLICY_KEY,
@@ -34,6 +36,7 @@ use sequent_core::types::vote_notification::{
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -117,7 +120,8 @@ impl MockEndpoint {
     }
 }
 
-/// An election event of a tenant with vote notifications, one area and one
+/// An election event of a tenant with vote notifications, open online, that
+/// notifies of voters who cast all their ballots, with one area and one open
 /// election published for it.
 pub(super) struct Fixture {
     pub(super) pool: Pool,
@@ -174,8 +178,13 @@ impl Fixture {
         });
         transaction
             .execute(
-                "INSERT INTO sequent_backend.tenant (id, settings) VALUES ($1, $2)",
-                &[&tenant, &json!({ SETTINGS_KEY: settings })],
+                "INSERT INTO sequent_backend.tenant (id, slug, settings) \
+                 VALUES ($1, $2, $3)",
+                &[
+                    &tenant,
+                    &tenant.to_string(),
+                    &json!({ SETTINGS_KEY: settings }),
+                ],
             )
             .await
             .unwrap();
@@ -215,8 +224,8 @@ impl Fixture {
             .client
             .execute(
                 "INSERT INTO sequent_backend.election_event \
-                 (id, tenant_id, encryption_protocol, presentation) \
-                 VALUES ($1, $2, 'synthetic', $3)",
+                 (id, tenant_id, encryption_protocol, status, presentation) \
+                 VALUES ($1, $2, 'synthetic', '{\"voting_status\":\"OPEN\"}', $3)",
                 &[
                     &fixture.event,
                     &fixture.tenant,
@@ -280,6 +289,17 @@ impl Fixture {
         election
     }
 
+    /// Sets the status of an election, as the admin portal writes it.
+    pub(super) async fn set_election_status(&self, election: Uuid, status: Value) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
+                &[&election, &status],
+            )
+            .await
+            .unwrap();
+    }
+
     /// Stores a vote of `voter` in `election` with `status`, as the cast
     /// vote path leaves it, and returns its ID.
     pub(super) async fn vote_as(
@@ -291,8 +311,8 @@ impl Fixture {
         self.vote_with(voter, election, status, None).await
     }
 
-    /// A vote with its pending marker, cast in a session authorized for
-    /// `authorized` elections.
+    /// A vote with a pending notification, cast online in a session
+    /// authorized for `authorized` elections.
     pub(super) async fn vote_with(
         &self,
         voter: &str,
@@ -300,12 +320,40 @@ impl Fixture {
         status: CastVoteStatus,
         authorized: Option<&[String]>,
     ) -> Uuid {
-        self.client
+        self.insert_vote(
+            &self.client,
+            voter,
+            election,
+            status,
+            VotingStatusChannel::ONLINE,
+            authorized,
+        )
+        .await
+    }
+
+    /// A vote inserted through `client`, which can be in a transaction that
+    /// is not committed yet. Its `created_at` is the time of the insert.
+    pub(super) async fn insert_vote(
+        &self,
+        client: &impl GenericClient,
+        voter: &str,
+        election: Uuid,
+        status: CastVoteStatus,
+        channel: VotingStatusChannel,
+        authorized: Option<&[String]>,
+    ) -> Uuid {
+        let annotations = json!({
+            "ip": "203.0.113.1",
+            "voting_channel": channel,
+            status::ANNOTATION: status::annotation(authorized),
+        });
+        client
             .query_one(
                 "INSERT INTO sequent_backend.cast_vote \
                  (tenant_id, election_event_id, election_id, area_id, voter_id_string, \
-                  status, created_at, annotations) \
-                 VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7) RETURNING id",
+                  status, created_at, annotations, notification_status) \
+                 VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), \
+                  jsonb_strip_nulls($7), $8) RETURNING id",
                 &[
                     &self.tenant,
                     &self.event,
@@ -313,7 +361,8 @@ impl Fixture {
                     &self.area,
                     &voter,
                     &status.to_string(),
-                    &json!({ "ip": "203.0.113.1", MARKER_ANNOTATION: Marker::pending(authorized) }),
+                    &annotations,
+                    &Status::Pending.to_string(),
                 ],
             )
             .await
@@ -321,60 +370,75 @@ impl Fixture {
             .get(0)
     }
 
-    /// The marker of a vote.
-    pub(super) async fn marker(&self, vote: Uuid) -> Option<Marker> {
-        let annotations: Option<Value> = self
+    /// A valid vote of `voter` in `election`.
+    pub(super) async fn vote(&self, voter: &str, election: Uuid) -> Uuid {
+        self.vote_as(voter, election, CastVoteStatus::Valid).await
+    }
+
+    /// The notification state of a vote.
+    pub(super) async fn state(&self, vote: Uuid) -> State {
+        let row = self
             .client
-            .query_opt(
-                "SELECT annotations FROM sequent_backend.cast_vote WHERE id = $1",
+            .query_one(
+                "SELECT notification_status, notification_next_attempt_at, notification_id \
+                 FROM sequent_backend.cast_vote WHERE id = $1",
                 &[&vote],
             )
             .await
-            .unwrap()?
-            .get(0);
-        Marker::of(annotations.as_ref())
+            .unwrap();
+        let status: Option<String> = row.get(0);
+        State {
+            status: status.map(|status| status.parse().unwrap()),
+            next_attempt_at: row.get(1),
+            id: row.get(2),
+        }
     }
 
-    /// Replaces the marker of a vote, or takes it away.
-    pub(super) async fn set_marker(&self, vote: Uuid, marker: Option<&Marker>) {
-        let statement = match marker {
-            Some(_) => {
-                "UPDATE sequent_backend.cast_vote \
-                 SET annotations = jsonb_set(annotations, ARRAY[$2::text], $3::jsonb) \
-                 WHERE id = $1"
-            }
-            None => {
-                "UPDATE sequent_backend.cast_vote \
-                 SET annotations = annotations - $2::text WHERE id = $1 AND $3::jsonb IS NULL"
-            }
-        };
+    /// The notification status of a vote.
+    pub(super) async fn status(&self, vote: Uuid) -> Option<Status> {
+        self.state(vote).await.status
+    }
+
+    /// Sets the notification state of a vote.
+    pub(super) async fn set_state(&self, vote: Uuid, state: &State) {
         self.client
             .execute(
-                statement,
-                &[&vote, &MARKER_ANNOTATION, &marker.map(|m| json!(m))],
+                "UPDATE sequent_backend.cast_vote \
+                 SET notification_status = $2, notification_next_attempt_at = $3, \
+                     notification_id = $4 \
+                 WHERE id = $1",
+                &[
+                    &vote,
+                    &state.status.map(|status| status.to_string()),
+                    &state.next_attempt_at,
+                    &state.id,
+                ],
             )
             .await
             .unwrap();
     }
 
-    /// Leaves the marker of a vote as its casting did: what a task that
-    /// stopped before writing its outcome leaves.
+    /// Leaves a vote pending, not decided on: as its casting left it.
     pub(super) async fn reopen(&self, vote: Uuid) {
-        self.set_marker(vote, Some(&Marker::pending(None))).await;
-    }
-
-    /// Makes the pending marker of a vote count `attempts`.
-    pub(super) async fn set_attempts(&self, vote: Uuid, attempts: u32) {
-        let marker = Marker {
-            attempts,
-            ..Marker::pending(None)
+        let undecided = State {
+            status: Some(Status::Pending),
+            ..State::default()
         };
-        self.set_marker(vote, Some(&marker)).await;
+        self.set_state(vote, &undecided).await;
     }
 
-    /// A valid vote of `voter` in `election`.
-    pub(super) async fn vote(&self, voter: &str, election: Uuid) -> Uuid {
-        self.vote_as(voter, election, CastVoteStatus::Valid).await
+    /// Brings the next attempt of a pending vote to now, as the time passing
+    /// would.
+    pub(super) async fn come_due(&self, vote: Uuid) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET notification_next_attempt_at = now() - interval '1 second' \
+                 WHERE id = $1 AND notification_next_attempt_at IS NOT NULL",
+                &[&vote],
+            )
+            .await
+            .unwrap();
     }
 
     pub(super) async fn set_status(&self, vote: Uuid, status: CastVoteStatus) {
@@ -399,30 +463,62 @@ impl Fixture {
             .unwrap();
     }
 
-    /// What the task of the vote carries: the attempts its marker counts.
-    pub(super) async fn cast(&self, vote: Uuid, voter: &str) -> VoteCast {
-        VoteCast {
+    /// When a vote was cast.
+    pub(super) async fn cast_at(&self, vote: Uuid) -> DateTime<Utc> {
+        self.client
+            .query_one(
+                "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
+                &[&vote],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    pub(super) fn voter(&self, voter: &str) -> Voter {
+        Voter {
             tenant_id: self.tenant,
             election_event_id: self.event,
-            cast_vote_id: vote,
-            username: Some(username_of(voter)),
-            attempts: self.marker(vote).await.map_or(0, |marker| marker.attempts),
+            voter_id: voter.to_string(),
         }
     }
 
-    /// One attempt of the task of the vote, as the chain of tasks makes it.
-    pub(super) async fn notify(&self, vote: Uuid, voter: &str) -> Notified {
-        self.notify_cast(&self.cast(vote, voter).await).await
+    /// One decision of the task of `voter`, with their username.
+    pub(super) async fn notify(&self, voter: &str) -> Notified {
+        self.notify_as(voter, Some(&username_of(voter))).await
     }
 
-    pub(super) async fn notify_cast(&self, cast: &VoteCast) -> Notified {
-        notify_vote(&self.pool, &http_client().unwrap(), cast).await
+    pub(super) async fn notify_as(&self, voter: &str, username: Option<&str>) -> Notified {
+        notify_voter(
+            &self.pool,
+            &http_client().unwrap(),
+            &self.voter(voter),
+            username,
+        )
+        .await
     }
 
-    /// The ID of the notification of `voter`, whom the webhook keys
-    /// notifications by.
-    pub(super) fn notification_id(&self, voter: &str) -> String {
-        notification_id(&self.event, voter, None, None).to_string()
+    /// The vote that finished `voter`, from their valid votes.
+    pub(super) async fn completion(&self, voter: &str) -> Option<Uuid> {
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let votes =
+            get_voter_votes_for_notification(&transaction, &self.tenant, &self.event, voter)
+                .await
+                .unwrap();
+        let valid: Vec<&Vote> = votes.iter().filter(|vote| vote.is_valid()).collect();
+        let completion = Areas::default()
+            .completion(&transaction, &valid)
+            .await
+            .unwrap()
+            .map(|vote| vote.id);
+        transaction.commit().await.unwrap();
+        completion
+    }
+
+    /// The ID of the notification of `voter` having cast all their ballots.
+    pub(super) fn notification_id(&self, voter: &str) -> Uuid {
+        notification_id(&self.event, voter, None, None)
     }
 
     /// The ID of the notification of `voter` in `election`, of the vote
@@ -432,8 +528,8 @@ impl Fixture {
         voter: &str,
         election: Option<Uuid>,
         again: Option<Uuid>,
-    ) -> String {
-        notification_id(&self.event, voter, election.as_ref(), again.as_ref()).to_string()
+    ) -> Uuid {
+        notification_id(&self.event, voter, election.as_ref(), again.as_ref())
     }
 
     /// The settings of the fixture's tenant.
@@ -541,26 +637,42 @@ impl Fixture {
         notifications
     }
 
-    /// What one scan of the review takes: up to `limit` overdue votes.
-    pub(super) async fn take_overdue(&self, limit: i64) -> Vec<Overdue> {
+    /// What one review finds: up to `limit` voters with a due vote, of the
+    /// fixture's election event.
+    pub(super) async fn due(&self, limit: i64) -> Vec<String> {
+        let mut voters: Vec<String> = self
+            .due_anywhere(limit)
+            .await
+            .into_iter()
+            .filter(|voter| voter.election_event_id == self.event)
+            .inspect(|voter: &DueVoter| assert_eq!(voter.tenant_id, self.tenant))
+            .map(|voter| voter.voter_id)
+            .collect();
+        voters.sort();
+        voters
+    }
+
+    /// The voters with a due vote that one review finds, of any election
+    /// event, when it lists up to `limit`.
+    pub(super) async fn due_anywhere(&self, limit: i64) -> Vec<DueVoter> {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let overdue = take_overdue_cast_vote_notifications(&transaction, OVERDUE_AFTER, limit)
+        let due = get_due_vote_notification_voters(&transaction, GRACE, limit)
             .await
             .unwrap();
         transaction.commit().await.unwrap();
-        overdue
+        due
     }
 }
 
-/// A delay of the backoff after `attempt` attempts: its jitter takes up to
-/// half of it away.
-pub(super) fn is_backoff(outcome: &Notified, attempt: u32) -> bool {
-    let full = BASE_DELAY
-        .checked_mul(1 << (attempt - 1))
-        .unwrap()
-        .min(MAX_DELAY);
-    matches!(outcome, Notified::Retry(delay) if *delay <= full && *delay >= full / 2)
+/// A delay of the backoff for a notification `age` old: its jitter takes up
+/// to half of it away.
+pub(super) fn is_backoff(outcome: &Notified, age: Duration) -> bool {
+    let full = age.clamp(BASE_DELAY, MAX_DELAY);
+    let shortest = (full / 2).max(BASE_DELAY);
+    // The age grows a little while the attempt runs.
+    let longest = (full + Duration::from_secs(2)).min(MAX_DELAY);
+    matches!(outcome, Notified::Retry(delay) if *delay >= shortest && *delay <= longest)
 }
 
 pub(super) fn verified_claims(jws: &str, key: &PublicKey) -> Value {

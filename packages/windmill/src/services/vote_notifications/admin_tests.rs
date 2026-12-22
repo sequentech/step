@@ -6,8 +6,8 @@
 //! [`super::test_fixture`].
 
 use super::admin::{counts, save_settings, stored_settings, Counts, SaveError};
-use super::marker::{Marker, Status};
 use super::settings::SETTINGS_KEY;
+use super::status::{State, Status};
 use super::test_fixture::{one_key, Fixture, DAY};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -77,6 +77,20 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
         .unwrap();
     assert_eq!(read.settings, changed);
     assert_eq!(read.keys, fixture.public_keys);
+    // A key the secrets do not have is left out, and the others are read.
+    let mut with_missing = changed.clone();
+    let mut missing = changed["keys"][0].clone();
+    missing["kid"] = json!("key-missing");
+    with_missing["keys"].as_array_mut().unwrap().push(missing);
+    fixture
+        .set_tenant_settings(json!({ SETTINGS_KEY: with_missing }))
+        .await;
+    let read = stored_settings(&transaction, &fixture.tenant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.settings, with_missing);
+    assert_eq!(read.keys, fixture.public_keys);
     assert!(stored_settings(&transaction, &Uuid::new_v4())
         .await
         .unwrap()
@@ -88,7 +102,6 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
 async fn the_notifications_of_an_election_event_are_counted_by_status() {
     let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
     let other = fixture.another_event().await;
-    let pending = Marker::pending(None);
     let first = fixture.vote("voter-1", fixture.election).await;
     fixture.vote("voter-2", fixture.election).await;
     for (voter, status) in [
@@ -99,14 +112,12 @@ async fn the_notifications_of_an_election_event_are_counted_by_status() {
         ("voter-7", Status::NotDue),
     ] {
         let vote = fixture.vote(voter, fixture.election).await;
-        fixture
-            .set_marker(vote, Some(&pending.settled(status, None)))
-            .await;
+        fixture.set_state(vote, &State::settled(status, None)).await;
     }
-    // A vote without a marker and the votes of another election event are
-    // not counted.
+    // A vote cast while notifications were off and the votes of another
+    // election event are not counted.
     let unmarked = fixture.vote("voter-8", fixture.election).await;
-    fixture.set_marker(unmarked, None).await;
+    fixture.set_state(unmarked, &State::default()).await;
     other.vote("voter-1", other.election).await;
     fixture.age(first, 600.0).await;
 

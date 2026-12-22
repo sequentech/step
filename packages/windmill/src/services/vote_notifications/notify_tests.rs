@@ -2,14 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The attempts of the notification task, its keys and its settings, against
-//! the database and endpoint of [`super::test_fixture`].
+//! The decisions and attempts of the notification task, its keys and its
+//! settings, against the database and endpoint of [`super::test_fixture`].
 
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
-use super::marker::{Marker, Status};
-use super::notify::{http_client, notify_vote, Notified, DISABLED};
+use super::notify::Notified;
 use super::settings::SETTINGS_KEY;
+use super::status::{State, Status};
 use super::test_fixture::{
     is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
     RETRY_AFTER_SECS,
@@ -18,6 +18,7 @@ use super::webhook::SIGNATURE_LIFETIME_SECS;
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
     VoteNotificationPolicy, VoteNotificationRevotePolicy,
 };
@@ -26,6 +27,27 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+impl Fixture {
+    /// The claims of every request `endpoint` got, in the order it got them.
+    fn claims(&self, endpoint: &MockEndpoint) -> Vec<Value> {
+        endpoint
+            .bodies()
+            .iter()
+            .map(|jws| verified_claims(jws, &self.public_keys[0]))
+            .collect()
+    }
+
+    /// Whether `claims` report the time `vote` was cast.
+    async fn reports_the_time_of(&self, claims: &Value, vote: Uuid) -> bool {
+        let voted_at: DateTime<Utc> = claims["voted_at"].as_str().unwrap().parse().unwrap();
+        voted_at.timestamp_millis() == self.cast_at(vote).await.timestamp_millis()
+    }
+}
+
+fn not_due() -> State {
+    State::settled(Status::NotDue, None)
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
@@ -33,13 +55,20 @@ async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
 
     let first = fixture.vote("voter-1", fixture.election).await;
-    assert_eq!(fixture.notify(first, "voter-1").await, Notified::Delivered);
-    // The same task run again after a worker stopped before writing its
-    // outcome: sent again, as the same notification.
-    fixture.reopen(first).await;
-    assert_eq!(fixture.notify(first, "voter-1").await, Notified::Delivered);
-    let second = fixture.vote("voter-2", fixture.election).await;
-    assert_eq!(fixture.notify(second, "voter-2").await, Notified::Delivered);
+    let id = Some(fixture.notification_id("voter-1"));
+    let delivered = State::settled(Status::Delivered, id);
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.state(first).await, delivered);
+    // A worker that stopped after sending and before writing the outcome
+    // leaves the claim to run out: the voter is decided on again, and the
+    // notification is sent again, as the same notification.
+    fixture
+        .set_state(first, &State::pending(id, Utc::now()))
+        .await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.state(first).await, delivered);
+    fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
 
     let bodies = endpoint.bodies();
     assert_eq!(bodies.len(), 3);
@@ -62,7 +91,7 @@ async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
         );
         notified.push((
             claims["voter_id"].as_str().unwrap().to_string(),
-            claims["jti"].as_str().unwrap().to_string(),
+            claims["jti"].as_str().unwrap().parse::<Uuid>().unwrap(),
         ));
     }
     assert_eq!(
@@ -78,21 +107,8 @@ async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
         fixture.notification_id("voter-2")
     );
     // The time of the vote, not of the attempt.
-    let cast_at: DateTime<Utc> = fixture
-        .client
-        .query_one(
-            "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
-            &[&first],
-        )
-        .await
-        .unwrap()
-        .get(0);
-    let voted_at = verified_claims(&bodies[0], &fixture.public_keys[0])["voted_at"]
-        .as_str()
-        .unwrap()
-        .parse::<DateTime<Utc>>()
-        .unwrap();
-    assert_eq!(voted_at.timestamp_millis(), cast_at.timestamp_millis());
+    let claims = fixture.claims(&endpoint);
+    assert!(fixture.reports_the_time_of(&claims[0], first).await);
     let head = endpoint.received.lock().unwrap()[0].head.clone();
     assert!(head.starts_with("POST /notifications HTTP/1.1"));
     assert!(head
@@ -102,80 +118,157 @@ async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
-async fn a_voter_is_notified_of_by_the_vote_that_finishes_and_not_by_a_revote() {
+async fn a_voter_is_notified_of_once_when_they_finish() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let second = fixture.add_election().await;
 
-    // One election of two: nothing is due, and nothing is sent.
+    // One election of two: the vote carries no notification.
     let partial = fixture.vote("voter-1", fixture.election).await;
     assert_eq!(
-        fixture.notify(partial, "voter-1").await,
+        fixture.notify("voter-1").await,
         Notified::Nothing("no_notification")
     );
+    assert_eq!(fixture.state(partial).await, not_due());
     // Another voter's vote in the other election finishes nobody.
-    let other = fixture.vote("voter-2", second).await;
+    fixture.vote("voter-2", second).await;
     assert_eq!(
-        fixture.notify(other, "voter-2").await,
+        fixture.notify("voter-2").await,
         Notified::Nothing("no_notification")
     );
     assert!(endpoint.bodies().is_empty());
 
     let finishing = fixture.vote("voter-1", second).await;
-    assert_eq!(
-        fixture.notify(finishing, "voter-1").await,
-        Notified::Delivered
-    );
-    // A revote in either election finds the notification already due.
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.status(finishing).await, Some(Status::Delivered));
+    // A revote in either election: the voter was notified of already.
     for election in [second, fixture.election] {
         let revote = fixture.vote("voter-1", election).await;
         assert_eq!(
-            fixture.notify(revote, "voter-1").await,
-            Notified::Nothing("duplicate")
+            fixture.notify("voter-1").await,
+            Notified::Nothing("already_notified")
         );
+        assert_eq!(fixture.state(revote).await, not_due());
     }
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("nothing_pending")
+    );
     assert_eq!(endpoint.bodies().len(), 1);
 
-    // Votes whose tasks were lost are all sent late, in any order: only the
-    // one that finished the voter notifies.
+    // Votes whose tasks were lost are decided on together: one notification,
+    // of the vote that finished the voter.
     let first = fixture.vote("voter-3", fixture.election).await;
     let last = fixture.vote("voter-3", second).await;
     let revote = fixture.vote("voter-3", fixture.election).await;
-    for vote in [revote, first] {
-        assert_eq!(
-            fixture.notify(vote, "voter-3").await,
-            Notified::Nothing("duplicate")
-        );
+    assert_eq!(fixture.notify("voter-3").await, Notified::Delivered);
+    assert_eq!(fixture.status(last).await, Some(Status::Delivered));
+    for vote in [first, revote] {
+        assert_eq!(fixture.state(vote).await, not_due());
     }
-    assert_eq!(fixture.notify(last, "voter-3").await, Notified::Delivered);
-    assert_eq!(endpoint.bodies().len(), 2);
+    let claims = fixture.claims(&endpoint);
+    assert_eq!(claims.len(), 2);
+    assert!(fixture.reports_the_time_of(&claims[1], last).await);
 
-    // The finishing vote's task ran before an earlier vote was committed
-    // and gave nothing: the earlier vote notifies in its place.
-    let early = fixture.vote("voter-5", fixture.election).await;
-    let late = fixture.vote("voter-5", second).await;
-    fixture
-        .set_marker(
-            late,
-            Some(&Marker::pending(None).settled(Status::NotDue, Some("no_notification"))),
+    // A voter the receiver cannot be told about: their notification fails.
+    fixture.vote("voter-4", fixture.election).await;
+    let last = fixture.vote("voter-4", second).await;
+    assert_eq!(fixture.notify_as("voter-4", None).await, Notified::Failed);
+    assert_eq!(
+        fixture.state(last).await,
+        State::settled(Status::Failed, Some(fixture.notification_id("voter-4")))
+    );
+    fixture.vote("voter-4", second).await;
+    assert_eq!(
+        fixture.notify("voter-4").await,
+        Notified::Nothing("already_notified")
+    );
+    assert_eq!(endpoint.bodies().len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_committed_after_a_later_one_still_notifies() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = fixture.add_election().await;
+
+    // Two votes cast together: the first one's transaction starts first,
+    // but commits after the second.
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let early = fixture
+        .insert_vote(
+            &transaction,
+            "voter-1",
+            fixture.election,
+            CastVoteStatus::Valid,
+            VotingStatusChannel::ONLINE,
+            None,
         )
         .await;
-    assert_eq!(fixture.notify(early, "voter-5").await, Notified::Delivered);
-    assert_eq!(endpoint.bodies().len(), 3);
+    let late = fixture.vote("voter-1", second).await;
+    // The second one's task sees it alone.
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("no_notification")
+    );
+    assert_eq!(fixture.state(late).await, not_due());
+    transaction.commit().await.unwrap();
+    assert!(fixture.cast_at(early).await < fixture.cast_at(late).await);
 
-    // A voter the receiver cannot be told about is refused.
-    let http = http_client().unwrap();
-    let finishing = fixture.vote("voter-4", fixture.election).await;
-    let last = fixture.vote("voter-4", second).await;
-    for vote in [finishing, last] {
-        let mut cast = fixture.cast(vote, "voter-4").await;
-        cast.username = None;
-        assert_eq!(
-            notify_vote(&fixture.pool, &http, &cast).await,
-            Notified::Nothing("refused")
-        );
+    // The first one's task sees both: the second vote finished the voter,
+    // and carries the notification although it had been settled with none.
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.status(late).await, Some(Status::Delivered));
+    assert_eq!(fixture.state(early).await, not_due());
+
+    // So does a vote whose earlier one is confirmed after it was decided on.
+    let early = fixture
+        .vote_as("voter-2", fixture.election, CastVoteStatus::InProgress)
+        .await;
+    let late = fixture.vote("voter-2", second).await;
+    assert_eq!(
+        fixture.notify("voter-2").await,
+        Notified::Nothing("waiting_for_confirmation")
+    );
+    assert_eq!(fixture.state(late).await, not_due());
+    fixture.set_status(early, CastVoteStatus::Valid).await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
+    assert_eq!(fixture.status(late).await, Some(Status::Delivered));
+    assert_eq!(fixture.state(early).await, not_due());
+
+    let claims = fixture.claims(&endpoint);
+    assert_eq!(claims.len(), 2);
+    assert!(fixture.reports_the_time_of(&claims[1], late).await);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn decisions_for_one_voter_at_once_send_once() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = fixture.add_election().await;
+    for round in 0..5 {
+        let voter = format!("voter-{round}");
+        fixture.vote(&voter, fixture.election).await;
+        fixture.vote(&voter, second).await;
+        let outcomes = futures::future::join_all((0..4).map(|_| fixture.notify(&voter))).await;
+        let delivered = outcomes
+            .iter()
+            .filter(|outcome| **outcome == Notified::Delivered)
+            .count();
+        assert_eq!(delivered, 1, "{outcomes:?}");
+        for outcome in &outcomes {
+            assert!(matches!(
+                outcome,
+                Notified::Delivered
+                    | Notified::Nothing("waiting")
+                    | Notified::Nothing("nothing_pending")
+            ));
+        }
     }
-    assert_eq!(endpoint.bodies().len(), 3);
+    assert_eq!(endpoint.bodies().len(), 5);
 }
 
 #[tokio::test]
@@ -187,13 +280,32 @@ async fn a_vote_in_progress_is_waited_for_until_the_window_ends() {
     let vote = fixture
         .vote_as("voter-1", fixture.election, CastVoteStatus::InProgress)
         .await;
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 1));
-    fixture.set_attempts(vote, 3).await;
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 4));
+    let before = Utc::now();
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("waiting_for_confirmation")
+    );
+    let state = fixture.state(vote).await;
+    assert_eq!((state.status, state.id), (Some(Status::Pending), None));
+    let next = state.next_attempt_at.unwrap();
+    assert!(next > before && next <= Utc::now() + ChronoDuration::seconds(1));
+    // Decided on again before then, it is left as it is.
+    fixture
+        .set_state(
+            vote,
+            &State::pending(None, Utc::now() + ChronoDuration::seconds(60)),
+        )
+        .await;
+    let waiting = fixture.state(vote).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("waiting_for_confirmation")
+    );
+    assert_eq!(fixture.state(vote).await, waiting);
     assert!(endpoint.bodies().is_empty());
-    // Once it is confirmed, the next attempt sends its notification.
+    // Once it is confirmed, the next decision sends the notification.
     fixture.set_status(vote, CastVoteStatus::Valid).await;
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
 
     // One that is never confirmed is given up when its window ends.
     let unconfirmed = fixture
@@ -201,20 +313,23 @@ async fn a_vote_in_progress_is_waited_for_until_the_window_ends() {
         .await;
     fixture.age(unconfirmed, 3601.0).await;
     assert_eq!(
-        fixture.notify(unconfirmed, "voter-2").await,
-        Notified::Expired
+        fixture.notify("voter-2").await,
+        Notified::Nothing("no_notification")
     );
-    // A discarded vote, and one that is not there, have no notification.
+    assert_eq!(fixture.state(unconfirmed).await, not_due());
+    // A discarded vote finishes nobody, and a voter with no vote has nothing
+    // pending.
     let discarded = fixture
         .vote_as("voter-2", fixture.election, CastVoteStatus::Discarded)
         .await;
     assert_eq!(
-        fixture.notify(discarded, "voter-2").await,
-        Notified::Nothing("vote_not_valid")
+        fixture.notify("voter-2").await,
+        Notified::Nothing("no_notification")
     );
+    assert_eq!(fixture.state(discarded).await, not_due());
     assert_eq!(
-        fixture.notify(Uuid::new_v4(), "voter-2").await,
-        Notified::Nothing("no_vote")
+        fixture.notify("nobody").await,
+        Notified::Nothing("nothing_pending")
     );
     assert_eq!(endpoint.bodies().len(), 1);
 }
@@ -233,26 +348,48 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
 
     let vote = fixture.vote("voter-1", fixture.election).await;
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 1));
-    // The delay the endpoint asks for replaces the backoff.
+    let id = Some(fixture.notification_id("voter-1"));
+    let before = Utc::now();
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
+    let state = fixture.state(vote).await;
+    assert_eq!((state.status, state.id), (Some(Status::Pending), id));
+    assert!(state.next_attempt_at.unwrap() >= before + ChronoDuration::seconds(1));
+    // Not before its time.
+    let later = State::pending(id, Utc::now() + ChronoDuration::seconds(60));
+    fixture.set_state(vote, &later).await;
     assert_eq!(
-        fixture.notify(vote, "voter-1").await,
+        fixture.notify("voter-1").await,
+        Notified::Nothing("waiting")
+    );
+    assert_eq!(endpoint.bodies().len(), 1);
+    // A longer delay the endpoint asks for wins over the backoff.
+    fixture.come_due(vote).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
         Notified::Retry(Duration::from_secs(RETRY_AFTER_SECS))
     );
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 3));
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
+    fixture.come_due(vote).await;
+    assert!(matches!(
+        fixture.notify("voter-1").await,
+        Notified::Retry(_)
+    ));
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(
+        fixture.state(vote).await,
+        State::settled(Status::Delivered, id)
+    );
     // Every attempt names the same notification.
-    let bodies = endpoint.bodies();
-    assert_eq!(bodies.len(), 4);
-    for jws in &bodies {
-        assert_eq!(
-            verified_claims(jws, &fixture.public_keys[0])["jti"],
-            json!(fixture.notification_id("voter-1"))
-        );
+    let claims = fixture.claims(&endpoint);
+    assert_eq!(claims.len(), 4);
+    for claims in &claims {
+        assert_eq!(claims["jti"], json!(id));
     }
 
     let refused = fixture.vote("voter-2", fixture.election).await;
-    assert_eq!(fixture.notify(refused, "voter-2").await, Notified::Failed);
+    assert_eq!(fixture.notify("voter-2").await, Notified::Failed);
+    assert_eq!(fixture.status(refused).await, Some(Status::Failed));
     assert_eq!(endpoint.bodies().len(), 5);
 }
 
@@ -266,34 +403,45 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
 
     let fixture = Fixture::new(&url, one_key(), 3600).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 1));
-    // The longest wait between two attempts.
-    fixture.set_attempts(vote, 29).await;
-    assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 30));
-    let Notified::Retry(longest) = fixture.notify(vote, "voter-1").await else {
-        panic!("not retried");
-    };
-    assert!(longest <= MAX_DELAY);
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
+    // The delay grows with the notification's age, up to the longest.
+    fixture.age(vote, 100.0).await;
+    fixture.come_due(vote).await;
+    let outcome = fixture.notify("voter-1").await;
+    assert!(
+        is_backoff(&outcome, Duration::from_secs(100)),
+        "{outcome:?}"
+    );
+    // 1100 s old: the longest delay, and the window still has 2500 s.
+    fixture.age(vote, 1000.0).await;
+    fixture.come_due(vote).await;
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, MAX_DELAY), "{outcome:?}");
 
     // The window is counted from the vote. A retry that would come after it
-    // is not made: the attempt is the last.
-    fixture.age(vote, 3590.0).await;
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Expired);
+    // is not made: the attempt is the last. 3300 s old, the window has 300 s
+    // left, less than the shortest delay with jitter.
+    fixture.age(vote, 2200.0).await;
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
+    assert_eq!(fixture.status(vote).await, Some(Status::Expired));
     // And after the window nothing is sent at all, also for a vote the
-    // review sends late.
+    // review finds late.
     let endpoint = MockEndpoint::start(&[]).await;
     fixture
         .change_settings(|settings| settings["webhook"]["endpoint"] = json!(endpoint.url))
         .await;
     fixture.reopen(vote).await;
-    fixture.age(vote, 20.0).await;
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Expired);
+    fixture.age(vote, 320.0).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
+    assert_eq!(fixture.status(vote).await, Some(Status::Expired));
     assert!(endpoint.bodies().is_empty());
 
-    // With no window, the first attempt finds the notification expired.
+    // With no window, the first decision finds the notification expired.
     let expiring = Fixture::new(&endpoint.url, one_key(), 0).await;
-    let vote = expiring.vote("voter-2", expiring.election).await;
-    assert_eq!(expiring.notify(vote, "voter-2").await, Notified::Expired);
+    expiring.vote("voter-2", expiring.election).await;
+    assert_eq!(expiring.notify("voter-2").await, Notified::Expired);
     assert!(endpoint.bodies().is_empty());
 }
 
@@ -310,11 +458,11 @@ async fn a_new_key_signs_from_its_active_from() {
     // Both public keys can be handed over before the second one signs.
     assert_eq!(fixture.public_keys.len(), 2);
 
-    let vote = fixture.vote("voter-1", fixture.election).await;
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
+    fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
     tokio::time::sleep(Duration::from_millis(1600)).await;
-    let vote = fixture.vote("voter-2", fixture.election).await;
-    assert_eq!(fixture.notify(vote, "voter-2").await, Notified::Delivered);
+    fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
 
     let kids: Vec<String> = endpoint
         .bodies()
@@ -338,8 +486,8 @@ async fn tenants_sign_with_their_own_keys() {
     for voter in 0..8 {
         for fixture in [&first, &second] {
             let name = format!("voter-{voter}");
-            let vote = fixture.vote(&name, fixture.election).await;
-            attempts.push(async move { fixture.notify(vote, &name).await });
+            fixture.vote(&name, fixture.election).await;
+            attempts.push(async move { fixture.notify(&name).await });
         }
     }
     // The tasks of both tenants run at once.
@@ -380,8 +528,8 @@ async fn the_election_events_of_a_tenant_share_its_settings_and_keys() {
     let first = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let second = first.another_event().await;
     for fixture in [&first, &second] {
-        let vote = fixture.vote("voter-0", fixture.election).await;
-        assert_eq!(fixture.notify(vote, "voter-0").await, Notified::Delivered);
+        fixture.vote("voter-0", fixture.election).await;
+        assert_eq!(fixture.notify("voter-0").await, Notified::Delivered);
     }
 
     // Both go to the tenant's endpoint, signed with its key, each with the
@@ -425,8 +573,8 @@ async fn the_settings_are_read_from_the_tenant() {
     let read = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(read.webhook.audience, "receiver");
     // Settings that cannot be read in full still enable vote notifications
-    // when their policy can, so that no vote goes without its marker while
-    // they are being corrected.
+    // when their policy can, so that no vote goes without its pending
+    // notification while they are being corrected.
     fixture
         .set_tenant_settings(json!({ SETTINGS_KEY: {"policy": "enabled", "extra": 1} }))
         .await;
@@ -461,102 +609,350 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     let vote = fixture.vote("voter-1", fixture.election).await;
     let tenant_settings = fixture.tenant_settings().await;
 
-    // The settings name a key that is not in the secrets.
+    // The settings name no key that is in the secrets: nothing can sign.
     fixture
         .change_settings(|settings| settings["keys"][0]["kid"] = json!("key-missing"))
         .await;
-    assert_eq!(
-        fixture.notify(vote, "voter-1").await,
-        Notified::Retry(MAX_DELAY)
-    );
-    // They have no webhook.
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
+    // They have no webhook, or cannot be read: every pending vote of the
+    // voter waits for the longest delay.
     fixture.set_tenant_settings(tenant_settings.clone()).await;
     fixture
         .change_settings(|settings| {
             settings.as_object_mut().unwrap().remove("webhook");
         })
         .await;
-    assert_eq!(
-        fixture.notify(vote, "voter-1").await,
-        Notified::Retry(MAX_DELAY)
-    );
-    // They cannot be read.
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
     fixture
         .set_tenant_settings(json!({ SETTINGS_KEY: "{not json" }))
         .await;
-    assert_eq!(
-        fixture.notify(vote, "voter-1").await,
-        Notified::Retry(MAX_DELAY)
-    );
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
+    assert_eq!(fixture.status(vote).await, Some(Status::Pending));
     assert!(endpoint.bodies().is_empty());
+
+    // A notification that is being sent keeps its claim: only the votes to
+    // be decided on are put off.
+    let id = Some(fixture.notification_id("voter-1"));
+    let claim = State::pending(id, Utc::now() + ChronoDuration::seconds(60));
+    fixture.set_state(vote, &claim).await;
+    let claimed = fixture.state(vote).await;
+    let revote = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
+    assert_eq!(fixture.state(vote).await, claimed);
+    let put_off = fixture.state(revote).await;
+    assert_eq!((put_off.status, put_off.id), (Some(Status::Pending), None));
+    assert!(put_off.next_attempt_at.unwrap() > Utc::now() + ChronoDuration::minutes(10));
 
     // Once the settings are right again, the next attempt delivers it.
     fixture.set_tenant_settings(tenant_settings).await;
-    assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    assert_eq!(fixture.state(revote).await, not_due());
     assert_eq!(endpoint.bodies().len(), 1);
 
     // A tenant whose settings were removed has no notifications.
     let later = fixture.vote("voter-2", fixture.election).await;
     fixture.set_tenant_settings(json!({})).await;
     assert_eq!(
-        fixture.notify(later, "voter-2").await,
-        Notified::Nothing("no_settings")
+        fixture.notify("voter-2").await,
+        Notified::Nothing("disabled")
     );
+    assert_eq!(fixture.state(later).await, not_due());
     assert_eq!(endpoint.bodies().len(), 1);
 }
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
-    let endpoint = MockEndpoint::start(&[]).await;
+    let endpoint = MockEndpoint::start(&[(503, "")]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
 
-    // The election event turns them off after the vote was cast.
+    // The election event turns them off with a vote not decided on yet, and
+    // with a notification to be sent again.
     let vote = fixture.vote("voter-1", fixture.election).await;
+    let retried = fixture.vote("voter-2", fixture.election).await;
+    assert!(matches!(
+        fixture.notify("voter-2").await,
+        Notified::Retry(_)
+    ));
     fixture
         .set_event_policy(VoteNotificationPolicy::Disabled)
         .await;
-    assert_eq!(
-        fixture.notify(vote, "voter-1").await,
-        Notified::Nothing(DISABLED)
-    );
-    let marker = fixture.marker(vote).await.unwrap();
-    assert_eq!(marker.status, Status::NotDue);
-    assert_eq!(marker.reason.as_deref(), Some(DISABLED));
-    // Turning them on again does not send it.
+    fixture.come_due(retried).await;
+    for (voter, vote) in [("voter-1", vote), ("voter-2", retried)] {
+        assert_eq!(fixture.notify(voter).await, Notified::Nothing("disabled"));
+        assert_eq!(fixture.state(vote).await, not_due());
+    }
+    // Turning them on again does not send them.
     fixture
         .set_event_policy(VoteNotificationPolicy::AllBallotsCast)
         .await;
-    assert_eq!(
-        fixture.notify(vote, "voter-1").await,
-        Notified::Nothing("settled")
-    );
+    for voter in ["voter-1", "voter-2"] {
+        assert_eq!(
+            fixture.notify(voter).await,
+            Notified::Nothing("nothing_pending")
+        );
+    }
 
     // The tenant turns them off: no election event of it notifies, and the
     // rest of its settings are kept.
-    let later = fixture.vote("voter-2", fixture.election).await;
+    let later = fixture.vote("voter-3", fixture.election).await;
     fixture
         .change_settings(|settings| settings["policy"] = json!("disabled"))
         .await;
     assert!(!fixture.is_enabled(&fixture.tenant).await);
     assert_eq!(
-        fixture.notify(later, "voter-2").await,
-        Notified::Nothing(DISABLED)
+        fixture.notify("voter-3").await,
+        Notified::Nothing("disabled")
     );
+    assert_eq!(fixture.state(later).await, not_due());
     let kept = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(kept.keys.len(), 1);
     // So does a tenant whose settings have no policy.
-    let last = fixture.vote("voter-3", fixture.election).await;
+    fixture.vote("voter-4", fixture.election).await;
     fixture
         .change_settings(|settings| {
             settings.as_object_mut().unwrap().remove("policy");
         })
         .await;
     assert_eq!(
-        fixture.notify(last, "voter-3").await,
-        Notified::Nothing(DISABLED)
+        fixture.notify("voter-4").await,
+        Notified::Nothing("disabled")
     );
-    assert!(endpoint.bodies().is_empty());
+    assert_eq!(endpoint.bodies().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn each_election_is_notified_of_on_its_own_when_the_event_says_so() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = fixture.add_election().await;
+    let elections = [fixture.election, second];
+    fixture
+        .set_event_policy(VoteNotificationPolicy::EachElection)
+        .await;
+
+    // The first ballot notifies with a ballot still left to cast, and the
+    // second gives a notification of its own.
+    for election in elections {
+        let vote = fixture.vote("voter-1", election).await;
+        assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+        let id = fixture.election_notification_id("voter-1", Some(election), None);
+        assert_eq!(
+            fixture.state(vote).await,
+            State::settled(Status::Delivered, Some(id))
+        );
+    }
+    // A revote in an election already notified of gives nothing.
+    let revote = fixture.vote("voter-1", second).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("already_notified")
+    );
+    assert_eq!(fixture.state(revote).await, not_due());
+
+    // Votes whose tasks were lost: one task sends both notifications.
+    for election in elections {
+        fixture.vote("voter-2", election).await;
+    }
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
+    assert_eq!(
+        fixture.notify("voter-2").await,
+        Notified::Nothing("nothing_pending")
+    );
+
+    let claims = fixture.claims(&endpoint);
+    assert_eq!(claims.len(), 4);
+    for (index, claims) in claims.iter().enumerate() {
+        let voter = ["voter-1", "voter-2"][index / 2];
+        let election = elections[index % 2];
+        let id = fixture.election_notification_id(voter, Some(election), None);
+        assert_eq!(claims["voter_id"], json!(username_of(voter)));
+        assert_eq!(claims["election_id"], json!(election));
+        assert_eq!(claims["jti"], json!(id));
+        assert_eq!(claims["jti"], claims["notification_id"]);
+    }
+    assert_ne!(claims[0]["jti"], claims[1]["jti"]);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_notifications_of_a_voter_stop_at_the_first_to_be_sent_again() {
+    let endpoint =
+        MockEndpoint::start(&[(422, r#"{"code":"unknown_voter"}"#), (503, ""), (503, "")]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture
+        .set_event_policy(VoteNotificationPolicy::EachElection)
+        .await;
+    let mut votes = vec![fixture.vote("voter-1", fixture.election).await];
+    for _ in 0..3 {
+        let election = fixture.add_election().await;
+        votes.push(fixture.vote("voter-1", election).await);
+    }
+
+    // The first is refused, which is final. The second has to be sent again:
+    // the endpoint is not asked about the ones left.
+    assert!(matches!(
+        fixture.notify("voter-1").await,
+        Notified::Retry(_)
+    ));
+    assert_eq!(endpoint.bodies().len(), 2);
+    assert_eq!(fixture.status(votes[0]).await, Some(Status::Failed));
+    let now = Utc::now();
+    assert!(fixture.state(votes[1]).await.is_held(now));
+    for vote in &votes[2..] {
+        let left = fixture.state(*vote).await;
+        assert!(left.is_due(now) && left.id.is_some(), "{left:?}");
+    }
+    // Their voter is due for the review, which sends the next one.
+    assert_eq!(fixture.due(100_000).await, ["voter-1"]);
+    assert!(matches!(
+        fixture.notify("voter-1").await,
+        Notified::Retry(_)
+    ));
+    assert_eq!(endpoint.bodies().len(), 3);
+
+    // The endpoint is back: one task sends all that are due.
+    for vote in &votes[1..] {
+        fixture.come_due(*vote).await;
+    }
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    for vote in &votes[1..] {
+        assert_eq!(fixture.status(*vote).await, Some(Status::Delivered));
+    }
+    let sent: Vec<Value> = fixture
+        .claims(&endpoint)
+        .iter()
+        .map(|claims| claims["election_id"].clone())
+        .collect();
+    assert_eq!(sent.len(), 6);
+    assert!(fixture.due(100_000).await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_revote_is_notified_of_when_the_event_notifies_of_every_vote() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture
+        .set_event_policies(
+            VoteNotificationPolicy::AllBallotsCast,
+            VoteNotificationRevotePolicy::EveryVote,
+        )
+        .await;
+    fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let revote = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    // The revote decided on again sends the same notification.
+    fixture.reopen(revote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+
+    let claims = fixture.claims(&endpoint);
+    let again = fixture.election_notification_id("voter-1", None, Some(revote));
+    assert_eq!(
+        claims
+            .iter()
+            .map(|claims| claims["jti"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!(fixture.notification_id("voter-1")),
+            json!(again),
+            json!(again)
+        ]
+    );
+    assert!(fixture.reports_the_time_of(&claims[1], revote).await);
+    assert_eq!(claims[1].get("election_id"), None);
+
+    // With each election notified of on its own, the revote names it too.
+    fixture
+        .set_event_policies(
+            VoteNotificationPolicy::EachElection,
+            VoteNotificationRevotePolicy::EveryVote,
+        )
+        .await;
+    let later = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let claims = fixture.claims(&endpoint);
+    let id = fixture.election_notification_id("voter-1", Some(fixture.election), Some(later));
+    assert_eq!(claims[3]["election_id"], json!(fixture.election));
+    assert_eq!(claims[3]["jti"], json!(id));
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_notification_is_not_sent_once_its_vote_is_discarded() {
+    let endpoint = MockEndpoint::start(&[(503, ""), (503, "")]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let mut votes = Vec::new();
+    for voter in ["voter-1", "voter-2"] {
+        votes.push(fixture.vote(voter, fixture.election).await);
+        assert!(matches!(fixture.notify(voter).await, Notified::Retry(_)));
+    }
+
+    // The voter has no valid vote left.
+    fixture
+        .set_status(votes[0], CastVoteStatus::Discarded)
+        .await;
+    fixture.come_due(votes[0]).await;
+    assert_eq!(
+        fixture.notify("voter-1").await,
+        Notified::Nothing("no_notification")
+    );
+    assert_eq!(fixture.state(votes[0]).await, not_due());
+    // They vote again: it is sent with that vote.
+    let revote = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+
+    // A voter who votes again while the notification of their discarded vote
+    // waits to be sent again is notified of once too.
+    fixture
+        .set_status(votes[1], CastVoteStatus::Discarded)
+        .await;
+    let kept = fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(
+        fixture.notify("voter-2").await,
+        Notified::Nothing("waiting")
+    );
+    fixture.come_due(votes[1]).await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
+
+    let claims = fixture.claims(&endpoint);
+    assert_eq!(claims.len(), 4);
+    assert!(fixture.reports_the_time_of(&claims[2], revote).await);
+    assert!(fixture.reports_the_time_of(&claims[3], kept).await);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_key_that_cannot_be_read_does_not_stop_the_others() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    // Entries of keys that are not in the secrets: the next key, added
+    // before it is imported, and one that would already sign.
+    fixture
+        .change_settings(|settings| {
+            let keys = settings["keys"].as_array_mut().unwrap();
+            for (kid, active_from) in [
+                ("key-next", Utc::now() + ChronoDuration::days(1)),
+                ("key-missing", Utc::now() - ChronoDuration::minutes(1)),
+            ] {
+                keys.push(json!(key(kid, active_from)));
+            }
+        })
+        .await;
+    fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let kids: Vec<String> = endpoint
+        .bodies()
+        .iter()
+        .map(|jws| decode_header(jws).unwrap().kid.unwrap())
+        .collect();
+    assert_eq!(kids, ["key-1"]);
 }
 
 #[tokio::test]
@@ -586,96 +982,4 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
     )
     .await
     .is_err());
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable devenv database fixture"]
-async fn each_election_is_notified_of_on_its_own_when_the_event_says_so() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    let second = fixture.add_election().await;
-    fixture
-        .set_event_policy(VoteNotificationPolicy::EachElection)
-        .await;
-
-    // The first ballot notifies with a ballot still left to cast, and the
-    // second gives a notification of its own.
-    for election in [fixture.election, second] {
-        let vote = fixture.vote("voter-1", election).await;
-        assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
-    }
-    // A revote in an election already notified of gives nothing.
-    let revote = fixture.vote("voter-1", second).await;
-    assert_eq!(
-        fixture.notify(revote, "voter-1").await,
-        Notified::Nothing("duplicate")
-    );
-
-    let claims: Vec<Value> = endpoint
-        .bodies()
-        .iter()
-        .map(|jws| verified_claims(jws, &fixture.public_keys[0]))
-        .collect();
-    assert_eq!(claims.len(), 2);
-    for (claims, election) in claims.iter().zip([fixture.election, second]) {
-        assert_eq!(claims["election_id"], json!(election));
-        assert_eq!(
-            claims["jti"],
-            json!(fixture.election_notification_id("voter-1", Some(election), None))
-        );
-        assert_eq!(claims["jti"], claims["notification_id"]);
-    }
-    assert_ne!(claims[0]["jti"], claims[1]["jti"]);
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable devenv database fixture"]
-async fn a_revote_is_notified_of_when_the_event_notifies_of_every_vote() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture
-        .set_event_policies(
-            VoteNotificationPolicy::AllBallotsCast,
-            VoteNotificationRevotePolicy::EveryVote,
-        )
-        .await;
-    let first = fixture.vote("voter-1", fixture.election).await;
-    assert_eq!(fixture.notify(first, "voter-1").await, Notified::Delivered);
-    let revote = fixture.vote("voter-1", fixture.election).await;
-    assert_eq!(fixture.notify(revote, "voter-1").await, Notified::Delivered);
-    // The task of the revote run again sends the same notification.
-    fixture.reopen(revote).await;
-    assert_eq!(fixture.notify(revote, "voter-1").await, Notified::Delivered);
-
-    let ids: Vec<Value> = endpoint
-        .bodies()
-        .iter()
-        .map(|jws| verified_claims(jws, &fixture.public_keys[0])["jti"].clone())
-        .collect();
-    let again = json!(fixture.election_notification_id("voter-1", None, Some(revote)));
-    assert_eq!(
-        ids,
-        [
-            json!(fixture.notification_id("voter-1")),
-            again.clone(),
-            again
-        ]
-    );
-
-    // With each election notified of on its own, the revote names it too.
-    fixture
-        .set_event_policies(
-            VoteNotificationPolicy::EachElection,
-            VoteNotificationRevotePolicy::EveryVote,
-        )
-        .await;
-    let later = fixture.vote("voter-1", fixture.election).await;
-    assert_eq!(fixture.notify(later, "voter-1").await, Notified::Delivered);
-    let bodies = endpoint.bodies();
-    let claims = verified_claims(bodies.last().unwrap(), &fixture.public_keys[0]);
-    assert_eq!(claims["election_id"], json!(fixture.election));
-    assert_eq!(
-        claims["jti"],
-        json!(fixture.election_notification_id("voter-1", Some(fixture.election), Some(later)))
-    );
 }

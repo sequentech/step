@@ -48,8 +48,9 @@ Notifications are off until two policies turn them on:
    [the election event's data](../../02-election-event/03-election_management_election-event_data.md).
 
 A vote is notified of only when both are on when it is cast. A vote cast
-while either is disabled is never notified of, and turning a policy off
-stops the notifications that were still being retried.
+while either is disabled is not notified of, unless the voter votes again
+once both are on. Turning a policy off stops the notifications that were
+still being retried.
 
 ### Receiver
 

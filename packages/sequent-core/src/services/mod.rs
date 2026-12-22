@@ -28,6 +28,7 @@ pub mod generate_urls;
 
 pub mod tally_sheet_validation;
 pub mod translations;
+pub mod voting_availability;
 
 #[cfg(feature = "keycloak")]
 pub mod replace_uuids;

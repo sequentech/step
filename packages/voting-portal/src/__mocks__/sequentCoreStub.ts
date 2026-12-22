@@ -302,3 +302,37 @@ export const sort_candidates_list_js = <Candidate extends IStubSortableCandidate
     }
     return sorted
 }
+
+interface IStubStatus {
+    voting_status?: string
+    kiosk_voting_status?: string
+    early_voting_status?: string
+}
+
+/**
+ * `is_election_open_for_voting_js`, the rule of sequent-core's
+ * `services::voting_availability`, whose tests pin it.
+ */
+export const is_election_open_for_voting_js = (
+    electionStatus: IStubStatus | null,
+    eventStatus: IStubStatus | null,
+    channels: {online?: boolean; kiosk?: boolean} | null,
+    areaPresentation: {allow_early_voting?: string | null} | null,
+    isKiosk: boolean
+): boolean => {
+    if (isKiosk) {
+        return (
+            channels?.kiosk !== false &&
+            electionStatus?.kiosk_voting_status === "OPEN" &&
+            eventStatus?.kiosk_voting_status === "OPEN"
+        )
+    }
+    if (channels?.online === false) return false
+    return (
+        (electionStatus?.voting_status === "OPEN" && eventStatus?.voting_status === "OPEN") ||
+        ((electionStatus?.voting_status ?? "NOT_STARTED") === "NOT_STARTED" &&
+            areaPresentation?.allow_early_voting === "allow_early_voting" &&
+            electionStatus?.early_voting_status === "OPEN" &&
+            eventStatus?.early_voting_status === "OPEN")
+    )
+}

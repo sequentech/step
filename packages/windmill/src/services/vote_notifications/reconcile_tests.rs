@@ -7,6 +7,7 @@
 
 use super::notify::Notified;
 use super::reconcile::reconcile_votes;
+use super::status::State;
 use super::test_fixture::{
     one_key, username_of, verified_claims, verified_reconciliation, Fixture, MockEndpoint, DAY,
 };
@@ -35,13 +36,10 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
     // The first is refused and the second delivered. The third revotes
     // after finishing; no task of theirs ever ran. The fourth has one
     // election left, and the fifth has no username.
-    let refused = finish("voter-1").await;
-    assert_eq!(fixture.notify(refused, "voter-1").await, Notified::Failed);
-    let delivered = finish("voter-2").await;
-    assert_eq!(
-        fixture.notify(delivered, "voter-2").await,
-        Notified::Delivered
-    );
+    finish("voter-1").await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Failed);
+    finish("voter-2").await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
     let unsent = finish("voter-3").await;
     fixture.vote("voter-3", fixture.election).await;
     fixture.vote("voter-4", second).await;
@@ -74,45 +72,28 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
     );
     assert_eq!(claims["total_voters"], json!(3));
     assert_eq!(claims["election_event_id"], json!(fixture.event));
-    let listed: Vec<(&str, &str)> = claims["votes"]
+    let listed: Vec<(Value, Value)> = claims["votes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|vote| {
-            (
-                vote["voter_id"].as_str().unwrap(),
-                vote["notification_id"].as_str().unwrap(),
-            )
-        })
+        .map(|vote| (vote["voter_id"].clone(), vote["notification_id"].clone()))
         .collect();
-    let expected: Vec<(String, String)> = ["voter-1", "voter-2", "voter-3"]
-        .iter()
-        .map(|voter| (username_of(voter), fixture.notification_id(voter)))
-        .collect();
-    assert_eq!(
-        listed,
-        expected
-            .iter()
-            .map(|(voter, id)| (voter.as_str(), id.as_str()))
-            .collect::<Vec<_>>()
-    );
+    let expected = ["voter-1", "voter-2", "voter-3"].map(|voter| {
+        (
+            json!(username_of(voter)),
+            json!(fixture.notification_id(voter)),
+        )
+    });
+    assert_eq!(listed, expected);
     // The IDs are the ones the notifications carried.
     let sent: Vec<Value> = endpoint
         .bodies()
         .iter()
         .map(|jws| verified_claims(jws, &fixture.public_keys[0])["jti"].clone())
         .collect();
-    assert_eq!(sent, [json!(expected[0].1), json!(expected[1].1)]);
+    assert_eq!(sent, [expected[0].1.clone(), expected[1].1.clone()]);
     // Each voter is listed at the time of the vote that finished them.
-    let finished_at: DateTime<Utc> = fixture
-        .client
-        .query_one(
-            "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
-            &[&unsent],
-        )
-        .await
-        .unwrap()
-        .get(0);
+    let finished_at = fixture.cast_at(unsent).await;
     let voted_at = claims["votes"][2]["voted_at"]
         .as_str()
         .unwrap()
@@ -149,12 +130,23 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
         )
         .await;
     fixture.vote("unscoped", fixture.election).await;
-    // Votes from before the election event had vote notifications have no
-    // marker: their voter has all the area's elections to vote in.
-    let early = fixture.vote("early", fixture.election).await;
-    fixture.set_marker(early, None).await;
-    let early = fixture.vote("early", second).await;
-    fixture.set_marker(early, None).await;
+    // Votes from before the tenant had vote notifications do not name the
+    // session's elections: their voter has all the area's elections to vote
+    // in.
+    let mut early = Uuid::nil();
+    for election in [fixture.election, second] {
+        early = fixture.vote("early", election).await;
+        fixture.set_state(early, &State::default()).await;
+        fixture
+            .client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET annotations = annotations - 'vote_notification' WHERE id = $1",
+                &[&early],
+            )
+            .await
+            .unwrap();
+    }
 
     let votes = fixture.valid_votes().await;
     let usernames: HashMap<String, String> = ["scoped", "unscoped", "early"]
@@ -165,29 +157,15 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     assert_eq!(
         listed
             .iter()
-            .map(|notification| (notification.username.clone(), notification.id.to_string()))
+            .map(|notification| (notification.username.clone(), notification.id))
             .collect::<Vec<_>>(),
         [
             (username_of("scoped"), fixture.notification_id("scoped")),
             (username_of("early"), fixture.notification_id("early")),
         ]
     );
-    let voted_at = |vote: Uuid| {
-        let fixture = &fixture;
-        async move {
-            fixture
-                .client
-                .query_one(
-                    "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
-                    &[&vote],
-                )
-                .await
-                .unwrap()
-                .get::<_, DateTime<Utc>>(0)
-        }
-    };
-    assert_eq!(listed[0].voted_at, voted_at(finished).await);
-    assert_eq!(listed[1].voted_at, voted_at(early).await);
+    assert_eq!(listed[0].voted_at, fixture.cast_at(finished).await);
+    assert_eq!(listed[1].voted_at, fixture.cast_at(early).await);
 }
 
 #[tokio::test]
@@ -212,7 +190,7 @@ async fn the_reconciliation_follows_the_policies_of_the_election_event() {
                 .notifications(fixture.valid_votes().await, usernames)
                 .await
                 .into_iter()
-                .map(|notification| (notification.id.to_string(), notification.election_id))
+                .map(|notification| (notification.id, notification.election_id))
                 .collect::<Vec<_>>()
         }
     };
