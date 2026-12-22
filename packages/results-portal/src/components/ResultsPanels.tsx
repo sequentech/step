@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {Box, Chip, Stack, Typography} from "@mui/material"
-import {styled} from "@mui/material/styles"
+import {Box, Chip, Stack, Typography, type SxProps} from "@mui/material"
 import {ICandidatePresentation, parseEntityPresentation, useNumberFormat} from "@sequentech/ui-core"
 import {useTranslation} from "react-i18next"
 import {ResultsRow, ResultsSqliteDataset, ResultsSqlNumber} from "@/types/results"
@@ -13,9 +12,6 @@ import {translatedLabel} from "@/services/resultLabels"
 import {orderResultCandidates} from "@/services/resultsOrdering"
 
 const NO_VALUE = "-"
-
-/** A text without the space that the theme leaves around paragraphs. */
-export const Text = styled(Typography)({margin: 0}) as typeof Typography
 
 type Count = ResultsSqlNumber | undefined
 
@@ -37,10 +33,13 @@ const useFigureFormat = () => {
     }
 }
 
-export const ResultsPanel: React.FC<{className: string; children: React.ReactNode}> = ({
-    className,
-    children,
-}) => (
+interface ResultsPanelProps {
+    className: string
+    children: React.ReactNode
+    sx?: SxProps
+}
+
+export const ResultsPanel: React.FC<ResultsPanelProps> = ({className, children, sx}) => (
     <Stack
         className={`seq-results-panel ${className}`}
         component="section"
@@ -51,6 +50,7 @@ export const ResultsPanel: React.FC<{className: string; children: React.ReactNod
             borderColor: "divider",
             borderRadius: 1,
             bgcolor: "background.paper",
+            ...sx,
         }}
     >
         {children}
@@ -77,8 +77,8 @@ const Figures: React.FC<FiguresProps> = ({votes, eligibleVoters}) => {
             component="dl"
             sx={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-                gap: 1.5,
+                gridTemplateColumns: {xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))"},
+                gap: {xs: 0.5, sm: 1.5},
                 m: 0,
             }}
         >
@@ -86,12 +86,21 @@ const Figures: React.FC<FiguresProps> = ({votes, eligibleVoters}) => {
                 <Box
                     key={name}
                     className={`seq-results-figure seq-results-figure--${name}`}
-                    sx={{p: 1.5, borderRadius: 1, bgcolor: "grey.100"}}
+                    sx={{
+                        display: {xs: "flex", sm: "block"},
+                        alignItems: "baseline",
+                        justifyContent: "space-between",
+                        columnGap: 1,
+                        px: 1.5,
+                        py: {xs: 0.75, sm: 1.5},
+                        borderRadius: 1,
+                        bgcolor: "grey.100",
+                    }}
                 >
-                    <Text component="dt" variant="body2" color="text.secondary">
+                    <Typography component="dt" variant="body2" color="text.secondary">
                         {label}
-                    </Text>
-                    <Typography component="dd" variant="h5" sx={{m: 0, fontWeight: 700}}>
+                    </Typography>
+                    <Typography component="dd" variant="h5" sx={{m: 0}}>
                         {value}
                     </Typography>
                 </Box>
@@ -190,13 +199,17 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
             ].join(" ")}
         >
             <Box className="seq-results-contest__header">
-                <Text className="seq-results-contest__meta" variant="body2" color="text.secondary">
+                <Typography
+                    className="seq-results-contest__meta"
+                    variant="body2"
+                    color="text.secondary"
+                >
                     {translatedLabel(
                         findRow(dataset.election, electionId),
                         locale,
                         t("resultsPortal.fallbackElectionName")
                     )}
-                </Text>
+                </Typography>
                 <Typography
                     id={titleId}
                     className="seq-results-contest__title"
@@ -211,9 +224,9 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                 </Typography>
             </Box>
             {contest?.is_acclaimed ? (
-                <Text className="seq-results-contest__acclamation-note">
+                <Typography className="seq-results-contest__acclamation-note">
                     {t("resultsPortal.acclamationNote")}
-                </Text>
+                </Typography>
             ) : (
                 <Figures votes={result?.total_votes} eligibleVoters={result?.elegible_census} />
             )}
@@ -224,14 +237,24 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                 sx={{
                     "borderCollapse": "collapse",
                     "width": "100%",
+                    "fontVariantNumeric": "tabular-nums",
                     "& th, & td": {
                         borderBottom: "1px solid",
                         borderColor: "divider",
-                        px: 1,
-                        py: 1.25,
+                        width: {xs: 76, sm: 130},
+                        pl: 1.5,
+                        pr: 0,
+                        py: 1.5,
                         textAlign: "right",
                     },
-                    "& th:first-of-type": {textAlign: "left"},
+                    "& thead th": {
+                        color: "text.secondary",
+                        fontSize: 14,
+                        fontWeight: 600,
+                        lineHeight: 1.3,
+                        verticalAlign: "bottom",
+                    },
+                    "& th:first-of-type": {width: "auto", pl: 0, textAlign: "left"},
                 }}
             >
                 <thead>
@@ -253,7 +276,7 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                                 <Typography
                                     className="seq-results-candidate__name"
                                     component="span"
-                                    sx={{fontWeight: 600, mr: 1}}
+                                    sx={{fontWeight: 600, mr: 1, overflowWrap: "anywhere"}}
                                 >
                                     {translatedLabel(candidate, locale)}
                                 </Typography>
@@ -265,16 +288,17 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                                         label={t("resultsPortal.resultsAndParticipation.winner")}
                                     />
                                 )}
-                                <Text
+                                <Typography
                                     className="seq-results-candidate__description"
                                     variant="body2"
                                     color="text.secondary"
+                                    sx={{overflowWrap: "anywhere"}}
                                 >
                                     {translatedLabel(candidate, locale, "", "description")}
-                                </Text>
+                                </Typography>
                                 <Box
                                     className="seq-results-candidate__bar"
-                                    sx={{height: 8, mt: 0.75, borderRadius: 4, bgcolor: "grey.200"}}
+                                    sx={{height: 6, mt: 1, borderRadius: 1, bgcolor: "grey.200"}}
                                 >
                                     <Box
                                         className="seq-results-candidate__bar-value"
@@ -300,13 +324,13 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                 </tbody>
             </Box>
             {!contest?.is_acclaimed && (
-                <Text className="seq-results-contest__other-votes" variant="body2">
+                <Typography className="seq-results-contest__other-votes" variant="body2">
                     {t("resultsPortal.resultsAndParticipation.blankVotes")}:{" "}
                     <strong>{count(result?.total_blank_votes)}</strong>
                     {" · "}
                     {t("resultsPortal.resultsAndParticipation.invalidVotes")}:{" "}
                     <strong>{count(result?.total_invalid_votes)}</strong>
-                </Text>
+                </Typography>
             )}
         </ResultsPanel>
     )

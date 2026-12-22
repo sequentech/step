@@ -75,22 +75,45 @@ describe("CandidateResultsChart", () => {
             />
         )
 
-        const legendTexts = await waitFor(() => {
-            const nodes = container.querySelectorAll(".apexcharts-legend-text")
+        const slices = await waitFor(() => {
+            const nodes = container.querySelectorAll(".apexcharts-series")
             expect(nodes).toHaveLength(2)
             return nodes
         })
-        expect(legendTexts[0].textContent).toBe(MARKUP_NAME)
-        expect(legendTexts[1].textContent).toBe("Plain name")
-        expect(container.querySelector(".apexcharts-legend .candidate-name-markup")).toBeNull()
+        const legend = [...container.querySelectorAll(".seq-tally-results-chart-legend li")]
+        expect(legend.map(({textContent}) => textContent)).toEqual([MARKUP_NAME, "Plain name"])
 
-        fireEvent.mouseMove(container.querySelectorAll(".apexcharts-series")[0])
+        fireEvent.mouseMove(slices[0])
 
         await waitFor(() =>
             expect(
                 container.querySelector(".apexcharts-tooltip-text-y-label")?.textContent
             ).toContain(MARKUP_NAME)
         )
-        expect(container.querySelector(".apexcharts-tooltip .candidate-name-markup")).toBeNull()
+        expect(container.querySelector(".candidate-name-markup")).toBeNull()
+    })
+
+    it("shows the legend in the colours an event's CSS gives to the slices", async () => {
+        const css = document.createElement("style")
+        css.textContent = ".apexcharts-pie-slice-0 { fill: rgb(1, 2, 3); }"
+        document.head.append(css)
+
+        const {container} = render(
+            <CandidateResultsChart
+                chartName="Election - Contest"
+                results={[
+                    {id: "candidate-1", name: "Ann", castVotes: 3},
+                    {id: "candidate-2", name: "Ben", castVotes: 1},
+                ]}
+            />
+        )
+        const markerColors = () =>
+            [...container.querySelectorAll(".seq-tally-results-chart-legend span")].map(
+                (marker) => getComputedStyle(marker).backgroundColor
+            )
+        const [, secondColor] = markerColors()
+
+        await waitFor(() => expect(markerColors()).toEqual(["rgb(1, 2, 3)", secondColor]))
+        css.remove()
     })
 })

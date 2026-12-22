@@ -17,11 +17,15 @@ jest.mock("./ChartPanel", () => {
             series = [],
         }: {
             className?: string
-            options?: {tooltip?: {y?: {formatter?: (value: number) => string}}}
+            options?: {
+                colors?: string[]
+                tooltip?: {y?: {formatter?: (value: number) => string}}
+            }
             series?: number[]
         }) =>
             react.createElement("div", {
                 className,
+                "data-colors": options?.colors?.join("|"),
                 "data-tooltip-labels": series
                     .map((value) => options?.tooltip?.y?.formatter?.(value))
                     .join("|"),
@@ -40,13 +44,15 @@ jest.mock("@mui/x-data-grid", () => {
         DataGrid: ({
             rows,
             columns,
+            hideFooter,
         }: {
             rows: CandidateResultRow[]
             columns: GridColDef<CandidateResultRow>[]
+            hideFooter?: boolean
         }) =>
             react.createElement(
                 "table",
-                null,
+                {"data-hide-footer": hideFooter},
                 react.createElement(
                     "tbody",
                     null,
@@ -101,6 +107,7 @@ jest.mock(
 
 import {ENumberFormatPolicy, NumberFormatProvider} from "@sequentech/ui-core"
 import {CandidateResults} from "./CandidateResults"
+import {CHART_COLORS, CHART_REST_COLOR} from "./constants"
 
 const candidates: CandidateResultRow[] = [
     {
@@ -118,6 +125,13 @@ const candidates: CandidateResultRow[] = [
         winningPosition: null,
     },
 ]
+
+const manyCandidates = (count: number): CandidateResultRow[] =>
+    Array.from({length: count}, (_, index) => ({
+        id: `candidate-${index}`,
+        name: `Candidate ${index}`,
+        castVotes: count - index,
+    }))
 
 describe("CandidateResults", () => {
     it("writes candidate votes and percentages in the event's number format", () => {
@@ -144,5 +158,27 @@ describe("CandidateResults", () => {
         expect(markup).toContain('class="castVotes">10,999,999<')
         expect(markup).toContain('class="castVotesPercent">91.67%<')
         expect(markup).toContain('data-tooltip-labels="10,999,999|1,000,001"')
+    })
+
+    it("groups the candidates after the fifth in a grey slice", () => {
+        const markup = renderToStaticMarkup(
+            <CandidateResults candidates={manyCandidates(7)} chartName="Election - Contest" />
+        )
+
+        expect(markup).toContain('data-tooltip-labels="7|6|5|4|3|3"')
+        expect(markup).toContain(
+            `data-colors="${[...CHART_COLORS.slice(0, 5), CHART_REST_COLOR].join("|")}"`
+        )
+    })
+
+    it.each([
+        [10, true],
+        [11, false],
+    ])("with %i candidates, hides the pages: %s", (count, isHidden) => {
+        const markup = renderToStaticMarkup(
+            <CandidateResults candidates={manyCandidates(count)} chartName="Election - Contest" />
+        )
+
+        expect(markup).toContain(`data-hide-footer="${isHidden}"`)
     })
 })

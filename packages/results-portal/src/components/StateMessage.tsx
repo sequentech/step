@@ -25,12 +25,10 @@ export const StateMessage: React.FC<StateMessageProps> = ({
     <Box
         className={["seq-results-state-message", className].filter(Boolean).join(" ")}
         sx={{
-            width: "100%",
-            maxWidth: 760,
+            width: "min(760px, 100% - 32px)",
             mx: "auto",
-            my: {xs: 4, md: 8},
-            px: {xs: 2, sm: 3},
-            py: {xs: 4, sm: 5},
+            my: {xs: 2, md: 8},
+            p: {xs: 3, sm: 5},
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 1,
@@ -41,7 +39,7 @@ export const StateMessage: React.FC<StateMessageProps> = ({
             <Typography
                 className="seq-results-state-message__title"
                 component={titleComponent}
-                variant="h4"
+                variant="h5"
             >
                 {title}
             </Typography>

@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useMemo} from "react"
-import {Autocomplete, Box, Button, TextField, Typography} from "@mui/material"
+import {Autocomplete, Box, Button, Stack, TextField, Typography} from "@mui/material"
 import {toBCP47} from "@sequentech/ui-core"
 import {useTranslation} from "react-i18next"
 import {Area, AreaOption, areaPath, pathLabel, searchAreas} from "@/services/areas"
-import {ResultsPanel, Text} from "./ResultsPanels"
+import {ResultsPanel} from "./ResultsPanels"
 
 // The panel already spaces the fields out.
 const fieldStyle = {"& .MuiInputBase-root, & .MuiInputLabel-root": {my: 0}}
@@ -62,10 +62,25 @@ export const AreaPicker: React.FC<AreaPickerProps> = ({
     }, [areas, chosenArea, chosenRootId, firstLevel, locale, roots])
 
     return (
-        <ResultsPanel className="seq-results-lookup">
-            <Typography className="seq-results-lookup__title" component="h2" variant="h6">
-                {t("resultsPortal.areaLookup.title")}
-            </Typography>
+        <ResultsPanel className="seq-results-lookup" sx={{position: {md: "sticky"}, top: 16}}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between">
+                <Typography className="seq-results-lookup__title" component="h2" variant="h6">
+                    {t("resultsPortal.areaLookup.title")}
+                </Typography>
+                <Button
+                    className="seq-results-lookup__clear"
+                    variant="secondary"
+                    disabled={!chosenRootId && !chosenArea}
+                    onClick={() => onChoose()}
+                    sx={{
+                        "minHeight": 36,
+                        "borderRadius": 1,
+                        "&.Mui-disabled": {visibility: "hidden"},
+                    }}
+                >
+                    {t("resultsPortal.areaLookup.clear")}
+                </Button>
+            </Stack>
             {levels.map(({level, container, options, chosenId}) => (
                 <TextField
                     key={container?.id ?? "first"}
@@ -133,14 +148,6 @@ export const AreaPicker: React.FC<AreaPickerProps> = ({
                     />
                 )}
             />
-            <Button
-                className="seq-results-lookup__clear"
-                variant="secondary"
-                disabled={!chosenRootId && !chosenArea}
-                onClick={() => onChoose()}
-            >
-                {t("resultsPortal.areaLookup.clear")}
-            </Button>
         </ResultsPanel>
     )
 }

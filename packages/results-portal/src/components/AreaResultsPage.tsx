@@ -4,8 +4,8 @@
 
 import React, {useEffect, useMemo, useRef, useState} from "react"
 import {useSearchParams} from "react-router-dom"
-import {Box, Button, Stack, Typography} from "@mui/material"
-import {NumberFormatProvider, toBCP47} from "@sequentech/ui-core"
+import {Box, Button, Paper, Stack, Typography} from "@mui/material"
+import {NumberFormatProvider} from "@sequentech/ui-core"
 import {Loader} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {useJson} from "@/hooks/useJson"
@@ -21,15 +21,13 @@ import {
 import {publicBucketUrl} from "@/services/urls"
 import {ResultsAreaLookup, ResultsManifest, ResultsSqliteDataset} from "@/types/results"
 import {AreaPicker} from "./AreaPicker"
-import {ContestPanel, ElectionPanel, Text} from "./ResultsPanels"
+import {contentStyle, ResultsPageHeader} from "./ResultsPageHeader"
+import {ContestPanel, ElectionPanel} from "./ResultsPanels"
 import {StateMessage} from "./StateMessage"
 
 const ROOT_PARAM = "root"
 const AREA_PARAM = "area"
 const ALL_ELECTIONS = ""
-
-// As wide as the header.
-const contentStyle = {width: "100%", maxWidth: "lg", mx: "auto", px: {xs: 2, lg: 1}}
 
 enum ResultsScope {
     AREA = "area",
@@ -49,7 +47,16 @@ const Choices: React.FC<ChoicesProps> = ({className, label, options, chosenId, o
         className={`seq-results-choices ${className}`}
         role="group"
         aria-label={label}
-        sx={{display: "flex", flexWrap: {md: "wrap"}, gap: 1, overflowX: "auto", p: 0.5}}
+        sx={{
+            display: "flex",
+            flexWrap: {md: "wrap"},
+            gap: 1,
+            overflowX: "auto",
+            // On phones they scroll up to the edges of the screen.
+            mx: {xs: -2, md: -0.5},
+            px: {xs: 2, md: 0.5},
+            py: 0.5,
+        }}
     >
         {options.map((option) => (
             <Button
@@ -58,7 +65,7 @@ const Choices: React.FC<ChoicesProps> = ({className, label, options, chosenId, o
                 variant={option.id === chosenId ? "contained" : "secondary"}
                 aria-pressed={option.id === chosenId}
                 onClick={() => onChoose(option.id)}
-                sx={{flexShrink: 0}}
+                sx={{flexShrink: 0, borderRadius: 1}}
             >
                 {option.label}
             </Button>
@@ -196,37 +203,12 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
             <Box
                 className={`seq-results-page seq-results-page--by-area ${entityClassName("event", manifest.election_event_id)}`}
             >
-                <Box
-                    className="seq-results-page__header"
-                    sx={{bgcolor: "brandColor", color: "white", py: {xs: 4, md: 6}}}
-                >
-                    <Box className="seq-results-page__intro" sx={contentStyle}>
-                        <Text className="seq-results-page__event">
-                            {translatedLabel(dataset.election_event[0], locale, "")}
-                        </Text>
-                        <Typography
-                            className="seq-results-page__title"
-                            component="h1"
-                            variant="h3"
-                            sx={{fontSize: {xs: 32, md: 44}, my: 1}}
-                        >
-                            {t("resultsPortal.pageTitle")}
-                        </Typography>
-                        <Text className="seq-results-page__description">
-                            {t("resultsPortal.publishedResultsDescription")}
-                        </Text>
-                        {manifest.published_at && (
-                            <Text className="seq-results-page__published" variant="body2">
-                                {t("resultsPortal.publishedOn", {
-                                    date: new Intl.DateTimeFormat(toBCP47(locale), {
-                                        dateStyle: "long",
-                                        timeStyle: "short",
-                                    }).format(new Date(manifest.published_at)),
-                                })}
-                            </Text>
-                        )}
-                    </Box>
-                </Box>
+                <ResultsPageHeader
+                    title={t("resultsPortal.pageTitle")}
+                    manifest={manifest}
+                    dataset={dataset}
+                    locale={locale}
+                />
                 <Box className="seq-results-page__content" sx={{...contentStyle, py: 3}}>
                     {electionIds.length > 1 && (
                         <Choices
@@ -251,7 +233,7 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                         className="seq-results-page__columns"
                         sx={{
                             display: "grid",
-                            gridTemplateColumns: {xs: "minmax(0, 1fr)", md: "320px minmax(0, 1fr)"},
+                            gridTemplateColumns: {xs: "minmax(0, 1fr)", md: "340px minmax(0, 1fr)"},
                             alignItems: "start",
                             gap: 3,
                             mt: 2,
@@ -267,17 +249,22 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                             onChoose={chooseArea}
                             onFind={findArea}
                         />
-                        <Stack className="seq-results-page__results" spacing={2}>
+                        <Stack
+                            className="seq-results-page__results"
+                            gap={2}
+                            // The window, without the footer: a shorter page would scroll up while loading.
+                            sx={{minHeight: isLoading ? "calc(100vh - 100px)" : 0}}
+                        >
                             <Box aria-live="polite">
                                 {area ? (
                                     <Box className="seq-results-area">
-                                        <Text
+                                        <Typography
                                             className="seq-results-area__path"
                                             variant="body2"
                                             color="text.secondary"
                                         >
                                             {pathLabel(area.container)}
-                                        </Text>
+                                        </Typography>
                                         <Typography
                                             ref={areaTitle}
                                             className="seq-results-area__title"
@@ -290,9 +277,13 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                                         </Typography>
                                     </Box>
                                 ) : (
-                                    <Text className="seq-results-page__invitation">
+                                    <Paper
+                                        className="seq-results-page__invitation"
+                                        variant="info"
+                                        sx={{p: 2}}
+                                    >
                                         {t("resultsPortal.areaLookup.invitation")}
-                                    </Text>
+                                    </Paper>
                                 )}
                             </Box>
                             {area && panels.length > 0 && (
@@ -329,11 +320,15 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                             ) : panels.length > 0 ? (
                                 panels
                             ) : (
-                                <Text className="seq-results-page__empty">
+                                <Paper
+                                    className="seq-results-page__empty"
+                                    variant="info"
+                                    sx={{p: 2}}
+                                >
                                     {area && area.inside.length > 0
                                         ? t("resultsPortal.areaLookup.smallerArea")
                                         : t("resultsPortal.noResultsForSelection")}
-                                </Text>
+                                </Paper>
                             )}
                         </Stack>
                     </Box>

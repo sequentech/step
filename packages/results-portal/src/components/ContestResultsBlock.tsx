@@ -188,9 +188,6 @@ export const ContestResultsBlock: React.FC<ContestResultsBlockProps> = ({
         Number.isFinite(positions) && positions > 0
             ? t("resultsPortal.position", {count: positions})
             : null
-    const chartName = areaName
-        ? `${electionName} - ${title} - ${areaName}`
-        : `${electionName} - ${title}`
     const isPublished = manifestContest.publication_state === "published"
     const labels = useMemo<ResultsAndParticipationLabelOverrides>(
         () => ({
@@ -338,7 +335,8 @@ export const ContestResultsBlock: React.FC<ContestResultsBlockProps> = ({
                     <ResultsAndParticipation
                         summary={summary}
                         candidates={candidates}
-                        chartName={chartName}
+                        // The header of the block already names the contest.
+                        chartName=""
                         processResults={processResults}
                         preferential={preferential}
                         labels={labels}

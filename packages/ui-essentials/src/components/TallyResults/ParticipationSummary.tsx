@@ -14,29 +14,25 @@ import {
     TableRow,
     Typography,
 } from "@mui/material"
-import type {Props as ApexChartProps} from "react-apexcharts"
 import {useNumberFormat} from "@sequentech/ui-core"
+import theme from "../../services/theme"
 import {
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
+    CHART_AND_TABLE_STYLE,
+    CHART_COLORS,
+    CHART_COLUMN_STYLE,
+    CHART_REST_COLOR,
+    TABLE_COLUMN_STYLE,
 } from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {ChartPanel} from "./ChartPanel"
 import {ParticipationByChannel} from "./ParticipationByChannel"
+import {PieChart, type PieSlice} from "./PieChart"
 import type {
     NumericValue,
     ResultsAndParticipationLabelOverrides,
     ResultsAndParticipationLabels,
     ResultsParticipationSummary,
 } from "./types"
-import {
-    mergeLabels,
-    percentOrDash,
-    pieChartNumberFormatOptions,
-    toFiniteNumber,
-    valueOrDash,
-} from "./utils"
+import {mergeLabels, percentOrDash, toFiniteNumber, valueOrDash} from "./utils"
 
 interface ParticipationSummaryChartProps {
     result: ResultsParticipationSummary
@@ -62,7 +58,7 @@ interface SummaryRow {
 const buildParticipationChartData = (
     result: ResultsParticipationSummary,
     labels: ResultsAndParticipationLabels
-) => {
+): PieSlice[] => {
     const eligibleCensus = toFiniteNumber(result.eligibleCensus)
     const validVotes = toFiniteNumber(result.totalValidVotes)
     const invalidVotes = toFiniteNumber(result.totalInvalidVotes)
@@ -71,7 +67,7 @@ const buildParticipationChartData = (
     const totalAuditableVotes = toFiniteNumber(result.totalAuditableVotes)
 
     if (!eligibleCensus) {
-        return [{label: labels.nonVoters, value: 100}]
+        return [{label: labels.nonVoters, value: 100, color: CHART_REST_COLOR}]
     }
 
     const countedVotes =
@@ -93,18 +89,22 @@ const buildParticipationChartData = (
         {
             label: labels.votesForCandidates,
             value: votesForCandidates,
+            color: theme.palette.brandColor,
         },
         {
             label: labels.blankVotesChart,
             value: representedBlankVotes,
+            color: CHART_COLORS[0],
         },
         {
             label: labels.invalidVotes,
             value: representedInvalidVotes,
+            color: CHART_COLORS[1],
         },
         {
             label: labels.nonVoters,
             value: nonVoters,
+            color: CHART_REST_COLOR,
         },
     ].filter((item) => item.value > 0)
 }
@@ -195,36 +195,14 @@ export const ParticipationSummaryChart: React.FC<ParticipationSummaryChartProps>
     labels,
 }) => {
     const mergedLabels = useMemo(() => mergeLabels(labels), [labels])
-    const {policy} = useNumberFormat()
     const chartData = useMemo(
         () => buildParticipationChartData(result, mergedLabels),
         [result, mergedLabels]
     )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {
-                    position: "right",
-                },
-                responsive: RESPONSIVE_PIE_OPTIONS,
-                ...pieChartNumberFormatOptions(policy),
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData, policy]
-    )
 
     return (
         <ChartPanel title={chartName} className="seq-tally-results-participation-chart">
-            <Chart
-                className="seq-tally-results-participation-chart__chart"
-                options={chartOptions.options}
-                series={chartOptions.series}
-                type="pie"
-                width="100%"
-                height={TALLY_RESULTS_PIE_HEIGHT}
-            />
+            <PieChart className="seq-tally-results-participation-chart__chart" slices={chartData} />
         </ChartPanel>
     )
 }
@@ -251,7 +229,7 @@ export const ParticipationSummary: React.FC<ParticipationSummaryProps> = ({
                 className="seq-tally-results-participation-summary__title"
                 variant="h6"
                 component="div"
-                sx={{mt: 6, ml: 1}}
+                sx={{mt: 3}}
             >
                 {mergedLabels.participationSummary}
             </Typography>
@@ -260,24 +238,11 @@ export const ParticipationSummary: React.FC<ParticipationSummaryProps> = ({
                 <>
                     <Box
                         className="seq-tally-results-participation-summary__content"
-                        sx={{
-                            display: "flex",
-                            flexDirection: {xs: "column", lg: "row"},
-                            gap: 4,
-                            alignItems: "flex-start",
-                        }}
+                        sx={{...CHART_AND_TABLE_STYLE, mt: 2}}
                     >
                         <Box
                             className="seq-tally-results-participation-summary__chart-column"
-                            sx={{
-                                flex: {
-                                    xs: "1 1 auto",
-                                    lg: `0 0 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`,
-                                },
-                                mt: 2,
-                                width: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
-                                maxWidth: "100%",
-                            }}
+                            sx={CHART_COLUMN_STYLE}
                         >
                             <ParticipationSummaryChart
                                 result={result}
@@ -287,42 +252,36 @@ export const ParticipationSummary: React.FC<ParticipationSummaryProps> = ({
                         </Box>
                         <Box
                             className="seq-tally-results-participation-summary__table-column"
-                            sx={{
-                                flex: "1 1 auto",
-                                mt: 2,
-                                border: "1px solid",
-                                borderColor: "divider",
-                                minWidth: 0,
-                                width: "100%",
-                            }}
+                            sx={TABLE_COLUMN_STYLE}
                         >
                             <TableContainer
                                 className="seq-tally-results-participation-summary__table-container"
                                 component={Paper}
+                                variant="outlined"
                             >
                                 <Table
                                     className="seq-tally-results-participation-summary__table"
-                                    sx={{minWidth: {xs: 300, sm: 500}, tableLayout: "fixed"}}
+                                    sx={{tableLayout: "fixed"}}
                                 >
                                     <TableHead className="seq-tally-results-participation-summary__table-head">
                                         <TableRow className="seq-tally-results-participation-summary__heading-row">
                                             <TableCell
                                                 className="seq-tally-results-participation-summary__label-heading"
                                                 sx={{
-                                                    width: {xs: "48%", sm: "44%"},
+                                                    width: "44%",
                                                     overflowWrap: "anywhere",
                                                 }}
                                             />
                                             <TableCell
                                                 className="seq-tally-results-participation-summary__total-heading"
-                                                sx={{width: {xs: "26%", sm: "28%"}}}
+                                                sx={{width: {xs: "32%", sm: "28%"}}}
                                                 align="right"
                                             >
                                                 {mergedLabels.total}
                                             </TableCell>
                                             <TableCell
                                                 className="seq-tally-results-participation-summary__turnout-heading"
-                                                sx={{width: {xs: "26%", sm: "28%"}}}
+                                                sx={{width: {xs: "24%", sm: "28%"}}}
                                                 align="right"
                                             >
                                                 {mergedLabels.turnout}

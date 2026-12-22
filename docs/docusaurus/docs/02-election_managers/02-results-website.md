@@ -71,13 +71,15 @@ The published manifest captures `presentation.css` from the election event and e
 
 Stable selectors use the `seq-results-` prefix. Important examples include:
 
-- `.seq-results-page`, `.seq-results-summary`, `.seq-results-selector`, and `.seq-results-contest`;
+- `.seq-results-page`, `.seq-results-page__header`, `.seq-results-summary`, `.seq-results-selector`, and `.seq-results-contest`;
 - BEM-style elements such as `.seq-results-summary__pie`, `.seq-results-contest__title`, and `.seq-results-selector__selected-result`;
-- in the `by_area` layout, `.seq-results-page--by-area`, `.seq-results-page__header`, `.seq-results-choices`, `.seq-results-lookup`, `.seq-results-area`, `.seq-results-figure`, and `.seq-results-candidate`;
+- in the `by_area` layout, `.seq-results-page--by-area`, `.seq-results-choices`, `.seq-results-lookup`, `.seq-results-area`, `.seq-results-figure`, and `.seq-results-candidate`;
 - fixed state classes such as `.seq-results-access--public`, `.seq-results-visibility--area_based`, and `.seq-results-contest--preferential`;
 - entity classes such as `.seq-results-event--<id>`, `.seq-results-election--<id>`, `.seq-results-contest--<id>`, `.seq-results-area--<id>`, and entity-specific row/tab classes.
 
 Entity values are reproducibly normalized by replacing characters outside letters, digits, `_`, and `-` with `-`; a missing area uses `global`. Prefer semantic classes for layout and entity classes for election-specific branding.
+
+To change the colours of a pie, set the `fill` of its slices, which are numbered in the order of its legend: `.apexcharts-pie-slice-0`, `.apexcharts-pie-slice-1`, and so on. The legend and the percentages follow the slices.
 
 ## Deployment configuration
 

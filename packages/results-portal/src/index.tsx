@@ -6,7 +6,6 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 import {createBrowserRouter, RouterProvider} from "react-router-dom"
 import {ThemeProvider} from "@mui/material"
-import {theme} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import "./services/i18n"
 import "./index.css"
@@ -17,6 +16,7 @@ import {ResultsAuthContextProvider} from "@/providers/ResultsAuthContextProvider
 import {App} from "@/App"
 import {ResultsRoute} from "@/routes/ResultsRoute"
 import {StateMessage} from "@/components/StateMessage"
+import {theme} from "@/services/theme"
 
 const UnexpectedResultsError: React.FC = () => {
     const {t} = useTranslation()

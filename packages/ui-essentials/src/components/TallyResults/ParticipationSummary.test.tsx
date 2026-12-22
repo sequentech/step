@@ -159,6 +159,29 @@ describe("ParticipationSummaryChart", () => {
         expect(mockChartOptions[0].labels).toEqual([MARKUP_LABEL])
         expectEscapedChartText(mockChartOptions[0])
     })
+
+    it("keeps the colour of each kind of vote when the tally has none of another", () => {
+        const colors = (result: ResultsParticipationSummary) => {
+            mockChartOptions.length = 0
+            renderToStaticMarkup(<ParticipationSummaryChart result={result} chartName="" />)
+            const [options] = mockChartOptions
+
+            return Object.fromEntries(
+                (options.labels ?? []).map((label, index) => [label, options.colors?.[index]])
+            )
+        }
+        const all = colors({
+            eligibleCensus: 100,
+            totalVotes: 60,
+            totalInvalidVotes: 5,
+            blankVotes: 10,
+        })
+        const withoutBlank = colors({eligibleCensus: 100, totalVotes: 60, totalInvalidVotes: 5})
+
+        expect(new Set(Object.values(all)).size).toBe(4)
+        expect(Object.keys(withoutBlank)).toHaveLength(3)
+        expect(all).toMatchObject(withoutBlank)
+    })
 })
 
 describe("ParticipationSummary", () => {
