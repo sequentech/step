@@ -33,6 +33,7 @@ use tracing::{info, instrument};
 const KEY_COLUMN: &str = "key";
 const AREA_ID_COLUMN: &str = "area_id";
 const AREA_NAME_COLUMN: &str = "area_name";
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 const CSV_MEDIA_TYPE: &str = "text/csv";
 const EXPORT_FILE_NAME: &str = "idp-area-mapping";
 
@@ -202,16 +203,20 @@ fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
     writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
     for row in table.rows() {
         let area_id = row.value.to_ascii_lowercase();
-        // `read_csv` takes a line break in a field for an unclosed quote.
         let name = names
             .get(area_id.as_str())
-            .map(|name| name.replace('\n', " "))
+            .map(|name| name.replace(LINE_BREAKS, " "))
             .unwrap_or_default();
         writer.write_record([row.key.as_str(), row.value.as_str(), name.as_str()])?;
     }
     writer
         .into_inner()
         .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
+}
+
+/// An unclosed quote takes the next rows into the field.
+fn has_unclosed_quote(record: &csv::StringRecord) -> bool {
+    record.iter().any(|field| field.contains(LINE_BREAKS))
 }
 
 /// Reads a CSV file with the columns `key` and `area_id`. Others are ignored.
@@ -224,6 +229,14 @@ fn read_csv(
     let mut errors = vec![];
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(file);
     let headers = reader.headers().cloned().unwrap_or_default();
+    if has_unclosed_quote(&headers) {
+        errors.push(IdpAreaMappingError {
+            line: Some(1),
+            kind: IdpAreaMappingErrorKind::MALFORMED_ROW,
+            value: String::new(),
+        });
+        return (table, errors);
+    }
     let column = |name: &str| {
         headers
             .iter()
@@ -254,8 +267,7 @@ fn read_csv(
             }
         };
         let line = record.position().map(csv::Position::line);
-        // An unclosed quote takes the next rows into the field.
-        if record.iter().any(|field| field.contains('\n')) {
+        if has_unclosed_quote(&record) {
             errors.push(IdpAreaMappingError {
                 line,
                 kind: IdpAreaMappingErrorKind::MALFORMED_ROW,
@@ -552,10 +564,18 @@ mod tests {
 
     #[test]
     fn an_unclosed_quote_does_not_hide_the_rows_after_it() {
-        let (_, errors) = read(&format!(
-            "key,area_id,area_name\n1,{NORTH},\"North\n2,{SOUTH},South\n"
-        ));
-        assert_eq!(errors, [(Some(2), MALFORMED_ROW, String::new())]);
+        let in_row = format!("key,area_id,area_name\n1,{NORTH},\"North\n2,{SOUTH},South\n");
+        let in_header = format!("key,area_id,\"area_name\n1,{NORTH},\"North\"\n2,{SOUTH},South\n");
+        assert_eq!(read(&in_row).1, [(Some(2), MALFORMED_ROW, String::new())]);
+        assert_eq!(
+            read(&in_header).1,
+            [(Some(1), MALFORMED_ROW, String::new())]
+        );
+        for csv in [in_row, in_header] {
+            let errors = read(&csv.replace('\n', "\r")).1;
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].1, MALFORMED_ROW);
+        }
     }
 
     #[test]

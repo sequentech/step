@@ -115,6 +115,7 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const handleFiles = async (files: FileList | null) => {
             // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
             onFileSelected?.()
+            setDocumentId(null)
             setPassword("")
             const theFile = files?.[0]
             setTheFile(theFile)
