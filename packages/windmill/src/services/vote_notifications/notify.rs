@@ -265,7 +265,7 @@ async fn attempt(
 /// The voter's lock, held until the end of the transaction. A decision that
 /// waits more than a few seconds for it gives up and leaves the voter to the
 /// review.
-async fn lock_voter(transaction: &Transaction<'_>, voter: &Voter) -> Result<()> {
+pub(super) async fn lock_voter(transaction: &Transaction<'_>, voter: &Voter) -> Result<()> {
     transaction
         .batch_execute("SET LOCAL lock_timeout = '5s'")
         .await?;

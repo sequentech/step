@@ -7,14 +7,15 @@
 
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
-use super::notify::Notified;
+use super::notify::{lock_voter, Notified};
 use super::settings::SETTINGS_KEY;
-use super::status::{State, Status};
+use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
     is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
     RETRY_AFTER_SECS,
 };
 use super::webhook::SIGNATURE_LIFETIME_SECS;
+use crate::postgres::cast_vote::set_vote_notification_state;
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::future::join_all;
@@ -27,7 +28,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 impl Fixture {
@@ -323,6 +324,49 @@ async fn decisions_for_one_voter_at_once_send_once() {
         }
     }
     assert_eq!(endpoint.bodies().len(), 5);
+}
+
+/// A decision that has not seen a vote is in progress when the next one
+/// starts: each would give the notification to a vote of its own.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_decision_waits_for_the_one_in_progress() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = fixture.add_election().await;
+    fixture.vote("voter-1", fixture.election).await;
+    let finishing = fixture.vote("voter-1", second).await;
+    let revote = fixture.vote("voter-1", second).await;
+
+    // The decision in progress read the votes before the finishing one was
+    // committed: for it the revote finished the voter, and it claims it.
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    lock_voter(&transaction, &fixture.voter("voter-1"))
+        .await
+        .unwrap();
+    let undecided = fixture.state(revote).await;
+    let id = Some(fixture.notification_id("voter-1"));
+    assert!(set_vote_notification_state(
+        &transaction,
+        &fixture.tenant,
+        &fixture.event,
+        &revote,
+        &undecided,
+        &State::pending(id, Utc::now() + CLAIM),
+    )
+    .await
+    .unwrap());
+
+    let next = fixture.notify("voter-1");
+    tokio::pin!(next);
+    let unfinished = timeout(Duration::from_millis(300), &mut next).await;
+    assert!(unfinished.is_err(), "{unfinished:?}");
+    transaction.commit().await.unwrap();
+    assert_eq!(next.await, Notified::Nothing("waiting"));
+    assert_eq!(fixture.state(finishing).await, not_due());
+    assert_eq!(fixture.state(revote).await.id, id);
+    assert!(endpoint.bodies().is_empty());
 }
 
 /// Votes committed out of order, tasks that run at once or are lost and an
