@@ -69,14 +69,14 @@ jobs:
             target: windmill-hsm
     steps:
       - name: Check out the released Step source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.validate.outputs.release }}
           path: source
           persist-credentials: false
 
       - name: Check out the matching Beyond release
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: sequentech/beyond
           ref: refs/tags/${{ needs.validate.outputs.release }}
@@ -106,13 +106,13 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: us-east1-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.registry-read.outputs.access_token }}
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Build the demo-only candidate
         env:
@@ -154,7 +154,7 @@ jobs:
           token_format: access_token
           create_credentials_file: false
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         if: inputs.publish
         with:
           registry: us-east1-docker.pkg.dev
