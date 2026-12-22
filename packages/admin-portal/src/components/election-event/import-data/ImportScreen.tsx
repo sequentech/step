@@ -15,6 +15,7 @@ import {SimpleForm, useNotify} from "react-admin"
 interface ImportScreenProps {
     doImport: (documentId: string, sha256: string, password?: string) => Promise<void>
     uploadCallback?: (documentId: string, password?: string, shaField?: string) => Promise<void>
+    onFileSelected?: () => void
     doCancel: () => void
     errors: string | null
     disableImport?: boolean
@@ -40,7 +41,8 @@ const PasswordInputStyle = styled(FormStyles.PasswordInput)`
 
 export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenProps>> = memo(
     (props: ImportScreenProps): React.JSX.Element => {
-        const {doCancel, uploadCallback, doImport, disableImport, refresh, errors} = props
+        const {doCancel, onFileSelected, uploadCallback, doImport, disableImport, refresh, errors} =
+            props
         const {t} = useTranslation()
         const notify = useNotify()
         const [loading, setLoading] = useState<boolean>(false)
@@ -112,6 +114,7 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
 
         const handleFiles = async (files: FileList | null) => {
             // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
+            onFileSelected?.()
             setPassword("")
             const theFile = files?.[0]
             setTheFile(theFile)

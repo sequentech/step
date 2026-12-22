@@ -57,7 +57,7 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
     const [isUploading, setIsUploading] = useState(false)
     const [upload, setUpload] = useState<{documentId: string; sha256: string}>()
     const [checked, setChecked] = useState<ImportResult>()
-    const uploadedDocumentId = useRef<string | null>(null)
+    const checkingDocumentId = useRef<string | null>(null)
 
     const variables = {
         electionEventId,
@@ -99,17 +99,18 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
 
     const handleCheck = async (documentId: string, sha256: string) => {
         const file = {documentId, sha256}
+        checkingDocumentId.current = documentId
         const result = await runImport(file, IdpAreaMappingImportMode.Validate)
-        // Another file was uploaded, or the import was cancelled.
-        if (uploadedDocumentId.current !== documentId) {
+        // Another file was selected, or the import was cancelled.
+        if (checkingDocumentId.current !== documentId) {
             return
         }
         setChecked(result)
         setUpload(file)
     }
 
-    const handleUploaded = async (documentId: string | null) => {
-        uploadedDocumentId.current = documentId
+    const discardCheck = () => {
+        checkingDocumentId.current = null
         setUpload(undefined)
         setChecked(undefined)
     }
@@ -210,10 +211,10 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                     <ImportScreen
                         doCancel={() => {
                             setIsUploading(false)
-                            handleUploaded(null)
+                            discardCheck()
                         }}
                         doImport={handleCheck}
-                        uploadCallback={(documentId) => handleUploaded(documentId)}
+                        onFileSelected={discardCheck}
                         disableImport={isImporting}
                         errors={null}
                     />

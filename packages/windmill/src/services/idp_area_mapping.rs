@@ -202,8 +202,12 @@ fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
     writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
     for row in table.rows() {
         let area_id = row.value.to_ascii_lowercase();
-        let name = names.get(area_id.as_str()).copied().unwrap_or_default();
-        writer.write_record([row.key.as_str(), row.value.as_str(), name])?;
+        // `read_csv` takes a line break in a field for an unclosed quote.
+        let name = names
+            .get(area_id.as_str())
+            .map(|name| name.replace('\n', " "))
+            .unwrap_or_default();
+        writer.write_record([row.key.as_str(), row.value.as_str(), name.as_str()])?;
     }
     writer
         .into_inner()
@@ -470,7 +474,7 @@ mod tests {
     }
 
     fn areas() -> Vec<Area> {
-        vec![area(NORTH, "North, upper"), area(SOUTH, "South")]
+        vec![area(NORTH, "North, upper"), area(SOUTH, "South\nlower")]
     }
 
     fn strings(entries: &[(&str, &str)]) -> HashMap<String, String> {
@@ -538,7 +542,7 @@ mod tests {
                 "key,area_id,area_name\n\
                  09:0001..0420,{NORTH},\"North, upper\"\n\
                  7,{NORTH},\"North, upper\"\n\
-                 8,{SOUTH},South\n"
+                 8,{SOUTH},South lower\n"
             )
         );
         let (imported, errors) = read(&csv);

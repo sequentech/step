@@ -170,7 +170,8 @@ key,area_id,area_name
 
 The file replaces the whole table. It is checked first, and the panel lists the wrong lines. Nothing
 changes until the file has no errors and you confirm. If other mappers use the same named table, the
-mapper gets a table of its own and the others keep theirs.
+mapper gets a table of its own and the others keep theirs. The table can't be changed while the
+election event is locked down.
 
 New voters get their area from the new table. Voters who already logged in get it on their next
 login, which can change their area, so avoid changing the table while voting is in progress. If the

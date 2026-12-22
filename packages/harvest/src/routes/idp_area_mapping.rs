@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::users::ensure_election_event_not_locked;
 use crate::services::authorization::{
     authorize, authorize_election_event_access,
 };
@@ -160,6 +161,13 @@ pub async fn import_idp_area_mapping_route(
         Permissions::KEYCLOAK_REALM_ATTRIBUTES_WRITE,
     )
     .await?;
+    if body.mode == IdpAreaMappingImportMode::APPLY {
+        ensure_election_event_not_locked(
+            &claims.hasura_claims.tenant_id,
+            &body.election_event_id,
+        )
+        .await?;
+    }
 
     let mut client = get_client().await?;
     let hasura_transaction = client.transaction().await.map_err(|error| {
