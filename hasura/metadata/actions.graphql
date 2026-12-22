@@ -910,10 +910,7 @@ enum IdpAreaMappingErrorKind {
     CONFLICTING_KEY
     OVERLAPPING_RANGE
     UNKNOWN_AREA
-    AREA_NAME_MISMATCH
     EMPTY_FILE
-    FILE_TOO_LARGE
-    SHARED_TABLE
 }
 
 enum OrderDirection {

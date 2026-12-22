@@ -16,6 +16,7 @@ use keycloak::types::IdentityProviderMapperRepresentation;
 use std::collections::{HashMap, HashSet};
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
+use uuid::Uuid;
 
 /// Mapper type of the lookup mapper.
 pub const LOOKUP_MAPPER: &str = "sequent-attribute-lookup-idp-mapper";
@@ -182,6 +183,10 @@ impl LookupTable {
         let invalid =
             || LookupTableError::InvalidKey(java_strip(key).to_string());
         let (prefix, from_digits) = split_digits(&from);
+        // Keycloak would count these as digits of the number.
+        if prefix.ends_with(char::is_numeric) {
+            return Err(invalid());
+        }
         let to_digits = match split_digits(&to) {
             ("", digits) => digits,
             (to_prefix, digits) if to_prefix == prefix => digits,
@@ -275,6 +280,15 @@ impl LookupTable {
         self.rows.is_empty()
     }
 
+    /// A single key written like a range. Only a `<key>,<value>` row can hold
+    /// it, so it would become a range in any other format.
+    pub fn range_like_key(&self) -> Option<&str> {
+        self.exact
+            .keys()
+            .find(|key| key.contains(".."))
+            .map(String::as_str)
+    }
+
     /// The table as text, with one line per value.
     pub fn to_text(&self) -> String {
         let mut order: Vec<&str> = vec![];
@@ -319,15 +333,43 @@ pub fn java_strip(text: &str) -> &str {
     text.trim_matches(is_java_whitespace)
 }
 
-/// Realm attribute with a mapper's table, when its settings name one.
-pub fn lookup_table_attribute(
-    config: &HashMap<String, String>,
-) -> Option<String> {
+fn lookup_table_name(config: &HashMap<String, String>) -> Option<&str> {
     config
         .get(LOOKUP_TABLE_NAME)
         .map(|name| java_strip(name))
         .filter(|name| !name.is_empty())
+}
+
+/// Realm attribute with a mapper's table, when its settings name one.
+pub fn lookup_table_attribute(
+    config: &HashMap<String, String>,
+) -> Option<String> {
+    lookup_table_name(config)
         .map(|name| format!("{LOOKUP_TABLE_ATTRIBUTE_PREFIX}{name}"))
+}
+
+/// Name for a mapper's new table: its current one or its id, unless another
+/// mapper reads that table too.
+fn own_lookup_table_name(
+    mapper_id: &str,
+    mappers: &[IdentityProviderMapperRepresentation],
+) -> String {
+    let (own, others): (Vec<_>, Vec<_>) = mappers
+        .iter()
+        .partition(|mapper| mapper.id.as_deref() == Some(mapper_id));
+    let names = |mappers: Vec<&'_ IdentityProviderMapperRepresentation>| {
+        mappers
+            .into_iter()
+            .filter_map(|mapper| lookup_table_name(mapper.config.as_ref()?))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let used = names(others);
+    names(own)
+        .into_iter()
+        .chain([mapper_id.to_string()])
+        .find(|name| !used.contains(name))
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
 /// Text of the table a mapper uses: the one in its settings, or the one they
@@ -414,15 +456,17 @@ pub async fn get_lookup_mappers(
     })
 }
 
-/// Stores a table in the realm and points the mapper to it.
+/// Stores a table in the realm and points the mapper to it. Tables that other
+/// mappers use don't change.
 ///
 /// The table is written first, so the mapper never names a missing one, and
 /// the mapper changes in one request, so it never has two tables.
-#[instrument(skip(mapper, table), err)]
+#[instrument(skip(mapper, mappers, table), err)]
 pub async fn save_lookup_table(
     tenant_id: &str,
     election_event_id: &str,
     mapper: &IdentityProviderMapperRepresentation,
+    mappers: &[IdentityProviderMapperRepresentation],
     table: &str,
 ) -> Result<()> {
     let realm = get_event_realm(tenant_id, election_event_id);
@@ -434,10 +478,9 @@ pub async fn save_lookup_table(
     validate_keycloak_path_segment(id)?;
 
     let mut config = mapper.config.clone().unwrap_or_default();
-    let attribute = lookup_table_attribute(&config).unwrap_or_else(|| {
-        config.insert(LOOKUP_TABLE_NAME.to_string(), id.clone());
-        format!("{LOOKUP_TABLE_ATTRIBUTE_PREFIX}{id}")
-    });
+    let name = own_lookup_table_name(id, mappers);
+    let attribute = format!("{LOOKUP_TABLE_ATTRIBUTE_PREFIX}{name}");
+    config.insert(LOOKUP_TABLE_NAME.to_string(), name);
     config.remove(LOOKUP_TABLE);
 
     KeycloakAdminClient::new()
@@ -528,6 +571,38 @@ mod tests {
             table.add(key, value).unwrap();
         }
         assert_eq!(table.finish(), [1, 2]);
+    }
+
+    #[test]
+    fn a_mapper_never_replaces_a_table_that_others_use() {
+        let mapper =
+            |id: &str, table: &str| IdentityProviderMapperRepresentation {
+                id: Some(id.to_string()),
+                config: Some(strings(&[("lookup.table.name", table)])),
+                ..Default::default()
+            };
+        let name = |others: &[(&str, &str)], table: &str| {
+            let mut mappers = vec![mapper("own", table)];
+            mappers.extend(others.iter().map(|(id, name)| mapper(id, name)));
+            own_lookup_table_name("own", &mappers)
+        };
+        assert_eq!(name(&[], ""), "own");
+        assert_eq!(name(&[("b", "other")], "areas"), "areas");
+        assert_eq!(name(&[("b", " areas ")], "areas"), "own");
+        let unused = name(&[("b", "areas"), ("c", "own")], "areas");
+        assert!(!["areas", "own"].contains(&unused.as_str()));
+    }
+
+    #[test]
+    fn finds_single_keys_written_like_ranges() {
+        let key = |text: &str| {
+            LookupTable::parse(text, LookupKeyCase::NONE)
+                .unwrap()
+                .range_like_key()
+                .map(str::to_string)
+        };
+        assert_eq!(key("area-1 = 1..9, 12"), None);
+        assert_eq!(key("1..9,area-1"), Some("1..9".to_string()));
     }
 
     #[test]

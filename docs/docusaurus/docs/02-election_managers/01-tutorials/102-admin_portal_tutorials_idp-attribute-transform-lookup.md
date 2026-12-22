@@ -160,7 +160,7 @@ The CSV file has these columns:
 |---|---|
 | `key` | A key, or a range such as `09:0001..0420`, as described in [Lookup table format](#lookup-table-format). |
 | `area_id` | ID of the area. |
-| `area_name` | Name of the area, to make the exported file readable. Optional when importing. If present, it must match the area in `area_id`. |
+| `area_name` | Name of the area, to make the exported file readable. Imports ignore it. |
 
 ```csv
 key,area_id,area_name
@@ -169,12 +169,22 @@ key,area_id,area_name
 ```
 
 The file replaces the whole table. It is checked first, and the panel lists the wrong lines. Nothing
-changes until the file has no errors and you confirm. Voters get their area from the new table on
-their next login. A voter who already logged in can get a different area, so avoid changing the table
-while voting is in progress.
+changes until the file has no errors and you confirm. If other mappers use the same named table, the
+mapper gets a table of its own and the others keep theirs.
 
-The panel needs the `area-read` and `keycloak-realm-attributes-read` permissions. Importing also
-needs `keycloak-realm-attributes-write`.
+New voters get their area from the new table. Voters who already logged in get it on their next
+login, which can change their area, so avoid changing the table while voting is in progress. If the
+mapper's sync mode is `import`, they keep the area they have.
+
+A table with a `<key>,<value>` row whose key contains `..` can't be exported. Keycloak takes that key
+literally, but it would be a range in the CSV file. Write the row as `<value> = <key>` if it should
+be a range, or remove it.
+
+| Action | Permissions |
+|---|---|
+| Open the panel | `area-read` and `keycloak-realm-attributes-read` |
+| Export | The same, and `document-download` |
+| Import | The same as to open the panel, `keycloak-realm-attributes-write` and `document-upload` |
 
 ---
 

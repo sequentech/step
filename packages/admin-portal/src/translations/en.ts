@@ -923,10 +923,9 @@ const englishTranslation = {
                 line: "Line {{line}}:",
                 confirm: {
                     title: "Replace the area mapping?",
-                    replaces:
-                        "The file replaces the whole mapping. Voters get their area from it on their next login.",
-                    votingInProgress:
-                        "Voting is in progress: voters who already logged in can get a different area.",
+                    replaces: "The file replaces the whole mapping.",
+                    loggedInVoters:
+                        "Voters who already logged in can get a different area on their next login. Avoid replacing the mapping during voting.",
                     ok: "Replace",
                 },
                 errors: {
@@ -936,12 +935,7 @@ const englishTranslation = {
                     CONFLICTING_KEY: "The key '{{value}}' is already mapped to another area.",
                     OVERLAPPING_RANGE: "The range '{{value}}' overlaps another range.",
                     UNKNOWN_AREA: "The area '{{value}}' isn't in this election event.",
-                    AREA_NAME_MISMATCH:
-                        "The name '{{value}}' doesn't belong to the area in area_id.",
                     EMPTY_FILE: "The file has no rows.",
-                    FILE_TOO_LARGE: "The mapping is too large.",
-                    SHARED_TABLE:
-                        "The mapper '{{value}}' uses the same mapping and can't read this file.",
                 },
             },
             importAreas: {

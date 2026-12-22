@@ -1895,16 +1895,7 @@ custom_types:
                 value: UNKNOWN_AREA
               - description: null
                 is_deprecated: null
-                value: AREA_NAME_MISMATCH
-              - description: null
-                is_deprecated: null
                 value: EMPTY_FILE
-              - description: null
-                is_deprecated: null
-                value: FILE_TOO_LARGE
-              - description: null
-                is_deprecated: null
-                value: SHARED_TABLE
         - name: OrderDirection
           values:
               - description: null

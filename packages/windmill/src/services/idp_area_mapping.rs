@@ -38,9 +38,6 @@ const EXPORT_FILE_NAME: &str = "idp-area-mapping";
 
 const USERNAME_TARGET: &str = "USERNAME";
 
-/// Keycloak refuses admin requests over 10 MiB, and the realm that carries the
-/// table has other settings too.
-const MAX_TABLE_BYTES: usize = 8 * 1024 * 1024;
 /// Errors reported for one file; the rest are only counted.
 const MAX_REPORTED_ERRORS: usize = 50;
 
@@ -90,11 +87,7 @@ pub enum IdpAreaMappingErrorKind {
     CONFLICTING_KEY,
     OVERLAPPING_RANGE,
     UNKNOWN_AREA,
-    AREA_NAME_MISMATCH,
     EMPTY_FILE,
-    FILE_TOO_LARGE,
-    /// Another mapper uses the same table and couldn't read the new one.
-    SHARED_TABLE,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -195,16 +188,16 @@ fn describe(
     }
 }
 
-/// Names of the areas by id.
-fn area_names(areas: &[Area]) -> HashMap<&str, &str> {
-    areas
+fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
+    if let Some(key) = table.range_like_key() {
+        return Err(anyhow!(
+            "The table's single key '{key}' would become a range in the file"
+        ));
+    }
+    let names: HashMap<&str, &str> = areas
         .iter()
         .map(|area| (area.id.as_str(), area.name.as_deref().unwrap_or_default()))
-        .collect()
-}
-
-fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
-    let names = area_names(areas);
+        .collect();
     let mut writer = csv::Writer::from_writer(vec![]);
     writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
     for row in table.rows() {
@@ -217,29 +210,7 @@ fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
 }
 
-/// The event's area of a row, whose `area_name` is optional.
-fn find_area<'a>(
-    names: &HashMap<&'a str, &'a str>,
-    id: &str,
-    name: &str,
-) -> Result<&'a str, (IdpAreaMappingErrorKind, String)> {
-    if id.is_empty() {
-        return Err((IdpAreaMappingErrorKind::MALFORMED_ROW, String::new()));
-    }
-    let (id, area_name) = names
-        .get_key_value(id.to_ascii_lowercase().as_str())
-        .ok_or_else(|| (IdpAreaMappingErrorKind::UNKNOWN_AREA, id.to_string()))?;
-    // An edited name next to the old id would otherwise be ignored.
-    if !name.is_empty() && name != area_name.trim() {
-        return Err((
-            IdpAreaMappingErrorKind::AREA_NAME_MISMATCH,
-            name.to_string(),
-        ));
-    }
-    Ok(id)
-}
-
-/// Reads a CSV file with the columns `key` and `area_id`.
+/// Reads a CSV file with the columns `key` and `area_id`. Others are ignored.
 fn read_csv(
     file: impl Read,
     areas: &[Area],
@@ -247,10 +218,7 @@ fn read_csv(
 ) -> (LookupTable, Vec<IdpAreaMappingError>) {
     let mut table = LookupTable::new(case);
     let mut errors = vec![];
-    let mut reader = csv::ReaderBuilder::new()
-        .trim(csv::Trim::All)
-        .flexible(true)
-        .from_reader(file);
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(file);
     let headers = reader.headers().cloned().unwrap_or_default();
     let column = |name: &str| {
         headers
@@ -258,21 +226,16 @@ fn read_csv(
             // Spreadsheets start the file with a byte order mark.
             .position(|header| header.trim_start_matches('\u{feff}').trim() == name)
     };
-    let (key_column, id_column, name_column) = (
-        column(KEY_COLUMN),
-        column(AREA_ID_COLUMN),
-        column(AREA_NAME_COLUMN),
-    );
-    if key_column.is_none() || id_column.is_none() {
+    let (Some(key_column), Some(id_column)) = (column(KEY_COLUMN), column(AREA_ID_COLUMN)) else {
         errors.push(IdpAreaMappingError {
             line: Some(1),
             kind: IdpAreaMappingErrorKind::MISSING_COLUMNS,
             value: String::new(),
         });
         return (table, errors);
-    }
+    };
 
-    let names = area_names(areas);
+    let area_ids: HashSet<&str> = areas.iter().map(|area| area.id.as_str()).collect();
     let mut row_lines = vec![];
     for record in reader.records() {
         let record = match record {
@@ -287,14 +250,9 @@ fn read_csv(
             }
         };
         let line = record.position().map(csv::Position::line);
-        let field = |column: Option<usize>| {
-            column
-                .and_then(|column| record.get(column))
-                .unwrap_or_default()
-        };
-        let key = field(key_column);
-        let added = find_area(&names, field(id_column), field(name_column))
-            .and_then(|area| add_key(&mut table, key, area));
+        let key = record.get(key_column).unwrap_or_default();
+        let area_id = record.get(id_column).unwrap_or_default().trim();
+        let added = add_key(&mut table, &area_ids, key, area_id);
         if let Err((kind, value)) = added {
             errors.push(IdpAreaMappingError { line, kind, value });
         }
@@ -310,73 +268,35 @@ fn read_csv(
         });
     }
     errors.sort_by_key(|error| error.line);
-    if errors.is_empty() {
-        let (kind, is_error) = if table.is_empty() {
-            (IdpAreaMappingErrorKind::EMPTY_FILE, true)
-        } else {
-            (
-                IdpAreaMappingErrorKind::FILE_TOO_LARGE,
-                table.to_text().len() > MAX_TABLE_BYTES,
-            )
-        };
-        if is_error {
-            errors.push(IdpAreaMappingError {
-                line: None,
-                kind,
-                value: String::new(),
-            });
-        }
+    if errors.is_empty() && table.is_empty() {
+        errors.push(IdpAreaMappingError {
+            line: None,
+            kind: IdpAreaMappingErrorKind::EMPTY_FILE,
+            value: String::new(),
+        });
     }
     (table, errors)
 }
 
 fn add_key(
     table: &mut LookupTable,
+    area_ids: &HashSet<&str>,
     key: &str,
-    area: &str,
+    area_id: &str,
 ) -> Result<(), (IdpAreaMappingErrorKind, String)> {
+    let area = area_id.to_ascii_lowercase();
+    if !area.is_empty() && !area_ids.contains(area.as_str()) {
+        return Err((IdpAreaMappingErrorKind::UNKNOWN_AREA, area_id.to_string()));
+    }
     // The table's own format separates keys with commas and rows with lines.
     if key.contains(',') || key.chars().any(char::is_control) {
         return Err((IdpAreaMappingErrorKind::INVALID_KEY, key.to_string()));
     }
-    table.add(key, area).map_err(|error| match error {
+    table.add(key, &area).map_err(|error| match error {
         LookupTableError::ConflictingKey(key) => (IdpAreaMappingErrorKind::CONFLICTING_KEY, key),
         LookupTableError::InvalidKey(key) => (IdpAreaMappingErrorKind::INVALID_KEY, key),
         _ => (IdpAreaMappingErrorKind::MALFORMED_ROW, key.to_string()),
     })
-}
-
-/// Mappers that name the same table as `mapper` but couldn't read `text`,
-/// because each one applies its own case to the keys.
-fn shared_table_errors(
-    text: &str,
-    mapper: &IdentityProviderMapperRepresentation,
-    mappers: &[IdentityProviderMapperRepresentation],
-) -> Vec<IdpAreaMappingError> {
-    let table_of = |mapper: &IdentityProviderMapperRepresentation| {
-        mapper.config.as_ref().and_then(lookup_table_attribute)
-    };
-    let Some(attribute) = table_of(mapper) else {
-        return vec![];
-    };
-    mappers
-        .iter()
-        .filter(|other| table_of(other).as_ref() == Some(&attribute))
-        .filter(|other| {
-            other
-                .config
-                .as_ref()
-                .map(LookupKeyCase::of)
-                .unwrap_or(Ok(LookupKeyCase::default()))
-                .and_then(|case| LookupTable::parse(text, case))
-                .is_err()
-        })
-        .map(|other| IdpAreaMappingError {
-            line: None,
-            kind: IdpAreaMappingErrorKind::SHARED_TABLE,
-            value: other.name.clone().unwrap_or_default(),
-        })
-        .collect()
 }
 
 fn find_area_mapper<'a>(
@@ -463,6 +383,12 @@ pub async fn import_idp_area_mapping(
 ) -> Result<IdpAreaMappingImport> {
     let document = get_document(hasura_transaction, tenant_id, None, document_id)
         .await?
+        .filter(|document| {
+            document
+                .election_event_id
+                .as_deref()
+                .is_none_or(|event| event == election_event_id)
+        })
         .ok_or_else(|| anyhow!("Document {document_id} not found"))?;
     let file = get_document_as_temp_file(tenant_id, &document).await?;
     if let Some(hash) = sha256.filter(|hash| !hash.is_empty()) {
@@ -479,14 +405,17 @@ pub async fn import_idp_area_mapping(
         .transpose()?
         .unwrap_or_default();
     let (table, mut errors) = read_csv(file.reopen()?, &areas, case);
-    let text = table.to_text();
-    if errors.is_empty() {
-        errors = shared_table_errors(&text, mapper, &realm.mappers);
-    }
 
     let apply = mode == IdpAreaMappingImportMode::APPLY && errors.is_empty();
     if apply {
-        save_lookup_table(tenant_id, election_event_id, mapper, &text).await?;
+        save_lookup_table(
+            tenant_id,
+            election_event_id,
+            mapper,
+            &realm.mappers,
+            &table.to_text(),
+        )
+        .await?;
         info!(
             "Replaced the area mapping of {idp_alias}/{mapper_id} with {} keys",
             table.rows().len()
@@ -512,8 +441,6 @@ mod tests {
 
     const NORTH: &str = "2e4c79f5-be4f-4ab3-8c9b-acc000000001";
     const SOUTH: &str = "2e4c79f5-be4f-4ab3-8c9b-acc000000002";
-    const TWIN_A: &str = "2e4c79f5-be4f-4ab3-8c9b-acc000000003";
-    const TWIN_B: &str = "2e4c79f5-be4f-4ab3-8c9b-acc000000004";
     const FOREIGN: &str = "dda7b96c-9a29-494a-8b86-02b000000003";
 
     fn area(id: &str, name: &str) -> Area {
@@ -534,12 +461,7 @@ mod tests {
     }
 
     fn areas() -> Vec<Area> {
-        vec![
-            area(NORTH, "North, upper"),
-            area(SOUTH, "South"),
-            area(TWIN_A, "Twin"),
-            area(TWIN_B, "Twin"),
-        ]
+        vec![area(NORTH, "North, upper"), area(SOUTH, "South")]
     }
 
     fn strings(entries: &[(&str, &str)]) -> HashMap<String, String> {
@@ -586,14 +508,13 @@ mod tests {
             "\u{feff}key,area_id,area_name\n\
              09:0001..0420,{},\n\
              09:0500,{SOUTH},\n\
-             10:0001,{NORTH},\"North, upper\"\n\
-             11:0001,{TWIN_B},Twin\n",
+             10:0001\u{a0}, {NORTH} ,Another name\n",
             NORTH.to_uppercase()
         ));
         assert_eq!(errors, []);
         assert_eq!(
             table.to_text(),
-            format!("{NORTH} = 09:0001..0420, 10:0001\n{SOUTH} = 09:0500\n{TWIN_B} = 11:0001\n")
+            format!("{NORTH} = 09:0001..0420, 10:0001\u{a0}\n{SOUTH} = 09:0500\n")
         );
     }
 
@@ -617,12 +538,17 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_export_a_single_key_that_would_become_a_range() {
+        let table = LookupTable::parse(&format!("1..9,{NORTH}"), LookupKeyCase::NONE).unwrap();
+        assert!(to_csv(&table, &areas()).is_err());
+    }
+
+    #[test]
     fn reports_every_wrong_row_with_its_line() {
         let (_, errors) = read(&format!(
             "key,area_id,area_name\n\
              1,{FOREIGN},\n\
              2,,South\n\
-             3,{NORTH},South\n\
              4,,\n\
              ,{SOUTH},\n\
              6,{SOUTH},\n\
@@ -634,14 +560,13 @@ mod tests {
         ));
         let expected: Vec<(Option<u64>, IdpAreaMappingErrorKind, String)> = [
             (2, UNKNOWN_AREA, FOREIGN),
-            (3, MALFORMED_ROW, ""),
-            (4, AREA_NAME_MISMATCH, "South"),
+            (3, MALFORMED_ROW, "2"),
+            (4, MALFORMED_ROW, "4"),
             (5, MALFORMED_ROW, ""),
-            (6, MALFORMED_ROW, ""),
-            (8, CONFLICTING_KEY, "6"),
-            (9, INVALID_KEY, "7,8"),
-            (11, OVERLAPPING_RANGE, "15..30"),
-            (12, INVALID_KEY, "a..b"),
+            (7, CONFLICTING_KEY, "6"),
+            (8, INVALID_KEY, "7,8"),
+            (10, OVERLAPPING_RANGE, "15..30"),
+            (11, INVALID_KEY, "a..b"),
         ]
         .into_iter()
         .map(|(line, kind, value)| (Some(line), kind, value.to_string()))
@@ -660,15 +585,6 @@ mod tests {
             assert_eq!(read(csv).1[0].1, MISSING_COLUMNS, "{csv:?}");
         }
         assert_eq!(read("key,area_id\n").1[0].1, EMPTY_FILE);
-    }
-
-    #[test]
-    fn refuses_tables_keycloak_could_not_store() {
-        let key = "k".repeat(1024);
-        let csv: String = (0..9000)
-            .map(|row| format!("{key}-{row}x,{SOUTH}\n"))
-            .collect();
-        assert_eq!(read(&format!("key,area_id\n{csv}")).1[0].1, FILE_TOO_LARGE);
     }
 
     #[test]
@@ -693,7 +609,7 @@ mod tests {
                 storage: IdpAreaMappingStorage::REALM,
                 key_count: 3,
                 mapped_area_count: 1,
-                unmapped_area_count: 3,
+                unmapped_area_count: 1,
                 unknown_area_count: 1,
                 error: None,
             }
@@ -727,25 +643,5 @@ mod tests {
             "tenant",
             &[("target.attribute", "tenant-id")]
         )));
-    }
-
-    #[test]
-    fn a_shared_table_must_suit_every_mapper_that_names_it() {
-        let shared = [("lookup.table.name", "areas")];
-        let lower = [("lookup.table.name", "areas"), ("case", "LOWER")];
-        let other = [("lookup.table.name", "other"), ("case", "LOWER")];
-        let mappers = [
-            mapper("exact", &shared),
-            mapper("lower", &lower),
-            mapper("other", &other),
-        ];
-        let text = format!("{NORTH} = a\n{SOUTH} = A");
-        let errors = shared_table_errors(&text, &mappers[0], &mappers);
-        assert_eq!(errors.len(), 1);
-        assert_eq!(
-            (errors[0].kind, errors[0].value.as_str()),
-            (SHARED_TABLE, "lower")
-        );
-        assert!(shared_table_errors(&format!("{NORTH} = a"), &mappers[0], &mappers).is_empty());
     }
 }

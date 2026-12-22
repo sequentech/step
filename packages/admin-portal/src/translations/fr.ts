@@ -943,10 +943,9 @@ const frenchTranslation: TranslationType = {
                 line: "Ligne {{line}} :",
                 confirm: {
                     title: "Remplacer l'affectation des zones ?",
-                    replaces:
-                        "Le fichier remplace toute l'affectation. Les électeurs en reçoivent leur zone à leur prochaine connexion.",
-                    votingInProgress:
-                        "Le vote est en cours : les électeurs déjà connectés peuvent recevoir une zone différente.",
+                    replaces: "Le fichier remplace toute l'affectation.",
+                    loggedInVoters:
+                        "Les électeurs déjà connectés peuvent recevoir une zone différente à leur prochaine connexion. Évitez de remplacer l'affectation pendant le vote.",
                     ok: "Remplacer",
                 },
                 errors: {
@@ -958,12 +957,7 @@ const frenchTranslation: TranslationType = {
                     OVERLAPPING_RANGE: "La plage '{{value}}' chevauche une autre plage.",
                     UNKNOWN_AREA:
                         "La zone '{{value}}' ne fait pas partie de cet événement électoral.",
-                    AREA_NAME_MISMATCH:
-                        "Le nom '{{value}}' ne correspond pas à la zone de area_id.",
                     EMPTY_FILE: "Le fichier ne contient aucune ligne.",
-                    FILE_TOO_LARGE: "L'affectation est trop volumineuse.",
-                    SHARED_TABLE:
-                        "Le mappeur '{{value}}' utilise la même affectation et ne peut pas lire ce fichier.",
                 },
             },
             importAreas: {

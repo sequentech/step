@@ -940,10 +940,9 @@ const tagalogTranslation: TranslationType = {
                 line: "Linya {{line}}:",
                 confirm: {
                     title: "Palitan ang pagtatalaga ng lugar?",
-                    replaces:
-                        "Papalitan ng file ang buong pagtatalaga. Dito kukunin ng mga botante ang kanilang lugar sa susunod nilang pag-log in.",
-                    votingInProgress:
-                        "Kasalukuyang may botohan: maaaring magkaroon ng ibang lugar ang mga botanteng nakapag-log in na.",
+                    replaces: "Papalitan ng file ang buong pagtatalaga.",
+                    loggedInVoters:
+                        "Maaaring magkaroon ng ibang lugar ang mga botanteng nakapag-log in na sa susunod nilang pag-log in. Iwasang palitan ang pagtatalaga habang may botohan.",
                     ok: "Palitan",
                 },
                 errors: {
@@ -953,12 +952,7 @@ const tagalogTranslation: TranslationType = {
                     CONFLICTING_KEY: "Nakatalaga na sa ibang lugar ang key na '{{value}}'.",
                     OVERLAPPING_RANGE: "Nag-o-overlap sa ibang range ang range na '{{value}}'.",
                     UNKNOWN_AREA: "Wala sa halalang ito ang lugar na '{{value}}'.",
-                    AREA_NAME_MISMATCH:
-                        "Hindi tugma ang pangalang '{{value}}' sa lugar sa area_id.",
                     EMPTY_FILE: "Walang row ang file.",
-                    FILE_TOO_LARGE: "Masyadong malaki ang pagtatalaga.",
-                    SHARED_TABLE:
-                        "Ginagamit ng mapper na '{{value}}' ang parehong pagtatalaga at hindi nito mabasa ang file na ito.",
                 },
             },
             importAreas: {

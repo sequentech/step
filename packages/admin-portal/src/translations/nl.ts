@@ -937,10 +937,9 @@ const dutchTranslation: TranslationType = {
                 line: "Regel {{line}}:",
                 confirm: {
                     title: "De gebiedstoewijzing vervangen?",
-                    replaces:
-                        "Het bestand vervangt de hele toewijzing. Kiezers krijgen daaruit hun gebied bij hun volgende login.",
-                    votingInProgress:
-                        "Er wordt gestemd: kiezers die al hebben ingelogd, kunnen een ander gebied krijgen.",
+                    replaces: "Het bestand vervangt de hele toewijzing.",
+                    loggedInVoters:
+                        "Kiezers die al hebben ingelogd, kunnen bij hun volgende login een ander gebied krijgen. Vervang de toewijzing liever niet tijdens het stemmen.",
                     ok: "Vervangen",
                 },
                 errors: {
@@ -951,11 +950,7 @@ const dutchTranslation: TranslationType = {
                         "De sleutel '{{value}}' is al toegewezen aan een ander gebied.",
                     OVERLAPPING_RANGE: "De reeks '{{value}}' overlapt een andere reeks.",
                     UNKNOWN_AREA: "Het gebied '{{value}}' hoort niet bij dit verkiezingsevenement.",
-                    AREA_NAME_MISMATCH: "De naam '{{value}}' hoort niet bij het gebied in area_id.",
                     EMPTY_FILE: "Het bestand heeft geen rijen.",
-                    FILE_TOO_LARGE: "De toewijzing is te groot.",
-                    SHARED_TABLE:
-                        "De mapper '{{value}}' gebruikt dezelfde toewijzing en kan dit bestand niet lezen.",
                 },
             },
             importAreas: {

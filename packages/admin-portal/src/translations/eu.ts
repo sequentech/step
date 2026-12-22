@@ -933,10 +933,9 @@ const basqueTranslation: TranslationType = {
                 line: "{{line}}. lerroa:",
                 confirm: {
                     title: "Eremu-esleipena ordeztu?",
-                    replaces:
-                        "Fitxategiak esleipen osoa ordezten du. Hautesleek hurrengo saio-hasieran jasoko dute bertatik beren eremua.",
-                    votingInProgress:
-                        "Bozketa abian da: saioa dagoeneko hasi duten hautesleek beste eremu bat jaso dezakete.",
+                    replaces: "Fitxategiak esleipen osoa ordezten du.",
+                    loggedInVoters:
+                        "Saioa dagoeneko hasi duten hautesleek beste eremu bat jaso dezakete hurrengo saio-hasieran. Saihestu esleipena bozketan zehar ordeztea.",
                     ok: "Ordeztu",
                 },
                 errors: {
@@ -946,11 +945,7 @@ const basqueTranslation: TranslationType = {
                     CONFLICTING_KEY: "'{{value}}' gakoa beste eremu bati esleituta dago.",
                     OVERLAPPING_RANGE: "'{{value}}' tartea beste tarte batekin gainjartzen da.",
                     UNKNOWN_AREA: "'{{value}}' eremua ez dago hauteskunde-ekitaldi honetan.",
-                    AREA_NAME_MISMATCH: "'{{value}}' izena ez dagokio area_id zutabeko eremuari.",
                     EMPTY_FILE: "Fitxategiak ez du errenkadarik.",
-                    FILE_TOO_LARGE: "Esleipena handiegia da.",
-                    SHARED_TABLE:
-                        "'{{value}}' mapatzaileak esleipen bera erabiltzen du eta ezin du fitxategi hau irakurri.",
                 },
             },
             importAreas: {

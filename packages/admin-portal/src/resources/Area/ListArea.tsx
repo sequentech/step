@@ -38,7 +38,7 @@ import {ResetFilters} from "@/components/ResetFilters"
 import {useAreaPermissions} from "./useAreaPermissions"
 import {UpsertArea} from "./UpsertArea"
 import {IdpAreaMappingDrawer} from "./IdpAreaMappingDrawer"
-import {EElectionEventWeightedVotingPolicy, IElectionEventStatus} from "@sequentech/ui-core"
+import {EElectionEventWeightedVotingPolicy} from "@sequentech/ui-core"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 
 const ActionsBox = styled(Box)`
@@ -402,7 +402,6 @@ export const ListArea: React.FC<ListAreaProps> = (props) => {
                     open={openIdpMappingDrawer}
                     onClose={() => setOpenIdpMappingDrawer(false)}
                     electionEventId={record.id}
-                    status={record.status as IElectionEventStatus | undefined}
                     canEdit={canEditIdpMapping}
                 />
             )}

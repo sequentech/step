@@ -2,13 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useState} from "react"
+import React, {useRef, useState} from "react"
 import {useMutation, useQuery} from "@apollo/client"
 import {Alert, Box, Button, Drawer, Typography} from "@mui/material"
 import {useTranslation} from "react-i18next"
 import {useNotify} from "react-admin"
 import {Dialog} from "@sequentech/ui-essentials"
-import {IElectionEventStatus} from "@sequentech/ui-core"
 import ElectionHeader from "@/components/ElectionHeader"
 import {ImportScreen} from "@/components/election-event/import-data/ImportScreen"
 import {FormStyles} from "@/components/styles/FormStyles"
@@ -26,7 +25,7 @@ import {
 } from "@/queries/IdpAreaMapping"
 import {IPermissions} from "@/types/keycloak"
 import {DownloadDocument} from "../User/DownloadDocument"
-import {isVotingInProgress, keyFormat} from "./idpAreaMapping"
+import {keyFormat} from "./idpAreaMapping"
 
 type Mapping = GetIdpAreaMappingsQuery["get_idp_area_mappings"]["mappings"][number]
 type ImportResult = NonNullable<ImportIdpAreaMappingMutation["import_idp_area_mapping"]>
@@ -43,15 +42,13 @@ interface IdpAreaMappingItemProps {
     mapping: Mapping
     electionEventId: string
     canEdit: boolean
-    votingInProgress: boolean
-    onReplaced: () => void
+    onReplaced: () => Promise<unknown>
 }
 
 const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
     mapping,
     electionEventId,
     canEdit,
-    votingInProgress,
     onReplaced,
 }) => {
     const {t} = useTranslation()
@@ -60,6 +57,7 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
     const [isUploading, setIsUploading] = useState(false)
     const [upload, setUpload] = useState<{documentId: string; sha256: string}>()
     const [checked, setChecked] = useState<ImportResult>()
+    const uploadedDocumentId = useRef<string | null>(null)
 
     const variables = {
         electionEventId,
@@ -101,8 +99,19 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
 
     const handleCheck = async (documentId: string, sha256: string) => {
         const file = {documentId, sha256}
-        setChecked(await runImport(file, IdpAreaMappingImportMode.Validate))
+        const result = await runImport(file, IdpAreaMappingImportMode.Validate)
+        // Another file was uploaded, or the import was cancelled.
+        if (uploadedDocumentId.current !== documentId) {
+            return
+        }
+        setChecked(result)
         setUpload(file)
+    }
+
+    const handleUploaded = async (documentId: string | null) => {
+        uploadedDocumentId.current = documentId
+        setUpload(undefined)
+        setChecked(undefined)
     }
 
     const handleConfirm = async (confirmed: boolean) => {
@@ -118,7 +127,12 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
             setIsUploading(false)
             setChecked(undefined)
             notify(t("electionEventScreen.idpAreaMapping.importSuccess"), {type: "success"})
-            onReplaced()
+            try {
+                await onReplaced()
+            } catch (error) {
+                console.error(error)
+                notify(t("electionEventScreen.idpAreaMapping.loadError"), {type: "error"})
+            }
         }
     }
 
@@ -196,10 +210,10 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                     <ImportScreen
                         doCancel={() => {
                             setIsUploading(false)
-                            setChecked(undefined)
+                            handleUploaded(null)
                         }}
                         doImport={handleCheck}
-                        uploadCallback={async () => setChecked(undefined)}
+                        uploadCallback={(documentId) => handleUploaded(documentId)}
                         disableImport={isImporting}
                         errors={null}
                     />
@@ -246,11 +260,9 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                 <Typography variant="body1" paragraph>
                     {t("electionEventScreen.idpAreaMapping.confirm.replaces")}
                 </Typography>
-                {votingInProgress && (
-                    <Alert severity="warning">
-                        {t("electionEventScreen.idpAreaMapping.confirm.votingInProgress")}
-                    </Alert>
-                )}
+                <Alert severity="warning">
+                    {t("electionEventScreen.idpAreaMapping.confirm.loggedInVoters")}
+                </Alert>
             </Dialog>
         </Box>
     )
@@ -260,7 +272,6 @@ interface IdpAreaMappingDrawerProps {
     open: boolean
     onClose: () => void
     electionEventId: string
-    status?: IElectionEventStatus | null
     canEdit: boolean
 }
 
@@ -268,7 +279,6 @@ export const IdpAreaMappingDrawer: React.FC<IdpAreaMappingDrawerProps> = ({
     open,
     onClose,
     electionEventId,
-    status,
     canEdit,
 }) => {
     const {t} = useTranslation()
@@ -312,7 +322,6 @@ export const IdpAreaMappingDrawer: React.FC<IdpAreaMappingDrawerProps> = ({
                         mapping={mapping}
                         electionEventId={electionEventId}
                         canEdit={canEdit}
-                        votingInProgress={isVotingInProgress(status)}
                         onReplaced={() => refetch()}
                     />
                 ))}

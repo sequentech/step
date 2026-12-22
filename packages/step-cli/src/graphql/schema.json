@@ -4993,12 +4993,6 @@
         "interfaces": null,
         "enumValues": [
           {
-            "name": "AREA_NAME_MISMATCH",
-            "description": null,
-            "isDeprecated": false,
-            "deprecationReason": null
-          },
-          {
             "name": "CONFLICTING_KEY",
             "description": null,
             "isDeprecated": false,
@@ -5006,12 +5000,6 @@
           },
           {
             "name": "EMPTY_FILE",
-            "description": null,
-            "isDeprecated": false,
-            "deprecationReason": null
-          },
-          {
-            "name": "FILE_TOO_LARGE",
             "description": null,
             "isDeprecated": false,
             "deprecationReason": null
@@ -5036,12 +5024,6 @@
           },
           {
             "name": "OVERLAPPING_RANGE",
-            "description": null,
-            "isDeprecated": false,
-            "deprecationReason": null
-          },
-          {
-            "name": "SHARED_TABLE",
             "description": null,
             "isDeprecated": false,
             "deprecationReason": null

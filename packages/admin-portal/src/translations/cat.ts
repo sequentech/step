@@ -943,10 +943,9 @@ const catalanTranslation: TranslationType = {
                 line: "Línia {{line}}:",
                 confirm: {
                     title: "Vols reemplaçar l'assignació d'àrees?",
-                    replaces:
-                        "El fitxer reemplaça tota l'assignació. Els votants n'obtenen l'àrea en el proper inici de sessió.",
-                    votingInProgress:
-                        "La votació està en curs: els votants que ja han iniciat sessió poden rebre una àrea diferent.",
+                    replaces: "El fitxer reemplaça tota l'assignació.",
+                    loggedInVoters:
+                        "Els votants que ja han iniciat sessió poden rebre una àrea diferent en el proper inici de sessió. Evita reemplaçar l'assignació durant la votació.",
                     ok: "Reemplaça",
                 },
                 errors: {
@@ -956,11 +955,7 @@ const catalanTranslation: TranslationType = {
                     CONFLICTING_KEY: "La clau '{{value}}' ja està assignada a una altra àrea.",
                     OVERLAPPING_RANGE: "El rang '{{value}}' se solapa amb un altre rang.",
                     UNKNOWN_AREA: "L'àrea '{{value}}' no és en aquest esdeveniment electoral.",
-                    AREA_NAME_MISMATCH: "El nom '{{value}}' no correspon a l'àrea d'area_id.",
                     EMPTY_FILE: "El fitxer no té files.",
-                    FILE_TOO_LARGE: "L'assignació és massa gran.",
-                    SHARED_TABLE:
-                        "El mapador '{{value}}' fa servir la mateixa assignació i no pot llegir aquest fitxer.",
                 },
             },
             importAreas: {

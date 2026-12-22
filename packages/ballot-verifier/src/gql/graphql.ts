@@ -645,15 +645,12 @@ export type IdpAreaMappingError = {
 }
 
 export enum IdpAreaMappingErrorKind {
-    AreaNameMismatch = "AREA_NAME_MISMATCH",
     ConflictingKey = "CONFLICTING_KEY",
     EmptyFile = "EMPTY_FILE",
-    FileTooLarge = "FILE_TOO_LARGE",
     InvalidKey = "INVALID_KEY",
     MalformedRow = "MALFORMED_ROW",
     MissingColumns = "MISSING_COLUMNS",
     OverlappingRange = "OVERLAPPING_RANGE",
-    SharedTable = "SHARED_TABLE",
     UnknownArea = "UNKNOWN_AREA",
 }
 

@@ -78,6 +78,7 @@
     {"name": "overlapping ranges", "table": "area-1 = 1..5\narea-2 = 5..9", "case": "NONE"},
     {"name": "any-width range over a fixed one", "table": "area-1 = 7..12\narea-2 = 10..20", "case": "NONE"},
     {"name": "reversed range", "table": "area-1 = 9..1", "case": "NONE"},
+    {"name": "reversed range with digits of two scripts", "table": "area-1 = p\u06612..3", "case": "NONE"},
     {"name": "range without digits", "table": "area-1 = a..b", "case": "NONE"},
     {"name": "range across prefixes", "table": "area-1 = a1..b2", "case": "NONE"},
     {"name": "open range", "table": "area-1 = 1..", "case": "NONE"},

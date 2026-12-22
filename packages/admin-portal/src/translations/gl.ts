@@ -936,10 +936,9 @@ const galegoTranslation: TranslationType = {
                 line: "Liña {{line}}:",
                 confirm: {
                     title: "Substituír a asignación de áreas?",
-                    replaces:
-                        "O ficheiro substitúe toda a asignación. Os votantes obteñen dela a súa área no seguinte inicio de sesión.",
-                    votingInProgress:
-                        "A votación está en curso: os votantes que xa iniciaron sesión poden recibir unha área distinta.",
+                    replaces: "O ficheiro substitúe toda a asignación.",
+                    loggedInVoters:
+                        "Os votantes que xa iniciaron sesión poden recibir unha área distinta no seguinte inicio de sesión. Evita substituír a asignación durante a votación.",
                     ok: "Substituír",
                 },
                 errors: {
@@ -949,11 +948,7 @@ const galegoTranslation: TranslationType = {
                     CONFLICTING_KEY: "A clave '{{value}}' xa está asignada a outra área.",
                     OVERLAPPING_RANGE: "O rango '{{value}}' solápase con outro rango.",
                     UNKNOWN_AREA: "A área '{{value}}' non está neste evento electoral.",
-                    AREA_NAME_MISMATCH: "O nome '{{value}}' non corresponde á área de area_id.",
                     EMPTY_FILE: "O ficheiro non ten filas.",
-                    FILE_TOO_LARGE: "A asignación é demasiado grande.",
-                    SHARED_TABLE:
-                        "O mapeador '{{value}}' usa a mesma asignación e non pode ler este ficheiro.",
                 },
             },
             importAreas: {
