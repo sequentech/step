@@ -96,15 +96,18 @@ pub fn expected_area_contests<S: Borrow<TallyBallotStyle>>(
             .and_then(Value::as_str)
             .context("New tally is missing its recorded area scope")?,
     )?;
+    let election_ids: HashSet<&str> = session
+        .election_ids
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let area_ids: Option<HashSet<&str>> = session
+        .area_ids
+        .as_ref()
+        .map(|ids| ids.iter().map(String::as_str).collect());
     let selected = |election: &str, area: &str| {
-        session
-            .election_ids
-            .as_ref()
-            .is_some_and(|ids| ids.iter().any(|id| id == election))
-            && session
-                .area_ids
-                .as_ref()
-                .is_none_or(|ids| ids.iter().any(|id| id == area))
+        election_ids.contains(election) && area_ids.as_ref().is_none_or(|ids| ids.contains(area))
     };
     let in_scope = |election: &str, area: &str| {
         selected(election, area) && recorded.get(election).is_some_and(|ids| ids.contains(area))
@@ -724,6 +727,77 @@ mod tests {
         assert_eq!(expected.len(), count);
         assert!(expected.contains(&("e".into(), "c1".into(), "a0".into())));
         assert!(!expected.contains(&("e".into(), "c2".into(), "a0".into())));
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "took {elapsed:?}"
+        );
+    }
+
+    fn contest_row(election_id: &str, area_id: &str) -> TallySessionContest {
+        serde_json::from_value(json!({
+            "id":"row", "tenant_id":"tenant", "election_event_id":"event",
+            "tally_session_id":"tally", "election_id":election_id, "area_id":area_id,
+            "contest_id":"c", "session_id":0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_rows_of_the_selected_elections_and_areas_are_expected() {
+        let rows = [
+            contest_row("e1", "a1"),
+            contest_row("e1", "a2"),
+            contest_row("e2", "a1"),
+        ];
+        let expected = |election_ids: Option<&[&str]>, area_ids: Option<&[&str]>| {
+            let session: TallySession = serde_json::from_value(json!({
+                "id":"tally", "tenant_id":"tenant", "election_event_id":"event", "keys_ceremony_id":"keys",
+                "threshold":1, "is_execution_completed":false,
+                "election_ids":election_ids, "area_ids":area_ids,
+                "annotations":{"election_areas":"{\"e1\":[\"a1\",\"a2\"],\"e2\":[\"a1\"]}"}
+            }))
+            .unwrap();
+            expected_area_contests(&session, &rows, &[] as &[TallyBallotStyle])
+                .unwrap()
+                .into_iter()
+                .map(|(election, _, area)| format!("{election}/{area}"))
+                .collect::<Vec<_>>()
+        };
+        let both: &[&str] = &["e1", "e2"];
+
+        assert_eq!(expected(Some(both), None), ["e1/a1", "e1/a2", "e2/a1"]);
+        assert_eq!(expected(Some(both), Some(&["a1"])), ["e1/a1", "e2/a1"]);
+        assert_eq!(expected(Some(&["e1"]), Some(&["a1"])), ["e1/a1"]);
+        assert!(expected(Some(both), Some(&[])).is_empty());
+        assert!(expected(None, None).is_empty());
+    }
+
+    /// A session lists the areas it tallies. Searching that list for every row
+    /// took time quadratic in the areas.
+    #[test]
+    fn selected_areas_are_looked_up_in_linear_time() {
+        let count = 80_000;
+        let areas: Vec<String> = (0..count).map(|index| format!("a{index}")).collect();
+        let session: TallySession = serde_json::from_value(json!({
+            "id":"tally", "tenant_id":"tenant", "election_event_id":"event", "keys_ceremony_id":"keys",
+            "threshold":1, "is_execution_completed":false, "election_ids":["e"], "area_ids":areas,
+            "annotations":{"election_areas": serde_json::to_string(&json!({"e": areas})).unwrap()}
+        }))
+        .unwrap();
+        let row = contest_row("e", "");
+        let rows: Vec<TallySessionContest> = areas
+            .iter()
+            .map(|area| TallySessionContest {
+                area_id: area.clone(),
+                ..row.clone()
+            })
+            .collect();
+
+        let start = std::time::Instant::now();
+        let expected = expected_area_contests(&session, &rows, &[] as &[TallyBallotStyle]).unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(expected.len(), count);
         assert!(
             elapsed < std::time::Duration::from_secs(20),
             "took {elapsed:?}"
