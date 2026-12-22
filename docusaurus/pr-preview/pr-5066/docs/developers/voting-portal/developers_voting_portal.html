@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developing the Voting Portal | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developing the Voting Portal | Sequent Online Voting"><meta data-rh="true" name="description" content="Public ballot lookup"><meta data-rh="true" property="og:description" content="Public ballot lookup"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5066/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developing the Voting Portal","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5066/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.86bdbbb2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.416b8b45.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5066/assets/js/main.9772ccd9.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -69,9 +69,9 @@ those requests too: the page sends less than 1 KB.</p>
 <p>Hasura writes no Ballot ID to its logs, except when it gets no answer from
 harvest at all, for example while harvest restarts. It then logs an error with
 the whole request in <code>error.internal</code>, next to the caller&#x27;s address. Remove that
-field where logs are collected. Do not enable Hasura&#x27;s <code>query-log</code>, which
-records the variables of every request, nor <code>HASURA_GRAPHQL_DEV_MODE</code>, which
-shows the same details to the caller.</p>
+field where logs are collected. Do not enable the Hasura log type that records
+whole GraphQL requests, nor <code>HASURA_GRAPHQL_DEV_MODE</code>, which shows the same
+details to the caller.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="upgrading">Upgrading<a href="#upgrading" class="hash-link" aria-label="Direct link to Upgrading" title="Direct link to Upgrading" translate="no">​</a></h3>
 <p>Earlier 10.1 release candidates needed an extra deployment setting before any
 link pointed to the public page. Now the policy alone decides. Before upgrading
