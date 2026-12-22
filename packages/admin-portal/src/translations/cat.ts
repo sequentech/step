@@ -333,10 +333,12 @@ const catalanTranslation: TranslationType = {
                 gapiKeyHelper:
                     "La clau desada no es mostra. Enganxeu una clau nova per substituir-la.",
                 gapiKeySaved: "Clau de Compte de Servei de Google Calendar desada",
+                gapiEmailSaved: "Correu d'Autenticació de Google Calendar desat",
             },
             errors: {
                 invalidGapiKey: "Format de Clau de Compte de Servei de Google Calendar invàlid",
                 saveGapiKey: "No s'ha pogut desar la Clau de Compte de Servei de Google Calendar",
+                saveGapiEmail: "No s'ha pogut desar el Correu d'Autenticació de Google Calendar",
             },
         },
         lookAndFeelScreen: {
