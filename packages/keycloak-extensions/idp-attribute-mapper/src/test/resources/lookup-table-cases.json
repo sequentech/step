@@ -31,6 +31,13 @@
       "lookups": {"p7": "area-1", "p007": "area-1", "p12": "area-1", "p13": null}
     },
     {
+      "name": "a superscript is part of the prefix",
+      "table": "area-1 = zone\u00b21..3",
+      "case": "NONE",
+      "size": 1,
+      "lookups": {"zone\u00b22": "area-1", "zone2": null}
+    },
+    {
       "name": "ranges of different fixed widths may overlap",
       "table": "area-1 = 001..420\narea-2 = 0001..0420",
       "case": "NONE",

@@ -250,6 +250,15 @@ fn read_csv(
             }
         };
         let line = record.position().map(csv::Position::line);
+        // An unclosed quote takes the next rows into the field.
+        if record.iter().any(|field| field.contains('\n')) {
+            errors.push(IdpAreaMappingError {
+                line,
+                kind: IdpAreaMappingErrorKind::MALFORMED_ROW,
+                value: String::new(),
+            });
+            continue;
+        }
         let key = record.get(key_column).unwrap_or_default();
         let area_id = record.get(id_column).unwrap_or_default().trim();
         let added = add_key(&mut table, &area_ids, key, area_id);
@@ -535,6 +544,14 @@ mod tests {
         let (imported, errors) = read(&csv);
         assert_eq!(errors, []);
         assert_eq!(imported.rows(), table.rows());
+    }
+
+    #[test]
+    fn an_unclosed_quote_does_not_hide_the_rows_after_it() {
+        let (_, errors) = read(&format!(
+            "key,area_id,area_name\n1,{NORTH},\"North\n2,{SOUTH},South\n"
+        ));
+        assert_eq!(errors, [(Some(2), MALFORMED_ROW, String::new())]);
     }
 
     #[test]

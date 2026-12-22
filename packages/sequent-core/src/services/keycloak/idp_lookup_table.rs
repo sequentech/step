@@ -13,7 +13,9 @@ use super::validate_keycloak_path_segment;
 use crate::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use anyhow::{anyhow, Result};
 use keycloak::types::IdentityProviderMapperRepresentation;
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
 use uuid::Uuid;
@@ -42,6 +44,10 @@ pub const DEFAULT_LOOKUP_SEPARATOR: &str = ":";
 const MAX_IDENTITY_PROVIDERS: i32 = 1000;
 /// Longest number a range bound can have.
 const MAX_RANGE_DIGITS: usize = 18;
+
+/// A decimal digit of any script, as in Java's `Character.isDigit`.
+static ENDS_IN_DIGIT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\p{Nd}$").expect("valid regex"));
 
 /// Whether a realm attribute holds a lookup table. These are only written
 /// after checking their contents, never as free text.
@@ -184,7 +190,7 @@ impl LookupTable {
             || LookupTableError::InvalidKey(java_strip(key).to_string());
         let (prefix, from_digits) = split_digits(&from);
         // Keycloak would count these as digits of the number.
-        if prefix.ends_with(char::is_numeric) {
+        if !prefix.is_ascii() && ENDS_IN_DIGIT.is_match(prefix) {
             return Err(invalid());
         }
         let to_digits = match split_digits(&to) {
