@@ -21,6 +21,7 @@ use crate::services::vote_notifications::carriers::{carriers, Carriers};
 use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::settings::{self, EventPolicies, Settings};
+use crate::services::vote_notifications::slots::{connection, Slots};
 use crate::services::vote_notifications::status::{State, Status, CLAIM};
 use crate::services::vote_notifications::webhook::{
     classify, notification_claims, Notification, Outcome, Response, WebhookConfig,
@@ -29,7 +30,7 @@ use crate::services::vote_notifications::webhook::{
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use deadpool_postgres::{Pool, Transaction};
+use deadpool_postgres::{Client, Pool, Transaction};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use sequent_core::types::vote_notification::VoteNotificationPolicy;
 use std::sync::LazyLock;
@@ -144,6 +145,8 @@ struct Claimed {
     settings: Settings,
     keys: KeyRing,
     notification: Notification,
+    /// When the notification could first be sent.
+    since: DateTime<Utc>,
     window_ends: DateTime<Utc>,
 }
 
@@ -242,8 +245,8 @@ async fn attempt(
         Notified::Expired => State::settled(Status::Expired, id),
         _ => State::settled(Status::Failed, id),
     };
-    let mut client = pool.get().await.context("Error getting DB pool")?;
-    let transaction = client.transaction().await?;
+    let (_share, mut client) = connection(pool).await?;
+    let transaction = state_transaction(&mut client).await?;
     let written = set_vote_notification_state(
         &transaction,
         &voter.tenant_id,
@@ -260,6 +263,18 @@ async fn attempt(
     } else {
         Notified::Nothing(SUPERSEDED)
     })
+}
+
+/// A transaction that writes notification states. Its commit does not wait
+/// for the disk, which the commits of the votes need. States lost because
+/// the database stopped before it wrote them are decided on again, and their
+/// notifications sent again with the same IDs.
+pub(super) async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
+    let transaction = client.transaction().await?;
+    transaction
+        .batch_execute("SET LOCAL synchronous_commit = off")
+        .await?;
+    Ok(transaction)
 }
 
 /// The voter's lock, held until the end of the transaction. A decision that
@@ -311,8 +326,8 @@ async fn decide(
     username: Option<&str>,
     detail: &mut Detail,
 ) -> Result<Decision> {
-    let mut client = pool.get().await.context("Error getting DB pool")?;
-    let transaction = client.transaction().await?;
+    let (_share, mut client) = connection(pool).await?;
+    let transaction = state_transaction(&mut client).await?;
     lock_voter(&transaction, voter).await?;
     let votes = get_voter_votes_for_notification(
         &transaction,
@@ -428,7 +443,10 @@ async fn decide_with(
     detail.notification_id = Some(first.id);
     detail.election_id = first.election_id;
 
-    let window_ends = first.voted_at + settings.retry_window();
+    // A later vote carries the notification of one cast while notifications
+    // were off: it could not be sent before.
+    let since = first.voted_at.max(carrier.created_at);
+    let window_ends = since + settings.retry_window();
     if now >= window_ends {
         let state = State::settled(Status::Expired, Some(first.id));
         set_state(transaction, carrier, &state).await?;
@@ -456,6 +474,7 @@ async fn decide_with(
             election_id: first.election_id,
             voted_at: first.voted_at,
         },
+        since,
         window_ends,
     }))
 }
@@ -468,7 +487,7 @@ async fn send_claimed(
     detail: &mut Detail,
 ) -> Notified {
     let retry = |requested| {
-        let delay = backoff(claimed.notification.voted_at, requested);
+        let delay = backoff(claimed.since, requested);
         if Utc::now() + delay >= claimed.window_ends {
             Notified::Expired
         } else {
@@ -497,24 +516,32 @@ async fn send_claimed(
             return retry(None);
         }
     };
-    let response = match send(&http, &claimed.settings.webhook.endpoint, jws).await {
-        Ok(response) => response,
+    let outcome = match send(&http, &claimed.settings.webhook.endpoint, jws).await {
+        Ok(response) => {
+            detail.http_status = Some(response.status);
+            classify(&response, &claimed.settings.webhook)
+        }
         Err(err) => {
             detail.error = Some(format!("network_error: {err:#}"));
-            return retry(None);
+            Outcome::Retry(None)
         }
     };
-    detail.http_status = Some(response.status);
-    match classify(&response, &claimed.settings.webhook) {
+    let slots = Slots::of(&voter.tenant_id);
+    match outcome {
         Outcome::Delivered(code) => {
+            slots.record_success();
             detail.code = code;
             Notified::Delivered
         }
         Outcome::Failed(code) => {
+            slots.record_success();
             detail.code = code;
             Notified::Failed
         }
-        Outcome::Retry(requested) => retry(requested),
+        Outcome::Retry(requested) => {
+            slots.record_failure();
+            retry(requested)
+        }
     }
 }
 

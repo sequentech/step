@@ -29,9 +29,9 @@ pub const ANNOTATION: &str = "vote_notification";
 /// leaves the vote due again after it.
 pub const CLAIM: Duration = Duration::from_secs(2 * 60);
 
-/// How long the review leaves a vote that was never attempted to the task
+/// How long the review leaves a vote that was never decided on to the task
 /// sent after its commit.
-pub const GRACE: Duration = Duration::from_secs(60);
+pub const GRACE: Duration = Duration::from_secs(20);
 
 /// The `notification_status` of a vote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]

@@ -7,8 +7,9 @@
 
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
-use super::notify::{lock_voter, Notified};
+use super::notify::{lock_voter, state_transaction, Notified};
 use super::settings::SETTINGS_KEY;
+use super::slots::{Slots, CONNECTIONS, FAILURE_LIMIT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
     is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
@@ -17,6 +18,7 @@ use super::test_fixture::{
 use super::webhook::SIGNATURE_LIFETIME_SECS;
 use crate::postgres::cast_vote::set_vote_notification_state;
 use crate::services::cast_votes::CastVoteStatus;
+use crate::services::database::test_database_pool;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::future::join_all;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
@@ -26,6 +28,7 @@ use sequent_core::types::vote_notification::{
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout};
@@ -564,15 +567,102 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     assert_eq!(endpoint.bodies().len(), 5);
 }
 
+/// The address of an endpoint that is down: nothing listens on the port of a
+/// listener that was dropped.
+async fn unreachable_endpoint() -> String {
+    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    format!("http://{}/", unused.local_addr().unwrap())
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn requests_to_be_repeated_show_that_the_endpoint_is_down() {
+    let fixture = Fixture::new(&unreachable_endpoint().await, one_key(), DAY).await;
+    let slots = Slots::of(&fixture.tenant);
+    let vote_and_notify = |number: usize| {
+        let fixture = &fixture;
+        async move {
+            let voter = format!("voter-{number}");
+            fixture.vote(&voter, fixture.election).await;
+            fixture.notify(&voter).await
+        }
+    };
+    // An endpoint that cannot be reached, and one that is not available.
+    for number in 1..FAILURE_LIMIT {
+        assert!(matches!(vote_and_notify(number).await, Notified::Retry(_)));
+    }
+    assert!(slots.is_up());
+    let endpoint = MockEndpoint::start(&[(503, "{}"), (422, "{}")]).await;
+    fixture
+        .change_settings(|settings| settings["webhook"]["endpoint"] = json!(endpoint.url))
+        .await;
+    let outcome = vote_and_notify(FAILURE_LIMIT).await;
+    assert!(matches!(outcome, Notified::Retry(_)), "{outcome:?}");
+    assert!(!slots.is_up());
+
+    // One that refuses a notification for good is back.
+    let outcome = vote_and_notify(FAILURE_LIMIT + 1).await;
+    assert_eq!(outcome, Notified::Failed);
+    assert!(slots.is_up());
+}
+
+/// Casting votes needs the disk that these commits would wait for.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_commit_of_a_state_does_not_wait_for_the_disk() {
+    let mut client = test_database_pool().get().await.unwrap();
+    client
+        .batch_execute("SET synchronous_commit = on")
+        .await
+        .unwrap();
+    let show = "SHOW synchronous_commit";
+    let transaction = state_transaction(&mut client).await.unwrap();
+    let within: String = transaction.query_one(show, &[]).await.unwrap().get(0);
+    transaction.commit().await.unwrap();
+    let after: String = client.query_one(show, &[]).await.unwrap().get(0);
+    assert_eq!((within.as_str(), after.as_str()), ("off", "on"));
+}
+
+/// Casting votes needs the connections that the notifications leave.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn many_notifications_at_once_take_few_connections() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.pool.resize(5 * CONNECTIONS);
+    let voters: Vec<String> = (0..5 * CONNECTIONS).map(|n| format!("voter-{n}")).collect();
+    for voter in &voters {
+        fixture.vote(voter, fixture.election).await;
+    }
+    let taken = || {
+        let status = fixture.pool.status();
+        status.size.saturating_sub(status.available)
+    };
+    // The fixture's own.
+    let others = taken();
+    let most = AtomicUsize::new(0);
+    let watch = async {
+        loop {
+            most.fetch_max(taken() - others, Ordering::Relaxed);
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let outcomes = join_all(voters.iter().map(|voter| fixture.notify(voter)));
+    let outcomes = tokio::select! {
+        outcomes = outcomes => outcomes,
+        () = watch => unreachable!(),
+    };
+    assert!(outcomes
+        .iter()
+        .all(|outcome| *outcome == Notified::Delivered));
+    let most = most.load(Ordering::Relaxed);
+    assert!((2..=CONNECTIONS).contains(&most), "{most} connections");
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
-    // Nothing listens on the port of a listener that was dropped.
-    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", unused.local_addr().unwrap());
-    drop(unused);
-
-    let fixture = Fixture::new(&url, one_key(), 3600).await;
+    let fixture = Fixture::new(&unreachable_endpoint().await, one_key(), 3600).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
     let outcome = fixture.notify("voter-1").await;
     assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
@@ -894,6 +984,33 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
         Notified::Nothing("disabled")
     );
     assert_eq!(endpoint.bodies().len(), 1);
+}
+
+/// The vote that finished the voter was cast long ago, while notifications
+/// were off: the one that carries its notification now has a whole window.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_later_vote_carries_an_old_notification_for_a_whole_window() {
+    let endpoint = MockEndpoint::start(&[(503, "{}")]).await;
+    let window = 3600;
+    let fixture = Fixture::new(&endpoint.url, one_key(), window).await;
+    let finishing = fixture.vote("voter-1", fixture.election).await;
+    fixture.set_state(finishing, &State::default()).await;
+    fixture.age(finishing, 10.0 * window as f64).await;
+
+    let revote = fixture.vote("voter-1", fixture.election).await;
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, Duration::from_secs(1)), "{outcome:?}");
+    fixture.come_due(revote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let claims = &fixture.claims(&endpoint)[1];
+    assert!(fixture.reports_the_time_of(claims, finishing).await);
+
+    // From its own time on, the window ends as for any other.
+    fixture.reopen(revote).await;
+    fixture.age(revote, window as f64 + 1.0).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
+    assert_eq!(endpoint.bodies().len(), 2);
 }
 
 #[tokio::test]

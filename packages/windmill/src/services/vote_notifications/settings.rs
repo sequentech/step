@@ -96,8 +96,8 @@ impl Settings {
 }
 
 /// Whether stored settings enable the tenant's vote notifications. It reads
-/// only the policy, so settings that cannot be read in full still count and
-/// no vote goes without its task while they are being corrected.
+/// only the policy: the votes cast while the other settings are being
+/// corrected are still to be notified of.
 fn tenant_enables(value: &Value) -> bool {
     let policy: TenantVoteNotificationPolicy = match value {
         Value::String(text) => stored_policy(serde_json::from_str(text).ok().as_ref(), POLICY_KEY),

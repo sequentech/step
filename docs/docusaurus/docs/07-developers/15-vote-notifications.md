@@ -213,22 +213,23 @@ can arrive more than once.
    sent is then decided on again, until one of them has to be sent again:
    the endpoint may be down, and the review sends the ones left.
 5. **Retries.** The next attempt is due after a delay as long as the
-   notification's age (from the vote that gives it), between 1 second and 15
-   minutes, minus up to half of it as jitter: the attempts are due about 1,
-   2, 4, 8… seconds after the vote, without counting them. A longer delay
-   the endpoint asks for wins. Retries end when the retry window, counted
-   from the vote that gives the notification, ends: it is then `expired`.
+   notification's age, between 1 second and 15 minutes, minus up to half of
+   it as jitter: the attempts are due about 1, 2, 4, 8… seconds after the
+   vote, without counting them. A longer delay the endpoint asks for wins.
+   Retries end when the retry window does: the notification is then
+   `expired`. The age and the window are counted from the vote that gives
+   the notification, or from the one that carries it when that is later.
 6. **The review.** The `review_vote_notifications` task of the Windmill beat
    runs every 60 seconds (`--review-vote-notifications-interval`). It finds
    the voters with a pending vote that is due: its next attempt's time has
-   come, or it was never decided on and was cast more than 60 seconds ago.
+   come, or it was never decided on and was cast more than 20 seconds ago.
    These are the notifications to be sent again, the votes whose
    confirmation was awaited, and the votes whose task could not be sent
    after the commit, was lost with the broker, or could not read or write
-   the database. It sends the task of each voter, up to 20,000 a run, the
-   voters due the longest first. A task the review sends is dropped if no
-   worker takes it within 90 seconds, so a slow queue is not filled with
-   repeats; a voter still due is found by a later review. Retries go out
+   the database. It sends the task of each voter, 300 a second and the
+   voters due the longest first: up to 15,000 a run, less the tasks still in
+   the queue. A task the review sends is dropped if no worker takes it within
+   90 seconds; a voter still due is found by a later review. Retries go out
    with the first review after they are due.
 
 A task carries the election event, the voter's ID and their username. A
@@ -236,8 +237,9 @@ task the review sends carries no username: it is read from the identity
 provider's database.
 
 The notification task calls a system outside the platform, so it runs on the
-communication queue. It is acknowledged when it ends, so a worker that stops
-with it leaves it to another worker. The review runs on the beat queue.
+communication queue, and a worker notifies a limited number of voters at once
+([Capacity](#capacity)). It is acknowledged when it ends, so a worker that
+stops with it leaves it to another worker. The review runs on the beat queue.
 
 ### The state
 
@@ -313,8 +315,9 @@ vote is followed until it is decided on:
 
 - When the task cannot be sent after the commit (logged as `The vote
   notification task could not be sent` or `Timed out sending the vote
-  notification task`), or the broker loses it, the notification is late, not
-  lost: the review sends the voter's task 1 to 2 minutes after the vote.
+  notification task`), the broker loses it or the worker has too many, the
+  notification is late, not lost: the first review that finds the vote more
+  than 20 seconds old sends the voter's task.
 - A notification that is not delivered within the retry window is given up
   (`expired`), and one the endpoint refuses for good is not sent again
   (`failed`). Both stay on the vote that carries them and are in the
@@ -328,6 +331,10 @@ receiver must accept repeats by `notification_id`:
   outcome cannot be written: the claim runs out and the voter is decided
   on again.
 - An answer is lost on its way back.
+- The database stops right after a state is written. The commit of a state
+  does not wait for the disk, so that it takes nothing from the commits of
+  the votes, and the states of the last second can be lost. The votes are
+  not.
 
 Every decision logs one line, `Vote notification attempt`, with
 `election_event_id`, `policy` (the election event's
@@ -341,7 +348,7 @@ an election), `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
 | `retry` | To be attempted again in `retry_in_secs`. |
 | `no_notification` | The voter's votes give no notification: they have ballots left, or no valid vote. |
 | `waiting_for_confirmation` | Nothing is to be sent, and a vote of the voter awaits its confirmation. |
-| `already_notified` | Every notification the voter's votes give was sent or given up. |
+| `already_notified` | Nothing is left to be sent: every notification the voter's votes give was sent, was given up or has no pending vote to carry it. |
 | `waiting` | The voter's notification is being sent, or is to be sent again later. |
 | `nothing_pending` | The voter has no pending vote. |
 | `disabled` | Notifications were turned off, or the tenant's settings were removed. |
@@ -353,22 +360,28 @@ metrics for notifications.
 
 ### Capacity
 
-A notification takes one of the tasks a Windmill worker runs at once
-(`--prefetch-count`, 100 by default) for as long as the receiver takes to
-answer. One worker therefore sends about 100 notifications a second to a
-receiver that answers in one second, and about 200 to one that answers in
-half a second. The other tasks of the worker share those 100, `send_template`
-and `process_cast_vote` among them.
+A Windmill worker notifies up to 500 voters of a tenant at once, each for as
+long as the receiver takes to answer: at most 500 a second when it answers in
+one second, 250 when it takes two. A task over that limit waits up to 5 seconds
+and then leaves the voter to the review, so that the other tasks of the
+queue, `send_template` and `process_cast_vote` among them, do not wait behind
+a slow receiver. While the workers cannot keep up, notifications are late,
+not lost.
+
+After 20 requests in a row that have to be repeated, whether the receiver did
+not answer or asked for it, the worker takes it to be down and tries one voter
+at a time, until a notification is accepted or refused for good. It logs `The
+vote notification endpoint is down` and `The vote notification endpoint is
+back`. The review then sends the notifications the receiver missed, those of
+up to 15,000 voters a minute.
+
+The notifications of a worker hold up to 20 database connections, however
+many are due, so that they do not take the ones that casting votes needs.
 
 Run enough workers for the votes expected a second and the time the receiver
-takes: autoscaling by CPU does not add them, since a task that waits for an
-answer uses none. While the workers cannot keep up, notifications are late,
-not lost. A receiver that accepts requests and does not answer holds each
-task for the 10 seconds of the timeout, which leaves one worker about 10
-requests a second.
-
-Once a receiver that was down is back, the review sends the notifications it
-missed, those of up to 20,000 voters a minute.
+takes. Autoscaling by CPU does not add them, since a task that waits for an
+answer uses none. `--prefetch-count` does not limit a worker's notifications:
+RabbitMQ does not apply it to quorum queues.
 
 ## Keys
 
@@ -485,8 +498,10 @@ order under the election event's policies as they are when it is built:
 with `all-ballots-cast`, one entry per voter who cast all their ballots,
 of the vote that completed them; with `each-election`, one per voter and
 election, of their first vote in it; with `every-vote`, one more per later
-vote. An entry is listed whether or not its notification was delivered. Usernames are read from the identity provider's
-database. Its IDs are the ones the notifications carried.
+vote. An entry is listed whether or not its notification was delivered.
+Usernames are read from the identity provider's database; a voter without one
+is left out, with a warning in the log. Its IDs are the ones the
+notifications carried.
 
 The document does not say which notifications were delivered. That is in
 the [state](#the-state) of the voter's votes, by the notification's ID.
@@ -518,6 +533,10 @@ each election event that must notify, set its policy to
 `vote-notification-write` permission to the roles that configure
 notifications: it replaces `election-event-write` for the key import and
 the reconciliation.
+
+Upgrade such a tenant when none of its votes is pending. The review of the
+new version settles as `not_due` the pending votes of an election event whose
+notifications are off.
 
 Two migrations add the columns of [the state](#the-state) to `cast_vote`:
 
