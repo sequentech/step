@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developing the Voting Portal | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developing the Voting Portal | Sequent Online Voting"><meta data-rh="true" name="description" content="Public ballot lookup"><meta data-rh="true" property="og:description" content="Public ballot lookup"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5066/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developing the Voting Portal","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5066/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.d1a72ba4.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.86bdbbb2.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5066/assets/js/main.9772ccd9.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -21,32 +21,72 @@ its unauthorized role (<code>HASURA_GRAPHQL_UNAUTHORIZED_ROLE</code>, which must
 harvest needs no public address. The Ballot ID travels in the URL fragment and
 in the request body, so it is never part of a request path or query.</p>
 <p>The page and the receipt links to it are used only when the event&#x27;s <strong>Public
-ballot lookup</strong> policy is enabled. No deployment setting is needed.</p>
+ballot lookup</strong> policy is enabled. No other setting turns them on.</p>
 <p>The page reads the policy from the event&#x27;s <code>election_event_config.json</code> in the
 public bucket, which is rewritten only when a ballot publication is generated.
-Harvest reads the policy from the database on every request, so a disabled
-policy answers <code>not-found</code> at once, while enabling it reaches the page only
-after the next publication. The Confirmation screen takes the policy from the
-published ballot, so its link changes with the page. The printed receipt is
-different: windmill reads the policy from the database, so receipts link to the
-public URL as soon as the policy is enabled. Publish right after enabling the
-policy; until then a receipt&#x27;s link opens a page that says the check is not
-available.</p>
+Harvest reads the policy from the database on every request. Enabling the
+policy therefore reaches the page only after the next publication, while
+disabling it takes effect at once: harvest answers <code>not-offered</code>, and the page
+says that the check is not available. The Confirmation screen takes the policy
+from the published ballot, so its link changes with the page. The printed
+receipt is different: windmill reads the policy from the database, so receipts
+link to the public URL as soon as the policy is enabled. Publish right after
+enabling the policy; until then a receipt&#x27;s link opens a page that says the
+check is not available.</p>
+<p>A lookup covers only the election in the link. The page shows the event&#x27;s name
+and, when a ballot is not found, tells voters with several ballots to use the
+link of the receipt they want to check. It does not name the election, because
+the public configuration holds only the event&#x27;s data.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="answers-of-the-public-lookup">Answers of the public lookup<a href="#answers-of-the-public-lookup" class="hash-link" aria-label="Direct link to Answers of the public lookup" title="Direct link to Answers of the public lookup" translate="no">​</a></h3>
+<p>The action answers with a <code>status</code>, <code>found</code> or <code>not-found</code>, or with an error
+whose <code>extensions.code</code> says why there is no answer:</p>
+<table><thead><tr><th>Code</th><th>Meaning</th><th>What the page says</th></tr></thead><tbody><tr><td><code>invalid-request</code></td><td>An identifier in the link is damaged</td><td>The link is not valid</td></tr><tr><td><code>not-offered</code></td><td>The policy is not enabled, the event is unknown or lookups are off</td><td>The check is not available</td></tr><tr><td><code>busy</code></td><td>No lookup could start within a second</td><td>Try again later</td></tr><tr><td><code>internal-error</code></td><td>The database did not answer in time, or harvest failed</td><td>Try again later</td></tr></tbody></table>
+<p>Harvest sends every one of these errors with a <code>4xx</code> status, also its own
+failures. For any other status Hasura hides the error from the caller and logs
+the whole request, which puts the Ballot ID next to the caller&#x27;s address.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="limits-on-the-public-lookup">Limits on the public lookup<a href="#limits-on-the-public-lookup" class="hash-link" aria-label="Direct link to Limits on the public lookup" title="Direct link to Limits on the public lookup" translate="no">​</a></h3>
-<p>The action takes no credentials, so harvest bounds what it may use. It runs at
-most <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> lookups at once in each process
-(default <code>4</code>). Each lookup waits at most 2 seconds for a database connection
-and its query is cancelled after 2 seconds. Further requests are refused with
-the error code <code>busy</code>, without touching the database, and the page asks the
-visitor to try again later. Keep the number well below harvest&#x27;s database pool
-size, so lookups cannot take the connections that casting a vote needs.</p>
-<p>Harvest&#x27;s limit does not tell clients apart. Every lookup is a request to
-Hasura&#x27;s GraphQL endpoint, like the rest of the Voting Portal&#x27;s requests, so a
-limit per client address belongs to whatever already protects that endpoint.</p>
+<p>The action takes no credentials, so harvest bounds what it may use:</p>
+<ul>
+<li class="">Each process runs at most <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> lookups at
+once (default <code>4</code>), and never more than a quarter of its database pool, so
+lookups cannot take the connections that casting a vote needs. A pool of
+fewer than 8 connections runs one lookup at a time.</li>
+<li class="">Further requests wait up to 1 second for their turn, without a database
+connection, and are then refused as <code>busy</code>.</li>
+<li class="">A lookup waits at most 2 seconds for a connection, and its query is cancelled
+after 2 seconds. A connection that stops answering is dropped after 4
+seconds.</li>
+</ul>
+<p>Set <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> to <code>0</code> and restart harvest to turn
+the public lookup off in the whole deployment.</p>
+<p>These limits protect the database. They do not tell clients apart, so a single
+client can still use up all the lookups and leave everyone else with &quot;try again
+later&quot;. <strong>Limit unauthenticated requests to Hasura&#x27;s GraphQL endpoint per client
+address</strong> at the proxy or gateway that publishes it. One request can carry many
+lookups, as GraphQL aliases or as a batch of operations, so limit the size of
+those requests too: the page sends less than 1 KB.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="logs-of-the-public-lookup">Logs of the public lookup<a href="#logs-of-the-public-lookup" class="hash-link" aria-label="Direct link to Logs of the public lookup" title="Direct link to Logs of the public lookup" translate="no">​</a></h3>
+<p>Hasura writes no Ballot ID to its logs, except when it gets no answer from
+harvest at all, for example while harvest restarts. It then logs an error with
+the whole request in <code>error.internal</code>, next to the caller&#x27;s address. Remove that
+field where logs are collected. Do not enable Hasura&#x27;s <code>query-log</code>, which
+records the variables of every request, nor <code>HASURA_GRAPHQL_DEV_MODE</code>, which
+shows the same details to the caller.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="upgrading">Upgrading<a href="#upgrading" class="hash-link" aria-label="Direct link to Upgrading" title="Direct link to Upgrading" translate="no">​</a></h3>
+<p>Earlier 10.1 release candidates needed an extra deployment setting before any
+link pointed to the public page. Now the policy alone decides. Before upgrading
+a deployment where an event enabled the policy:</p>
+<ul>
+<li class="">Generate and publish that event&#x27;s ballots again, unless they were published
+after the policy was enabled. Otherwise receipts link to a page that says the
+check is not available.</li>
+<li class="">Deploy Hasura and harvest before the Voting Portal. Until Hasura has the
+action, the page asks visitors to try again later.</li>
+</ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="dedicated-kiosk-urls">Dedicated kiosk URLs<a href="#dedicated-kiosk-urls" class="hash-link" aria-label="Direct link to Dedicated kiosk URLs" title="Direct link to Dedicated kiosk URLs" translate="no">​</a></h2>
 <p>An environment can expose kiosk voting through separate voting portal and
 Keycloak hostnames. Configure these optional settings:</p>
-<table><thead><tr><th>Setting</th><th>Used by</th><th>Example</th></tr></thead><tbody><tr><td><code>KIOSK_VOTING_PORTAL_URL</code></td><td>Voting Portal, Admin Portal, Windmill</td><td><code>https://voting-example-kiosk.sequent.vote</code></td></tr><tr><td><code>KIOSK_KEYCLOAK_URL</code></td><td>Voting Portal</td><td><code>https://login-example-kiosk.sequent.vote/auth/</code></td></tr></tbody></table>
+<table><thead><tr><th>Setting</th><th>Used by</th><th>Example</th></tr></thead><tbody><tr><td><code>KIOSK_VOTING_PORTAL_URL</code></td><td>Voting Portal, Admin Portal, Windmill</td><td><code>https://voting-example-kiosk.sequent.vote</code></td></tr><tr><td><code>KIOSK_KEYCLOAK_URL</code></td><td>Voting Portal</td><td><code>https://login-example-kiosk.sequent.vote/auth/</code></td></tr><tr><td><code>VOTING_PORTAL_URL</code></td><td>Voting Portal</td><td><code>https://voting-example.sequent.vote</code></td></tr></tbody></table>
 <p>When <code>KIOSK_VOTING_PORTAL_URL</code> is configured, kiosk links generated by the
 Admin Portal use it. A kiosk request made through the normal voting portal is
 redirected to the configured kiosk origin while retaining its path, query and
@@ -56,10 +96,16 @@ its root URL and login base URL.</p>
 authentication. Normal voting continues to use <code>KEYCLOAK_URL</code>. If either
 kiosk setting is absent or empty, the corresponding normal URL is used for
 backwards compatibility.</p>
+<p>Voters scan the QR code on a kiosk&#x27;s Confirmation screen with their own phone.
+When the event offers the <a href="#public-ballot-lookup" class="">public ballot lookup</a>, that
+link must open the normal portal, because a kiosk hostname may accept only
+kiosks. Set <code>VOTING_PORTAL_URL</code> to the normal portal&#x27;s address on the Voting
+Portal that serves the kiosks. Without it, the QR code links to the hostname the
+kiosk uses.</p>
 <p>Keycloak must generate frontend URLs from the requested, proxy-controlled
 hostname when normal and kiosk login hostnames serve the same realms. Use
 dynamic hostname resolution with trusted proxy headers, and restrict the
 proxy routes to the declared normal and kiosk hostnames. Client certificate
-enforcement, if required, is configured separately at the edge.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/05-voting-portal/developers_voting-portal.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/demo_mode"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Demo mode in the Voting Portal</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-5066/docs/developers/keycloak/developers_keycloak"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Keycloak</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#public-ballot-lookup" class="table-of-contents__link toc-highlight">Public ballot lookup</a><ul><li><a href="#limits-on-the-public-lookup" class="table-of-contents__link toc-highlight">Limits on the public lookup</a></li></ul></li><li><a href="#dedicated-kiosk-urls" class="table-of-contents__link toc-highlight">Dedicated kiosk URLs</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+enforcement, if required, is configured separately at the edge.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/05-voting-portal/developers_voting-portal.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/demo_mode"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Demo mode in the Voting Portal</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-5066/docs/developers/keycloak/developers_keycloak"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Keycloak</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#public-ballot-lookup" class="table-of-contents__link toc-highlight">Public ballot lookup</a><ul><li><a href="#answers-of-the-public-lookup" class="table-of-contents__link toc-highlight">Answers of the public lookup</a></li><li><a href="#limits-on-the-public-lookup" class="table-of-contents__link toc-highlight">Limits on the public lookup</a></li><li><a href="#logs-of-the-public-lookup" class="table-of-contents__link toc-highlight">Logs of the public lookup</a></li><li><a href="#upgrading" class="table-of-contents__link toc-highlight">Upgrading</a></li></ul></li><li><a href="#dedicated-kiosk-urls" class="table-of-contents__link toc-highlight">Dedicated kiosk URLs</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>

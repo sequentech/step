@@ -800,6 +800,10 @@ type PrepareBallotPublicationPreviewOutput {
   task_execution: tasks_execution_type
 }
 
+type PublicLocateBallotOutput {
+  status: String!
+}
+
 type PublishBallotOutput {
   ballot_publication_id: uuid!
 }
@@ -5150,6 +5154,10 @@ type query_root {
   list_user_roles(election_event_id: String, tenant_id: String!, user_id: String!): [KeycloakRole!]!
   """log an event in immudb"""
   logEvent(body: String!, election_event_id: String!, message_type: String!, user_id: String): LogEventOutput
+  """
+  Tells anyone whether a Ballot ID is in the ballot box, when the event allows it
+  """
+  public_locate_ballot(ballot_id: String!, election_event_id: String!, election_id: String!, tenant_id: String!): PublicLocateBallotOutput!
   """
   Resolve the active results website publication for authenticated viewers
   """
