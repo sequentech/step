@@ -20,6 +20,9 @@ jest.mock("@sequentech/ui-core", () => ({
 jest.mock("@sequentech/ui-essentials", () => ({
     Footer: () => null,
     Header: () => null,
+    PresentationStyles: jest.requireActual(
+        "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+    ).default,
     PageBanner: ({children}: any) => <main>{children}</main>,
 }))
 jest.mock("@sequentech/ui-essentials/public/Sequent_logo.svg", () => "logo")

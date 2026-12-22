@@ -19,6 +19,9 @@ jest.mock("@sequentech/ui-essentials", () => ({
     Footer: () => null,
     Header: () => null,
     PageBanner: ({children}: {children: React.ReactNode}) => <main>{children}</main>,
+    PresentationStyles: jest.requireActual(
+        "../../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+    ).default,
 }))
 jest.mock("@sequentech/ui-essentials/public/Sequent_logo.svg", () => "logo")
 jest.mock("@sequentech/ui-essentials/public/blank_logo.svg", () => "logo")
@@ -95,5 +98,21 @@ test("leaves images from other origins out of the event styling", () => {
         expect(style.backgroundImage).not.toContain("elsewhere.example")
     } finally {
         view.unmount()
+    }
+})
+
+test("leaves out what the style engine turns into styling from other origins", () => {
+    const insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
+    mockState = stateWithCss(
+        'color: rgb(4, 5, 6); .a { width: fil "x;background-image:url(https://elsewhere.example/a.png);y" a-b; }'
+    )
+    const view = renderChrome()
+    try {
+        const rules = insertRule.mock.calls.map(([rule]) => rule).join("\n")
+        expect(rules).toContain("rgb(4, 5, 6)")
+        expect(rules).not.toContain("elsewhere.example")
+    } finally {
+        view.unmount()
+        insertRule.mockRestore()
     }
 })

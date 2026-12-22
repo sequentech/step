@@ -10,7 +10,7 @@ import Snackbar from "@mui/material/Snackbar"
 import Alert, {type AlertColor} from "@mui/material/Alert"
 import ContactPhoneOutlinedIcon from "@mui/icons-material/ContactPhoneOutlined"
 import {useTranslation} from "react-i18next"
-import {Footer, Header, PageBanner} from "@sequentech/ui-essentials"
+import {Footer, Header, PageBanner, PresentationStyles} from "@sequentech/ui-essentials"
 import {
     EVotingPortalCountdownPolicy,
     IElectionEventPresentation,
@@ -58,10 +58,6 @@ const StyledApp = styled(Stack)`
     .skip-link:focus {
         top: 0;
     }
-`
-
-const StyledAppWrapper = styled(Stack)<{customCss: string}>`
-    ${({customCss}) => customCss}
 `
 
 const OUTCOME_NOTICES: Record<ContactChangeOutcome, {key: string; severity: AlertColor}> = {
@@ -221,19 +217,23 @@ export const PortalChrome: React.FC<PortalChromeProps> = ({
     const presentation =
         ballotStyle?.ballot_eml.election_event_presentation ?? electionEvent?.presentation
     const css = presentation?.css ?? ""
+    const cssScope = useMemo(
+        () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
+        [globalSettings.PUBLIC_BUCKET_URL]
+    )
     const customCss = useMemo(
-        () =>
-            sanitizePresentationCss(css, {
-                baseUrl: document.baseURI,
-                publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL,
-            }),
-        [css, globalSettings.PUBLIC_BUCKET_URL]
+        () => sanitizePresentationCss(css, cssScope),
+        [css, cssScope]
     )
 
     useElectionClassName()
 
     return (
-        <StyledAppWrapper className="voting-portal-wrapper" customCss={customCss}>
+        <PresentationStyles
+            className="voting-portal-wrapper"
+            customCss={customCss}
+            cssScope={cssScope}
+        >
             <StyledApp className="voting-portal app-root">
                 {before}
                 <nav className="skip-navigation" aria-label={t("a11y.skipToContent")}>
@@ -271,6 +271,6 @@ export const PortalChrome: React.FC<PortalChromeProps> = ({
                 </Wrapper>
                 <Footer />
             </StyledApp>
-        </StyledAppWrapper>
+        </PresentationStyles>
     )
 }
