@@ -2027,8 +2027,8 @@ pub enum TallyPdfPolicy {
     DISABLED,
 }
 
-/// Reads the policy without failing the whole presentation: a value this
-/// version doesn't know uses the default.
+/// Reads the policy without failing the whole presentation or tally
+/// configuration: a value this version doesn't know uses the default.
 pub fn deserialize_lenient_tally_pdf_policy<'de, D>(
     deserializer: D,
 ) -> Result<Option<TallyPdfPolicy>, D::Error>

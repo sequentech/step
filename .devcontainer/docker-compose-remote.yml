@@ -729,7 +729,7 @@ services:
       # Empty means one thread per CPU.
       WINDMILL_PDF_RENDER_THREADS: ${WINDMILL_PDF_RENDER_THREADS:-}
       WINDMILL_TALLY_PIPE_THREADS: ${WINDMILL_TALLY_PIPE_THREADS:-}
-      # Result documents uploaded to S3 at the same time. Empty means 16.
+      # Result documents uploaded to S3 at the same time. Empty means 64.
       WINDMILL_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY: ${WINDMILL_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY:-}
       APP_VERSION: ${APP_VERSION}
       APP_HASH: ${APP_HASH}

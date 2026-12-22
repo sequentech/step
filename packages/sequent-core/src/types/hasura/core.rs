@@ -11,6 +11,7 @@ use std::str::FromStr;
 use crate::{
     ballot::{
         deserialize_lenient_tally_partial_results_policy,
+        deserialize_lenient_tally_pdf_policy,
         deserialize_lenient_tally_reports_policy, ConsolidatedReportPolicy,
         ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
         DelegatedVotingPolicy, ElectionEventMaterials, SupportMaterialsPolicy,
@@ -524,7 +525,11 @@ pub struct TallySessionConfiguration {
     pub tally_partial_results_policy: Option<TallyPartialResultsPolicy>,
     /// Recorded when the session is created, so that changing the event's
     /// policy later doesn't change a tally already under way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_tally_pdf_policy"
+    )]
     pub tally_pdf_policy: Option<TallyPdfPolicy>,
     /// Recorded when the session is created, so that changing the event's
     /// policy later doesn't change a tally already under way. Absent on
@@ -906,6 +911,19 @@ mod tally_session_configuration_tests {
         )
         .unwrap();
         assert_eq!(round_trip.get_tally_pdf_policy(), TallyPdfPolicy::DISABLED);
+    }
+
+    #[test]
+    fn a_session_with_an_unknown_tally_pdf_policy_converts_pdfs() {
+        let configuration: TallySessionConfiguration =
+            serde_json::from_value(json!({
+                "tally_pdf_policy": "a-newer-policy",
+            }))
+            .unwrap();
+        assert_eq!(
+            configuration.get_tally_pdf_policy(),
+            TallyPdfPolicy::ENABLED
+        );
     }
 }
 
