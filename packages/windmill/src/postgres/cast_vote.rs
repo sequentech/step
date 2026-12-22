@@ -275,12 +275,10 @@ mod tests {
     const OTHER_ELECTION: Uuid = Uuid::from_u128(4);
     const BALLOT_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    /// Looks `BALLOT_ID` up in `ELECTION` after `setup`. The tables exist only
-    /// in the test's transaction, which is never committed.
-    async fn look_up(event: &Uuid, presentation: Value, setup: &str) -> PublicBallotRecord {
-        let pool = crate::services::database::hasura_test_pool();
-        let mut client = pool.get().await.expect("a database connection");
-        let transaction = client.transaction().await.expect("a transaction");
+    /// Creates the tables that a lookup reads, with their indexes and one
+    /// event, and runs `setup`. They exist only in the test's transaction,
+    /// which is never committed.
+    async fn create_tables(transaction: &Transaction<'_>, presentation: Value, setup: &str) {
         transaction
             .batch_execute(
                 "CREATE SCHEMA IF NOT EXISTS sequent_backend;
@@ -290,7 +288,10 @@ mod tests {
                  CREATE TABLE sequent_backend.cast_vote (
                      tenant_id UUID, election_event_id UUID, election_id UUID,
                      ballot_id TEXT, status TEXT
-                 );",
+                 );
+                 CREATE INDEX ON sequent_backend.cast_vote USING hash (ballot_id);
+                 CREATE INDEX ON sequent_backend.cast_vote
+                     (tenant_id, election_event_id, election_id);",
             )
             .await
             .expect("the tables");
@@ -302,6 +303,14 @@ mod tests {
             .await
             .expect("an election event");
         transaction.batch_execute(setup).await.expect("the setup");
+    }
+
+    /// Looks `BALLOT_ID` up in `ELECTION` after `setup`.
+    async fn look_up(event: &Uuid, presentation: Value, setup: &str) -> PublicBallotRecord {
+        let pool = crate::services::database::hasura_test_pool();
+        let mut client = pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+        create_tables(&transaction, presentation, setup).await;
         get_public_ballot_record(&transaction, &TENANT, event, &ELECTION, BALLOT_ID)
             .await
             .expect("an answer")
@@ -367,6 +376,37 @@ mod tests {
             look_up(&unknown_event, enabled(), &setup).await,
             PublicBallotRecord::NotOffered
         );
+    }
+
+    /// The statistics don't include the election, as when it has just opened.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_lookup_does_not_read_the_other_ballots_of_the_election() {
+        let pool = crate::services::database::hasura_test_pool();
+        let mut client = pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+        let votes = format!(
+            "INSERT INTO sequent_backend.cast_vote
+             SELECT '{TENANT}', '{EVENT}', '{ELECTION}', md5(voter::text), 'valid'
+             FROM generate_series(1, 1000) AS voter;"
+        );
+        create_tables(&transaction, enabled(), &votes).await;
+
+        let record = get_public_ballot_record(&transaction, &TENANT, &EVENT, &ELECTION, BALLOT_ID)
+            .await
+            .expect("an answer");
+
+        let ballots_read: i64 = transaction
+            .query_one(
+                "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables
+                 WHERE relid = 'sequent_backend.cast_vote'::regclass",
+                &[],
+            )
+            .await
+            .expect("the statistics of the transaction")
+            .get(0);
+        assert_eq!(record, PublicBallotRecord::NotRecorded);
+        assert_eq!(ballots_read, 0);
     }
 }
 
@@ -523,11 +563,14 @@ pub enum PublicBallotRecord {
 /// and answering the same for them keeps a re-vote private. A `discarded`
 /// ballot is not recorded, and neither is one cast in another election. <br/>
 /// The election event's `public_ballot_lookup_policy` is checked in the same
-/// query, which costs one round trip, and the ballot box is read only when
-/// the policy allows it.
-#[instrument(skip(hasura_transaction, ballot_id), err)]
+/// query, and the ballot box is read only when the policy allows it. Each
+/// connection prepares the query once, so an answer costs one round trip. <br/>
+/// `MATERIALIZED` makes PostgreSQL search by Ballot ID first. It takes an
+/// election that its statistics don't include yet for empty, and could
+/// otherwise read all its ballots instead.
+#[instrument(skip(hasura_db_client, ballot_id), err)]
 pub async fn get_public_ballot_record(
-    hasura_transaction: &Transaction<'_>,
+    hasura_db_client: &impl deadpool_postgres::GenericClient,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     election_id: &Uuid,
@@ -538,19 +581,23 @@ pub async fn get_public_ballot_record(
         CastVoteStatus::InProgress.to_string(),
     ];
     let enabled = PublicBallotLookupPolicy::Enabled.to_string();
-    let statement = hasura_transaction
-        .prepare(
+    let statement = hasura_db_client
+        .prepare_cached(
             r#"
                 SELECT CASE
                     WHEN ee.presentation->>$7 = $6 THEN EXISTS (
+                        WITH ballots AS MATERIALIZED (
+                            SELECT tenant_id, election_event_id, election_id, status
+                            FROM sequent_backend.cast_vote
+                            WHERE ballot_id = $4
+                        )
                         SELECT 1
-                        FROM sequent_backend.cast_vote cv
+                        FROM ballots
                         WHERE
-                            cv.tenant_id = $1 AND
-                            cv.election_event_id = $2 AND
-                            cv.election_id = $3 AND
-                            cv.ballot_id = $4 AND
-                            cv.status = ANY($5)
+                            tenant_id = $1 AND
+                            election_event_id = $2 AND
+                            election_id = $3 AND
+                            status = ANY($5)
                     )
                 END AS recorded
                 FROM sequent_backend.election_event ee
@@ -561,7 +608,7 @@ pub async fn get_public_ballot_record(
         )
         .await?;
 
-    let row = hasura_transaction
+    let row = hasura_db_client
         .query_opt(
             &statement,
             &[

@@ -17,46 +17,45 @@
 //! ID next to the caller's address.
 //!
 //! The route takes no credentials, so it bounds its own use of the database.
-//! A harvest process runs only a few lookups at once, on a fraction of its
-//! connections, and gives each up after a few seconds. The others wait for
-//! their turn without a connection, and are refused if it doesn't come soon.
-//! Lookups therefore cannot take the connections that casting a vote needs.
+//! Lookups have a few connections of their own, and cannot take the ones that
+//! casting a vote needs. A lookup is one statement, given up after a few
+//! seconds. The others wait for their turn, and are refused if it doesn't come
+//! soon.
 
 use anyhow::anyhow;
-use deadpool_postgres::{Client as DbClient, Pool};
+use deadpool_postgres::{
+    Client as DbClient, Pool, PoolConfig, PoolError, TimeoutType, Timeouts,
+};
 use rocket::http::Status;
 use rocket::response::{self, Responder, Response};
 use rocket::serde::json::Json;
 use rocket::Request;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::OnceCell;
 use tokio::time::timeout;
 use tracing::{error, info, instrument};
 use uuid::Uuid;
 use windmill::postgres::cast_vote::{
     get_public_ballot_record, PublicBallotRecord,
 };
-use windmill::services::database::get_hasura_pool;
+use windmill::services::database::generate_separate_hasura_pool;
 use windmill::services::electoral_log::BALLOT_ID_LENGTH_CHARS;
 
-/// Sets how many lookups a harvest process runs at once. `0` turns the check
-/// off, whatever the election events allow.
+/// Sets how many lookups a harvest process runs at once, each on a connection
+/// of its own. `0` turns the check off, whatever the election events allow.
 pub const MAX_CONCURRENT_LOOKUPS_ENV: &str =
     "PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT";
 const DEFAULT_MAX_CONCURRENT_LOOKUPS: usize = 4;
-/// Each running lookup holds a database connection. Together they may hold one
-/// in this many of the pool's, whose default size depends on the machine.
-const POOL_CONNECTIONS_PER_LOOKUP: usize = 4;
 /// How long a lookup may wait for its turn.
 const TURN_TIMEOUT: Duration = Duration::from_secs(1);
-/// How long a lookup may wait for a connection, and how long each of its
-/// statements may run. An indexed lookup takes a few milliseconds.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long the database may take to answer in all. The server ends a slow
-/// statement first, so only a dead connection takes this long.
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long connecting to the database may take, and how long the lookup's
+/// statement may run. An indexed lookup takes about a millisecond.
+const DATABASE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the database may take to answer. The server ends a slow statement
+/// first, so only a dead connection takes this long.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn parse_max_concurrent_lookups(value: Option<&str>) -> usize {
     value
@@ -64,31 +63,38 @@ fn parse_max_concurrent_lookups(value: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_MAX_CONCURRENT_LOOKUPS)
 }
 
-fn max_concurrent_lookups() -> usize {
-    parse_max_concurrent_lookups(
-        std::env::var(MAX_CONCURRENT_LOOKUPS_ENV).ok().as_deref(),
-    )
+/// The lookups' connections, opened when they are first needed, or `None` when
+/// the check is off.
+fn lookup_pool_config(max_concurrent_lookups: usize) -> Option<PoolConfig> {
+    (max_concurrent_lookups > 0).then(|| PoolConfig {
+        max_size: max_concurrent_lookups,
+        timeouts: Timeouts {
+            wait: Some(TURN_TIMEOUT),
+            create: Some(DATABASE_TIMEOUT),
+            recycle: Some(DATABASE_TIMEOUT),
+        },
+        ..Default::default()
+    })
 }
 
-/// How many lookups may run at once, or `None` when the check is off.
-fn concurrent_lookups(limit: usize, pool_size: usize) -> Option<usize> {
-    let pool_share = (pool_size / POOL_CONNECTIONS_PER_LOOKUP).max(1);
-    (limit > 0).then_some(limit.min(pool_share))
-}
-
-fn lookup_permits(pool: &Pool) -> Option<&'static Semaphore> {
-    static PERMITS: OnceLock<Option<Semaphore>> = OnceLock::new();
-    PERMITS
-        .get_or_init(|| {
-            concurrent_lookups(max_concurrent_lookups(), pool.status().max_size)
-                .map(Semaphore::new)
+async fn lookup_pool() -> anyhow::Result<Option<&'static Arc<Pool>>> {
+    static POOL: OnceCell<Option<Arc<Pool>>> = OnceCell::const_new();
+    let pool = POOL
+        .get_or_try_init(|| async {
+            let limit = std::env::var(MAX_CONCURRENT_LOOKUPS_ENV).ok();
+            match lookup_pool_config(parse_max_concurrent_lookups(
+                limit.as_deref(),
+            )) {
+                Some(config) => {
+                    generate_separate_hasura_pool(config, DATABASE_TIMEOUT)
+                        .await
+                        .map(Some)
+                }
+                None => Ok(None),
+            }
         })
-        .as_ref()
-}
-
-/// Waits for a turn, or returns `None` when it doesn't come in time.
-async fn take_turn(permits: &Semaphore) -> Option<SemaphorePermit<'_>> {
-    timeout(TURN_TIMEOUT, permits.acquire()).await.ok()?.ok()
+        .await?;
+    Ok(pool.as_ref())
 }
 
 #[derive(Deserialize)]
@@ -232,46 +238,40 @@ fn parse_input(input: &PublicBallotLookupInput) -> Option<PublicBallotLookup> {
     })
 }
 
-async fn read_ballot_record(
-    hasura_db_client: &mut DbClient,
-    lookup: &PublicBallotLookup,
-) -> anyhow::Result<PublicBallotRecord> {
-    let hasura_transaction = hasura_db_client.transaction().await?;
-    // Ends with the transaction, so the pooled connection keeps its setting.
-    hasura_transaction
-        .batch_execute(&format!(
-            "SET LOCAL statement_timeout = {}",
-            LOOKUP_TIMEOUT.as_millis()
-        ))
-        .await?;
-    get_public_ballot_record(
-        &hasura_transaction,
-        &lookup.tenant_id,
-        &lookup.election_event_id,
-        &lookup.election_id,
-        &lookup.ballot_id,
-    )
-    .await
+#[derive(Debug)]
+enum LookupError {
+    /// Every connection stayed in use for as long as a lookup may wait.
+    Busy,
+    Failed(anyhow::Error),
 }
 
 async fn lookup(
     pool: &Pool,
     lookup: &PublicBallotLookup,
-) -> anyhow::Result<PublicBallotRecord> {
-    let mut hasura_db_client = timeout(LOOKUP_TIMEOUT, pool.get())
-        .await
-        .map_err(|_| anyhow!("no database connection in time"))??;
+) -> Result<PublicBallotRecord, LookupError> {
+    let hasura_db_client = pool.get().await.map_err(|err| match err {
+        PoolError::Timeout(TimeoutType::Wait) => LookupError::Busy,
+        err => LookupError::Failed(anyhow!("no database connection: {err}")),
+    })?;
     let answer = timeout(
-        CONNECTION_TIMEOUT,
-        read_ballot_record(&mut hasura_db_client, lookup),
+        ANSWER_TIMEOUT,
+        get_public_ballot_record(
+            &hasura_db_client,
+            &lookup.tenant_id,
+            &lookup.election_event_id,
+            &lookup.election_id,
+            &lookup.ballot_id,
+        ),
     )
     .await;
     match answer {
-        Ok(record) => record,
+        Ok(record) => record.map_err(LookupError::Failed),
         Err(_) => {
-            // Back in the pool, a dead connection would hang the next request.
+            // Back in the pool, a dead connection would hang the next lookup.
             drop(DbClient::take(hasura_db_client));
-            Err(anyhow!("no answer from the database in time"))
+            Err(LookupError::Failed(anyhow!(
+                "no answer from the database in time"
+            )))
         }
     }
 }
@@ -288,19 +288,19 @@ pub async fn public_locate_ballot(
         return PublicBallotLookupResponse::invalid();
     };
 
-    let pool = get_hasura_pool().await;
-    let Some(permits) = lookup_permits(&pool) else {
-        info!("public_locate_ballot result=off");
-        return PublicBallotLookupResponse::not_offered();
-    };
-    // Waits without a connection: a flood of lookups must not queue for the
-    // connections that casting a vote needs.
-    let Some(_permit) = take_turn(permits).await else {
-        info!("public_locate_ballot result=busy");
-        return PublicBallotLookupResponse::busy();
+    let pool = match lookup_pool().await {
+        Ok(Some(pool)) => pool,
+        Ok(None) => {
+            info!("public_locate_ballot result=off");
+            return PublicBallotLookupResponse::not_offered();
+        }
+        Err(err) => {
+            error!("public_locate_ballot result=error: {err:?}");
+            return PublicBallotLookupResponse::internal_error();
+        }
     };
 
-    let (result, response) = match lookup(&pool, &input).await {
+    let (result, response) = match lookup(pool, &input).await {
         Ok(PublicBallotRecord::Recorded) => (
             "found",
             PublicBallotLookupResponse::status(PublicBallotStatus::Found),
@@ -312,7 +312,11 @@ pub async fn public_locate_ballot(
         Ok(PublicBallotRecord::NotOffered) => {
             ("not-offered", PublicBallotLookupResponse::not_offered())
         }
-        Err(err) => {
+        Err(LookupError::Busy) => {
+            info!("public_locate_ballot result=busy");
+            return PublicBallotLookupResponse::busy();
+        }
+        Err(LookupError::Failed(err)) => {
             error!("public_locate_ballot result=error: {err:?}");
             return PublicBallotLookupResponse::internal_error();
         }
@@ -412,42 +416,14 @@ mod tests {
     }
 
     #[test]
-    fn lookups_leave_most_of_the_pool_to_other_requests() {
-        for (limit, pool_size, expected) in [
-            (4, 200, Some(4)),
-            (4, 16, Some(4)),
-            (12, 16, Some(4)),
-            (4, 4, Some(1)),
-            (4, 1, Some(1)),
-        ] {
-            assert_eq!(
-                concurrent_lookups(limit, pool_size),
-                expected,
-                "limit {limit} with a pool of {pool_size}"
-            );
-        }
-    }
-
-    #[test]
     fn a_limit_of_zero_turns_lookups_off() {
-        assert_eq!(concurrent_lookups(0, 200), None);
-    }
-
-    #[tokio::test]
-    async fn a_lookup_waits_for_its_turn_and_is_then_refused() {
-        let permits = Semaphore::new(1);
-        let first = take_turn(&permits).await.expect("a free turn");
-        let (second, ()) = tokio::join!(take_turn(&permits), async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            drop(first);
-        });
-        assert!(second.is_some());
-        assert!(take_turn(&permits).await.is_none());
+        assert!(lookup_pool_config(0).is_none());
+        assert_eq!(lookup_pool_config(3).unwrap().max_size, 3);
     }
 
     /// A pool for a database that accepts connections and then stops
     /// answering, like a host that disappeared.
-    async fn silent_database_pool() -> Pool {
+    async fn silent_database_pool(max_size: usize) -> Pool {
         const AUTHENTICATED_AND_READY: &[u8] =
             b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I";
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -464,6 +440,7 @@ mod tests {
             port: Some(port),
             user: Some("test".to_string()),
             dbname: Some("test".to_string()),
+            pool: lookup_pool_config(max_size),
             ..Default::default()
         }
         .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
@@ -472,13 +449,29 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_that_stops_answering_is_given_up_and_dropped() {
-        let pool = silent_database_pool().await;
+        let pool = silent_database_pool(1).await;
         let input = parse_input(&input(BALLOT_ID)).unwrap();
         let result = timeout(Duration::from_secs(10), lookup(&pool, &input))
             .await
             .expect("the lookup gives up by itself");
-        assert!(result.is_err());
+        assert!(matches!(result, Err(LookupError::Failed(_))));
         assert_eq!(pool.status().size, 0);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_waits_for_its_turn_and_is_then_refused() {
+        let pool = silent_database_pool(1).await;
+        let first = pool.get().await.expect("a free connection");
+        let (second, ()) = tokio::join!(pool.get(), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(first);
+        });
+        let _in_use = second.expect("a turn");
+        let input = parse_input(&input(BALLOT_ID)).unwrap();
+        assert!(matches!(
+            lookup(&pool, &input).await,
+            Err(LookupError::Busy)
+        ));
     }
 
     #[test]
