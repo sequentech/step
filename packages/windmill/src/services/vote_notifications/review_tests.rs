@@ -9,6 +9,7 @@ use super::notify::Notified;
 use super::status::{self, State, Status, GRACE};
 use super::test_fixture::{one_key, Fixture, MockEndpoint, DAY};
 use crate::services::cast_votes::CastVoteStatus;
+use crate::services::database::test_database_pool;
 use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
 
@@ -245,4 +246,42 @@ async fn the_review_lists_the_voters_due_the_longest_first() {
         )
         .await
         .unwrap();
+}
+
+/// How a plan reads the votes: for each scan of `cast_vote`, the node above
+/// it and the index it uses.
+fn vote_scans<'a>(above: &'a str, node: &'a Value, scans: &mut Vec<(&'a str, Option<&'a str>)>) {
+    if node["Relation Name"] == "cast_vote" {
+        scans.push((above, node["Index Name"].as_str()));
+    }
+    let name = node["Node Type"].as_str().unwrap_or_default();
+    for child in node["Plans"].as_array().into_iter().flatten() {
+        vote_scans(name, child, scans);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
+    let mut client = test_database_pool().get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    // Otherwise the few votes of the test database are read whole.
+    transaction
+        .batch_execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
+        .await
+        .unwrap();
+    let statement = include_str!("../../postgres/sql/get_due_vote_notification_voters.sql");
+    let plan: Value = transaction
+        .query_one(
+            &format!("EXPLAIN (FORMAT JSON) {statement}"),
+            &[&GRACE.as_secs_f64(), &10_i64],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut scans = Vec::new();
+    vote_scans("", &plan[0]["Plan"], &mut scans);
+    // No sort between the limit and the index.
+    let in_order = ("Limit", Some("idx_cast_vote_notification_due"));
+    assert_eq!(scans, [in_order, in_order], "{plan:#}");
 }

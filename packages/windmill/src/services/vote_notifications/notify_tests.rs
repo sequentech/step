@@ -17,14 +17,17 @@ use super::test_fixture::{
 use super::webhook::SIGNATURE_LIFETIME_SECS;
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use futures::future::join_all;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
     VoteNotificationPolicy, VoteNotificationRevotePolicy,
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 impl Fixture {
@@ -41,6 +44,57 @@ impl Fixture {
     async fn reports_the_time_of(&self, claims: &Value, vote: Uuid) -> bool {
         let voted_at: DateTime<Utc> = claims["voted_at"].as_str().unwrap().parse().unwrap();
         voted_at.timestamp_millis() == self.cast_at(vote).await.timestamp_millis()
+    }
+
+    /// Casts the `n`th of many votes at once: it is committed some time
+    /// after it is inserted, so later votes can be committed before it, and
+    /// then its task runs. One task in four is lost.
+    async fn cast_among_others(&self, voter: &str, election: Uuid, n: u64) {
+        sleep(Duration::from_millis(n * 7 % 40)).await;
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        self.insert_vote(
+            &transaction,
+            voter,
+            election,
+            CastVoteStatus::Valid,
+            VotingStatusChannel::ONLINE,
+            None,
+        )
+        .await;
+        sleep(Duration::from_millis(n * 13 % 40)).await;
+        transaction.commit().await.unwrap();
+        drop(client);
+        if n % 4 != 0 {
+            self.notify(voter).await;
+        }
+    }
+
+    /// Brings the pending votes to their next attempt and decides on their
+    /// voters, once for each vote and all at the same time, until no vote is
+    /// pending.
+    async fn review_until_settled(&self) {
+        for _ in 0..20 {
+            let voters: Vec<String> = self
+                .client
+                .query(
+                    "UPDATE sequent_backend.cast_vote \
+                     SET notification_next_attempt_at = now() - interval '1 second' \
+                     WHERE election_event_id = $1 AND notification_status = 'pending' \
+                     RETURNING voter_id_string",
+                    &[&self.event],
+                )
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get(0))
+                .collect();
+            if voters.is_empty() {
+                return;
+            }
+            join_all(voters.iter().map(|voter| self.notify(voter))).await;
+        }
+        panic!("Some votes are still pending");
     }
 }
 
@@ -253,7 +307,7 @@ async fn decisions_for_one_voter_at_once_send_once() {
         let voter = format!("voter-{round}");
         fixture.vote(&voter, fixture.election).await;
         fixture.vote(&voter, second).await;
-        let outcomes = futures::future::join_all((0..4).map(|_| fixture.notify(&voter))).await;
+        let outcomes = join_all((0..4).map(|_| fixture.notify(&voter))).await;
         let delivered = outcomes
             .iter()
             .filter(|outcome| **outcome == Notified::Delivered)
@@ -269,6 +323,79 @@ async fn decisions_for_one_voter_at_once_send_once() {
         }
     }
     assert_eq!(endpoint.bodies().len(), 5);
+}
+
+/// Votes committed out of order, tasks that run at once or are lost and an
+/// endpoint that fails one request in three: once no vote is pending, the
+/// endpoint has accepted each notification of the reconciliation once.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn each_notification_is_accepted_once_whatever_happens_on_the_way() {
+    const VOTERS: u64 = 25;
+    const VOTES: u64 = 5;
+    let script: Vec<(u16, &str)> = (0..150)
+        .map(|n| (if n % 3 == 0 { 503 } else { 202 }, "{}"))
+        .collect();
+    let voter = |n: u64| format!("voter-{}", n / VOTES);
+    let usernames: HashMap<String, String> = (0..VOTERS * VOTES)
+        .map(|n| (voter(n), username_of(&voter(n))))
+        .collect();
+    for (policy, revote) in [
+        (
+            VoteNotificationPolicy::AllBallotsCast,
+            VoteNotificationRevotePolicy::FirstVote,
+        ),
+        (
+            VoteNotificationPolicy::AllBallotsCast,
+            VoteNotificationRevotePolicy::EveryVote,
+        ),
+        (
+            VoteNotificationPolicy::EachElection,
+            VoteNotificationRevotePolicy::FirstVote,
+        ),
+        (
+            VoteNotificationPolicy::EachElection,
+            VoteNotificationRevotePolicy::EveryVote,
+        ),
+    ] {
+        let endpoint = MockEndpoint::start(&script).await;
+        let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+        fixture.set_event_policies(policy, revote).await;
+        let elections = [
+            fixture.election,
+            fixture.add_election().await,
+            fixture.add_election().await,
+        ];
+        // Each voter votes in every election, and again in two of them.
+        let votes: Vec<(String, Uuid, u64)> = (0..VOTERS * VOTES)
+            .map(|n| (voter(n), elections[(n % VOTES % 3) as usize], n))
+            .collect();
+        join_all(
+            votes
+                .iter()
+                .map(|(voter, election, n)| fixture.cast_among_others(voter, *election, *n)),
+        )
+        .await;
+        fixture.review_until_settled().await;
+
+        let mut accepted: Vec<String> = fixture
+            .claims(&endpoint)
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| script.get(*n).is_none_or(|(status, _)| *status == 202))
+            .map(|(_, claims)| claims["notification_id"].as_str().unwrap().to_string())
+            .collect();
+        accepted.sort();
+        let mut given: Vec<String> = fixture
+            .notifications(fixture.valid_votes().await, &usernames)
+            .await
+            .iter()
+            .map(|notification| notification.id.to_string())
+            .collect();
+        given.sort();
+        assert!(given.len() >= VOTERS as usize);
+        assert_eq!(accepted, given, "{policy} {revote}");
+    }
 }
 
 #[tokio::test]
