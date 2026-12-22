@@ -18,6 +18,7 @@ Represents geographical or organizational divisions within which elections are c
 - **Import**: Import new Areas using a CSV file.
 - **Export**: Export existing Areas to a CSV file.
 - **Upsert**: Update or insert Areas using a CSV file.
+- **IdP Area Mapping**: See and replace the table that gives an area to the voters who log in through an identity provider. See [Managing the area table](../../01-tutorials/102-admin_portal_tutorials_idp-attribute-transform-lookup.md#managing-the-area-table-in-the-admin-portal).
 
 ## Early Voting per Area
 

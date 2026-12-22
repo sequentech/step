@@ -917,6 +917,61 @@ const frenchTranslation: TranslationType = {
                         "Vous ne pouvez pas continuer la cérémonie car la session de dépouillement n'est pas connectée ou le début de la cérémonie n'est pas autorisé.",
                 },
             },
+            idpAreaMapping: {
+                title: "Affectation des zones par IdP",
+                subtitle: "Zone des électeurs qui se connectent via un fournisseur d'identité",
+                empty: "Aucun fournisseur d'identité de cet événement électoral n'affecte ses électeurs à des zones. Ajoutez d'abord un mappeur de zones au fournisseur d'identité dans Keycloak.",
+                loadError: "Erreur lors du chargement de l'affectation des zones",
+                keyFormat: "Format de la clé :",
+                summary:
+                    "Clés et plages : {{keys}}. Zones avec une clé : {{areas}}. Zones sans clé : {{unmapped}}.",
+                invalidTable:
+                    "Les électeurs ne peuvent pas se connecter avec cette affectation : {{error}}",
+                unknownAreas:
+                    "Zones de cette affectation absentes de l'événement électoral : {{areas}}.",
+                storedInMapper:
+                    "Chaque connexion lit cette affectation dans la base de données, ce qui est lent si elle est volumineuse. Pour la conserver en mémoire, exportez-la puis importez-la à nouveau.",
+                key: "Clé",
+                findArea: "Trouver la zone",
+                noArea: "Aucune zone pour cette clé",
+                matchError: "Erreur lors de la recherche de la clé",
+                export: "Exporter en CSV",
+                exportError: "Erreur lors de l'exportation de l'affectation des zones",
+                import: "Importer un CSV",
+                importError: "Erreur lors de l'importation de l'affectation des zones",
+                importSuccess: "Affectation des zones remplacée",
+                fileFormat:
+                    "Le fichier CSV doit contenir une colonne key et une colonne area_id ou area_name. Une clé peut être une plage, par exemple 09:0001..0420.",
+                fileErrors:
+                    "Le fichier contient des erreurs, rien n'a donc été modifié. Erreurs : {{errors}}.",
+                line: "Ligne {{line}} :",
+                confirm: {
+                    title: "Remplacer l'affectation des zones ?",
+                    replaces:
+                        "Le fichier remplace toute l'affectation. Les électeurs en reçoivent leur zone à leur prochaine connexion.",
+                    votingInProgress:
+                        "Le vote est en cours : les électeurs déjà connectés peuvent recevoir une zone différente.",
+                    ok: "Remplacer",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "Le fichier doit contenir une colonne key et une colonne area_id ou area_name.",
+                    MALFORMED_ROW: "La ligne doit contenir une clé et une zone.",
+                    INVALID_KEY: "La clé '{{value}}' n'est pas valide.",
+                    CONFLICTING_KEY: "La clé '{{value}}' est déjà affectée à une autre zone.",
+                    OVERLAPPING_RANGE: "La plage '{{value}}' chevauche une autre plage.",
+                    UNKNOWN_AREA:
+                        "La zone '{{value}}' ne fait pas partie de cet événement électoral.",
+                    AMBIGUOUS_AREA_NAME:
+                        "Plusieurs zones s'appellent '{{value}}'. Utilisez la colonne area_id.",
+                    AREA_NAME_MISMATCH:
+                        "Le nom '{{value}}' ne correspond pas à la zone de area_id.",
+                    EMPTY_FILE: "Le fichier ne contient aucune ligne.",
+                    FILE_TOO_LARGE: "L'affectation est trop volumineuse.",
+                    SHARED_TABLE:
+                        "Le mappeur '{{value}}' utilise la même affectation et ne peut pas lire ce fichier.",
+                },
+            },
             importAreas: {
                 title: "Importer des Zones",
                 subtitle: "Importer des données de zones",

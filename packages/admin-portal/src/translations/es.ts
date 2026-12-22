@@ -916,6 +916,59 @@ const spanishTranslation: TranslationType = {
                         "No puedes continuar con la ceremonia porque la sesión de recuento no está conectada o el inicio de la ceremonia no está permitido.",
                 },
             },
+            idpAreaMapping: {
+                title: "Asignación de áreas por IdP",
+                subtitle: "Área de los votantes que inician sesión con un proveedor de identidad",
+                empty: "Ningún proveedor de identidad de este evento electoral asigna áreas a sus votantes. Añade primero un mapeador de áreas al proveedor de identidad en Keycloak.",
+                loadError: "Error al cargar la asignación de áreas",
+                keyFormat: "Formato de la clave:",
+                summary:
+                    "Claves y rangos: {{keys}}. Áreas con clave: {{areas}}. Áreas sin clave: {{unmapped}}.",
+                invalidTable:
+                    "Los votantes no pueden iniciar sesión con esta asignación: {{error}}",
+                unknownAreas:
+                    "Áreas de esta asignación que no están en el evento electoral: {{areas}}.",
+                storedInMapper:
+                    "Cada inicio de sesión lee esta asignación de la base de datos, lo que es lento si es grande. Para mantenerla en memoria, expórtala e impórtala de nuevo.",
+                key: "Clave",
+                findArea: "Buscar área",
+                noArea: "No hay área para esta clave",
+                matchError: "Error al buscar la clave",
+                export: "Exportar CSV",
+                exportError: "Error al exportar la asignación de áreas",
+                import: "Importar CSV",
+                importError: "Error al importar la asignación de áreas",
+                importSuccess: "Asignación de áreas reemplazada",
+                fileFormat:
+                    "El archivo CSV necesita una columna key y una columna area_id o area_name. Una clave puede ser un rango, como 09:0001..0420.",
+                fileErrors:
+                    "El archivo tiene errores, así que no se ha cambiado nada. Errores: {{errors}}.",
+                line: "Línea {{line}}:",
+                confirm: {
+                    title: "¿Reemplazar la asignación de áreas?",
+                    replaces:
+                        "El archivo reemplaza toda la asignación. Los votantes obtienen su área de ella en su próximo inicio de sesión.",
+                    votingInProgress:
+                        "La votación está en curso: los votantes que ya iniciaron sesión pueden recibir un área distinta.",
+                    ok: "Reemplazar",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "El archivo necesita una columna key y una columna area_id o area_name.",
+                    MALFORMED_ROW: "La fila necesita una clave y un área.",
+                    INVALID_KEY: "La clave '{{value}}' no es válida.",
+                    CONFLICTING_KEY: "La clave '{{value}}' ya está asignada a otra área.",
+                    OVERLAPPING_RANGE: "El rango '{{value}}' se solapa con otro rango.",
+                    UNKNOWN_AREA: "El área '{{value}}' no está en este evento electoral.",
+                    AMBIGUOUS_AREA_NAME:
+                        "Varias áreas se llaman '{{value}}'. Usa la columna area_id.",
+                    AREA_NAME_MISMATCH: "El nombre '{{value}}' no corresponde al área de area_id.",
+                    EMPTY_FILE: "El archivo no tiene filas.",
+                    FILE_TOO_LARGE: "La asignación es demasiado grande.",
+                    SHARED_TABLE:
+                        "El mapeador '{{value}}' usa la misma asignación y no puede leer este archivo.",
+                },
+            },
             importAreas: {
                 title: "Importar Áreas",
                 subtitle: "Importar datos de áreas",

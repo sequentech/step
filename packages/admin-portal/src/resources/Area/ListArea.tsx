@@ -37,7 +37,8 @@ import {UPSERT_AREAS} from "@/queries/UpsertAreas"
 import {ResetFilters} from "@/components/ResetFilters"
 import {useAreaPermissions} from "./useAreaPermissions"
 import {UpsertArea} from "./UpsertArea"
-import {EElectionEventWeightedVotingPolicy} from "@sequentech/ui-core"
+import {IdpAreaMappingDrawer} from "./IdpAreaMappingDrawer"
+import {EElectionEventWeightedVotingPolicy, IElectionEventStatus} from "@sequentech/ui-core"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 
 const ActionsBox = styled(Box)`
@@ -78,6 +79,7 @@ export const ListArea: React.FC<ListAreaProps> = (props) => {
     const [recordId, setRecordId] = useState<Identifier | undefined>(undefined)
     const [openImportDrawer, setOpenImportDrawer] = useState(false)
     const [openUpsertDrawer, setOpenUpsertDrawer] = useState(false)
+    const [openIdpMappingDrawer, setOpenIdpMappingDrawer] = useState(false)
 
     const {
         canCreateArea,
@@ -86,6 +88,8 @@ export const ListArea: React.FC<ListAreaProps> = (props) => {
         canDeleteArea,
         canImportArea,
         canUpsertArea,
+        canReadIdpMapping,
+        canEditIdpMapping,
         showAreaColumns,
         showAreaFilters,
     } = useAreaPermissions()
@@ -279,6 +283,17 @@ export const ListArea: React.FC<ListAreaProps> = (props) => {
                                         ) : (
                                             <></>
                                         ),
+                                        canReadIdpMapping ? (
+                                            <Button
+                                                onClick={() => setOpenIdpMappingDrawer(true)}
+                                                key="idp-area-mapping"
+                                                className="idp-area-mapping-button"
+                                            >
+                                                {t("electionEventScreen.idpAreaMapping.title")}
+                                            </Button>
+                                        ) : (
+                                            <></>
+                                        ),
                                     ]}
                                 />
                             }
@@ -382,6 +397,15 @@ export const ListArea: React.FC<ListAreaProps> = (props) => {
                 doImport={handleUpsertAreas}
                 errors={null}
             />
+            {canReadIdpMapping && record?.id && (
+                <IdpAreaMappingDrawer
+                    open={openIdpMappingDrawer}
+                    onClose={() => setOpenIdpMappingDrawer(false)}
+                    electionEventId={record.id}
+                    status={record.status as IElectionEventStatus | undefined}
+                    canEdit={canEditIdpMapping}
+                />
+            )}
         </>
     )
 }

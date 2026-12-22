@@ -908,6 +908,58 @@ const basqueTranslation: TranslationType = {
                         "Ezin duzu zeremoniarekin jarraitu zenbaketa saioa konektatu ez delako edo zeremonoia hastea baimenduta ez dagoelako.",
                 },
             },
+            idpAreaMapping: {
+                title: "IdP bidezko eremu-esleipena",
+                subtitle: "Identitate-hornitzaile baten bidez saioa hasten duten hautesleen eremua",
+                empty: "Hauteskunde-ekitaldi honetako identitate-hornitzaile batek ere ez die eremurik esleitzen hautesleei. Lehenengo, gehitu eremu-mapatzaile bat identitate-hornitzaileari Keycloak-en.",
+                loadError: "Errorea eremu-esleipena kargatzean",
+                keyFormat: "Gakoaren formatua:",
+                summary:
+                    "Gakoak eta tarteak: {{keys}}. Gakoa duten eremuak: {{areas}}. Gakorik gabeko eremuak: {{unmapped}}.",
+                invalidTable: "Hautesleek ezin dute saioa hasi esleipen honekin: {{error}}",
+                unknownAreas:
+                    "Hauteskunde-ekitaldian ez dauden esleipen honetako eremuak: {{areas}}.",
+                storedInMapper:
+                    "Saio-hasiera bakoitzak datu-basetik irakurtzen du esleipen hau, eta hori motela da handia bada. Memorian gordetzeko, esportatu eta inportatu berriro.",
+                key: "Gakoa",
+                findArea: "Bilatu eremua",
+                noArea: "Ez dago eremurik gako honentzat",
+                matchError: "Errorea gakoa bilatzean",
+                export: "Esportatu CSVa",
+                exportError: "Errorea eremu-esleipena esportatzean",
+                import: "Inportatu CSVa",
+                importError: "Errorea eremu-esleipena inportatzean",
+                importSuccess: "Eremu-esleipena ordeztu da",
+                fileFormat:
+                    "CSV fitxategiak key zutabea eta area_id edo area_name zutabea behar ditu. Gakoa tarte bat izan daiteke, adibidez 09:0001..0420.",
+                fileErrors:
+                    "Fitxategiak erroreak ditu, beraz ez da ezer aldatu. Erroreak: {{errors}}.",
+                line: "{{line}}. lerroa:",
+                confirm: {
+                    title: "Eremu-esleipena ordeztu?",
+                    replaces:
+                        "Fitxategiak esleipen osoa ordezten du. Hautesleek hurrengo saio-hasieran jasoko dute bertatik beren eremua.",
+                    votingInProgress:
+                        "Bozketa abian da: saioa dagoeneko hasi duten hautesleek beste eremu bat jaso dezakete.",
+                    ok: "Ordeztu",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "Fitxategiak key zutabea eta area_id edo area_name zutabea behar ditu.",
+                    MALFORMED_ROW: "Errenkadak gako bat eta eremu bat behar ditu.",
+                    INVALID_KEY: "'{{value}}' gakoa ez da baliozkoa.",
+                    CONFLICTING_KEY: "'{{value}}' gakoa beste eremu bati esleituta dago.",
+                    OVERLAPPING_RANGE: "'{{value}}' tartea beste tarte batekin gainjartzen da.",
+                    UNKNOWN_AREA: "'{{value}}' eremua ez dago hauteskunde-ekitaldi honetan.",
+                    AMBIGUOUS_AREA_NAME:
+                        "Hainbat eremuk '{{value}}' izena dute. Erabili area_id zutabea.",
+                    AREA_NAME_MISMATCH: "'{{value}}' izena ez dagokio area_id zutabeko eremuari.",
+                    EMPTY_FILE: "Fitxategiak ez du errenkadarik.",
+                    FILE_TOO_LARGE: "Esleipena handiegia da.",
+                    SHARED_TABLE:
+                        "'{{value}}' mapatzaileak esleipen bera erabiltzen du eta ezin du fitxategi hau irakurri.",
+                },
+            },
             importAreas: {
                 title: "Inportatu Eremuak",
                 subtitle: "Inportatu eremuen datuak",

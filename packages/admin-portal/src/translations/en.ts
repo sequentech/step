@@ -900,6 +900,57 @@ const englishTranslation = {
                         "You cannot continue the ceremony because the tally session is not connected or the start of the ceremony is not allowed.",
                 },
             },
+            idpAreaMapping: {
+                title: "IdP Area Mapping",
+                subtitle: "Area of the voters who log in through an identity provider",
+                empty: "No identity provider of this election event maps its voters to areas. Add an area mapper to the identity provider in Keycloak first.",
+                loadError: "Error loading the area mapping",
+                keyFormat: "Key format:",
+                summary:
+                    "Keys and ranges: {{keys}}. Areas with a key: {{areas}}. Areas without a key: {{unmapped}}.",
+                invalidTable: "Voters can't log in with this mapping: {{error}}",
+                unknownAreas: "Areas in this mapping that aren't in the election event: {{areas}}.",
+                storedInMapper:
+                    "Every login reads this mapping from the database, which is slow for a large one. To keep it in memory, export it and import it again.",
+                key: "Key",
+                findArea: "Find area",
+                noArea: "No area for this key",
+                matchError: "Error looking up the key",
+                export: "Export CSV",
+                exportError: "Error exporting the area mapping",
+                import: "Import CSV",
+                importError: "Error importing the area mapping",
+                importSuccess: "Area mapping replaced",
+                fileFormat:
+                    "The CSV file needs a key column, and an area_id or area_name column. A key can be a range, such as 09:0001..0420.",
+                fileErrors: "The file has errors, so nothing was changed. Errors: {{errors}}.",
+                line: "Line {{line}}:",
+                confirm: {
+                    title: "Replace the area mapping?",
+                    replaces:
+                        "The file replaces the whole mapping. Voters get their area from it on their next login.",
+                    votingInProgress:
+                        "Voting is in progress: voters who already logged in can get a different area.",
+                    ok: "Replace",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "The file needs a key column, and an area_id or area_name column.",
+                    MALFORMED_ROW: "The row needs a key and an area.",
+                    INVALID_KEY: "The key '{{value}}' isn't valid.",
+                    CONFLICTING_KEY: "The key '{{value}}' is already mapped to another area.",
+                    OVERLAPPING_RANGE: "The range '{{value}}' overlaps another range.",
+                    UNKNOWN_AREA: "The area '{{value}}' isn't in this election event.",
+                    AMBIGUOUS_AREA_NAME:
+                        "Several areas are named '{{value}}'. Use the area_id column.",
+                    AREA_NAME_MISMATCH:
+                        "The name '{{value}}' doesn't belong to the area in area_id.",
+                    EMPTY_FILE: "The file has no rows.",
+                    FILE_TOO_LARGE: "The mapping is too large.",
+                    SHARED_TABLE:
+                        "The mapper '{{value}}' uses the same mapping and can't read this file.",
+                },
+            },
             importAreas: {
                 title: "Import Areas",
                 subtitle: "Import areas data",
