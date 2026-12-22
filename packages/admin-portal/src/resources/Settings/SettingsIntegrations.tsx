@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useEffect, useState} from "react"
+import React, {useContext, useEffect, useRef, useState} from "react"
 
 import {useTranslation} from "react-i18next"
 import {useMutation} from "@apollo/client"
@@ -36,6 +36,9 @@ export const SettingsIntegrations = (): React.JSX.Element | null => {
     const [gapiEmailChanged, setGapiEmailChanged] = useState<boolean>(false)
     const [saveDisabled, setSaveDisabled] = useState<boolean>(true)
     const [isSaving, setIsSaving] = useState<boolean>(false)
+    // Storing a key removes the legacy copy from the tenant settings, but the
+    // cached record keeps it until a refetch: later saves must not write it back.
+    const serviceAccountKeyStored = useRef<boolean>(false)
     const [setGoogleServiceAccountKey] = useMutation<SetGoogleServiceAccountKeyMutation>(
         SET_GOOGLE_SERVICE_ACCOUNT_KEY
     )
@@ -104,6 +107,7 @@ export const SettingsIntegrations = (): React.JSX.Element | null => {
             if (storeGapiKey) {
                 try {
                     await setGoogleServiceAccountKey({variables: {serviceAccountKey: gapiKey}})
+                    serviceAccountKeyStored.current = true
                 } catch (error) {
                     notify(t("integrationsScreen.errors.saveGapiKey"), {type: "error"})
                     return
@@ -119,7 +123,7 @@ export const SettingsIntegrations = (): React.JSX.Element | null => {
 
             if (gapiEmailChanged) {
                 const updatedSettings = {...(record?.settings ?? {})}
-                if (storeGapiKey) {
+                if (serviceAccountKeyStored.current) {
                     delete updatedSettings.gapi_key
                 }
                 updatedSettings.gapi_email = gapiEmail.trim() !== "" ? gapiEmail : undefined
