@@ -632,7 +632,7 @@ const tagalogTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Mga ulat ng tally",
                     options: {
-                        all: "Lahat ng ulat",
+                        "all": "Lahat ng ulat",
                         "no-area-reports": "Walang ulat bawat area",
                     },
                 },

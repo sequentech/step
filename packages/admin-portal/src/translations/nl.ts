@@ -629,7 +629,7 @@ const dutchTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Telrapporten",
                     options: {
-                        all: "Alle rapporten",
+                        "all": "Alle rapporten",
                         "no-area-reports": "Zonder rapporten per gebied",
                     },
                 },

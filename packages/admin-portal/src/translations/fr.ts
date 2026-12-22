@@ -630,7 +630,7 @@ const frenchTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Rapports du dépouillement",
                     options: {
-                        all: "Tous les rapports",
+                        "all": "Tous les rapports",
                         "no-area-reports": "Sans rapports par zone",
                     },
                 },

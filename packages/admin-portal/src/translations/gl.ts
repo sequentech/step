@@ -627,7 +627,7 @@ const galegoTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Informes do reconto",
                     options: {
-                        all: "Todos os informes",
+                        "all": "Todos os informes",
                         "no-area-reports": "Sen informes por área",
                     },
                 },

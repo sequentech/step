@@ -629,7 +629,7 @@ const spanishTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Informes del recuento",
                     options: {
-                        all: "Todos los informes",
+                        "all": "Todos los informes",
                         "no-area-reports": "Sin informes por área",
                     },
                 },

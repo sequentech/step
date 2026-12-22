@@ -630,7 +630,7 @@ const catalanTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Informes del recompte",
                     options: {
-                        all: "Tots els informes",
+                        "all": "Tots els informes",
                         "no-area-reports": "Sense informes per àrea",
                     },
                 },

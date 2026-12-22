@@ -622,7 +622,7 @@ const basqueTranslation: TranslationType = {
                 tallyReportsPolicy: {
                     policyLabel: "Zenbaketaren txostenak",
                     options: {
-                        all: "Txosten guztiak",
+                        "all": "Txosten guztiak",
                         "no-area-reports": "Eremuko txostenik gabe",
                     },
                 },

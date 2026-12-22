@@ -618,7 +618,7 @@ const englishTranslation = {
                 tallyReportsPolicy: {
                     policyLabel: "Tally reports",
                     options: {
-                        all: "All reports",
+                        "all": "All reports",
                         "no-area-reports": "Without area reports",
                     },
                 },
