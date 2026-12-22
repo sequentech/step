@@ -87,7 +87,7 @@
     "flatted": "^3.4.2",
     "tmp": "^0.2.6",
     "@humanfs/node": "^0.16.8",
-    "http-proxy-middleware": "^2.0.10",
+    "http-proxy-middleware": "^2.0.12",
     "joi": "^17.13.4",
     "launch-editor": "^2.14.1",
     "piscina": "^4.9.3",
