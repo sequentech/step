@@ -25,6 +25,8 @@ All publications and their respective changes can be viewed in the table using t
 - **Stop Election**: End the Election.
 - **Publish Changes**: Apply any changes to this Election.  
 
+What each status means for ballots, including the grace period: [When Ballots Are Accepted](./07-election_management_election_ballot-acceptance.md).
+
 ---
 
 ## Publish Changes / Preview
