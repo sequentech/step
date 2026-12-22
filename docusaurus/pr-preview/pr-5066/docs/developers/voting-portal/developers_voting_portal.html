@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developing the Voting Portal | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developing the Voting Portal | Sequent Online Voting"><meta data-rh="true" name="description" content="Public ballot lookup"><meta data-rh="true" property="og:description" content="Public ballot lookup"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5066/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developing the Voting Portal","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/developers_voting_portal"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5066/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.416b8b45.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5066/assets/js/runtime~main.d63ca2a6.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5066/assets/js/main.9772ccd9.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -47,15 +47,15 @@ the whole request, which puts the Ballot ID next to the caller&#x27;s address.</
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="limits-on-the-public-lookup">Limits on the public lookup<a href="#limits-on-the-public-lookup" class="hash-link" aria-label="Direct link to Limits on the public lookup" title="Direct link to Limits on the public lookup" translate="no">​</a></h3>
 <p>The action takes no credentials, so harvest bounds what it may use:</p>
 <ul>
-<li class="">Each process runs at most <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> lookups at
-once (default <code>4</code>), and never more than a quarter of its database pool, so
-lookups cannot take the connections that casting a vote needs. A pool of
-fewer than 8 connections runs one lookup at a time.</li>
-<li class="">Further requests wait up to 1 second for their turn, without a database
-connection, and are then refused as <code>busy</code>.</li>
-<li class="">A lookup waits at most 2 seconds for a connection, and its query is cancelled
-after 2 seconds. A connection that stops answering is dropped after 4
-seconds.</li>
+<li class="">Each process keeps at most <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> database
+connections for lookups (default <code>4</code>), one per lookup. They are opened when
+first needed and are separate from the pool that other requests use, so
+lookups cannot take the connections that casting a vote needs. The database
+must have room for that many more connections per harvest process.</li>
+<li class="">Further requests wait up to 1 second for a connection and are then refused as
+<code>busy</code>.</li>
+<li class="">The database ends a lookup&#x27;s query after 2 seconds. A connection that does not
+answer is closed after 3 seconds.</li>
 </ul>
 <p>Set <code>PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT</code> to <code>0</code> and restart harvest to turn
 the public lookup off in the whole deployment.</p>
@@ -65,6 +65,29 @@ later&quot;. <strong>Limit unauthenticated requests to Hasura&#x27;s GraphQL end
 address</strong> at the proxy or gateway that publishes it. One request can carry many
 lookups, as GraphQL aliases or as a batch of operations, so limit the size of
 those requests too: the page sends less than 1 KB.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="serving-many-visitors">Serving many visitors<a href="#serving-many-visitors" class="hash-link" aria-label="Direct link to Serving many visitors" title="Direct link to Serving many visitors" translate="no">​</a></h3>
+<p>Many more people may open the page than vote in the portal, so each visit is
+kept cheap:</p>
+<ul>
+<li class=""><strong>A small page.</strong> The page is a build of its own, <code>public-ballot-locator.html</code>
+and <code>public-ballot-locator.js</code>: the second configuration in the Voting
+Portal&#x27;s <code>webpack.config.cjs</code>. It is compiled from the sources of <code>ui-core</code>
+and <code>ui-essentials</code>, because their bundles can only be included whole, and it
+has no router, Apollo Client or WebAssembly. The web server
+(<code>packages/default.conf</code>) and the development server send it for the page&#x27;s
+address. All other addresses load the voters&#x27; application.</li>
+<li class=""><strong>A size limit.</strong> The build fails when the script exceeds 870 KB before
+compression. Check what an import brings along before raising the limit.</li>
+<li class=""><strong>Few requests.</strong> A visit loads the page, its script, <code>global-settings.json</code>
+and the event&#x27;s <code>election_event_config.json</code>. It asks for a lookup only when
+there is a Ballot ID to check. The request has no custom headers, because
+browsers would then send a second one (a CORS preflight) before each lookup.</li>
+<li class=""><strong>One query per lookup.</strong> Harvest reads the policy and the ballot box in one
+prepared statement. The query searches by Ballot ID first, using the index
+<code>idx_cast_vote_ballot_id</code>. Keep that order if you change it: PostgreSQL takes
+an election that its statistics don&#x27;t include yet for empty, and without the
+<code>MATERIALIZED</code> step it could read all the ballots of that election.</li>
+</ul>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="logs-of-the-public-lookup">Logs of the public lookup<a href="#logs-of-the-public-lookup" class="hash-link" aria-label="Direct link to Logs of the public lookup" title="Direct link to Logs of the public lookup" translate="no">​</a></h3>
 <p>Hasura writes no Ballot ID to its logs, except when it gets no answer from
 harvest at all, for example while harvest restarts. It then logs an error with
@@ -82,6 +105,10 @@ after the policy was enabled. Otherwise receipts link to a page that says the
 check is not available.</li>
 <li class="">Deploy Hasura and harvest before the Voting Portal. Until Hasura has the
 action, the page asks visitors to try again later.</li>
+<li class="">Enable the policy only once every Voting Portal instance runs the new version.
+An older one answers requests for <code>/public-ballot-locator.js</code> with its
+<code>index.html</code>, and a CDN may keep that answer for hours. If that happened, purge
+the file from the CDN.</li>
 </ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="dedicated-kiosk-urls">Dedicated kiosk URLs<a href="#dedicated-kiosk-urls" class="hash-link" aria-label="Direct link to Dedicated kiosk URLs" title="Direct link to Dedicated kiosk URLs" translate="no">​</a></h2>
 <p>An environment can expose kiosk voting through separate voting portal and
@@ -106,6 +133,6 @@ kiosk uses.</p>
 hostname when normal and kiosk login hostnames serve the same realms. Use
 dynamic hostname resolution with trusted proxy headers, and restrict the
 proxy routes to the declared normal and kiosk hostnames. Client certificate
-enforcement, if required, is configured separately at the edge.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/05-voting-portal/developers_voting-portal.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/demo_mode"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Demo mode in the Voting Portal</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-5066/docs/developers/keycloak/developers_keycloak"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Keycloak</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#public-ballot-lookup" class="table-of-contents__link toc-highlight">Public ballot lookup</a><ul><li><a href="#answers-of-the-public-lookup" class="table-of-contents__link toc-highlight">Answers of the public lookup</a></li><li><a href="#limits-on-the-public-lookup" class="table-of-contents__link toc-highlight">Limits on the public lookup</a></li><li><a href="#logs-of-the-public-lookup" class="table-of-contents__link toc-highlight">Logs of the public lookup</a></li><li><a href="#upgrading" class="table-of-contents__link toc-highlight">Upgrading</a></li></ul></li><li><a href="#dedicated-kiosk-urls" class="table-of-contents__link toc-highlight">Dedicated kiosk URLs</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+enforcement, if required, is configured separately at the edge.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/05-voting-portal/developers_voting-portal.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-5066/docs/developers/voting-portal/demo_mode"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Demo mode in the Voting Portal</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-5066/docs/developers/keycloak/developers_keycloak"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Keycloak</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#public-ballot-lookup" class="table-of-contents__link toc-highlight">Public ballot lookup</a><ul><li><a href="#answers-of-the-public-lookup" class="table-of-contents__link toc-highlight">Answers of the public lookup</a></li><li><a href="#limits-on-the-public-lookup" class="table-of-contents__link toc-highlight">Limits on the public lookup</a></li><li><a href="#serving-many-visitors" class="table-of-contents__link toc-highlight">Serving many visitors</a></li><li><a href="#logs-of-the-public-lookup" class="table-of-contents__link toc-highlight">Logs of the public lookup</a></li><li><a href="#upgrading" class="table-of-contents__link toc-highlight">Upgrading</a></li></ul></li><li><a href="#dedicated-kiosk-urls" class="table-of-contents__link toc-highlight">Dedicated kiosk URLs</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
