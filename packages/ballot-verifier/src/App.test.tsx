@@ -22,6 +22,9 @@ jest.mock(
             Footer: () => null,
             Header: () => null,
             NotFoundScreen: () => null,
+            PresentationStyles: jest.requireActual(
+                "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+            ).default,
             PageBanner: ({children}: React.PropsWithChildren) =>
                 createElement("main", null, children),
         }
@@ -76,6 +79,7 @@ const presentation = (css: string) => ({election_event_presentation: {css}})
 const unsafeCss = (source: string) => `
     background-image: url(https://${source}.example/image.png);
     .candidate::after { content: "${source}"; }
+    .header { width: fil "x;background-image:url(https://${source}.example/image.png);y" a-b; }
 `
 
 const renderApp = () =>
@@ -85,12 +89,10 @@ const renderApp = () =>
         </MemoryRouter>
     ).container.firstElementChild as Element
 
-// Emotion adds rules through the CSSOM here, so <style> elements have no text to read.
-const appliedCss = () =>
-    Array.from(document.styleSheets)
-        .flatMap((sheet) => Array.from(sheet.cssRules))
-        .map((rule) => rule.cssText)
-        .join("\n")
+const insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
+
+// The text that Emotion hands to the browser. jsdom leaves out what it cannot parse.
+const appliedCss = () => insertRule.mock.calls.map(([rule]) => rule).join("\n")
 
 const expectOnlySafeCss = (keptColor: string, source: string) => {
     const applied = appliedCss()
@@ -100,6 +102,7 @@ const expectOnlySafeCss = (keptColor: string, source: string) => {
 }
 
 beforeEach(() => {
+    insertRule.mockClear()
     mockBallotStyle = undefined
     mockImportedBallot = undefined
 })
@@ -124,6 +127,40 @@ test("filters the CSS inside an imported auditable ballot", () => {
 
     expect(getComputedStyle(wrapper).color).toBe("rgb(4, 5, 6)")
     expectOnlySafeCss("rgb(4, 5, 6)", "imported")
+})
+
+describe.each([
+    ["width", (css: string) => `width: fil "x;${css};y" a-b`],
+    ["max-width", (css: string) => `max-width: stretch "x;${css};y" a-b`],
+    ["min-height", (css: string) => `min-height: fil "x;${css};y" a-b`],
+    ["inline-size", (css: string) => `inline-size: fil "x;${css};y" a-b`],
+    ["block-size", (css: string) => `block-size: stretch "x;${css};y" a-b`],
+    ["max-lines", (css: string) => `max-lines: fil "x;${css};y" a-b`],
+    ["display", (css: string) => `display: "x;${css};y" ex`],
+    ["align-items", (css: string) => `align-items: 'x;${css};"'`],
+    ["justify-content", (css: string) => `justify-content: "s;${css};y" x-b`],
+])("a string in %s", (_property, declaration) => {
+    const COMPLETE_STRING = /"[^"]*"|'[^']*'/g
+
+    // What the browser reads as CSS: the rules without the content of their strings.
+    const appliedCode = () =>
+        appliedCss().replace(COMPLETE_STRING, (text) => (text.length > 2 ? "<text>" : "<empty>"))
+
+    test("cannot load a file from another site", () => {
+        const css = declaration("background-image:url(https://elsewhere.example/a.png)")
+        mockBallotStyle = {ballot_eml: presentation(`.a { ${css}; }`)}
+        renderApp()
+
+        expect(appliedCode()).not.toContain("elsewhere.example")
+    })
+
+    test("cannot add text to the page", () => {
+        const css = declaration("content:'Other'")
+        mockBallotStyle = {ballot_eml: presentation(`.a::after { ${css}; }`)}
+        renderApp()
+
+        expect(appliedCode()).not.toMatch(/content:[^;}]*<text>/)
+    })
 })
 
 test("keeps images from the public bucket", () => {
