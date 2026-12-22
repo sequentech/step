@@ -557,11 +557,19 @@ const basqueTranslation: TranslationType = {
             invalidBallotId:
                 "Bozketa IDak 64 karaktere ditu: 0tik 9rako zenbakiak eta a-tik f-rako letrak. Egiaztatu oso-osorik kopiatu duzula.",
             found: "Zure botoa hautestontzian erregistratuta dago. Bozketa IDa: {{ballotId}}",
-            notFound: "Ez dago {{ballotId}} IDa duen botorik hautestontzian erregistratuta.",
+            notFound:
+                "Ez dago {{ballotId}} IDa duen botorik hauteskunde honetako hautestontzian erregistratuta.",
             notFoundReasons:
                 "Egiaztatu bozketa IDa ondo idatzita dagoela. Kontuan izan, gainera, auditatutako botoa ez dagoela inoiz hautestontzian: botoa auditatzeak baliogabetu egiten du, eman beharrean; beraz, ondoren eman zenuen botoaren IDa bakarrik aurki daiteke.",
+            notFoundOtherElection:
+                "Orri honek ireki duzun estekaren edo QR kodearen hauteskundea bakarrik egiaztatzen du. Hauteskunde batean baino gehiagotan eman baduzu botoa, erabili egiaztatu nahi duzun botoaren ziurtagiriko esteka edo QR kodea.",
+            invalidLink:
+                "Esteka honek ez du balio. Ireki berriro zure ziurtagiriko esteka edo eskaneatu berriro haren QR kodea.",
             error: "Ezin izan da zure botoa egiaztatu une honetan. Saiatu berriro geroago.",
             unavailable: "Egiaztapen hau ez dago erabilgarri hauteskunde honetarako.",
+            loadError:
+                "Ezin izan da hauteskunde honi buruzko informazioa kargatu. Egiaztatu konexioa eta saiatu berriro. Huts egiten jarraitzen badu, egiaztatu esteka osorik dagoela.",
+            retry: "Saiatu berriro",
         },
         ballotLocator: {
             title: "Lokalizatu zure Bozketa",

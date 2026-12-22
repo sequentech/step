@@ -18,6 +18,7 @@ const presentation = (policy?: string | null) =>
 const build = (
     overrides: Partial<{
         isKiosk: boolean
+        votingPortalUrl: string
         presentation: IElectionEventPresentation | undefined
     }> = {}
 ) =>
@@ -39,6 +40,28 @@ describe("buildBallotTrackerUrl", () => {
 
     it("leaves out the kiosk flag on the public locator", () => {
         expect(build({isKiosk: true})).toBe(`${ELECTION_URL}/public-ballot-locator#${BALLOT_ID}`)
+    })
+
+    it.each(["https://portal.example", "https://portal.example/"])(
+        "points a kiosk's public link to the portal any device can open: %s",
+        (votingPortalUrl) => {
+            expect(build({isKiosk: true, votingPortalUrl})).toBe(
+                "https://portal.example/tenant/t1/event/e1/election/el1" +
+                    `/public-ballot-locator#${BALLOT_ID}`
+            )
+        }
+    )
+
+    it("keeps the voter's own portal outside a kiosk and in the logged-in locator", () => {
+        const votingPortalUrl = "https://portal.example"
+        expect(build({votingPortalUrl})).toBe(`${ELECTION_URL}/public-ballot-locator#${BALLOT_ID}`)
+        expect(
+            build({
+                isKiosk: true,
+                votingPortalUrl,
+                presentation: presentation(EPublicBallotLookupPolicy.DISABLED),
+            })
+        ).toBe(`${ELECTION_URL}/ballot-locator/${BALLOT_ID}?kiosk`)
     })
 
     it.each([

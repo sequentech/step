@@ -561,11 +561,19 @@ const catalanTranslation: TranslationType = {
             invalidBallotId:
                 "Un ID de papereta té 64 caràcters: xifres del 0 al 9 i lletres de la a a la f. Comproveu que l'heu copiat sencer.",
             found: "La vostra papereta està registrada a l'urna. ID de papereta: {{ballotId}}",
-            notFound: "No hi ha cap papereta amb l'ID {{ballotId}} registrada a l'urna.",
+            notFound:
+                "No hi ha cap papereta amb l'ID {{ballotId}} registrada a l'urna d'aquesta elecció.",
             notFoundReasons:
                 "Comproveu que l'ID de papereta està ben escrit. Tingueu en compte també que una papereta auditada no és mai a l'urna: auditar una papereta l'anul·la en lloc d'emetre-la, de manera que només es pot trobar l'ID de la papereta que vau emetre després.",
+            notFoundOtherElection:
+                "Aquesta pàgina només comprova l'elecció de l'enllaç o codi QR que heu obert. Si heu votat en més d'una elecció, utilitzeu l'enllaç o el codi QR del justificant de la papereta que vulgueu comprovar.",
+            invalidLink:
+                "Aquest enllaç no és vàlid. Torneu a obrir l'enllaç o a escanejar el codi QR del vostre justificant.",
             error: "Ara mateix no s'ha pogut comprovar la vostra papereta. Torneu-ho a provar més tard.",
             unavailable: "Aquesta comprovació no està disponible per a aquesta elecció.",
+            loadError:
+                "No s'ha pogut carregar la informació d'aquesta elecció. Comproveu la connexió i torneu-ho a provar. Si continua fallant, comproveu que l'enllaç és complet.",
+            retry: "Torneu-ho a provar",
         },
         ballotLocator: {
             title: "Trobeu la vostra papereta",

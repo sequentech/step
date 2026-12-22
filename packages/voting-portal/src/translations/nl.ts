@@ -560,11 +560,19 @@ const dutchTranslation: TranslationType = {
             invalidBallotId:
                 "Een stembiljet-ID heeft 64 tekens: de cijfers 0 tot en met 9 en de letters a tot en met f. Controleer of u de volledige ID hebt gekopieerd.",
             found: "Uw stembiljet is opgenomen in de stembus. Stembiljet-ID: {{ballotId}}",
-            notFound: "Er is geen stembiljet met de ID {{ballotId}} opgenomen in de stembus.",
+            notFound:
+                "Er is geen stembiljet met de ID {{ballotId}} opgenomen in de stembus van deze verkiezing.",
             notFoundReasons:
                 "Controleer of de stembiljet-ID juist is ingevoerd. Let er ook op dat een geauditeerd stembiljet nooit in de stembus zit: een stembiljet auditen maakt het ongeldig in plaats van het uit te brengen, dus alleen de ID van het stembiljet dat u daarna hebt uitgebracht, kan worden gevonden.",
+            notFoundOtherElection:
+                "Deze pagina controleert alleen de verkiezing van de link of QR-code die u hebt geopend. Hebt u bij meer dan één verkiezing gestemd, gebruik dan de link of QR-code op het ontvangstbewijs van het stembiljet dat u wilt controleren.",
+            invalidLink:
+                "Deze link is niet geldig. Open de link of scan de QR-code op uw ontvangstbewijs opnieuw.",
             error: "Uw stembiljet kon nu niet worden gecontroleerd. Probeer het later opnieuw.",
             unavailable: "Deze controle is niet beschikbaar voor deze verkiezing.",
+            loadError:
+                "De gegevens over deze verkiezing konden niet worden geladen. Controleer uw verbinding en probeer het opnieuw. Lukt het nog steeds niet, controleer dan of de link volledig is.",
+            retry: "Opnieuw proberen",
         },
         ballotLocator: {
             title: "Lokaliseer uw Stembiljet",

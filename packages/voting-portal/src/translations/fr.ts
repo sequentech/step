@@ -560,11 +560,18 @@ const frenchTranslation: TranslationType = {
                 "Un identifiant de bulletin comporte 64 caractères : les chiffres de 0 à 9 et les lettres de a à f. Vérifiez que vous l'avez copié en entier.",
             found: "Votre bulletin est enregistré dans l'urne. Identifiant de bulletin : {{ballotId}}",
             notFound:
-                "Aucun bulletin portant l'identifiant {{ballotId}} n'est enregistré dans l'urne.",
+                "Aucun bulletin portant l'identifiant {{ballotId}} n'est enregistré dans l'urne de cette élection.",
             notFoundReasons:
                 "Vérifiez que l'identifiant de bulletin est correctement saisi. Notez aussi qu'un bulletin audité n'est jamais dans l'urne : auditer un bulletin l'annule au lieu de le déposer, de sorte que seul l'identifiant du bulletin déposé ensuite peut être trouvé.",
+            notFoundOtherElection:
+                "Cette page vérifie uniquement l'élection du lien ou du code QR que vous avez ouvert. Si vous avez voté à plusieurs élections, utilisez le lien ou le code QR du reçu du bulletin que vous souhaitez vérifier.",
+            invalidLink:
+                "Ce lien n'est pas valide. Ouvrez de nouveau le lien ou scannez de nouveau le code QR de votre reçu.",
             error: "Votre bulletin n'a pas pu être vérifié pour le moment. Veuillez réessayer plus tard.",
             unavailable: "Cette vérification n'est pas disponible pour cette élection.",
+            loadError:
+                "Les informations sur cette élection n'ont pas pu être chargées. Vérifiez votre connexion et réessayez. Si le problème persiste, vérifiez que le lien est complet.",
+            retry: "Réessayer",
         },
         ballotLocator: {
             title: "Localisez votre bulletin de vote",

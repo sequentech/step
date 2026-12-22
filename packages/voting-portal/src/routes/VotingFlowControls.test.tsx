@@ -134,6 +134,9 @@ jest.mock("../providers/SettingsContextProvider", () => ({
             get DISABLE_AUTH() {
                 return mockDisableAuth
             },
+            get VOTING_PORTAL_URL() {
+                return mockVotingPortalUrl
+            },
         },
     }),
 }))
@@ -184,6 +187,7 @@ const mockReauthWithGold = jest.fn()
 const mockInsertCastVote = jest.fn()
 let mockIsGoldUser = false
 let mockDisableAuth = true
+let mockVotingPortalUrl = ""
 const mockDecodeBallot = jest.fn<BallotSelection | null | undefined, []>()
 const mockInterpretSelection = jest.fn<BallotSelection, []>()
 let mockDecodedContests: Array<IDecodedVoteContest> = []
@@ -307,6 +311,7 @@ beforeEach(() => {
     mockReauthWithGold.mockResolvedValue(undefined)
     mockIsGoldUser = false
     mockDisableAuth = true
+    mockVotingPortalUrl = ""
     // The ballot holds the selections on the screen unless a test says otherwise.
     mockDecodeBallot.mockReset()
     mockInterpretSelection.mockReset()
@@ -465,28 +470,33 @@ describe("Confirmation ballot locator links", () => {
 })
 
 describe("Confirmation public ballot locator links", () => {
-    const enablePublicLookup = () => {
+    const setPublicLookupPolicy = (policy: "enabled" | "disabled") => {
         mockState.electionEvent = {
             "event-1": {
                 id: "event-1",
-                presentation: {public_ballot_lookup_policy: "enabled"},
+                presentation: {public_ballot_lookup_policy: policy},
             } as RootState["electionEvent"][string],
         }
     }
 
-    it.each([true, false])(
-        "points the receipt link, QR and receipt to the public page: kiosk=%s",
-        async (kiosk) => {
+    it.each([
+        {kiosk: true, portal: "", expected: window.location.origin},
+        {kiosk: true, portal: "https://portal.example", expected: "https://portal.example"},
+        {kiosk: false, portal: "https://portal.example", expected: window.location.origin},
+    ])(
+        "points the receipt link, QR and receipt to the public page: $kiosk, $portal",
+        async ({kiosk, portal, expected}) => {
             setUpState({storedConfirmation: true})
             mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: false}
-            enablePublicLookup()
+            setPublicLookupPolicy("enabled")
             mockIsKiosk = kiosk
+            mockVotingPortalUrl = portal
             mockInsertCastVote.mockResolvedValue({
                 data: {create_ballot_receipt: {id: "receipt-1"}},
             })
             const {router} = renderRoute(<ConfirmationScreen />, "confirmation")
 
-            const publicUrl = `${window.location.origin}${ELECTION_PATH}/public-ballot-locator#${BALLOT_ID}`
+            const publicUrl = `${expected}${ELECTION_PATH}/public-ballot-locator#${BALLOT_ID}`
             for (const link of screen.getAllByTestId("ballot-id")) {
                 expect(link).toHaveAttribute("href", publicUrl)
             }
@@ -509,6 +519,7 @@ describe("Confirmation public ballot locator links", () => {
     it("keeps the logged-in locator while the policy is disabled", () => {
         setUpState({storedConfirmation: true})
         mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: false}
+        setPublicLookupPolicy("disabled")
         renderRoute(<ConfirmationScreen />, "confirmation")
 
         for (const link of screen.getAllByTestId("ballot-id")) {

@@ -7,6 +7,7 @@ import {
     getPublicBallotLookupPolicy,
     IElectionEventPresentation,
 } from "@sequentech/ui-core"
+import {getKioskAwareUrl} from "./kioskUrls"
 
 export const PUBLIC_BALLOT_LOCATOR_SEGMENT = "public-ballot-locator"
 
@@ -30,6 +31,8 @@ export interface BallotTrackerUrlParams {
     electionId: string
     ballotId: string
     isKiosk: boolean
+    /** The voting portal that any device can open, when it has another origin. */
+    votingPortalUrl?: string
     presentation: IElectionEventPresentation | null | undefined
 }
 
@@ -38,6 +41,9 @@ export interface BallotTrackerUrlParams {
  * code. It is the public locator when the event allows it, with the Ballot ID
  * in the fragment so that it never reaches server logs; otherwise the locator
  * that needs a login.
+ *
+ * Voters open the public locator on their own devices, which a kiosk's address
+ * may refuse, so a kiosk links to the regular portal's when it is configured.
  */
 export const buildBallotTrackerUrl = ({
     origin,
@@ -46,11 +52,13 @@ export const buildBallotTrackerUrl = ({
     electionId,
     ballotId,
     isKiosk,
+    votingPortalUrl,
     presentation,
 }: BallotTrackerUrlParams): string => {
-    const electionPath = `${origin}/tenant/${tenantId}/event/${eventId}/election/${electionId}`
+    const electionPath = `/tenant/${tenantId}/event/${eventId}/election/${electionId}`
     if (isPublicBallotLookupAvailable(presentation)) {
-        return `${electionPath}/${PUBLIC_BALLOT_LOCATOR_SEGMENT}#${ballotId.toLowerCase()}`
+        const portal = getKioskAwareUrl(origin, votingPortalUrl, isKiosk).replace(/\/+$/, "")
+        return `${portal}${electionPath}/${PUBLIC_BALLOT_LOCATOR_SEGMENT}#${ballotId.toLowerCase()}`
     }
-    return `${electionPath}/ballot-locator/${ballotId}${isKiosk ? "?kiosk" : ""}`
+    return `${origin}${electionPath}/ballot-locator/${ballotId}${isKiosk ? "?kiosk" : ""}`
 }

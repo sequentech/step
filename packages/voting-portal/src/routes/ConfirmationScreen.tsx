@@ -397,6 +397,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 const ConfirmationScreen: React.FC = () => {
     const {isKiosk} = useContext(AuthContext)
+    const {globalSettings} = useContext(SettingsContext)
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {electionId} = useParams<{electionId?: string}>()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
@@ -465,10 +466,19 @@ const ConfirmationScreen: React.FC = () => {
                       electionId,
                       ballotId: storedBallotId,
                       isKiosk: isKiosk(),
+                      votingPortalUrl: globalSettings.VOTING_PORTAL_URL,
                       presentation: eventPresentation,
                   })
                 : undefined,
-        [storedBallotId, tenantId, eventId, electionId, isKiosk, eventPresentation]
+        [
+            storedBallotId,
+            tenantId,
+            eventId,
+            electionId,
+            isKiosk,
+            globalSettings.VOTING_PORTAL_URL,
+            eventPresentation,
+        ]
     )
 
     if (

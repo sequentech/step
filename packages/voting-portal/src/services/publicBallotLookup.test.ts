@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {print} from "graphql"
+import {PUBLIC_LOCATE_BALLOT} from "../queries/PublicLocateBallot"
 import {
     EPublicBallotLookupError,
     EPublicBallotLookupStatus,
     lookUpPublicBallot,
     normalizeBallotId,
-    PUBLIC_BALLOT_LOOKUP_QUERY,
 } from "./publicBallotLookup"
 
 const BALLOT_ID = "0123456789abcdef".repeat(4)
@@ -69,7 +70,7 @@ describe("lookUpPublicBallot", () => {
         expect(init.credentials).toBe("omit")
         expect(init.headers).toEqual({"Content-Type": "application/json"})
         expect(JSON.parse(init.body)).toEqual({
-            query: PUBLIC_BALLOT_LOOKUP_QUERY,
+            query: print(PUBLIC_LOCATE_BALLOT),
             variables: {
                 tenant_id: "tenant-1",
                 election_event_id: "event-1",
@@ -87,11 +88,12 @@ describe("lookUpPublicBallot", () => {
         await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({status: expected})
     })
 
-    it("treats a malformed request as invalid", async () => {
-        global.fetch = respond(200, refusal("invalid-request"))
-        await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({
-            error: EPublicBallotLookupError.INVALID_REQUEST,
-        })
+    it.each([
+        ["invalid-request", EPublicBallotLookupError.INVALID_REQUEST],
+        ["not-offered", EPublicBallotLookupError.NOT_OFFERED],
+    ])("tells the refusal %p apart from an outage", async (code, expected) => {
+        global.fetch = respond(200, refusal(code))
+        await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({error: expected})
     })
 
     it.each(["busy", "internal-error", "unexpected", "validation-failed"])(

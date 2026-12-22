@@ -559,11 +559,19 @@ const tagalogTranslation: TranslationType = {
             invalidBallotId:
                 "Ang Ballot ID ay may 64 na character: mga numero mula 0 hanggang 9 at mga titik mula a hanggang f. Tiyaking nakopya mo ito nang buo.",
             found: "Nakatala ang iyong balota sa ballot box. Ballot ID: {{ballotId}}",
-            notFound: "Walang balotang may Ballot ID na {{ballotId}} na nakatala sa ballot box.",
+            notFound:
+                "Walang balotang may Ballot ID na {{ballotId}} na nakatala sa ballot box ng halalang ito.",
             notFoundReasons:
                 "Tiyaking tama ang pagkakasulat ng Ballot ID. Tandaan din na hindi kailanman napupunta sa ballot box ang balotang na-audit: kapag in-audit ang balota, napapawalang-bisa ito sa halip na maihulog, kaya ang Ballot ID lamang ng balotang inihulog mo pagkatapos ang matatagpuan.",
+            notFoundOtherElection:
+                "Sinusuri lamang ng pahinang ito ang halalan ng link o QR code na binuksan mo. Kung bumoto ka sa higit sa isang halalan, gamitin ang link o QR code na nasa resibo ng balotang gusto mong suriin.",
+            invalidLink:
+                "Hindi wasto ang link na ito. Buksan muli ang link o i-scan muli ang QR code na nasa iyong resibo.",
             error: "Hindi masuri ang iyong balota sa ngayon. Pakisubukang muli mamaya.",
             unavailable: "Hindi available ang pagsusuring ito para sa halalang ito.",
+            loadError:
+                "Hindi ma-load ang impormasyon tungkol sa halalang ito. Suriin ang iyong koneksyon at subukang muli. Kung hindi pa rin gumana, tiyaking kumpleto ang link.",
+            retry: "Subukang muli",
         },
         ballotLocator: {
             title: "Hanapin ang Iyong Balota",

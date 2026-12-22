@@ -33,13 +33,12 @@ jest.mock("../providers/SettingsContextProvider", () => {
         defaultLanguageTouched: false,
         setDefaultLanguageTouched: () => {},
     }
-    return {SettingsContext: require("react").createContext(settings), mockSettings: settings}
+    return {SettingsContext: require("react").createContext(settings)}
 })
 jest.mock("../hooks/useUpdateTranslation", () => ({__esModule: true, default: () => ({})}))
 jest.mock("../store/hooks", () => ({
     useAppSelector: (selector: (state: unknown) => unknown) => selector(mockState),
 }))
-const {mockSettings} = jest.requireMock("../providers/SettingsContextProvider")
 
 const BALLOT_ID = "0123456789abcdef".repeat(4)
 const OTHER_BALLOT_ID = "fedcba9876543210".repeat(4)
@@ -66,6 +65,8 @@ const respond = (status: number, body?: unknown) =>
 
 const answer = (ballotStatus: string) =>
     respond(200, {data: {public_locate_ballot: {status: ballotStatus}}})
+
+const refuse = (code: string) => respond(200, {errors: [{message: "refused", extensions: {code}}]})
 
 const renderPage = (hash = "") => {
     const router = createMemoryRouter(
@@ -99,7 +100,6 @@ describe("PublicBallotLocator", () => {
     it.each([
         ["the policy is disabled", () => setPolicy(EPublicBallotLookupPolicy.DISABLED)],
         ["the policy is missing", () => setPolicy(undefined)],
-        ["the event config is unknown", () => (mockState = {electionEvent: {}})],
     ])("says the check is not available and sends nothing when %s", (_name, arrange) => {
         arrange()
         renderPage(`#${BALLOT_ID}`)
@@ -107,6 +107,42 @@ describe("PublicBallotLocator", () => {
         expect(screen.getByText("publicBallotLocator.unavailable")).toBeInTheDocument()
         expect(screen.queryByRole("textbox")).toBeNull()
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it("offers to try again when the event config could not be loaded", async () => {
+        mockState = {electionEvent: {}}
+        const user = userEvent.setup()
+        const {router} = renderPage(`#${BALLOT_ID}`)
+        const navigate = jest.spyOn(router, "navigate").mockResolvedValue()
+
+        expect(screen.getByText("publicBallotLocator.loadError")).toBeInTheDocument()
+        expect(screen.queryByText("publicBallotLocator.unavailable")).toBeNull()
+        expect(screen.queryByRole("textbox")).toBeNull()
+        expect(fetchMock).not.toHaveBeenCalled()
+
+        await user.click(screen.getByRole("button", {name: "publicBallotLocator.retry"}))
+        expect(navigate).toHaveBeenCalledWith(0)
+    })
+
+    it.each([
+        ["the visitor's language", {en: {name: "Board election"}, es: {name: "Elección"}}],
+        ["the event's default language", {es: {name: "Board election"}}],
+    ])("names the election event in %s", (_name, i18n) => {
+        mockState = {
+            electionEvent: {
+                "event-1": {
+                    id: "event-1",
+                    presentation: {
+                        i18n,
+                        language_conf: {default_language_code: "es"},
+                        public_ballot_lookup_policy: EPublicBallotLookupPolicy.ENABLED,
+                    },
+                },
+            },
+        }
+        renderPage()
+
+        expect(screen.getByText("Board election")).toBeInTheDocument()
     })
 
     it("checks the Ballot ID in the fragment without credentials", async () => {
@@ -138,16 +174,14 @@ describe("PublicBallotLocator", () => {
             await screen.findByText(`publicBallotLocator.notFound ${BALLOT_ID}`)
         ).toBeInTheDocument()
         expect(screen.getByText("publicBallotLocator.notFoundReasons")).toBeInTheDocument()
+        expect(screen.getByText("publicBallotLocator.notFoundOtherElection")).toBeInTheDocument()
         expect(view.container.querySelector(".public-ballot-locator-failure")).not.toBeNull()
     })
 
     it.each([
         ["a rate limit", () => respond(429)],
         ["a server error", () => respond(500)],
-        [
-            "a busy server",
-            () => respond(200, {errors: [{message: "Busy", extensions: {code: "busy"}}]}),
-        ],
+        ["a busy server", () => refuse("busy")],
         ["an unknown status", () => answer("in-the-tally")],
         ["a network error", () => fetchMock.mockRejectedValue(new TypeError("offline"))],
     ])("asks to try later after %s", async (_name, arrange) => {
@@ -155,6 +189,21 @@ describe("PublicBallotLocator", () => {
         renderPage(`#${BALLOT_ID}`)
 
         expect(await screen.findByText("publicBallotLocator.error")).toBeInTheDocument()
+    })
+
+    it.each([
+        ["the link is damaged", "invalid-request", "publicBallotLocator.invalidLink"],
+        [
+            "the check was turned off after the ballots were published",
+            "not-offered",
+            "publicBallotLocator.unavailable",
+        ],
+    ])("doesn't ask to try later when %s", async (_name, code, text) => {
+        refuse(code)
+        renderPage(`#${BALLOT_ID}`)
+
+        expect(await screen.findByText(text)).toBeInTheDocument()
+        expect(screen.queryByText("publicBallotLocator.error")).toBeNull()
     })
 
     it("shows the input and checks nothing without a fragment", () => {

@@ -562,11 +562,19 @@ const spanishTranslation: TranslationType = {
             invalidBallotId:
                 "Un ID de papeleta tiene 64 caracteres: dígitos del 0 al 9 y letras de la a a la f. Compruebe que lo ha copiado completo.",
             found: "Su papeleta está registrada en la urna. ID de papeleta: {{ballotId}}",
-            notFound: "No hay ninguna papeleta con el ID {{ballotId}} registrada en la urna.",
+            notFound:
+                "No hay ninguna papeleta con el ID {{ballotId}} registrada en la urna de esta elección.",
             notFoundReasons:
                 "Compruebe que el ID de papeleta está bien escrito. Tenga en cuenta también que una papeleta auditada nunca está en la urna: auditar una papeleta la anula en lugar de emitirla, por lo que solo se puede encontrar el ID de la papeleta que emitió después.",
+            notFoundOtherElection:
+                "Esta página solo comprueba la elección del enlace o código QR que ha abierto. Si ha votado en más de una elección, utilice el enlace o el código QR del justificante de la papeleta que quiera comprobar.",
+            invalidLink:
+                "Este enlace no es válido. Vuelva a abrir el enlace o a escanear el código QR de su justificante.",
             error: "No se ha podido comprobar su papeleta en este momento. Inténtelo de nuevo más tarde.",
             unavailable: "Esta comprobación no está disponible para esta elección.",
+            loadError:
+                "No se ha podido cargar la información de esta elección. Compruebe su conexión e inténtelo de nuevo. Si sigue fallando, compruebe que el enlace está completo.",
+            retry: "Reintentar",
         },
         ballotLocator: {
             title: "Encuentre su papeleta",

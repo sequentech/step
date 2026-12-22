@@ -558,11 +558,19 @@ const galegoTranslation: TranslationType = {
             invalidBallotId:
                 "Un ID de papeleta ten 64 caracteres: díxitos do 0 ao 9 e letras da a á f. Comproba que o copiaches enteiro.",
             found: "A túa papeleta está rexistrada na urna. ID de papeleta: {{ballotId}}",
-            notFound: "Non hai ningunha papeleta co ID {{ballotId}} rexistrada na urna.",
+            notFound:
+                "Non hai ningunha papeleta co ID {{ballotId}} rexistrada na urna desta elección.",
             notFoundReasons:
                 "Comproba que o ID de papeleta está ben escrito. Ten en conta tamén que unha papeleta auditada nunca está na urna: auditar unha papeleta anúlaa en lugar de emitila, polo que só se pode atopar o ID da papeleta que emitiches despois.",
+            notFoundOtherElection:
+                "Esta páxina só comproba a elección da ligazón ou código QR que abriches. Se votaches en máis dunha elección, usa a ligazón ou o código QR do xustificante da papeleta que queiras comprobar.",
+            invalidLink:
+                "Esta ligazón non é válida. Volve abrir a ligazón ou escanear o código QR do teu xustificante.",
             error: "Agora non se puido comprobar a túa papeleta. Téntao de novo máis tarde.",
             unavailable: "Esta comprobación non está dispoñible para esta elección.",
+            loadError:
+                "Non se puido cargar a información desta elección. Comproba a túa conexión e téntao de novo. Se segue fallando, comproba que a ligazón está completa.",
+            retry: "Tentar de novo",
         },
         ballotLocator: {
             title: "Localiza a túa Papeleta",
