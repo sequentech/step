@@ -31,6 +31,7 @@ export const test = base.extend<
         portal: AdminPortal
         roles: string[]
         trustee: string | undefined
+        acr: string | undefined
         configurationPackageActions: boolean
         directHsm: boolean
     },
@@ -48,6 +49,8 @@ export const test = base.extend<
     ],
     /** The `trustee` claim Keycloak adds for a user with the trustee attribute. */
     trustee: [undefined, {option: true}],
+    /** The authentication level of a plain sign-in; "gold" spares a journey the step-up. */
+    acr: [undefined, {option: true}],
     configurationPackageActions: [false, {option: true}],
     directHsm: [false, {option: true}],
     dist: [
@@ -75,7 +78,7 @@ export const test = base.extend<
         await use(directHsm ? {server: dist.origin, bypass: "<-loopback>"} : undefined)
     },
     portal: async (
-        {context, page, dist, roles, trustee, configurationPackageActions, directHsm},
+        {context, page, dist, roles, trustee, acr, configurationPackageActions, directHsm},
         use
     ) => {
         const origin = directHsm ? DIRECT_HSM_ORIGIN : dist.origin
@@ -107,6 +110,7 @@ export const test = base.extend<
         const oidc = new OidcMock({
             origin,
             violations,
+            defaultAcr: acr,
             now: () => portal.now,
             realms: [TENANT_ID, SECOND_TENANT_ID].map((tenantId) => ({
                 name: `tenant-${tenantId}`,
