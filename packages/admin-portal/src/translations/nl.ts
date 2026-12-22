@@ -579,6 +579,19 @@ const dutchTranslation: TranslationType = {
                 materialTitle: "Titel",
                 materialSubTitle: "Ondertitel",
                 logoUrl: "Logo-URL",
+                faviconUrl: "URL van het browsertabpictogram",
+                pageTitle: "Titel van het browsertabblad",
+                faviconUrlInvalid:
+                    "Gebruik een http- of https-adres, of een pad op het stemportaal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platformbranding",
+                    helperText:
+                        "Geldt voor het stemportaal: het logo en tabpictogram van het platform wanneer het evenement er geen instelt, de voettekst “mogelijk gemaakt door” en het versielabel. Wijzigingen komen bij de volgende publicatie in het stemportaal.",
+                    options: {
+                        show: "Tonen",
+                        hide: "Verbergen",
+                    },
+                },
                 userVerification:
                     "U kunt een aangepast sjabloon invoeren dat zal worden gebruikt om kiezers handmatig te verifiëren",
                 redirectFinishUrl: "Doorschakel-URL na voltooiing",
@@ -586,6 +599,15 @@ const dutchTranslation: TranslationType = {
                 css: "Aangepaste CSS",
                 skipElectionList: "Scherm verkiezingslijst overslaan",
                 showUserProfile: "Gebruikersprofiel tonen",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Openbaar stembiljet opzoeken",
+                    helperText:
+                        "Met Ingeschakeld kan iedereen met een stembiljet-ID zonder in te loggen controleren of dat stembiljet in de stembus zit. Het antwoord is alleen gevonden of niet gevonden. De link en QR-code op het ontvangstbewijs verwijzen dan naar die openbare pagina. Genereer en publiceer na een wijziging de stembiljetten opnieuw, zodat de openbare pagina die overneemt.",
+                    options: {
+                        disabled: "Uitgeschakeld",
+                        enabled: "Ingeschakeld",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Logboeken stemmen tonen",
                     options: {
@@ -2636,6 +2658,14 @@ const dutchTranslation: TranslationType = {
                     "Het totaal aantal ongeldige stemmen ({{totalInvalid}}) moet gelijk zijn aan impliciet ongeldige stemmen ({{implicitInvalid}}) plus expliciet ongeldige stemmen ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Het totaal aantal stemmen ({{totalVotes}}) moet gelijk zijn aan het totaal aantal geldige stemmen ({{totalValidVotes}}) plus het totaal aantal ongeldige stemmen ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Dit aantal ({{count}}) is groter dan een telling kan bevatten ({{limit}})",
+                candidateVotesOutOfRange:
+                    "De stemmen op kandidaten tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Impliciet plus expliciet ongeldige stemmen tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalVotesOutOfRange:
+                    "Het totaal aantal geldige plus ongeldige stemmen telt op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
                 unknownCountingAlgorithm:
                     "Het telalgoritme van deze stemming ({{countingAlgorithm}}) wordt niet herkend, waardoor het toegestane aantal kandidaatstemmen niet kan worden bepaald. Controleer de configuratie van de stemming.",
                 blankBallotsInconsistent:

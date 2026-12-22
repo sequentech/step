@@ -12,7 +12,8 @@ use crate::{
     services::{
         delete_election_event::{
             delete_election_event_immudb, delete_election_event_related_documents,
-            delete_keycloak_realm,
+            delete_keycloak_realm, find_election_event_deletion_refusal,
+            ElectionEventDeletionRefusal,
         },
         providers::transactions_provider::provide_hasura_transaction,
     },
@@ -45,15 +46,31 @@ async fn delete_election_event_related_data(
     Ok(())
 }
 
-/// Reads the ids of the event's elections, which name its election boards.
+/// Refuses the delete if the event must not be deleted, before anything is
+/// deleted, and reads the ids of the event's elections, which name its
+/// election boards.
 #[instrument(err)]
-async fn read_election_ids(tenant_id: &str, election_event_id: &str) -> AnyhowResult<Vec<String>> {
+async fn check_and_read_election_ids(
+    tenant_id: &str,
+    election_event_id: &str,
+    permission_labels: &[String],
+) -> AnyhowResult<Vec<String>> {
     let mut db_client: DbClient = get_hasura_pool()
         .await
         .get()
         .await
         .map_err(|err| anyhow!("Error getting hasura client: {err}"))?;
     let hasura_transaction = db_client.transaction().await?;
+    if let Some(refusal) = find_election_event_deletion_refusal(
+        &hasura_transaction,
+        tenant_id,
+        election_event_id,
+        permission_labels,
+    )
+    .await?
+    {
+        return Err(refusal.into());
+    }
     let election_ids = get_elections_ids(&hasura_transaction, tenant_id, election_event_id).await?;
     hasura_transaction.commit().await?;
     Ok(election_ids)
@@ -72,10 +89,10 @@ async fn delete_election_event(
     tenant_id: String,
     election_event_id: String,
     realm: String,
+    permission_labels: Vec<String>,
 ) -> AnyhowResult<()> {
-    let election_ids = read_election_ids(&tenant_id, &election_event_id)
-        .await
-        .map_err(|err| anyhow!("Error reading the election event's elections: {err}"))?;
+    let election_ids =
+        check_and_read_election_ids(&tenant_id, &election_event_id, &permission_labels).await?;
 
     delete_election_event_related_data(&tenant_id, &election_event_id, &realm, &election_ids)
         .await
@@ -102,6 +119,11 @@ async fn delete_election_event(
     .await
 }
 
+/// A refused delete fails at once: retrying cannot change why it was refused.
+fn is_retryable(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<ElectionEventDeletionRefusal>().is_none()
+}
+
 /// Acknowledged only after it runs: workers start without `--acks-late`,
 /// so without this a worker killed mid-delete loses the message and the
 /// task stays `IN_PROGRESS`. A failed delete is retried by Celery with the
@@ -118,14 +140,15 @@ pub async fn delete_election_event_t(
     election_event_id: String,
     realm: String,
     task_execution: TasksExecution,
+    permission_labels: Vec<String>,
 ) -> Result<()> {
-    match delete_election_event(tenant_id, election_event_id, realm).await {
+    match delete_election_event(tenant_id, election_event_id, realm, permission_labels).await {
         Ok(()) => {
             update_complete_if_in_progress(&task_execution).await?;
         }
         Err(err) => {
             let error = format!("Error deleting election event: {err}");
-            if task.request.retries < task.max_retries().unwrap_or(0) {
+            if is_retryable(&err) && task.request.retries < task.max_retries().unwrap_or(0) {
                 warn!(retries = task.request.retries, "{error}, retrying");
                 return Err(anyhow!(error).into());
             }
@@ -137,8 +160,18 @@ pub async fn delete_election_event_t(
 
 #[cfg(test)]
 mod tests {
-    use super::delete_election_event_t;
+    use super::{delete_election_event_t, is_retryable};
+    use crate::services::delete_election_event::ElectionEventDeletionRefusal;
+    use anyhow::anyhow;
     use celery::task::Task;
+
+    #[test]
+    fn refused_election_event_deletes_are_not_retried() {
+        assert!(!is_retryable(
+            &ElectionEventDeletionRefusal::VotingInProgress.into()
+        ));
+        assert!(is_retryable(&anyhow!("error deleting immudb database")));
+    }
 
     #[test]
     fn election_event_deletes_ack_only_after_execution() {

@@ -136,10 +136,11 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(user);
     inOrder.verify(context).success(PasswordCredentialModel.TYPE);
     verify(context, never()).failure(any());
+    // Since Keycloak 26.8.3 clearUser() restarts the flow, whose first step is this one: endlessly.
+    verify(context, never()).clearUser();
   }
 
   @Test
@@ -200,7 +201,6 @@ class MultiAttributePasswordDirectGrantAuthenticatorTest {
     // (DefaultAuthenticationFlow.processResult() -> AuthenticationProcessor.logFailure()) has no
     // user to attribute the failed attempt to, same as the stock ValidateUsername/ValidatePassword.
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(user);
     inOrder.verify(context).failure(any(), any());
     verify(context, never()).success(any());

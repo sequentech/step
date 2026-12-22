@@ -106,9 +106,17 @@ Manage how the ballot appears in the Voting Portal.
 - **Skip Election List Screen**: Skip election selection in the portal.
 - **Show User Profile**: Show user profile information in the Voting Portal.
 - **Show Cast Vote Logs Tab**: Policy to enable the CastVote Immutable logs in the Ballot Locator.
+- **Public ballot lookup**: **Disabled** (the default) or **Enabled**. With **Enabled**, anyone holding a Ballot ID can check, without logging in, whether that ballot is recorded in the ballot box. The answer is only "found" or "not found"; it shows nothing about the ballot's content or the voter. The Ballot ID link and QR code on the Confirmation screen and on the receipt then open this public check instead of the Ballot Locator that needs a login. A ballot that was audited is never found, because auditing spoils it instead of casting it. The deployment must publish the public check (`HARVEST_URL` in the Voting Portal and `HARVEST_PUBLIC_URL` in windmill); without it the links keep opening the Ballot Locator that needs a login. The public page learns this setting from the event's published configuration, so after changing it, generate and publish the ballots again right away: receipts link to the public page as soon as the setting is saved.
 - **Logo URL (optional)**: Provide a link to a logo to display.
+- **Browser tab icon URL (optional)**: A link to the icon shown in the browser tab of the Voting Portal. It must be an `http` or `https` address, or a path served by the Voting Portal itself (such as `/icon.svg`).
+- **Browser tab title (optional)**: The title shown in the browser tab of the Voting Portal. Without one, the tab reads "Voting Portal".
+- **Platform branding**: **Show** (the default) or **Hide**. With **Hide**, the Voting Portal leaves out the platform's own logo and tab icon where the event sets none, the "powered by" footer and the version label. See [Branding from the first page](../09-voting-portal-custom-css.md#branding-from-the-first-page).
 - **Redirect Finish URL (optional)**: Redirect users to a URL after completing voting.
 - **Custom CSS**: Apply custom styles to the ballot design. Ballot error and warning messages expose stable CSS classes that can be targeted here — see [Styling Ballot Errors and Warnings with Custom CSS](../08-ballot-errors-custom-css.md).
+
+:::note
+The Voting Portal reads the browser tab icon, the tab title, the platform branding policy and the public ballot lookup policy from the event's published ballot. After changing them, publish the ballot again for voters to see the change.
+:::
 
 ## Voting Channels Allowed
 

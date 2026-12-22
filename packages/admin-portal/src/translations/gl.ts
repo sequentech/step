@@ -577,6 +577,19 @@ const galegoTranslation: TranslationType = {
                 materialTitle: "Título",
                 materialSubTitle: "Subtítulo",
                 logoUrl: "URL do Logo",
+                faviconUrl: "URL da icona da lapela do navegador",
+                pageTitle: "Título da lapela do navegador",
+                faviconUrlInvalid:
+                    "Usa un enderezo http ou https, ou unha ruta do portal de votación.",
+                platformBrandingPolicy: {
+                    policyLabel: "Marca da plataforma",
+                    helperText:
+                        "Aplícase ao portal de votación: o logotipo e a icona de lapela da plataforma cando o evento non define os seus, o pé «desenvolvido por» e a etiqueta de versión. Os cambios chegan ao portal de votación coa próxima publicación.",
+                    options: {
+                        show: "Amosar",
+                        hide: "Agochar",
+                    },
+                },
                 userVerification:
                     "Pode introducir un modelo personalizado que se utilizará para verificar manualmente os votantes",
                 redirectFinishUrl: "URL de Redirección ao Finalizar",
@@ -584,6 +597,15 @@ const galegoTranslation: TranslationType = {
                 css: "CSS Personalizado",
                 skipElectionList: "Omitir Pantalla de Lista de Eleccións",
                 showUserProfile: "Mostrar Perfil do Usuario",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de papeletas",
+                    helperText:
+                        "Con Activada, calquera persoa cun ID de papeleta pode comprobar sen iniciar sesión se esa papeleta está na urna. A resposta é só atopada ou non atopada. A ligazón e o código QR do xustificante levan entón a esa páxina pública. Despois de cambialo, xera e publica de novo as papeletas para que a páxina pública o teña en conta.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar Tab de Logs de Votación",
                     options: {
@@ -2639,6 +2661,14 @@ const galegoTranslation: TranslationType = {
                     "O total de votos non válidos ({{totalInvalid}}) debe ser igual aos votos non válidos implícitos ({{implicitInvalid}}) máis os votos non válidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "O total de votos ({{totalVotes}}) debe ser igual ao total de votos válidos ({{totalValidVotes}}) máis o total de votos non válidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este reconto ({{count}}) é maior do que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Os votos das candidaturas suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Os votos non válidos implícitos máis os explícitos suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "O total de votos válidos máis o total de votos non válidos suma {{count}}, máis do que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "O algoritmo de reconto desta pregunta ({{countingAlgorithm}}) non se recoñece, polo que non se pode determinar o número permitido de votos de candidatos. Revise a configuración da pregunta.",
                 blankBallotsInconsistent:

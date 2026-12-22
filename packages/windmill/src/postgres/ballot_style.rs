@@ -278,6 +278,41 @@ pub async fn get_ballot_styles_by_elections(
     Ok(results)
 }
 
+/// One page of the published ballot styles of the elections in id order,
+/// starting after `after_id`: each style's id and stored `ballot_eml`. The
+/// styles are the ones `get_ballot_styles_by_elections` returns, read a page at
+/// a time so that a caller never holds every `ballot_eml` of a large event.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_published_ballot_eml_page(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &[String],
+    after_id: Option<Uuid>,
+    page_size: i64,
+) -> Result<Vec<(Uuid, Option<String>)>> {
+    let election_uuids: Vec<Uuid> = election_ids
+        .iter()
+        .map(|id| parse_uuid_v4(id))
+        .collect::<Result<_, _>>()?;
+    let rows = hasura_transaction
+        .query(
+            include_str!("sql/published_ballot_eml_page.sql"),
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &election_uuids,
+                &after_id,
+                &page_size,
+            ],
+        )
+        .await?;
+
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("id")?, row.try_get("ballot_eml")?)))
+        .collect()
+}
+
 /// One page of a publication's ballot styles in id order, starting after
 /// `after_id`: each style's id and stored `ballot_eml`.
 #[instrument(skip(hasura_transaction), err)]
