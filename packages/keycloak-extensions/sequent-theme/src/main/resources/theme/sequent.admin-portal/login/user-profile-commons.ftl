@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <#--  Source: https://github.com/keycloak/keycloak/blob/24.0.0/themes/src/main/resources/theme/base/login/user-profile-commons.ftl  -->
 
-<#macro userProfileFormFields>
+<#macro userProfileFormFields skipAttributes=[]>
 	<#assign currentGroup="">
 	<#assign readonlyElements = []>
 	<#assign disabledElements = []>
@@ -53,7 +53,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		</#if>
 
 		<#nested "beforeField" attribute>
-		<#if attribute.annotations.hidden?? && attribute.annotations.hidden?matches("true")>
+		<#if skipAttributes?seq_contains(attribute.name) || (attribute.annotations.hidden?? && attribute.annotations.hidden?matches("true"))>
 		<#else>
 			<@inputFieldWithLabel attribute=attribute name=attribute.name values=values/>
 			<#if attribute.annotations.confirm??>

@@ -4,6 +4,7 @@
 package sequent.keycloak.inetum_authenticator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -43,6 +44,23 @@ class StoreUserDataNotesTest {
           "verificationRejectionReason",
           "verificationMismatchedFields",
           "fields_match");
+
+  @Test
+  void legacyFourKeyLoginUsesLookupOnlyNamesWithoutChangingOtherForms() {
+    var config = new java.util.HashMap<String, String>();
+    config.put(DeferredRegistrationUserCreation.FORM_MODE, "LOGIN");
+    config.put(
+        DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, "ssn4,dateOfBirth,lastName,firstName");
+    assertTrue(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "false");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "auto");
+    config.put(DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, "dateOfBirth,ssn4");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.FORM_MODE, "REGISTRATION");
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "true");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+  }
 
   /**
    * Profile attributes and other form fields such as the password and terms acceptance must still
@@ -110,6 +128,22 @@ class StoreUserDataNotesTest {
   }
 
   private static AuthenticationSessionModel storeNotes(MultivaluedMap<String, String> formData) {
+    return storeNotes(formData, false);
+  }
+
+  @Test
+  void matchedNamesAreNotSavedAsProfileChanges() {
+    var values = new MultivaluedHashMap<String, String>();
+    values.add("firstName", "Example");
+    var notes = storeNotes(values, true);
+    verify(notes).setAuthNote("userId", "voter-id");
+    verify(notes).setAuthNote("keyUserdata", "");
+    verify(notes).removeAuthNote("firstName");
+    verify(notes, never()).setAuthNote(eq("firstName"), anyString());
+  }
+
+  private static AuthenticationSessionModel storeNotes(
+      MultivaluedMap<String, String> formData, boolean lookupOnlyNames) {
     FormContext context = mock(FormContext.class);
     HttpRequest request = mock(HttpRequest.class);
     AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);
@@ -127,7 +161,7 @@ class StoreUserDataNotesTest {
     when(users.searchForUserStream(eq(realm), anyMap())).thenReturn(Stream.of(user));
     when(user.getId()).thenReturn("voter-id");
 
-    Utils.storeUserDataInAuthSessionNotes(context, List.of(UserModel.FIRST_NAME));
+    Utils.storeUserDataInAuthSessionNotes(context, List.of(UserModel.FIRST_NAME), lookupOnlyNames);
     return authSession;
   }
 }
