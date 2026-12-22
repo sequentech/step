@@ -333,10 +333,13 @@ const frenchTranslation: TranslationType = {
                 gapiKeyHelper:
                     "La clé enregistrée n'est pas affichée. Collez une nouvelle clé pour la remplacer.",
                 gapiKeySaved: "Clé de Compte de Service Google Calendar enregistrée",
+                gapiEmailSaved: "Email d'Authentification Google Calendar enregistré",
             },
             errors: {
                 invalidGapiKey: "Format de Clé de Compte de Service Google Calendar invalide",
                 saveGapiKey: "Impossible d'enregistrer la Clé de Compte de Service Google Calendar",
+                saveGapiEmail:
+                    "Impossible d'enregistrer l'Email d'Authentification Google Calendar",
             },
         },
         lookAndFeelScreen: {

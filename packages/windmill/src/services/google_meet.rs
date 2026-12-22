@@ -281,7 +281,10 @@ fn parse_service_account_key(value: Value) -> Result<ServiceAccountKey, GoogleMe
     let key: ServiceAccountKey = match deserialize_value(value) {
         Ok(key) => key,
         Err(e) => {
-            error!("Failed to parse service account key: {e:?}");
+            error!(
+                "Failed to parse service account key: {}",
+                describe_parse_error(&e)
+            );
             return Err(GoogleMeetError::Json(
                 "Failed to parse service account key".to_string(),
             ));
@@ -290,6 +293,13 @@ fn parse_service_account_key(value: Value) -> Result<ServiceAccountKey, GoogleMe
     check_token_uri(&key.token_uri)?;
 
     Ok(key)
+}
+
+/// Describes a key parse error without the rejected value. serde's message
+/// quotes that value, and a key sent as a JSON string would put the whole
+/// private key in the logs.
+fn describe_parse_error(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
+    format!("{:?} error at {}", error.inner().classify(), error.path())
 }
 
 fn check_token_uri(token_uri: &str) -> Result<(), GoogleMeetError> {
@@ -376,6 +386,21 @@ mod tests {
             let key = parse_service_account_key(service_account_key_value(token_uri));
             assert!(key.is_err(), "{token_uri} should be rejected");
         }
+    }
+
+    #[test]
+    fn parse_error_description_omits_the_rejected_value() {
+        let key = service_account_key_value("https://oauth2.googleapis.com/token");
+        let error = deserialize_value::<ServiceAccountKey>(Value::String(key.to_string()))
+            .expect_err("a JSON string is not a service account key");
+
+        assert!(
+            error.to_string().contains("PRIVATE KEY"),
+            "serde quotes the rejected value"
+        );
+        let description = describe_parse_error(&error);
+        assert!(!description.contains("PRIVATE KEY"), "{description}");
+        assert!(parse_service_account_key(Value::String(key.to_string())).is_err());
     }
 
     #[test]
