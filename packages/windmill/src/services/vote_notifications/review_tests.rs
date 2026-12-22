@@ -303,35 +303,40 @@ async fn the_review_lists_the_voters_due_the_longest_first() {
     fixture.delete_votes().await;
 }
 
-/// As when the tasks of all the votes of an event with nine elections were
-/// lost.
+/// As in an event with nine elections, when the tasks of its votes were lost
+/// or its endpoint was down.
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn the_review_lists_as_many_voters_when_each_has_several_votes() {
-    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
-    let overdue = GRACE.as_secs_f64() + 1.0;
-    for voter in 0..20 {
-        for _ in 0..9 {
-            let vote = fixture
-                .vote(&format!("voter-{voter}"), fixture.election)
-                .await;
-            fixture.age(vote, overdue).await;
+    for sent_before in [false, true] {
+        let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+        for voter in (0..20).map(|index| format!("voter-{index}")) {
+            for _ in 0..9 {
+                let vote = fixture.vote(&voter, fixture.election).await;
+                if sent_before {
+                    let id = Some(fixture.notification_id(&voter));
+                    let due_at = Utc::now() - ChronoDuration::seconds(1);
+                    fixture.set_state(vote, &State::pending(id, due_at)).await;
+                } else {
+                    fixture.age(vote, GRACE.as_secs_f64() + 1.0).await;
+                }
+            }
         }
+        let mut client = fixture.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        // The votes other tests left take turns too. This is never committed.
+        transaction
+            .execute(
+                "DELETE FROM sequent_backend.cast_vote WHERE tenant_id <> $1",
+                &[&fixture.tenant],
+            )
+            .await
+            .unwrap();
+        let due = get_due_vote_notification_voters(&transaction, GRACE, 20)
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 20, "sent before: {sent_before}");
     }
-    let mut client = fixture.pool.get().await.unwrap();
-    let transaction = client.transaction().await.unwrap();
-    // The votes other tests left take turns too. This is never committed.
-    transaction
-        .execute(
-            "DELETE FROM sequent_backend.cast_vote WHERE tenant_id <> $1",
-            &[&fixture.tenant],
-        )
-        .await
-        .unwrap();
-    let due = get_due_vote_notification_voters(&transaction, GRACE, 20)
-        .await
-        .unwrap();
-    assert_eq!(due.len(), 20);
 }
 
 /// The voters of the tenants of `fixtures` that a review lists, in its order.

@@ -19,7 +19,7 @@ use sequent_core::services::keycloak::get_event_realm;
 use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::time::{interval, timeout, MissedTickBehavior};
+use tokio::time::{interval, timeout, timeout_at, Instant, MissedTickBehavior};
 use tracing::{debug, error, info, instrument, warn};
 use uuid::Uuid;
 
@@ -32,7 +32,7 @@ const REVIEW_RATE: usize = 300;
 /// Most voters one review sends tasks for, less the tasks that still wait in
 /// the queue: those of 50 seconds.
 const REVIEW_LIMIT: usize = 50 * REVIEW_RATE;
-/// Longest a review sends tasks, so that a run ends before the next.
+/// Longest a review takes, so that it ends before the next.
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(55);
 /// Tasks a review sends to the broker at once.
 const REVIEW_CONCURRENCY: usize = 50;
@@ -162,6 +162,7 @@ pub async fn send_notify_voter(
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(max_retries = 0, expires = 120)]
 pub async fn review_vote_notifications() -> Result<()> {
+    let end = Instant::now() + REVIEW_TIMEOUT;
     let celery_app = get_celery_app().await;
     let waiting = waiting_tasks(&celery_app).await?;
     let limit = REVIEW_LIMIT.saturating_sub(waiting);
@@ -185,7 +186,7 @@ pub async fn review_vote_notifications() -> Result<()> {
         voters = voters.len(),
         "Sending the task of the voters with a due vote notification"
     );
-    send_paced(voters, |voter| {
+    send_paced(voters, end, |voter| {
         let task = notify_voter::new(
             voter.tenant_id.to_string(),
             voter.election_event_id.to_string(),
@@ -205,15 +206,15 @@ pub async fn review_vote_notifications() -> Result<()> {
 }
 
 /// Calls `send` for each of `items`, in order, for [`REVIEW_RATE`] of them a
-/// second. Stops at the first error, or after [`REVIEW_TIMEOUT`].
-async fn send_paced<T, F>(items: Vec<T>, send: impl Fn(T) -> F) -> anyhow::Result<()>
+/// second. Stops at the first error, or at `end`.
+async fn send_paced<T, F>(items: Vec<T>, end: Instant, send: impl Fn(T) -> F) -> anyhow::Result<()>
 where
     F: Future<Output = anyhow::Result<()>>,
 {
     let mut items = items.into_iter();
     let mut seconds = interval(Duration::from_secs(1));
     seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let sent = timeout(REVIEW_TIMEOUT, async {
+    let sent = timeout_at(end, async {
         while items.len() > 0 {
             seconds.tick().await;
             stream::iter(items.by_ref().take(REVIEW_RATE))
@@ -224,7 +225,12 @@ where
         Ok(())
     })
     .await;
-    sent.unwrap_or_else(|_| Err(anyhow!("Timed out with {} tasks left to send", items.len())))
+    sent.unwrap_or_else(|_| {
+        Err(anyhow!(
+            "Timed out sending the tasks; {} were not started",
+            items.len()
+        ))
+    })
 }
 
 /// The tasks in the communication queue that no worker has taken.
@@ -246,7 +252,7 @@ async fn waiting_tasks(celery_app: &Celery) -> anyhow::Result<usize> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use tokio::time::{sleep, Instant};
+    use tokio::time::sleep;
 
     /// As from a Harvest that has not reached the broker yet.
     #[tokio::test]
@@ -256,29 +262,45 @@ mod tests {
         send_notify_voter(&id, &id, &id, &None).await;
     }
 
+    /// Also after the broker held a task up: the others do not make up for
+    /// the time at once.
     #[tokio::test(start_paused = true)]
     async fn a_full_review_is_spread_over_the_minute_until_the_next() {
-        let start = Instant::now();
-        let sent = RefCell::new(Vec::new());
-        send_paced((0..REVIEW_LIMIT).collect(), |item| {
-            sent.borrow_mut().push((start.elapsed().as_secs(), item));
-            async { Ok(()) }
-        })
-        .await
-        .unwrap();
+        for held_up in [0, 5] {
+            let start = Instant::now();
+            let sent = RefCell::new(Vec::new());
+            send_paced(
+                (0..REVIEW_LIMIT).collect(),
+                start + REVIEW_TIMEOUT,
+                |item| {
+                    sent.borrow_mut().push((start.elapsed().as_secs(), item));
+                    async move {
+                        if item == 0 {
+                            sleep(Duration::from_secs(held_up)).await;
+                        }
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            .unwrap();
 
-        let sent = sent.into_inner();
-        assert!(sent.iter().map(|(_, item)| *item).eq(0..REVIEW_LIMIT));
-        for second in sent.chunk_by(|(one, _), (other, _)| one == other) {
-            assert_eq!(second.len(), REVIEW_RATE);
+            let sent = sent.into_inner();
+            assert!(sent.iter().map(|(_, item)| *item).eq(0..REVIEW_LIMIT));
+            for second in sent.chunk_by(|(one, _), (other, _)| one == other) {
+                assert_eq!(second.len(), REVIEW_RATE);
+            }
         }
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_review_ends_before_the_next_when_the_broker_is_slow() {
         let start = Instant::now();
+        // The list of the voters took its time too.
+        sleep(Duration::from_secs(20)).await;
         let sent = RefCell::new(0);
-        let outcome = send_paced((0..REVIEW_LIMIT).collect(), |_| async {
+        let voters = (0..REVIEW_LIMIT).collect();
+        let outcome = send_paced(voters, start + REVIEW_TIMEOUT, |_| async {
             sleep(Duration::from_secs(1)).await;
             *sent.borrow_mut() += 1;
             Ok(())
@@ -292,7 +314,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_review_that_cannot_send_its_tasks_stops() {
         let sent = RefCell::new(0);
-        let outcome = send_paced((0..REVIEW_LIMIT).collect(), |item| {
+        let end = Instant::now() + REVIEW_TIMEOUT;
+        let outcome = send_paced((0..REVIEW_LIMIT).collect(), end, |item| {
             *sent.borrow_mut() += 1;
             async move {
                 (item < REVIEW_RATE)

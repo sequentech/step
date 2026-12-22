@@ -613,5 +613,5 @@ cargo test -p windmill --lib \
 
 # All of them, with the unit tests
 cargo test -p windmill --lib \
-  services::vote_notifications -- --include-ignored --test-threads=1
+  vote_notifications -- --include-ignored --test-threads=1
 ```
