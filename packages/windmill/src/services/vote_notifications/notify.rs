@@ -21,7 +21,7 @@ use crate::services::vote_notifications::carriers::{carriers, Carriers};
 use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::settings::{self, EventPolicies, Settings};
-use crate::services::vote_notifications::slots::{connection, Slots};
+use crate::services::vote_notifications::slots::{with_connection, Slots};
 use crate::services::vote_notifications::status::{State, Status, CLAIM};
 use crate::services::vote_notifications::webhook::{
     classify, notification_claims, Notification, Outcome, Response, WebhookConfig,
@@ -32,6 +32,7 @@ use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use deadpool_postgres::{Client, Pool, Transaction};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::StatusCode;
 use sequent_core::types::vote_notification::VoteNotificationPolicy;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -233,7 +234,10 @@ async fn attempt(
     username: Option<&str>,
     detail: &mut Detail,
 ) -> Result<Notified> {
-    let claimed = match decide(pool, voter, username, detail).await? {
+    let decision = with_connection(pool, async |client| {
+        decide(client, voter, username, detail).await
+    });
+    let claimed = match decision.await? {
         Decision::Done(outcome) => return Ok(outcome),
         Decision::Send(claimed) => claimed,
     };
@@ -245,18 +249,21 @@ async fn attempt(
         Notified::Expired => State::settled(Status::Expired, id),
         _ => State::settled(Status::Failed, id),
     };
-    let (_share, mut client) = connection(pool).await?;
-    let transaction = state_transaction(&mut client).await?;
-    let written = set_vote_notification_state(
-        &transaction,
-        &voter.tenant_id,
-        &voter.election_event_id,
-        &claimed.carrier,
-        &claimed.claim,
-        &state,
-    )
+    let written = with_connection(pool, async |client| {
+        let transaction = state_transaction(client).await?;
+        let written = set_vote_notification_state(
+            &transaction,
+            &voter.tenant_id,
+            &voter.election_event_id,
+            &claimed.carrier,
+            &claimed.claim,
+            &state,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(written)
+    })
     .await?;
-    transaction.commit().await?;
     // Another decision took the carrier after the claim ran out.
     Ok(if written {
         outcome
@@ -269,7 +276,7 @@ async fn attempt(
 /// for the disk, which the commits of the votes need. States lost because
 /// the database stopped before it wrote them are decided on again, and their
 /// notifications sent again with the same IDs.
-pub(super) async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
+async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
     let transaction = client.transaction().await?;
     transaction
         .batch_execute("SET LOCAL synchronous_commit = off")
@@ -321,13 +328,12 @@ fn backoff(since: DateTime<Utc>, requested: Option<Duration>) -> Duration {
 /// Reads the voter's votes under their lock and decides: nothing to send, or
 /// a notification with its carrier claimed.
 async fn decide(
-    pool: &Pool,
+    client: &mut Client,
     voter: &Voter,
     username: Option<&str>,
     detail: &mut Detail,
 ) -> Result<Decision> {
-    let (_share, mut client) = connection(pool).await?;
-    let transaction = state_transaction(&mut client).await?;
+    let transaction = state_transaction(client).await?;
     lock_voter(&transaction, voter).await?;
     let votes = get_voter_votes_for_notification(
         &transaction,
@@ -557,7 +563,7 @@ pub(super) async fn send(http: &reqwest::Client, endpoint: &str, jws: String) ->
         .send()
         .await
         .map_err(|err| err.without_url())?;
-    let status = response.status().as_u16();
+    let status = response.status();
     let retry_after = response
         .headers()
         .get(RETRY_AFTER)
@@ -565,14 +571,18 @@ pub(super) async fn send(http: &reqwest::Client, endpoint: &str, jws: String) ->
         .map(str::to_string);
     let mut body = Vec::new();
     while body.len() < RESPONSE_BODY_LIMIT {
-        match response.chunk().await.map_err(|err| err.without_url())? {
-            Some(chunk) => body.extend_from_slice(&chunk),
-            None => break,
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            Ok(None) => break,
+            // Whether a `401` is to be sent again depends on its body; what
+            // any other answer means, only on its status.
+            Err(err) if status == StatusCode::UNAUTHORIZED => return Err(err.without_url().into()),
+            Err(_) => break,
         }
     }
     body.truncate(RESPONSE_BODY_LIMIT);
     Ok(Response {
-        status,
+        status: status.as_u16(),
         retry_after,
         body,
     })

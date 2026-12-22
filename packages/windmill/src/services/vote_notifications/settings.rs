@@ -54,7 +54,8 @@ pub struct Settings {
     /// are kept.
     #[serde(default)]
     pub policy: TenantVoteNotificationPolicy,
-    /// How long a notification is retried, counted from its vote.
+    /// How long a notification is retried, counted from its vote, or from the
+    /// later one that carries it.
     #[serde(default = "default_retry_window_secs")]
     pub retry_window_secs: u64,
     /// The signing keys. Their private keys are in the platform's secrets.

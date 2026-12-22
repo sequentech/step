@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The vote completion webhook: a notification when a voter has cast all
-//! their ballots, or one in an election, posted as a signed JWT. What is sent, and how
-//! the answer is read.
+//! their ballots, or one in an election, posted as a signed JWT. What is
+//! sent, and how the answer is read.
 
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, SecondsFormat, Utc};

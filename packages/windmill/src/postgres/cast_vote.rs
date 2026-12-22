@@ -1028,7 +1028,7 @@ pub async fn set_vote_notification_state(
 }
 
 /// A voter with a vote whose notification is due.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DueVoter {
     pub tenant_id: Uuid,
     pub election_event_id: Uuid,
@@ -1039,6 +1039,9 @@ pub struct DueVoter {
 /// time has come, or it was never attempted and was cast more than `grace`
 /// ago. The tenants take turns, each with the voters whose votes have been
 /// due the longest first.
+///
+/// It reads up to `limit` votes of a tenant in each of the two cases, so it
+/// gives fewer voters when they have several each.
 ///
 /// The statement names the pending status literally, not as a parameter, so
 /// that the planner can match the condition of

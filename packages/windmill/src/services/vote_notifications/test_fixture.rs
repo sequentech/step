@@ -71,8 +71,11 @@ impl MockEndpoint {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut data = Vec::new();
                 let mut chunk = [0u8; 4096];
-                let (head, body) = loop {
+                let request = loop {
                     let read = stream.read(&mut chunk).await.unwrap();
+                    if read == 0 {
+                        break None;
+                    }
                     data.extend_from_slice(&chunk[..read]);
                     let text = String::from_utf8_lossy(&data).to_string();
                     let Some((head, body)) = text.split_once("\r\n\r\n") else {
@@ -86,9 +89,12 @@ impl MockEndpoint {
                                 .map(|value| value.trim().parse::<usize>().unwrap())
                         })
                         .unwrap_or(0);
-                    if body.len() >= length || read == 0 {
-                        break (head.to_string(), body.to_string());
+                    if body.len() >= length {
+                        break Some((head.to_string(), body.to_string()));
                     }
+                };
+                let Some((head, body)) = request else {
+                    continue;
                 };
                 received.lock().unwrap().push(Received { head, body });
                 let (status, body) = script

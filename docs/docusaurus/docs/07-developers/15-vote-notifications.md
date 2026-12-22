@@ -49,7 +49,7 @@ JSON written as a string:
 | Field | Meaning |
 |---|---|
 | `policy` | `enabled` or `disabled`. Default `disabled`. See [Turning notifications on and off](#turning-notifications-on-and-off). |
-| `retry_window_secs` | How long a notification is retried, counted from its vote. Default 86,400 (24 hours), at most 10 years. |
+| `retry_window_secs` | How long a notification is retried, counted from its vote, or from the later one that carries it. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
 | `webhook.endpoint` | Where notifications are posted. |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
@@ -166,8 +166,9 @@ The request never carries the area, the ballot, its content or its tracker.
 | `401` | Sent again after the backoff, since the next attempt is signed again. With `webhook.retryable_unauthorized_codes`, only when the answer's `code` is in the list; a `401` with another code, or with none, is then final, and an empty list makes every `401` final. |
 | Any other `4xx` | Failed. Final, not sent again. |
 
-A JSON answer can carry a `code`, which is logged with the attempt. A
-network error or a timeout (10 seconds) is retried with the backoff.
+A JSON answer can carry a `code`, which is logged with the attempt. An answer
+whose body cannot be read counts by its status, except a `401`, which is sent
+again. A network error or a timeout (10 seconds) is retried with the backoff.
 Redirects are not followed. A delay the receiver asks for is capped at 15
 minutes. The request is signed again for every attempt.
 
@@ -228,10 +229,11 @@ can arrive more than once.
    after the commit, was lost with the broker, or could not read or write
    the database. It sends the task of each voter, 300 a second and up to
    15,000 a run, less the tasks still in the queue. The tenants take turns,
-   each with the voters due the longest first, so a tenant whose endpoint is
-   down does not keep the others' waiting. A task the review sends is dropped if no worker takes it within
-   90 seconds; a voter still due is found by a later review. Retries go out
-   with the first review after they are due.
+   each with the voters due the longest first, so a tenant whose receiver is
+   down does not keep the voters of the others waiting. A task the review
+   sends is dropped if no worker takes it within 90 seconds; a voter still
+   due is found by a later review. Retries go out with the first review after
+   they are due.
 
 A task carries the election event, the voter's ID and their username. A
 task the review sends carries no username: it is read from the identity
@@ -377,7 +379,9 @@ back`. The review then sends the notifications the receiver missed, those of
 up to 15,000 voters a minute.
 
 The notifications of a worker hold up to 20 database connections, however
-many are due, so that they do not take the ones that casting votes needs.
+many are due, so that they do not take the ones that casting votes needs. A
+connection that does not answer within 30 seconds is closed, as when the host
+of the database is lost, and its voter is left to the review.
 
 Run enough workers for the votes expected a second and the time the receiver
 takes. Autoscaling by CPU does not add them, since a task that waits for an
@@ -543,11 +547,11 @@ Three migrations add [the state](#the-state) to `cast_vote`:
 
 - `1796400000000_cast_vote_notification_columns` adds `notification_status`
   and `notification_next_attempt_at`, and the partial index
-  `idx_cast_vote_notification_due` on the pending votes. It copies the state of the votes cast while the state was kept
-  in their annotations (`pending`, `delivered`; `failed` and `expired`
-  become `failed`), and drops the index `idx_cast_vote_notification_pending`
-  of an earlier migration. Their pending votes are decided on by the next
-  review.
+  `idx_cast_vote_notification_due` on the pending votes. It copies the state
+  of the votes cast while the state was kept in their annotations (`pending`,
+  `delivered`; `failed` and `expired` become `failed`), and drops the index
+  `idx_cast_vote_notification_pending` of an earlier migration. Their pending
+  votes are decided on by the next review.
 - `1797933600000_cast_vote_notification_id` adds `notification_id`. The
   votes settled before it have none, so a voter who was notified of then and
   votes again is notified of once more, with the same `notification_id`.
@@ -555,9 +559,11 @@ Three migrations add [the state](#the-state) to `cast_vote`:
   with `idx_cast_vote_notification_due_by_tenant`, which the review's scan
   uses to read each tenant's votes apart.
 
-The first and the last one hold the table while they read all of it: on a
-deployment with many votes, run them outside a voting period. The three give
-up after waiting 5 seconds for the table, and can be run again.
+The first and the last one hold the table while they read all of it, and so
+does `1795400000000_cast_vote_notification_pending_index`, which a deployment
+that never had notifications runs before them: with many votes, run them
+outside a voting period. They all give up after waiting 5 seconds for the
+table, and can be run again.
 
 Only a vote that is notified of names the new columns when it is stored, so
 a deployment without notifications can update Hasura and Harvest in any

@@ -17,13 +17,13 @@
 //! is left to the review: their votes are pending, and nothing was written
 //! on them.
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use dashmap::DashMap;
 use deadpool_postgres::{Client, Pool};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -39,6 +39,10 @@ const SLOT_WAIT: Duration = Duration::from_secs(5);
 /// Database connections the notifications of a worker hold at once: enough
 /// for 500 notifications a second with a database one millisecond away.
 pub(super) const CONNECTIONS: usize = 20;
+
+/// Longest one of those connections is held: well below
+/// [`CLAIM`](super::status::CLAIM), and much longer than a decision takes.
+const DATABASE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Failed requests in a row after which the endpoint is taken to be down.
 pub(super) const FAILURE_LIMIT: usize = 20;
@@ -103,18 +107,38 @@ impl Slots {
     }
 }
 
-/// A share of [`CONNECTIONS`] and the connection of `pool` it is for, which
-/// is to be dropped first. Neither is held during the request.
-pub(crate) async fn connection(pool: &Pool) -> Result<(SemaphorePermit<'static>, Client)> {
+/// Runs `work` with a connection of `pool`, one of the [`CONNECTIONS`]. None
+/// is held during a request.
+///
+/// What takes longer than [`DATABASE_TIMEOUT`] is given up, and its
+/// connection closed: a database whose host is lost does not close its
+/// connections, and a query on one of them can wait for hours.
+pub(crate) async fn with_connection<T>(
+    pool: &Pool,
+    work: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
     static FREE: Semaphore = Semaphore::const_new(CONNECTIONS);
-    let share = FREE.acquire().await?;
-    let client = pool.get().await.context("Error getting DB pool")?;
-    Ok((share, client))
+    let _share = FREE.acquire().await?;
+    let mut client = None;
+    let done = timeout(DATABASE_TIMEOUT, async {
+        let client = client.insert(pool.get().await.context("Error getting DB pool")?);
+        work(client).await
+    })
+    .await;
+    done.unwrap_or_else(|_| {
+        drop(client.map(Client::take));
+        Err(anyhow!(
+            "The database did not answer in {DATABASE_TIMEOUT:?}"
+        ))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::vote_notifications::status::CLAIM;
+    use deadpool_postgres::Runtime;
+    use tokio::net::TcpListener;
     use tokio::time::{sleep, Instant};
 
     fn fail(slots: &Slots, times: usize) {
@@ -166,6 +190,35 @@ mod tests {
         slots.record_success();
         let (first, second) = (slots.take().await, slots.take().await);
         assert!(first.is_some() && second.is_some());
+    }
+
+    /// As when the host of the database is lost while a connection is made.
+    #[tokio::test(start_paused = true)]
+    async fn a_database_that_does_not_answer_is_given_up() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = deadpool_postgres::Config::new();
+        config.url = Some(format!(
+            "postgres://postgres@{}/silent",
+            silent.local_addr().unwrap()
+        ));
+        let pool = config
+            .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+            .unwrap();
+        for _ in 0..=CONNECTIONS {
+            let unanswered = with_connection(&pool, async |_| Ok(()));
+            let err = timeout(CLAIM, unanswered).await.unwrap().unwrap_err();
+            assert!(err.to_string().contains("did not answer"), "{err:#}");
+        }
+    }
+
+    #[test]
+    fn only_failures_in_a_row_show_that_the_endpoint_is_down() {
+        let slots = Slots::default();
+        for _ in 0..2 {
+            fail(&slots, FAILURE_LIMIT - 1);
+            assert!(slots.is_up());
+            slots.record_success();
+        }
     }
 
     #[tokio::test(start_paused = true)]

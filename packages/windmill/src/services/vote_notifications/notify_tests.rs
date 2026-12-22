@@ -7,18 +7,19 @@
 
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
-use super::notify::{lock_voter, state_transaction, Notified};
+use super::notify::{http_client, lock_voter, send, Notified};
 use super::settings::SETTINGS_KEY;
-use super::slots::{Slots, CONNECTIONS, FAILURE_LIMIT};
+use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
     is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
     RETRY_AFTER_SECS,
 };
-use super::webhook::SIGNATURE_LIFETIME_SECS;
+use super::webhook::{classify, Outcome, SIGNATURE_LIFETIME_SECS};
 use crate::postgres::cast_vote::set_vote_notification_state;
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
+use crate::tasks::vote_notifications::notify_in_slot;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::future::join_all;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
@@ -30,8 +31,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::time::{sleep, timeout};
+use tokio::time::{pause, resume, sleep, timeout};
 use uuid::Uuid;
 
 impl Fixture {
@@ -567,6 +569,49 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     assert_eq!(endpoint.bodies().len(), 5);
 }
 
+/// The address of an endpoint that answers one request with `head` and
+/// closes the connection before the end of the body it announces.
+async fn endpoint_that_stops_midway(head: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let read = stream.read(&mut [0u8; 4096]).await.unwrap();
+        assert_ne!(read, 0);
+        let answer = format!("HTTP/1.1 {head}\r\nContent-Length: 100\r\n\r\n{{");
+        stream.write_all(answer.as_bytes()).await.unwrap();
+    });
+    url
+}
+
+#[tokio::test]
+async fn an_answer_whose_body_cannot_be_read_is_read_by_its_status() {
+    let config = serde_json::from_value(json!({
+        "endpoint": "https://receiver.invalid/",
+        "issuer": "voting",
+        "audience": "receiver",
+    }))
+    .unwrap();
+    for (head, expected) in [
+        ("202 Accepted", Some(Outcome::Delivered(None))),
+        (
+            "429 Too Many Requests\r\nRetry-After: 7",
+            Some(Outcome::Retry(Some(Duration::from_secs(7)))),
+        ),
+        (
+            "422 Unprocessable Content",
+            Some(Outcome::Failed(Some("422".to_string()))),
+        ),
+        // Its body tells whether it is to be sent again.
+        ("401 Unauthorized", None),
+    ] {
+        let endpoint = endpoint_that_stops_midway(head).await;
+        let answer = send(&http_client().unwrap(), &endpoint, String::new()).await;
+        let outcome = answer.ok().map(|answer| classify(&answer, &config));
+        assert_eq!(outcome, expected, "{head}");
+    }
+}
+
 /// The address of an endpoint that is down: nothing listens on the port of a
 /// listener that was dropped.
 async fn unreachable_endpoint() -> String {
@@ -606,21 +651,96 @@ async fn requests_to_be_repeated_show_that_the_endpoint_is_down() {
     assert!(slots.is_up());
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    let undecided = fixture.state(vote).await;
+    let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
+    let notify = || {
+        let username = Some(username_of("voter-1"));
+        notify_in_slot(&fixture.pool, &fixture.pool, &http, &voter, username)
+    };
+    // The only slot there is while the endpoint is down.
+    let slots = Slots::of(&fixture.tenant);
+    (0..FAILURE_LIMIT).for_each(|_| slots.record_failure());
+    let taken = slots.take().await;
+    assert!(taken.is_some());
+    assert_eq!(notify().await, None);
+    assert_eq!(fixture.state(vote).await, undecided);
+
+    drop(taken);
+    assert_eq!(notify().await, Some(Notified::Delivered));
+    assert_eq!(endpoint.bodies().len(), 1);
+    assert!(slots.is_up());
+}
+
+/// As when the host of the database is lost, which closes no connection.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_database_that_does_not_answer_keeps_no_connection() {
+    let pool = test_database_pool();
+    for _ in 0..=CONNECTIONS {
+        drop(pool.get().await.unwrap());
+        assert_eq!(pool.status().size, 1);
+        pause();
+        let stuck = with_connection(&pool, async |client| {
+            Ok(client.batch_execute("SELECT pg_sleep(5)").await?)
+        });
+        let err = timeout(CLAIM, stuck).await.unwrap().unwrap_err();
+        resume();
+        assert!(err.to_string().contains("did not answer"), "{err:#}");
+        assert_eq!(pool.status().size, 0);
+    }
+    let answered = with_connection(&pool, async |client| {
+        Ok(client.batch_execute("SELECT 1").await?)
+    });
+    answered.await.unwrap();
+    assert_eq!(pool.status().available, 1);
+}
+
 /// Casting votes needs the disk that these commits would wait for.
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
-async fn the_commit_of_a_state_does_not_wait_for_the_disk() {
-    let mut client = test_database_pool().get().await.unwrap();
-    client
-        .batch_execute("SET synchronous_commit = on")
+async fn the_commits_of_a_notification_do_not_wait_for_the_disk() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    // Every write of a state leaves in the vote how it is committed.
+    let keep_commits = format!(
+        "CREATE OR REPLACE FUNCTION keep_commits() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             NEW.annotations := jsonb_build_object('commits',
+                 coalesce(NEW.annotations->'commits', '[]')
+                     || to_jsonb(current_setting('synchronous_commit')));
+             RETURN NEW;
+         END $$;
+         CREATE OR REPLACE TRIGGER keep_commits BEFORE UPDATE ON sequent_backend.cast_vote
+             FOR EACH ROW WHEN (NEW.election_event_id = '{}')
+             EXECUTE FUNCTION keep_commits();",
+        fixture.event
+    );
+    fixture.client.batch_execute(&keep_commits).await.unwrap();
+    let outcome = fixture.notify("voter-1").await;
+    let commits: Value = fixture
+        .client
+        .query_one(
+            "SELECT annotations->'commits' FROM sequent_backend.cast_vote WHERE id = $1",
+            &[&vote],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    fixture
+        .client
+        .batch_execute("DROP FUNCTION keep_commits CASCADE")
         .await
         .unwrap();
-    let show = "SHOW synchronous_commit";
-    let transaction = state_transaction(&mut client).await.unwrap();
-    let within: String = transaction.query_one(show, &[]).await.unwrap().get(0);
-    transaction.commit().await.unwrap();
-    let after: String = client.query_one(show, &[]).await.unwrap().get(0);
-    assert_eq!((within.as_str(), after.as_str()), ("off", "on"));
+    assert_eq!(outcome, Notified::Delivered);
+    // Of the claim and of the outcome.
+    assert_eq!(commits, json!(["off", "off"]));
 }
 
 /// Casting votes needs the connections that the notifications leave.
@@ -711,17 +831,16 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
 async fn a_new_key_signs_from_its_active_from() {
     let endpoint = MockEndpoint::start(&[]).await;
     let mut keys = one_key();
-    keys.push(key(
-        "key-2",
-        Utc::now() + ChronoDuration::milliseconds(1500),
-    ));
+    keys.push(key("key-2", Utc::now() + ChronoDuration::hours(1)));
     let fixture = Fixture::new(&endpoint.url, keys, DAY).await;
     // Both public keys can be handed over before the second one signs.
     assert_eq!(fixture.public_keys.len(), 2);
 
     fixture.vote("voter-1", fixture.election).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
-    tokio::time::sleep(Duration::from_millis(1600)).await;
+    fixture
+        .change_settings(|settings| settings["keys"][1]["active_from"] = json!(Utc::now()))
+        .await;
     fixture.vote("voter-2", fixture.election).await;
     assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
 
