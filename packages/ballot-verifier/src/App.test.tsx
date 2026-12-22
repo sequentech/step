@@ -97,12 +97,10 @@ const renderApp = () =>
         </MemoryRouter>
     ).container.firstElementChild as Element
 
-// Emotion adds rules through the CSSOM here, so <style> elements have no text to read.
-const appliedCss = () =>
-    Array.from(document.styleSheets)
-        .flatMap((sheet) => Array.from(sheet.cssRules))
-        .map((rule) => rule.cssText)
-        .join("\n")
+const insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
+
+// The text that Emotion hands to the browser. jsdom leaves out what it cannot parse.
+const appliedCss = () => insertRule.mock.calls.map(([rule]) => rule).join("\n")
 
 const expectOnlySafeCss = (keptColor: string, source: string) => {
     const applied = appliedCss()
@@ -112,6 +110,7 @@ const expectOnlySafeCss = (keptColor: string, source: string) => {
 }
 
 beforeEach(() => {
+    insertRule.mockClear()
     mockBallotStyle = undefined
     mockImportedBallot = undefined
 })

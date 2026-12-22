@@ -55,6 +55,10 @@ const PLAIN_MARKER_VALUES = new Set([
 ])
 const WHITESPACE = /\s+/
 
+// Where the browser reads no property name, it can read a rule and then new declarations.
+const PROPERTY_NAME = /^(?:--[\w-]|-?[a-z_])[\w-]*$/i
+const NOT_BLANK = /[^\s;]/
+
 const URL_FUNCTION = "url("
 const URL_ARGUMENT = /^\s*(?:(?:"([^"\n\r\f]*)"|'([^'\n\r\f]*)'|([^\s"'()]+))\s*)?\)/
 // Without escapes, block comments and control characters, the browser and the style
@@ -203,7 +207,8 @@ export const sanitizePresentationCss = (css: string, scope: PresentationCssScope
             const value = rewriteUrls(node.value, isAllowed)
             if (
                 value === null ||
-                rewriteUrls(node.prop, isAllowed) === null ||
+                !PROPERTY_NAME.test(node.prop) ||
+                NOT_BLANK.test(node.raws.before ?? "") ||
                 showsText(node.prop, value) ||
                 changesClassName(`${node.prop}:${value};`)
             ) {
