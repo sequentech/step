@@ -391,14 +391,18 @@ test("exports chosen content unencrypted and marks a failed export task", async 
     await page.getByRole("button", {name: "Export", exact: true}).click()
     const dialog = page.getByRole("dialog")
     const forcedNote = dialog.getByText(/The archive will be password protected anyway/)
-    for (const option of ["Activity Logs", "Publications", "S3 Files", "Scheduled Events"])
+    for (const option of ["S3 Files", "Scheduled Events"])
         await dialog.getByRole("checkbox", {name: option}).check()
     await dialog.getByRole("checkbox", {name: "Certificates"}).check()
     await expect(forcedNote).toHaveCount(0)
-    // Reports and applications are always encrypted, which the dialog explains.
-    await dialog.getByRole("checkbox", {name: "Reports"}).check()
-    await expect(forcedNote).toBeVisible()
-    await dialog.getByRole("checkbox", {name: "Reports"}).uncheck()
+    // Reports, applications and archives with the protocol manager keys are always
+    // encrypted, which the dialog explains.
+    for (const option of ["Reports", "Activity Logs", "Publications"]) {
+        await dialog.getByRole("checkbox", {name: option}).check()
+        await expect(forcedNote).toBeVisible()
+        await dialog.getByRole("checkbox", {name: option}).uncheck()
+        await expect(forcedNote).toHaveCount(0)
+    }
     await dialog.getByRole("checkbox", {name: "Applications"}).check()
     await dialog.getByRole("checkbox", {name: "Applications"}).uncheck()
     // Dropping the bulletin board drops the tally that depends on it.
@@ -414,9 +418,9 @@ test("exports chosen content unencrypted and marks a failed export task", async 
             is_encrypted: false,
             encrypt_with_password: false,
             include_voters: false,
-            activity_logs: true,
+            activity_logs: false,
             bulletin_board: false,
-            publications: true,
+            publications: false,
             s3_files: true,
             scheduled_events: true,
             reports: false,

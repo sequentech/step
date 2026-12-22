@@ -2304,7 +2304,7 @@ const catalanTranslation: TranslationType = {
                     "L'exportació pot ser una operació llarga. Estàs segur que vols exportar els registres?",
                 encryptWithPassword: "Xifrar amb Contrasenya",
                 passwordForcedNote:
-                    "L'arxiu es protegirà amb contrasenya igualment: els informes, les sol·licituds i les dades del tauler sempre es xifren. Marca la casella per incloure també els camps secrets de votant desxifrats.",
+                    "L'arxiu es protegirà amb contrasenya igualment: els informes, les sol·licituds, les dades del tauler, els registres d'activitat i les publicacions sempre es xifren. Marca la casella per incloure també els camps secrets de votant desxifrats.",
                 integrationSecrets: "Secrets d'integració (credencials de servei)",
                 integrationSecretsNote:
                     "Un cop desxifrat, el fitxer contindrà en clar el secret de liveness de Scanovate. Mantén en secret el fitxer i la seva contrasenya, i importa'l només on s'hagi d'utilitzar aquest servei de Liveness Plus.",
