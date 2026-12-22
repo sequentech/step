@@ -7,7 +7,6 @@ use crate::services::authorization::{
     VoterClient,
 };
 use anyhow::Result;
-use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::uuid_validation::parse_uuid_v4_field;
@@ -17,13 +16,10 @@ use sequent_core::types::permissions::VoterPermissions;
 use sequent_core::{services::jwt::JwtClaims, types::date_time::TimeZone};
 use serde::{Deserialize, Serialize};
 use tracing::{event, instrument, Level};
-use windmill::services::ballot_receipt_tasks::{
-    claim_ballot_receipt_task, BallotReceiptKey,
-};
+use uuid::Uuid;
 use windmill::services::celery_app::get_celery_app;
-use windmill::services::database::get_hasura_pool;
-use windmill::services::reports::ballot_receipt::voter_cast_ballot;
-use windmill::services::tasks_execution::update_fail;
+use windmill::services::tasks_execution::post;
+use windmill::types::tasks::ETasksExecution;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CreateBallotReceiptInput {
@@ -82,9 +78,7 @@ fn authorize_receipt(
     })
 }
 
-/// Queues a ballot receipt for a ballot the voter cast in an election of
-/// their own election event. A receipt is rendered once per ballot: repeated
-/// requests get the render in progress or the finished document.
+/// Queues a ballot receipt for an election of the voter's own election event.
 #[instrument(skip_all)]
 #[post("/create-ballot-receipt", format = "json", data = "<body>")]
 pub async fn create_ballot_receipt(
@@ -110,102 +104,60 @@ pub async fn create_ballot_receipt(
     // tracker URL, which Windmill ignores.
     let is_kiosk = matches!(claims.azp.parse(), Ok(VoterClient::Kiosk));
     let voter_id = claims.hasura_claims.user_id.clone();
-    let internal_error = |context: &str, error: anyhow::Error| {
-        (Status::InternalServerError, format!("{context}: {error:?}"))
-    };
+    let document_id: String = Uuid::new_v4().to_string();
+    let celery_app = get_celery_app().await;
 
-    let mut hasura_db_client: DbClient =
-        get_hasura_pool().await.get().await.map_err(|error| {
-            internal_error("Error obtaining hasura client", error.into())
-        })?;
-    let hasura_transaction =
-        hasura_db_client.transaction().await.map_err(|error| {
-            internal_error("Error obtaining hasura transaction", error.into())
-        })?;
-    let ballot_cast = voter_cast_ballot(
-        &hasura_transaction,
+    // Insert the task execution record
+    let task_execution = post(
         &tenant_id,
-        &scope.election_event_id,
-        &scope.election_id,
-        &voter_id,
-        &scope.area_id,
-        &input.ballot_id,
-    )
-    .await
-    .map_err(|error| internal_error("Error checking the cast ballot", error))?;
-    if !ballot_cast {
-        return Err((Status::NotFound, "Ballot not found".to_string()));
-    }
-    let claim = claim_ballot_receipt_task(
-        &hasura_transaction,
-        &BallotReceiptKey {
-            tenant_id: &tenant_id,
-            election_event_id: &scope.election_event_id,
-            election_id: &scope.election_id,
-            voter_id: &voter_id,
-            ballot_id: &input.ballot_id,
-            is_kiosk,
-        },
+        Some(&scope.election_event_id),
+        ETasksExecution::CREATE_BALLOT_RECEIPT,
         &executer_name,
     )
     .await
     .map_err(|error| {
-        internal_error("Error recording the receipt task", error)
-    })?;
-    hasura_transaction.commit().await.map_err(|error| {
-        internal_error("Error committing the receipt task", error.into())
+        (
+            Status::InternalServerError,
+            format!("Failed to insert task execution record: {error:?}"),
+        )
     })?;
 
-    if claim.queue_render {
-        let celery_app = get_celery_app().await;
-        let celery_task_result = celery_app
-            .send_task(
-                windmill::tasks::create_ballot_receipt::create_ballot_receipt::new(
-                    claim.document_id.clone(),
-                    input.ballot_id.clone(),
-                    input.ballot_tracker_url,
-                    tenant_id.clone(),
-                    scope.election_event_id,
-                    scope.election_id,
-                    scope.area_id,
-                    voter_id,
-                    input.time_zone,
-                    input.date_format,
-                    claim.task_execution.clone(),
-                    Some(is_kiosk),
-                ),
-            )
-            .await;
-        match celery_task_result {
-            Ok(task) => info!("Sent task {:?} successfully", task),
-            Err(error) => {
-                // Let the next request claim the receipt again.
-                let message = format!(
-                    "Error sending create_ballot_receipt task: {error:?}"
-                );
-                if let Err(fail_error) =
-                    update_fail(&claim.task_execution, &message).await
-                {
-                    event!(
-                        Level::ERROR,
-                        "Error marking the receipt task as failed: {fail_error:?}"
-                    );
-                }
-                return Err((Status::InternalServerError, message));
-            }
+    let celery_task_result = celery_app
+        .send_task(
+            windmill::tasks::create_ballot_receipt::create_ballot_receipt::new(
+                document_id.clone(),
+                input.ballot_id.clone(),
+                input.ballot_tracker_url,
+                tenant_id.clone(),
+                scope.election_event_id,
+                scope.election_id,
+                scope.area_id,
+                voter_id,
+                input.time_zone,
+                input.date_format,
+                task_execution.clone(),
+                Some(is_kiosk),
+            ),
+        )
+        .await;
+
+    let task = match celery_task_result {
+        Ok(task) => task,
+        Err(error) => {
+            return Err((
+                Status::InternalServerError,
+                format!("Error sending create_ballot_receipt task: {error:?}"),
+            ));
         }
-    } else {
-        info!(
-            "Reusing receipt task {} for ballot {}",
-            claim.task_execution.id, input.ballot_id
-        );
-    }
+    };
+
+    info!("Sent task {:?} successfully", task);
 
     Ok(Json(CreateBallotReceiptOutput {
-        id: claim.document_id,
+        id: document_id,
         ballot_id: input.ballot_id,
         status: "pending".to_string(),
-        task_execution: claim.task_execution,
+        task_execution: task_execution,
     }))
 }
 
