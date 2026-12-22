@@ -16,7 +16,8 @@ use keycloak::types::{
     GroupRepresentation, IdentityProviderMapperRepresentation, RealmRepresentation,
 };
 use sequent_core::services::keycloak::{
-    is_lookup_table_attribute, java_strip, lookup_table_attribute, lookup_table_text, LOOKUP_MAPPER,
+    is_lookup_table_attribute, lookup_table_attribute, lookup_table_text, LookupKeyCase,
+    LookupTable, LOOKUP_MAPPER,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -140,20 +141,10 @@ impl<'a> IdpMapperPolicy<'a> {
         match kind {
             LOOKUP_MAPPER => match config("target") {
                 USERNAME_TARGET => None,
-                "" | USER_ATTRIBUTE_TARGET => {
-                    let table = mapper.config.as_ref().map_or(Ok(None), |config| {
-                        lookup_table_text(config, &self.lookup_tables)
-                    });
-                    let values = match table {
-                        Ok(table) => lookup_values(
-                            table.unwrap_or_default(),
-                            config("on.miss"),
-                            config("default.value"),
-                        ),
-                        Err(_) => AttributeValues::Invalid,
-                    };
-                    self.attribute_rejection(config("target.attribute"), values)
-                }
+                "" | USER_ATTRIBUTE_TARGET => self.attribute_rejection(
+                    config("target.attribute"),
+                    self.lookup_values(mapper.config.as_ref()),
+                ),
                 target => Some(format!("its target '{target}' isn't valid")),
             },
             HARDCODED_ATTRIBUTE_MAPPER => self.attribute_rejection(
@@ -171,6 +162,33 @@ impl<'a> IdpMapperPolicy<'a> {
             }
             _ => Some(format!("mapper type '{kind}' can grant roles or claims")),
         }
+    }
+
+    /// What a lookup mapper can write.
+    fn lookup_values(&self, config: Option<&HashMap<String, String>>) -> AttributeValues<'_> {
+        let empty = HashMap::new();
+        let config = config.unwrap_or(&empty);
+        let table = match lookup_table_text(config, &self.lookup_tables) {
+            // Without a table, Keycloak stores the provider's value.
+            Ok(None) => return AttributeValues::FromProvider,
+            Ok(Some(text)) => {
+                LookupKeyCase::of(config).and_then(|case| LookupTable::parse(text, case))
+            }
+            Err(error) => Err(error),
+        };
+        let Ok(table) = table else {
+            return AttributeValues::Invalid;
+        };
+        if table.is_empty() {
+            // Every lookup misses, so the table is as good as absent.
+            return AttributeValues::Invalid;
+        }
+        let mut values: HashSet<String> =
+            table.rows().iter().map(|row| row.value.clone()).collect();
+        if config.get("on.miss").map(String::as_str) == Some(DEFAULT_ON_MISS) {
+            values.insert(config.get("default.value").cloned().unwrap_or_default());
+        }
+        AttributeValues::Listed(values)
     }
 
     fn attribute_rejection(&self, attribute: &str, values: AttributeValues) -> Option<String> {
@@ -212,48 +230,11 @@ enum AttributeValues<'a> {
     /// A single fixed value.
     Exactly(&'a str),
     /// Every value the mapper can write; never empty.
-    Listed(Vec<&'a str>),
+    Listed(HashSet<String>),
     /// Whatever the identity provider sends.
     FromProvider,
     /// A configuration Keycloak refuses, so what it writes can't be checked.
     Invalid,
-}
-
-/// What a lookup mapper can write, read the way `LookupTable.java` and
-/// `MapperSettings.java` read its configuration.
-fn lookup_values<'a>(table: &'a str, on_miss: &str, default_value: &'a str) -> AttributeValues<'a> {
-    if java_strip(table).is_empty() {
-        // Keycloak ignores a blank table and stores the provider's value.
-        return AttributeValues::FromProvider;
-    }
-    let mut values = Vec::new();
-    for line in table.split('\n').map(java_strip) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let value = match line.split_once('=') {
-            Some((_, keys)) if keys.split(',').any(|key| java_strip(key).is_empty()) => {
-                return AttributeValues::Invalid
-            }
-            Some((value, _)) => java_strip(value),
-            None => match line.split(',').collect::<Vec<_>>()[..] {
-                [key, value] if !java_strip(key).is_empty() => java_strip(value),
-                _ => return AttributeValues::Invalid,
-            },
-        };
-        if value.is_empty() {
-            return AttributeValues::Invalid;
-        }
-        values.push(value);
-    }
-    if values.is_empty() {
-        // Every lookup misses, so the table is as good as absent.
-        return AttributeValues::Invalid;
-    }
-    if on_miss == DEFAULT_ON_MISS {
-        values.push(default_value);
-    }
-    AttributeValues::Listed(values)
 }
 
 fn collect_group_paths(groups: &[GroupRepresentation], paths: &mut HashSet<String>) {
