@@ -131,6 +131,10 @@ jobs:
           -- --ignored --exact
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed public ballot lookup tests
+        run: cargo test postgres::cast_vote::tests -- --ignored
+        working-directory: packages/windmill
+
       - name: Run PostgreSQL-backed new election event id regression
         run: >-
           cargo test
