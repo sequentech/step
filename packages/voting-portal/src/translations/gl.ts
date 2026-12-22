@@ -547,6 +547,23 @@ const galegoTranslation: TranslationType = {
                 cleared: "Borráronse as seleccións de {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Comproba que a túa papeleta está na urna",
+            description:
+                "Introduce o ID de papeleta que aparece no teu xustificante para comprobar que a túa papeleta está rexistrada na urna. Non precisas iniciar sesión.",
+            note: "Esta comprobación só indica se a papeleta está rexistrada. Non mostra nada sobre o seu contido.",
+            placeholder: "ID de papeleta de 64 caracteres",
+            check: "Comprobar",
+            checking: "Comprobando…",
+            invalidBallotId:
+                "Un ID de papeleta ten 64 caracteres: díxitos do 0 ao 9 e letras da a á f. Comproba que o copiaches enteiro.",
+            found: "A túa papeleta está rexistrada na urna. ID de papeleta: {{ballotId}}",
+            notFound: "Non hai ningunha papeleta co ID {{ballotId}} rexistrada na urna.",
+            notFoundReasons:
+                "Comproba que o ID de papeleta está ben escrito. Ten en conta tamén que unha papeleta auditada nunca está na urna: auditar unha papeleta anúlaa en lugar de emitila, polo que só se pode atopar o ID da papeleta que emitiches despois.",
+            error: "Agora non se puido comprobar a túa papeleta. Téntao de novo máis tarde.",
+            unavailable: "Esta comprobación non está dispoñible para esta elección.",
+        },
         ballotLocator: {
             title: "Localiza a túa Papeleta",
             titleResult: "Resultado da túa busca de Papeleta",

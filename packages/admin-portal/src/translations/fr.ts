@@ -469,6 +469,7 @@ const frenchTranslation: TranslationType = {
             },
             edit: {
                 general: "Général",
+                permissionLabel: "Étiquette de permission",
                 dates: "Dates",
                 customUrls: "Préfixer les URL personnalisées",
                 votingPeriod: "Période de vote",
@@ -583,6 +584,19 @@ const frenchTranslation: TranslationType = {
                 materialTitle: "Titre",
                 materialSubTitle: "Sous-titre",
                 logoUrl: "URL du Logo",
+                faviconUrl: "URL de l'icône de l'onglet du navigateur",
+                pageTitle: "Titre de l'onglet du navigateur",
+                faviconUrlInvalid:
+                    "Utilisez une adresse http ou https, ou un chemin du portail de vote.",
+                platformBrandingPolicy: {
+                    policyLabel: "Marque de la plateforme",
+                    helperText:
+                        "S'applique au portail de vote : le logo et l'icône d'onglet de la plateforme lorsque l'événement n'en définit pas, le pied de page « propulsé par » et le libellé de version. Les modifications arrivent sur le portail de vote avec la prochaine publication.",
+                    options: {
+                        show: "Afficher",
+                        hide: "Masquer",
+                    },
+                },
                 userVerification:
                     "Vous pouvez introduire un modèle personnalisé qui sera utilisé pour vérifier manuellement les électeurs",
                 redirectFinishUrl: "URL de redirection à la fin",
@@ -590,6 +604,15 @@ const frenchTranslation: TranslationType = {
                 css: "CSS personnalisé",
                 skipElectionList: "Passer l'écran pour choisir l'élection",
                 showUserProfile: "Afficher le profil utilisateur",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consultation publique des bulletins",
+                    helperText:
+                        "Avec Activée, toute personne disposant d'un identifiant de bulletin peut vérifier sans se connecter si ce bulletin est dans l'urne. La réponse est seulement trouvé ou non trouvé. Le lien et le code QR du reçu mènent alors à cette page publique. Après l'avoir modifié, générez et publiez à nouveau les bulletins pour que la page publique en tienne compte.",
+                    options: {
+                        disabled: "Désactivée",
+                        enabled: "Activée",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Afficher les logs de vote",
                     options: {
@@ -2664,6 +2687,14 @@ const frenchTranslation: TranslationType = {
                     "Le total des votes invalides ({{totalInvalid}}) doit être égal aux votes invalides implicites ({{implicitInvalid}}) plus les votes invalides explicites ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Le total des votes ({{totalVotes}}) doit être égal au total des votes valides ({{totalValidVotes}}) plus le total des votes invalides ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ce décompte ({{count}}) dépasse ce qu'un dépouillement peut contenir ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Les votes des candidats totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Les votes invalides implicites et explicites totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalVotesOutOfRange:
+                    "Le total des votes valides plus le total des votes invalides donne {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorithme de dépouillement de ce scrutin ({{countingAlgorithm}}) n'est pas reconnu, le nombre autorisé de votes de candidats ne peut donc pas être déterminé. Vérifiez la configuration du scrutin.",
                 blankBallotsInconsistent:

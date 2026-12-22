@@ -10,6 +10,7 @@ use sequent_core::services::connection::LastDatafixAccessToken;
 use sequent_core::util::init_log::init_log;
 use windmill::services::{
     celery_app::set_is_app_active,
+    electoral_log_outbox::DeliverySettings,
     plugins_manager::plugin_manager::init_plugin_manager,
     probe::{setup_probe, AppName},
 };
@@ -26,6 +27,8 @@ async fn rocket() -> _ {
     setup_probe(AppName::HARVEST).await;
     set_is_app_active(true);
     init_plugin_manager().await.unwrap();
+    DeliverySettings::from_env()
+        .expect("Invalid electoral log delivery settings");
 
     rocket::build()
         .register(
@@ -53,6 +56,13 @@ async fn rocket() -> _ {
                 routes::api_datafix::unmark_voted,
                 routes::api_datafix::mark_voted,
                 routes::api_datafix::replace_pin,
+            ],
+        )
+        .mount(
+            "/api/public",
+            routes![
+                routes::public_ballot_lookup::public_locate_ballot,
+                routes::public_ballot_lookup::public_locate_ballot_preflight,
             ],
         )
         .mount(

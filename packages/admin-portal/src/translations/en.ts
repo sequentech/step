@@ -464,6 +464,7 @@ const englishTranslation = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Permission Label",
                 dates: "Dates",
                 customUrls: "Custom URLs Prefix",
                 votingPeriod: "Voting Period",
@@ -571,6 +572,18 @@ const englishTranslation = {
                 materialTitle: "Title",
                 materialSubTitle: "Subtitle",
                 logoUrl: "Logo URL",
+                faviconUrl: "Browser tab icon URL",
+                pageTitle: "Browser tab title",
+                faviconUrlInvalid: "Use an http or https address, or a path on the voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platform branding",
+                    helperText:
+                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label. Changes reach the voting portal with the next publication.",
+                    options: {
+                        show: "Show",
+                        hide: "Hide",
+                    },
+                },
                 userVerification:
                     "You can introduce a custom template that will be used to manually verify the voters",
                 redirectFinishUrl: "Redirect Finish URL",
@@ -578,6 +591,15 @@ const englishTranslation = {
                 css: "Custom CSS",
                 skipElectionList: "Skip Election List Screen",
                 showUserProfile: "Show User Profile",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Public ballot lookup",
+                    helperText:
+                        "With Enabled, anyone holding a Ballot ID can check without logging in whether that ballot is in the ballot box. The answer is only found or not found. The receipt link and QR code then point to that public page. After changing it, generate and publish the ballots again so the public page picks it up.",
+                    options: {
+                        disabled: "Disabled",
+                        enabled: "Enabled",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Show Cast Vote Logs Tab",
                     options: {
@@ -2612,6 +2634,14 @@ const englishTranslation = {
                     "Total invalid votes ({{totalInvalid}}) must equal implicit invalid votes ({{implicitInvalid}}) plus explicit invalid votes ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Total votes ({{totalVotes}}) must equal total valid votes ({{totalValidVotes}}) plus total invalid votes ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "This count ({{count}}) is larger than a tally can hold ({{limit}})",
+                candidateVotesOutOfRange:
+                    "The candidate votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Implicit plus explicit invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalVotesOutOfRange:
+                    "Total valid votes plus total invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
                 unknownCountingAlgorithm:
                     "This contest's counting algorithm ({{countingAlgorithm}}) is not recognised, so the allowed number of candidate votes cannot be determined. Check the contest configuration.",
                 blankBallotsInconsistent:

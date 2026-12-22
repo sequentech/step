@@ -33,6 +33,10 @@ const englishTranslation = {
             ciphertextErrorTitle: "Ballot verification failed",
             ciphertextErrorDescription:
                 "The ciphertext in this auditable ballot is not the encryption of the plaintext and randomness it contains. The ballot cannot be trusted.",
+            unpublishedStyleErrorDescription:
+                "This auditable ballot does not match any ballot published for this election event, so it cannot be verified.",
+            unavailableStyleErrorDescription:
+                "The ballots published for this election event could not be loaded, so this auditable ballot cannot be verified yet. Please try again.",
             useSampleLink: "Use a sample ballot",
             nextButton: "Next",
             ballotIdLabel: "Ballot ID",
@@ -94,6 +98,8 @@ const englishTranslation = {
                 bytesToUtf8Conversion:
                     "Error converting write-in from bytes to UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ballot larger than expected",
+                duplicatedSelection: "The same choice was selected more than once",
+                blankBallotWithSelections: "Ballot marked as blank but the question has selections",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but the contest doesn't allow it",

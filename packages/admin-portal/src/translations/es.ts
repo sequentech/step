@@ -469,6 +469,7 @@ const spanishTranslation: TranslationType = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Etiqueta de permiso",
                 dates: "Fechas",
                 customUrls: "Prefixo de URLs personalizados",
                 votingPeriod: "Período de votación",
@@ -582,6 +583,19 @@ const spanishTranslation: TranslationType = {
                 materialTitle: "Titulo",
                 materialSubTitle: "Subtitulo",
                 logoUrl: "URL del logotipo",
+                faviconUrl: "URL del icono de la pestaña del navegador",
+                pageTitle: "Título de la pestaña del navegador",
+                faviconUrlInvalid:
+                    "Usa una dirección http o https, o una ruta del portal de votación.",
+                platformBrandingPolicy: {
+                    policyLabel: "Marca de la plataforma",
+                    helperText:
+                        "Se aplica al portal de votación: el logotipo y el icono de pestaña de la plataforma cuando el evento no define los suyos, el pie «desarrollado por» y la etiqueta de versión. Los cambios llegan al portal de votación con la próxima publicación.",
+                    options: {
+                        show: "Mostrar",
+                        hide: "Ocultar",
+                    },
+                },
                 userVerification:
                     "Puede introducir una plantilla personalizada que se utilizará para verificar manualmente a los votantes",
                 redirectFinishUrl: "URL de redirección al finalizar",
@@ -589,6 +603,15 @@ const spanishTranslation: TranslationType = {
                 css: "CSS personalizado",
                 skipElectionList: "Saltar pantalla para escoger elección",
                 showUserProfile: "Mostrar perfil de usuario",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de papeletas",
+                    helperText:
+                        "Con Activada, cualquier persona con un ID de papeleta puede comprobar sin iniciar sesión si esa papeleta está en la urna. La respuesta es solo encontrada o no encontrada. El enlace y el código QR del justificante llevan entonces a esa página pública. Después de cambiarlo, genere y publique de nuevo las papeletas para que la página pública lo tenga en cuenta.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar logs de votación",
                     options: {
@@ -2647,6 +2670,14 @@ const spanishTranslation: TranslationType = {
                     "El total de votos inválidos ({{totalInvalid}}) debe ser igual a los votos inválidos implícitos ({{implicitInvalid}}) más los votos inválidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de votos ({{totalVotes}}) debe ser igual al total de votos válidos ({{totalValidVotes}}) más el total de votos inválidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este recuento ({{count}}) es mayor de lo que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Los votos de los candidatos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Los votos inválidos implícitos más los explícitos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de votos válidos más el total de votos inválidos suma {{count}}, más de lo que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "El algoritmo de recuento de esta pregunta ({{countingAlgorithm}}) no se reconoce, por lo que no se puede determinar el número permitido de votos de candidatos. Revise la configuración de la pregunta.",
                 blankBallotsInconsistent:
