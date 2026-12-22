@@ -3,6 +3,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Joan eduki nagusira",
+    helpAbout: "{{topic}} atalari buruzko laguntza",
+    copyToClipboard: "Kopiatu {{label}} arbelean",
+    previewMaterial: "{{title}} aurrebista",
+    ballotsTable: "Botoak",
+    ballotLocatorTabs: "Boto-bilatzailearen atalak",
+    ballotIdLabel: "Botoaren IDa",
+    votingProgress: "Bozketaren aurrerapena",
+    stepOf: "{{total}} urratsetik {{current}}. urratsa",
+    selectUpTo_one: "Hautatu gehienez aukera {{count}}",
+    selectUpTo_many: "Hautatu gehienez {{count}} aukera",
+    selectUpTo_other: "Hautatu gehienez {{count}} aukera",
+    selectExactly_one: "Hautatu aukera {{count}}",
+    selectExactly_many: "Hautatu {{count}} aukera",
+    selectExactly_other: "Hautatu {{count}} aukera",
+    selectBetween: "Hautatu {{min}} eta {{max}} aukera artean",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Honek bultzatuta: <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Egiaztatu zure botoa hautestontzian dagoela",
+    description:
+        "Idatzi zure ziurtagirian agertzen den bozketa IDa, zure botoa hautestontzian erregistratuta dagoela egiaztatzeko. Ez duzu saioa hasi behar.",
+    note: "Egiaztapen honek botoa erregistratuta dagoen ala ez soilik erakusten du. Ez du ezer erakusten haren edukiari buruz.",
+    placeholder: "64 karaktereko bozketa IDa",
+    check: "Egiaztatu",
+    checking: "Egiaztatzen…",
+    invalidBallotId:
+        "Bozketa IDak 64 karaktere ditu: 0tik 9rako zenbakiak eta a-tik f-rako letrak. Egiaztatu oso-osorik kopiatu duzula.",
+    found: "Zure botoa hautestontzian erregistratuta dago. Bozketa IDa: {{ballotId}}",
+    notFound:
+        "Ez dago {{ballotId}} IDa duen botorik hauteskunde honetako hautestontzian erregistratuta.",
+    notFoundReasons:
+        "Egiaztatu bozketa IDa ondo idatzita dagoela. Kontuan izan, gainera, auditatutako botoa ez dagoela inoiz hautestontzian: botoa auditatzeak baliogabetu egiten du, eman beharrean; beraz, ondoren eman zenuen botoaren IDa bakarrik aurki daiteke.",
+    notFoundOtherElection:
+        "Orri honek ireki duzun estekaren edo QR kodearen hauteskundea bakarrik egiaztatzen du. Hauteskunde batean baino gehiagotan eman baduzu botoa, erabili egiaztatu nahi duzun botoaren ziurtagiriko esteka edo QR kodea.",
+    invalidLink:
+        "Esteka honek ez du balio. Ireki berriro zure ziurtagiriko esteka edo eskaneatu berriro haren QR kodea.",
+    error: "Ezin izan da zure botoa egiaztatu une honetan. Saiatu berriro geroago.",
+    unavailable: "Egiaztapen hau ez dago erabilgarri hauteskunde honetarako.",
+    loadError:
+        "Ezin izan da hauteskunde honi buruzko informazioa kargatu. Egiaztatu konexioa eta saiatu berriro. Huts egiten jarraitzen badu, egiaztatu esteka osorik dagoela.",
+    retry: "Saiatu berriro",
+}
+
 const basqueTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +60,7 @@ const basqueTranslation: TranslationType = {
             showMore: "Erakutsi Gehiago",
             showLess: "Erakutsi Gutxiago",
         },
-        a11y: {
-            skipToContent: "Joan eduki nagusira",
-            helpAbout: "{{topic}} atalari buruzko laguntza",
-            copyToClipboard: "Kopiatu {{label}} arbelean",
-            previewMaterial: "{{title}} aurrebista",
-            ballotsTable: "Botoak",
-            ballotLocatorTabs: "Boto-bilatzailearen atalak",
-            ballotIdLabel: "Botoaren IDa",
-            votingProgress: "Bozketaren aurrerapena",
-            stepOf: "{{total}} urratsetik {{current}}. urratsa",
-            selectUpTo_one: "Hautatu gehienez aukera {{count}}",
-            selectUpTo_many: "Hautatu gehienez {{count}} aukera",
-            selectUpTo_other: "Hautatu gehienez {{count}} aukera",
-            selectExactly_one: "Hautatu aukera {{count}}",
-            selectExactly_many: "Hautatu {{count}} aukera",
-            selectExactly_other: "Hautatu {{count}} aukera",
-            selectBetween: "Hautatu {{min}} eta {{max}} aukera artean",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "{{listTitle}} zerrenda txandakatu",
             showCandidates: "Hautagaiak erakutsi",
@@ -45,9 +78,7 @@ const basqueTranslation: TranslationType = {
             confirmation: "Berrespena",
             audit: "Auditoria",
         },
-        footer: {
-            poweredBy: "Honek bultzatuta: <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -546,31 +577,7 @@ const basqueTranslation: TranslationType = {
                 cleared: "{{contest}} karguko hautaketak garbitu dira.",
             },
         },
-        publicBallotLocator: {
-            title: "Egiaztatu zure botoa hautestontzian dagoela",
-            description:
-                "Idatzi zure ziurtagirian agertzen den bozketa IDa, zure botoa hautestontzian erregistratuta dagoela egiaztatzeko. Ez duzu saioa hasi behar.",
-            note: "Egiaztapen honek botoa erregistratuta dagoen ala ez soilik erakusten du. Ez du ezer erakusten haren edukiari buruz.",
-            placeholder: "64 karaktereko bozketa IDa",
-            check: "Egiaztatu",
-            checking: "Egiaztatzen…",
-            invalidBallotId:
-                "Bozketa IDak 64 karaktere ditu: 0tik 9rako zenbakiak eta a-tik f-rako letrak. Egiaztatu oso-osorik kopiatu duzula.",
-            found: "Zure botoa hautestontzian erregistratuta dago. Bozketa IDa: {{ballotId}}",
-            notFound:
-                "Ez dago {{ballotId}} IDa duen botorik hauteskunde honetako hautestontzian erregistratuta.",
-            notFoundReasons:
-                "Egiaztatu bozketa IDa ondo idatzita dagoela. Kontuan izan, gainera, auditatutako botoa ez dagoela inoiz hautestontzian: botoa auditatzeak baliogabetu egiten du, eman beharrean; beraz, ondoren eman zenuen botoaren IDa bakarrik aurki daiteke.",
-            notFoundOtherElection:
-                "Orri honek ireki duzun estekaren edo QR kodearen hauteskundea bakarrik egiaztatzen du. Hauteskunde batean baino gehiagotan eman baduzu botoa, erabili egiaztatu nahi duzun botoaren ziurtagiriko esteka edo QR kodea.",
-            invalidLink:
-                "Esteka honek ez du balio. Ireki berriro zure ziurtagiriko esteka edo eskaneatu berriro haren QR kodea.",
-            error: "Ezin izan da zure botoa egiaztatu une honetan. Saiatu berriro geroago.",
-            unavailable: "Egiaztapen hau ez dago erabilgarri hauteskunde honetarako.",
-            loadError:
-                "Ezin izan da hauteskunde honi buruzko informazioa kargatu. Egiaztatu konexioa eta saiatu berriro. Huts egiten jarraitzen badu, egiaztatu esteka osorik dagoela.",
-            retry: "Saiatu berriro",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Lokalizatu zure Bozketa",
             titleResult: "Zure Bozketa Bilaketak Emaitza",

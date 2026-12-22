@@ -3,6 +3,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Vés al contingut principal",
+    helpAbout: "Ajuda sobre {{topic}}",
+    copyToClipboard: "Copia {{label}} al porta-retalls",
+    previewMaterial: "Vista prèvia de {{title}}",
+    ballotsTable: "Paperetes",
+    ballotLocatorTabs: "Seccions del localitzador de paperetes",
+    ballotIdLabel: "ID de vot",
+    votingProgress: "Progrés de la votació",
+    stepOf: "Pas {{current}} de {{total}}",
+    selectUpTo_one: "Seleccioneu fins a {{count}} opció",
+    selectUpTo_many: "Seleccioneu fins a {{count}} opcions",
+    selectUpTo_other: "Seleccioneu fins a {{count}} opcions",
+    selectExactly_one: "Seleccioneu {{count}} opció",
+    selectExactly_many: "Seleccioneu {{count}} opcions",
+    selectExactly_other: "Seleccioneu {{count}} opcions",
+    selectBetween: "Seleccioneu entre {{min}} i {{max}} opcions",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Funciona amb <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Comproveu que la vostra papereta és a l'urna",
+    description:
+        "Introduïu l'ID de papereta que apareix al vostre justificant per comprovar que la vostra papereta està registrada a l'urna. No cal que inicieu la sessió.",
+    note: "Aquesta comprovació només indica si la papereta està registrada. No mostra res sobre el seu contingut.",
+    placeholder: "ID de papereta de 64 caràcters",
+    check: "Comproveu",
+    checking: "S'està comprovant…",
+    invalidBallotId:
+        "Un ID de papereta té 64 caràcters: xifres del 0 al 9 i lletres de la a a la f. Comproveu que l'heu copiat sencer.",
+    found: "La vostra papereta està registrada a l'urna. ID de papereta: {{ballotId}}",
+    notFound: "No hi ha cap papereta amb l'ID {{ballotId}} registrada a l'urna d'aquesta elecció.",
+    notFoundReasons:
+        "Comproveu que l'ID de papereta està ben escrit. Tingueu en compte també que una papereta auditada no és mai a l'urna: auditar una papereta l'anul·la en lloc d'emetre-la, de manera que només es pot trobar l'ID de la papereta que vau emetre després.",
+    notFoundOtherElection:
+        "Aquesta pàgina només comprova l'elecció de l'enllaç o codi QR que heu obert. Si heu votat en més d'una elecció, utilitzeu l'enllaç o el codi QR del justificant de la papereta que vulgueu comprovar.",
+    invalidLink:
+        "Aquest enllaç no és vàlid. Torneu a obrir l'enllaç o a escanejar el codi QR del vostre justificant.",
+    error: "Ara mateix no s'ha pogut comprovar la vostra papereta. Torneu-ho a provar més tard.",
+    unavailable: "Aquesta comprovació no està disponible per a aquesta elecció.",
+    loadError:
+        "No s'ha pogut carregar la informació d'aquesta elecció. Comproveu la connexió i torneu-ho a provar. Si continua fallant, comproveu que l'enllaç és complet.",
+    retry: "Torneu-ho a provar",
+}
+
 const catalanTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +59,7 @@ const catalanTranslation: TranslationType = {
             showMore: "Mostra'n més",
             showLess: "Mostra'n menys",
         },
-        a11y: {
-            skipToContent: "Vés al contingut principal",
-            helpAbout: "Ajuda sobre {{topic}}",
-            copyToClipboard: "Copia {{label}} al porta-retalls",
-            previewMaterial: "Vista prèvia de {{title}}",
-            ballotsTable: "Paperetes",
-            ballotLocatorTabs: "Seccions del localitzador de paperetes",
-            ballotIdLabel: "ID de vot",
-            votingProgress: "Progrés de la votació",
-            stepOf: "Pas {{current}} de {{total}}",
-            selectUpTo_one: "Seleccioneu fins a {{count}} opció",
-            selectUpTo_many: "Seleccioneu fins a {{count}} opcions",
-            selectUpTo_other: "Seleccioneu fins a {{count}} opcions",
-            selectExactly_one: "Seleccioneu {{count}} opció",
-            selectExactly_many: "Seleccioneu {{count}} opcions",
-            selectExactly_other: "Seleccioneu {{count}} opcions",
-            selectBetween: "Seleccioneu entre {{min}} i {{max}} opcions",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Alternar llista {{listTitle}}",
             showCandidates: "Mostra els candidats",
@@ -45,9 +77,7 @@ const catalanTranslation: TranslationType = {
             confirmation: "Confirmació",
             audit: "Auditar",
         },
-        footer: {
-            poweredBy: "Funciona amb <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -550,31 +580,7 @@ const catalanTranslation: TranslationType = {
                 cleared: "S'han esborrat les seleccions de {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Comproveu que la vostra papereta és a l'urna",
-            description:
-                "Introduïu l'ID de papereta que apareix al vostre justificant per comprovar que la vostra papereta està registrada a l'urna. No cal que inicieu la sessió.",
-            note: "Aquesta comprovació només indica si la papereta està registrada. No mostra res sobre el seu contingut.",
-            placeholder: "ID de papereta de 64 caràcters",
-            check: "Comproveu",
-            checking: "S'està comprovant…",
-            invalidBallotId:
-                "Un ID de papereta té 64 caràcters: xifres del 0 al 9 i lletres de la a a la f. Comproveu que l'heu copiat sencer.",
-            found: "La vostra papereta està registrada a l'urna. ID de papereta: {{ballotId}}",
-            notFound:
-                "No hi ha cap papereta amb l'ID {{ballotId}} registrada a l'urna d'aquesta elecció.",
-            notFoundReasons:
-                "Comproveu que l'ID de papereta està ben escrit. Tingueu en compte també que una papereta auditada no és mai a l'urna: auditar una papereta l'anul·la en lloc d'emetre-la, de manera que només es pot trobar l'ID de la papereta que vau emetre després.",
-            notFoundOtherElection:
-                "Aquesta pàgina només comprova l'elecció de l'enllaç o codi QR que heu obert. Si heu votat en més d'una elecció, utilitzeu l'enllaç o el codi QR del justificant de la papereta que vulgueu comprovar.",
-            invalidLink:
-                "Aquest enllaç no és vàlid. Torneu a obrir l'enllaç o a escanejar el codi QR del vostre justificant.",
-            error: "Ara mateix no s'ha pogut comprovar la vostra papereta. Torneu-ho a provar més tard.",
-            unavailable: "Aquesta comprovació no està disponible per a aquesta elecció.",
-            loadError:
-                "No s'ha pogut carregar la informació d'aquesta elecció. Comproveu la connexió i torneu-ho a provar. Si continua fallant, comproveu que l'enllaç és complet.",
-            retry: "Torneu-ho a provar",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Trobeu la vostra papereta",
             titleResult: "Resultats de la cerca de la vostra papereta",

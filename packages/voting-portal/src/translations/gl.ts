@@ -4,6 +4,55 @@
 import {TranslationType} from "./en"
 
 // SPDX-License-Identifier: AGPL-3.0-only
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Ir ao contido principal",
+    helpAbout: "Axuda sobre {{topic}}",
+    copyToClipboard: "Copiar {{label}} ao portapapeis",
+    previewMaterial: "Vista previa de {{title}}",
+    ballotsTable: "Papeletas",
+    ballotLocatorTabs: "Seccións do localizador de papeletas",
+    ballotIdLabel: "ID de voto",
+    votingProgress: "Progreso da votación",
+    stepOf: "Paso {{current}} de {{total}}",
+    selectUpTo_one: "Seleccione ata {{count}} opción",
+    selectUpTo_many: "Seleccione ata {{count}} opcións",
+    selectUpTo_other: "Seleccione ata {{count}} opcións",
+    selectExactly_one: "Seleccione {{count}} opción",
+    selectExactly_many: "Seleccione {{count}} opcións",
+    selectExactly_other: "Seleccione {{count}} opcións",
+    selectBetween: "Seleccione entre {{min}} e {{max}} opcións",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Desenvolvido por <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Comproba que a túa papeleta está na urna",
+    description:
+        "Introduce o ID de papeleta que aparece no teu xustificante para comprobar que a túa papeleta está rexistrada na urna. Non precisas iniciar sesión.",
+    note: "Esta comprobación só indica se a papeleta está rexistrada. Non mostra nada sobre o seu contido.",
+    placeholder: "ID de papeleta de 64 caracteres",
+    check: "Comprobar",
+    checking: "Comprobando…",
+    invalidBallotId:
+        "Un ID de papeleta ten 64 caracteres: díxitos do 0 ao 9 e letras da a á f. Comproba que o copiaches enteiro.",
+    found: "A túa papeleta está rexistrada na urna. ID de papeleta: {{ballotId}}",
+    notFound: "Non hai ningunha papeleta co ID {{ballotId}} rexistrada na urna desta elección.",
+    notFoundReasons:
+        "Comproba que o ID de papeleta está ben escrito. Ten en conta tamén que unha papeleta auditada nunca está na urna: auditar unha papeleta anúlaa en lugar de emitila, polo que só se pode atopar o ID da papeleta que emitiches despois.",
+    notFoundOtherElection:
+        "Esta páxina só comproba a elección da ligazón ou código QR que abriches. Se votaches en máis dunha elección, usa a ligazón ou o código QR do xustificante da papeleta que queiras comprobar.",
+    invalidLink:
+        "Esta ligazón non é válida. Volve abrir a ligazón ou escanear o código QR do teu xustificante.",
+    error: "Agora non se puido comprobar a túa papeleta. Téntao de novo máis tarde.",
+    unavailable: "Esta comprobación non está dispoñible para esta elección.",
+    loadError:
+        "Non se puido cargar a información desta elección. Comproba a túa conexión e téntao de novo. Se segue fallando, comproba que a ligazón está completa.",
+    retry: "Tentar de novo",
+}
+
 const galegoTranslation: TranslationType = {
     translations: {
         common: {
@@ -11,24 +60,7 @@ const galegoTranslation: TranslationType = {
             showMore: "Mostrar Máis",
             showLess: "Mostrar Menos",
         },
-        a11y: {
-            skipToContent: "Ir ao contido principal",
-            helpAbout: "Axuda sobre {{topic}}",
-            copyToClipboard: "Copiar {{label}} ao portapapeis",
-            previewMaterial: "Vista previa de {{title}}",
-            ballotsTable: "Papeletas",
-            ballotLocatorTabs: "Seccións do localizador de papeletas",
-            ballotIdLabel: "ID de voto",
-            votingProgress: "Progreso da votación",
-            stepOf: "Paso {{current}} de {{total}}",
-            selectUpTo_one: "Seleccione ata {{count}} opción",
-            selectUpTo_many: "Seleccione ata {{count}} opcións",
-            selectUpTo_other: "Seleccione ata {{count}} opcións",
-            selectExactly_one: "Seleccione {{count}} opción",
-            selectExactly_many: "Seleccione {{count}} opcións",
-            selectExactly_other: "Seleccione {{count}} opcións",
-            selectBetween: "Seleccione entre {{min}} e {{max}} opcións",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Alternar lista {{listTitle}}",
             showCandidates: "Mostrar candidatos",
@@ -46,9 +78,7 @@ const galegoTranslation: TranslationType = {
             confirmation: "Confirmación",
             audit: "Auditoría",
         },
-        footer: {
-            poweredBy: "Desenvolvido por <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -547,31 +577,7 @@ const galegoTranslation: TranslationType = {
                 cleared: "Borráronse as seleccións de {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Comproba que a túa papeleta está na urna",
-            description:
-                "Introduce o ID de papeleta que aparece no teu xustificante para comprobar que a túa papeleta está rexistrada na urna. Non precisas iniciar sesión.",
-            note: "Esta comprobación só indica se a papeleta está rexistrada. Non mostra nada sobre o seu contido.",
-            placeholder: "ID de papeleta de 64 caracteres",
-            check: "Comprobar",
-            checking: "Comprobando…",
-            invalidBallotId:
-                "Un ID de papeleta ten 64 caracteres: díxitos do 0 ao 9 e letras da a á f. Comproba que o copiaches enteiro.",
-            found: "A túa papeleta está rexistrada na urna. ID de papeleta: {{ballotId}}",
-            notFound:
-                "Non hai ningunha papeleta co ID {{ballotId}} rexistrada na urna desta elección.",
-            notFoundReasons:
-                "Comproba que o ID de papeleta está ben escrito. Ten en conta tamén que unha papeleta auditada nunca está na urna: auditar unha papeleta anúlaa en lugar de emitila, polo que só se pode atopar o ID da papeleta que emitiches despois.",
-            notFoundOtherElection:
-                "Esta páxina só comproba a elección da ligazón ou código QR que abriches. Se votaches en máis dunha elección, usa a ligazón ou o código QR do xustificante da papeleta que queiras comprobar.",
-            invalidLink:
-                "Esta ligazón non é válida. Volve abrir a ligazón ou escanear o código QR do teu xustificante.",
-            error: "Agora non se puido comprobar a túa papeleta. Téntao de novo máis tarde.",
-            unavailable: "Esta comprobación non está dispoñible para esta elección.",
-            loadError:
-                "Non se puido cargar a información desta elección. Comproba a túa conexión e téntao de novo. Se segue fallando, comproba que a ligazón está completa.",
-            retry: "Tentar de novo",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Localiza a túa Papeleta",
             titleResult: "Resultado da túa busca de Papeleta",

@@ -2,11 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {readFileSync} from "fs"
+import {join} from "path"
 import {EPublicBallotLookupPolicy, IElectionEventPresentation} from "@sequentech/ui-core"
+import webpackConfig from "../../webpack.config.cjs"
 import {
     buildBallotTrackerUrl,
-    isPublicBallotLocatorPath,
     isPublicBallotLookupAvailable,
+    parsePublicBallotLocatorPath,
 } from "./ballotTrackerUrl"
 
 const BALLOT_ID = "0123456789abcdef".repeat(4)
@@ -93,15 +96,47 @@ describe("isPublicBallotLookupAvailable", () => {
     })
 })
 
-describe("isPublicBallotLocatorPath", () => {
-    it.each([
-        ["/tenant/t/event/e/election/el/public-ballot-locator", true],
-        ["/tenant/t/event/e/election/el/public-ballot-locator/", true],
-        ["/tenant/t/event/e/election/el/ballot-locator", false],
-        ["/tenant/t/event/e/election/el/ballot-locator/public-ballot-locator", false],
-        ["/tenant/t/event/e/election-chooser", false],
-        ["/tenant/t/event/e/election/el/public-ballot-locator/extra", false],
-    ])("%s -> %p", (path, expected) => {
-        expect(isPublicBallotLocatorPath(path)).toBe(expected)
+const LOCATOR_PATHS: Array<[string, boolean]> = [
+    ["/tenant/t/event/e/election/el/public-ballot-locator", true],
+    ["/tenant/t/event/e/election/el/public-ballot-locator/", true],
+    ["/tenant/t/event/e/election/el/ballot-locator", false],
+    ["/tenant/t/event/e/election/el/ballot-locator/public-ballot-locator", false],
+    ["/tenant/t/event/e/election-chooser", false],
+    ["/tenant/t/event/e/election/el/public-ballot-locator/extra", false],
+    ["/public-ballot-locator.html", false],
+]
+
+describe("parsePublicBallotLocatorPath", () => {
+    it.each(LOCATOR_PATHS)("%s -> %p", (path, isLocator) => {
+        expect(parsePublicBallotLocatorPath(path)).toEqual(
+            isLocator ? {tenantId: "t", eventId: "e", electionId: "el"} : undefined
+        )
+    })
+
+    it("reads the address that receipts carry", () => {
+        expect(parsePublicBallotLocatorPath(new URL(build()).pathname)).toEqual({
+            tenantId: "t1",
+            eventId: "e1",
+            electionId: "el1",
+        })
+    })
+})
+
+describe("the web servers", () => {
+    it("send the locator's addresses to its own page", () => {
+        const nginx = readFileSync(join(__dirname, "../../../default.conf"), "utf8")
+        const [, pattern] =
+            /location ~ (\S+) \{\s*try_files \/public-ballot-locator\.html \/index\.html;/.exec(
+                nginx
+            ) ?? []
+        const [{from, to}] = webpackConfig({}, {mode: "development"}).flatMap((config) =>
+            "devServer" in config ? config.devServer.historyApiFallback.rewrites : []
+        )
+
+        expect(to).toBe("/public-ballot-locator.html")
+        LOCATOR_PATHS.forEach(([path, isLocator]) => {
+            expect([path, new RegExp(pattern).test(path)]).toEqual([path, isLocator])
+            expect([path, from.test(path)]).toEqual([path, isLocator])
+        })
     })
 })

@@ -6,9 +6,9 @@ import React from "react"
 import {act, render, screen, waitFor} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {ThemeProvider} from "@mui/material/styles"
-import {createMemoryRouter, RouterProvider} from "react-router-dom"
-import {EPublicBallotLookupPolicy} from "@sequentech/ui-core"
+import {EPublicBallotLookupPolicy, IElectionEventPresentation} from "@sequentech/ui-core"
 import theme from "../../../ui-essentials/src/services/theme"
+import {ElectionEventConfigDocument} from "../services/ElectionEventConfig"
 import PublicBallotLocator from "./PublicBallotLocator"
 
 jest.mock("react-i18next", () => ({
@@ -23,38 +23,31 @@ jest.mock(
     () => ({
         PageLimit: jest.requireActual("../../../ui-essentials/src/components/PageLimit/PageLimit")
             .default,
-        theme: jest.requireActual("../../../ui-essentials/src/services/theme").default,
     }),
     {virtual: true}
 )
 jest.mock("../providers/SettingsContextProvider", () => {
-    const settings = {
-        globalSettings: {HASURA_URL: "http://hasura.example/v1/graphql"},
-        defaultLanguageTouched: false,
-        setDefaultLanguageTouched: () => {},
-    }
+    const settings = {globalSettings: {HASURA_URL: "http://hasura.example/v1/graphql"}}
     return {SettingsContext: require("react").createContext(settings)}
 })
-jest.mock("../hooks/useUpdateTranslation", () => ({__esModule: true, default: () => ({})}))
-jest.mock("../store/hooks", () => ({
-    useAppSelector: (selector: (state: unknown) => unknown) => selector(mockState),
-}))
 
 const BALLOT_ID = "0123456789abcdef".repeat(4)
 const OTHER_BALLOT_ID = "fedcba9876543210".repeat(4)
 const PATH = "/tenant/tenant-1/event/event-1/election/election-1/public-ballot-locator"
 
-let mockState: unknown
 const fetchMock = jest.fn()
 const originalFetch = global.fetch
 
-const setPolicy = (policy?: string) => {
-    mockState = {
-        electionEvent: {
-            "event-1": {id: "event-1", presentation: {public_ballot_lookup_policy: policy}},
-        },
-    }
-}
+const eventConfig = (
+    presentation: Partial<IElectionEventPresentation>
+): ElectionEventConfigDocument => ({
+    id: "config-1",
+    tenant_id: "tenant-1",
+    election_event_id: "event-1",
+    election_event_presentation: presentation as IElectionEventPresentation,
+})
+
+const ENABLED = eventConfig({public_ballot_lookup_policy: EPublicBallotLookupPolicy.ENABLED})
 
 const respond = (status: number, body?: unknown) =>
     fetchMock.mockResolvedValue({
@@ -68,28 +61,45 @@ const answer = (ballotStatus: string) =>
 
 const refuse = (code: string) => respond(200, {errors: [{message: "refused", extensions: {code}}]})
 
-const renderPage = (hash = "") => {
-    const router = createMemoryRouter(
-        [
-            {
-                path: "/tenant/:tenantId/event/:eventId/election/:electionId/public-ballot-locator",
-                element: <PublicBallotLocator />,
-            },
-        ],
-        {initialEntries: [`${PATH}${hash}`]}
-    )
-    const view = render(
+const renderPage = (hash = "", config: ElectionEventConfigDocument | undefined = ENABLED) =>
+    renderWith({hash, config})
+
+const renderWith = ({
+    hash,
+    config,
+    onRetry = () => {},
+}: {
+    hash: string
+    config: ElectionEventConfigDocument | undefined
+    onRetry?: () => void
+}) => {
+    window.history.replaceState(null, "", `${PATH}${hash}`)
+    return render(
         <ThemeProvider theme={theme}>
-            <RouterProvider router={router} />
+            <PublicBallotLocator
+                tenantId="tenant-1"
+                eventId="event-1"
+                electionId="election-1"
+                eventConfig={config}
+                onRetry={onRetry}
+            />
         </ThemeProvider>
     )
-    return {router, view}
+}
+
+const followPageLink = async (hash: string) => {
+    await act(async () => {
+        const changed = new Promise((resolve) =>
+            window.addEventListener("hashchange", resolve, {once: true})
+        )
+        window.location.hash = hash
+        await changed
+    })
 }
 
 beforeEach(() => {
     fetchMock.mockReset()
     global.fetch = fetchMock
-    setPolicy(EPublicBallotLookupPolicy.ENABLED)
 })
 
 afterAll(() => {
@@ -98,11 +108,13 @@ afterAll(() => {
 
 describe("PublicBallotLocator", () => {
     it.each([
-        ["the policy is disabled", () => setPolicy(EPublicBallotLookupPolicy.DISABLED)],
-        ["the policy is missing", () => setPolicy(undefined)],
-    ])("says the check is not available and sends nothing when %s", (_name, arrange) => {
-        arrange()
-        renderPage(`#${BALLOT_ID}`)
+        [
+            "the policy is disabled",
+            {public_ballot_lookup_policy: EPublicBallotLookupPolicy.DISABLED},
+        ],
+        ["the policy is missing", {}],
+    ])("says the check is not available and sends nothing when %s", (_name, presentation) => {
+        renderPage(`#${BALLOT_ID}`, eventConfig(presentation))
 
         expect(screen.getByText("publicBallotLocator.unavailable")).toBeInTheDocument()
         expect(screen.queryByRole("textbox")).toBeNull()
@@ -110,10 +122,9 @@ describe("PublicBallotLocator", () => {
     })
 
     it("offers to try again when the event config could not be loaded", async () => {
-        mockState = {electionEvent: {}}
         const user = userEvent.setup()
-        const {router} = renderPage(`#${BALLOT_ID}`)
-        const navigate = jest.spyOn(router, "navigate").mockResolvedValue()
+        const onRetry = jest.fn()
+        renderWith({hash: `#${BALLOT_ID}`, config: undefined, onRetry})
 
         expect(screen.getByText("publicBallotLocator.loadError")).toBeInTheDocument()
         expect(screen.queryByText("publicBallotLocator.unavailable")).toBeNull()
@@ -121,26 +132,21 @@ describe("PublicBallotLocator", () => {
         expect(fetchMock).not.toHaveBeenCalled()
 
         await user.click(screen.getByRole("button", {name: "publicBallotLocator.retry"}))
-        expect(navigate).toHaveBeenCalledWith(0)
+        expect(onRetry).toHaveBeenCalledTimes(1)
     })
 
     it.each([
         ["the visitor's language", {en: {name: "Board election"}, es: {name: "Elección"}}],
         ["the event's default language", {es: {name: "Board election"}}],
     ])("names the election event in %s", (_name, i18n) => {
-        mockState = {
-            electionEvent: {
-                "event-1": {
-                    id: "event-1",
-                    presentation: {
-                        i18n,
-                        language_conf: {default_language_code: "es"},
-                        public_ballot_lookup_policy: EPublicBallotLookupPolicy.ENABLED,
-                    },
-                },
-            },
-        }
-        renderPage()
+        renderPage(
+            "",
+            eventConfig({
+                i18n,
+                language_conf: {default_language_code: "es"},
+                public_ballot_lookup_policy: EPublicBallotLookupPolicy.ENABLED,
+            })
+        )
 
         expect(screen.getByText("Board election")).toBeInTheDocument()
     })
@@ -156,8 +162,7 @@ describe("PublicBallotLocator", () => {
         const [url, init] = fetchMock.mock.calls[0]
         expect(url).toBe("http://hasura.example/v1/graphql")
         expect(init.credentials).toBe("omit")
-        expect(init.headers).toEqual({"Content-Type": "application/json"})
-        expect(init.headers).not.toHaveProperty("Authorization")
+        expect(init).not.toHaveProperty("headers")
         expect(JSON.parse(init.body).variables).toEqual({
             tenant_id: "tenant-1",
             election_event_id: "event-1",
@@ -168,14 +173,14 @@ describe("PublicBallotLocator", () => {
 
     it("explains why a ballot may not be found", async () => {
         answer("not-found")
-        const {view} = renderPage(`#${BALLOT_ID}`)
+        const {container} = renderPage(`#${BALLOT_ID}`)
 
         expect(
             await screen.findByText(`publicBallotLocator.notFound ${BALLOT_ID}`)
         ).toBeInTheDocument()
         expect(screen.getByText("publicBallotLocator.notFoundReasons")).toBeInTheDocument()
         expect(screen.getByText("publicBallotLocator.notFoundOtherElection")).toBeInTheDocument()
-        expect(view.container.querySelector(".public-ballot-locator-failure")).not.toBeNull()
+        expect(container.querySelector(".public-ballot-locator-failure")).not.toBeNull()
     })
 
     it.each([
@@ -223,10 +228,10 @@ describe("PublicBallotLocator", () => {
 
     it("keeps the result and the input when a page link changes the fragment", async () => {
         answer("found")
-        const {router} = renderPage(`#${BALLOT_ID}`)
+        renderPage(`#${BALLOT_ID}`)
         await screen.findByText(`publicBallotLocator.found ${BALLOT_ID}`)
 
-        await act(() => router.navigate({pathname: PATH, hash: "#main-content"}))
+        await followPageLink("#main-content")
 
         expect(screen.getByRole("alert")).toHaveTextContent("")
         expect(screen.getByRole("textbox")).toHaveValue(BALLOT_ID)
@@ -237,8 +242,8 @@ describe("PublicBallotLocator", () => {
     it("still checks a Ballot ID typed after a page link changed the fragment", async () => {
         answer("found")
         const user = userEvent.setup()
-        const {router} = renderPage()
-        await act(() => router.navigate({pathname: PATH, hash: "#main-content"}))
+        renderPage()
+        await followPageLink("#main-content")
         expect(screen.getByRole("alert")).toHaveTextContent("")
         expect(screen.getByRole("textbox")).toHaveValue("")
 
@@ -248,7 +253,7 @@ describe("PublicBallotLocator", () => {
         expect(
             await screen.findByText(`publicBallotLocator.found ${OTHER_BALLOT_ID}`)
         ).toBeInTheDocument()
-        expect(router.state.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
+        expect(window.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
     })
 
     it.each([
@@ -269,8 +274,9 @@ describe("PublicBallotLocator", () => {
     it("puts a typed Ballot ID in the fragment and checks it", async () => {
         answer("not-found")
         const user = userEvent.setup()
-        const {router} = renderPage(`#${BALLOT_ID}`)
+        renderPage(`#${BALLOT_ID}`)
         await screen.findByText(`publicBallotLocator.notFound ${BALLOT_ID}`)
+        const historyLength = window.history.length
 
         answer("found")
         const input = screen.getByRole("textbox")
@@ -281,10 +287,10 @@ describe("PublicBallotLocator", () => {
         expect(
             await screen.findByText(`publicBallotLocator.found ${OTHER_BALLOT_ID}`)
         ).toBeInTheDocument()
-        expect(router.state.location.pathname).toBe(PATH)
-        expect(router.state.location.search).toBe("")
-        expect(router.state.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
-        expect(router.state.historyAction).toBe("REPLACE")
+        expect(window.location.pathname).toBe(PATH)
+        expect(window.location.search).toBe("")
+        expect(window.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
+        expect(window.history).toHaveLength(historyLength)
         expect(fetchMock).toHaveBeenCalledTimes(2)
         expect(JSON.parse(fetchMock.mock.calls[1][1].body).variables.ballot_id).toBe(
             OTHER_BALLOT_ID

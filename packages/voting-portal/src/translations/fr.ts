@@ -3,6 +3,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Aller au contenu principal",
+    helpAbout: "Aide à propos de {{topic}}",
+    copyToClipboard: "Copier {{label}} dans le presse-papiers",
+    previewMaterial: "Aperçu de {{title}}",
+    ballotsTable: "Bulletins",
+    ballotLocatorTabs: "Sections du localisateur de bulletin",
+    ballotIdLabel: "Identifiant de vote",
+    votingProgress: "Progression du vote",
+    stepOf: "Étape {{current}} sur {{total}}",
+    selectUpTo_one: "Sélectionnez jusqu'à {{count}} option",
+    selectUpTo_many: "Sélectionnez jusqu'à {{count}} options",
+    selectUpTo_other: "Sélectionnez jusqu'à {{count}} options",
+    selectExactly_one: "Sélectionnez {{count}} option",
+    selectExactly_many: "Sélectionnez {{count}} options",
+    selectExactly_other: "Sélectionnez {{count}} options",
+    selectBetween: "Sélectionnez entre {{min}} et {{max}} options",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Développé par <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Vérifiez que votre bulletin est dans l'urne",
+    description:
+        "Saisissez l'identifiant de bulletin indiqué sur votre reçu pour vérifier que votre bulletin est enregistré dans l'urne. Vous n'avez pas besoin de vous connecter.",
+    note: "Cette vérification indique seulement si le bulletin est enregistré. Elle ne montre rien de son contenu.",
+    placeholder: "Identifiant de bulletin de 64 caractères",
+    check: "Vérifier",
+    checking: "Vérification en cours…",
+    invalidBallotId:
+        "Un identifiant de bulletin comporte 64 caractères : les chiffres de 0 à 9 et les lettres de a à f. Vérifiez que vous l'avez copié en entier.",
+    found: "Votre bulletin est enregistré dans l'urne. Identifiant de bulletin : {{ballotId}}",
+    notFound:
+        "Aucun bulletin portant l'identifiant {{ballotId}} n'est enregistré dans l'urne de cette élection.",
+    notFoundReasons:
+        "Vérifiez que l'identifiant de bulletin est correctement saisi. Notez aussi qu'un bulletin audité n'est jamais dans l'urne : auditer un bulletin l'annule au lieu de le déposer, de sorte que seul l'identifiant du bulletin déposé ensuite peut être trouvé.",
+    notFoundOtherElection:
+        "Cette page vérifie uniquement l'élection du lien ou du code QR que vous avez ouvert. Si vous avez voté à plusieurs élections, utilisez le lien ou le code QR du reçu du bulletin que vous souhaitez vérifier.",
+    invalidLink:
+        "Ce lien n'est pas valide. Ouvrez de nouveau le lien ou scannez de nouveau le code QR de votre reçu.",
+    error: "Votre bulletin n'a pas pu être vérifié pour le moment. Veuillez réessayer plus tard.",
+    unavailable: "Cette vérification n'est pas disponible pour cette élection.",
+    loadError:
+        "Les informations sur cette élection n'ont pas pu être chargées. Vérifiez votre connexion et réessayez. Si le problème persiste, vérifiez que le lien est complet.",
+    retry: "Réessayer",
+}
+
 const frenchTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +60,7 @@ const frenchTranslation: TranslationType = {
             showMore: "Afficher plus",
             showLess: "Afficher moins",
         },
-        a11y: {
-            skipToContent: "Aller au contenu principal",
-            helpAbout: "Aide à propos de {{topic}}",
-            copyToClipboard: "Copier {{label}} dans le presse-papiers",
-            previewMaterial: "Aperçu de {{title}}",
-            ballotsTable: "Bulletins",
-            ballotLocatorTabs: "Sections du localisateur de bulletin",
-            ballotIdLabel: "Identifiant de vote",
-            votingProgress: "Progression du vote",
-            stepOf: "Étape {{current}} sur {{total}}",
-            selectUpTo_one: "Sélectionnez jusqu'à {{count}} option",
-            selectUpTo_many: "Sélectionnez jusqu'à {{count}} options",
-            selectUpTo_other: "Sélectionnez jusqu'à {{count}} options",
-            selectExactly_one: "Sélectionnez {{count}} option",
-            selectExactly_many: "Sélectionnez {{count}} options",
-            selectExactly_other: "Sélectionnez {{count}} options",
-            selectBetween: "Sélectionnez entre {{min}} et {{max}} options",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Masquer la liste {{listTitle}}",
             showCandidates: "Afficher les candidats",
@@ -45,9 +78,7 @@ const frenchTranslation: TranslationType = {
             confirmation: "Confirmation",
             audit: "Auditer",
         },
-        footer: {
-            poweredBy: "Développé par <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -548,31 +579,7 @@ const frenchTranslation: TranslationType = {
                 cleared: "Sélections effacées pour {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Vérifiez que votre bulletin est dans l'urne",
-            description:
-                "Saisissez l'identifiant de bulletin indiqué sur votre reçu pour vérifier que votre bulletin est enregistré dans l'urne. Vous n'avez pas besoin de vous connecter.",
-            note: "Cette vérification indique seulement si le bulletin est enregistré. Elle ne montre rien de son contenu.",
-            placeholder: "Identifiant de bulletin de 64 caractères",
-            check: "Vérifier",
-            checking: "Vérification en cours…",
-            invalidBallotId:
-                "Un identifiant de bulletin comporte 64 caractères : les chiffres de 0 à 9 et les lettres de a à f. Vérifiez que vous l'avez copié en entier.",
-            found: "Votre bulletin est enregistré dans l'urne. Identifiant de bulletin : {{ballotId}}",
-            notFound:
-                "Aucun bulletin portant l'identifiant {{ballotId}} n'est enregistré dans l'urne de cette élection.",
-            notFoundReasons:
-                "Vérifiez que l'identifiant de bulletin est correctement saisi. Notez aussi qu'un bulletin audité n'est jamais dans l'urne : auditer un bulletin l'annule au lieu de le déposer, de sorte que seul l'identifiant du bulletin déposé ensuite peut être trouvé.",
-            notFoundOtherElection:
-                "Cette page vérifie uniquement l'élection du lien ou du code QR que vous avez ouvert. Si vous avez voté à plusieurs élections, utilisez le lien ou le code QR du reçu du bulletin que vous souhaitez vérifier.",
-            invalidLink:
-                "Ce lien n'est pas valide. Ouvrez de nouveau le lien ou scannez de nouveau le code QR de votre reçu.",
-            error: "Votre bulletin n'a pas pu être vérifié pour le moment. Veuillez réessayer plus tard.",
-            unavailable: "Cette vérification n'est pas disponible pour cette élection.",
-            loadError:
-                "Les informations sur cette élection n'ont pas pu être chargées. Vérifiez votre connexion et réessayez. Si le problème persiste, vérifiez que le lien est complet.",
-            retry: "Réessayer",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Localisez votre bulletin de vote",
             titleResult: "Résultat de la recherche de votre Bulletin",

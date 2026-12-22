@@ -2,17 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {gql, TypedDocumentNode} from "@apollo/client"
-import {PublicLocateBallotQuery, PublicLocateBallotQueryVariables} from "../gql/graphql"
-
 /**
  * Hasura's action for the public check. It is sent without a token, so Hasura
- * runs it as its unauthorized role.
+ * runs it as its unauthorized role. It is plain text because the public page
+ * doesn't load Apollo Client.
  */
-export const PUBLIC_LOCATE_BALLOT: TypedDocumentNode<
-    PublicLocateBallotQuery,
-    PublicLocateBallotQueryVariables
-> = gql`
+export const PUBLIC_LOCATE_BALLOT = /* GraphQL */ `
     query PublicLocateBallot(
         $tenant_id: String!
         $election_event_id: String!

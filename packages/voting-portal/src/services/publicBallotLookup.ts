@@ -2,7 +2,6 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {print} from "graphql"
 import {PublicLocateBallotQueryVariables} from "../gql/graphql"
 import {PUBLIC_LOCATE_BALLOT} from "../queries/PublicLocateBallot"
 
@@ -79,11 +78,12 @@ export const lookUpPublicBallot = async (
         ballot_id: ballotId,
     }
     try {
+        // Without a content type the browser sends the body as plain text, which
+        // Hasura accepts and which needs no preflight request.
         const response = await fetch(hasuraUrl, {
             method: "POST",
-            headers: {"Content-Type": "application/json"},
             credentials: "omit",
-            body: JSON.stringify({query: print(PUBLIC_LOCATE_BALLOT), variables}),
+            body: JSON.stringify({query: PUBLIC_LOCATE_BALLOT, variables}),
             signal,
         })
         if (!response.ok) {

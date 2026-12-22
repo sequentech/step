@@ -11,13 +11,28 @@ import {getKioskAwareUrl} from "./kioskUrls"
 
 export const PUBLIC_BALLOT_LOCATOR_SEGMENT = "public-ballot-locator"
 
+// The web server matches the same addresses to serve the locator's own page.
 const PUBLIC_BALLOT_LOCATOR_ROUTE = new RegExp(
-    `^/tenant/[^/]+/event/[^/]+/election/[^/]+/${PUBLIC_BALLOT_LOCATOR_SEGMENT}/?$`
+    `^/tenant/([^/]+)/event/([^/]+)/election/([^/]+)/${PUBLIC_BALLOT_LOCATOR_SEGMENT}/?$`
 )
 
-/** Whether the path is the public locator, which needs no login. */
-export const isPublicBallotLocatorPath = (pathname: string): boolean =>
-    PUBLIC_BALLOT_LOCATOR_ROUTE.test(pathname)
+/** The election whose ballot box a public locator checks. */
+export interface PublicBallotLocatorParams {
+    tenantId: string
+    eventId: string
+    electionId: string
+}
+
+export const parsePublicBallotLocatorPath = (
+    pathname: string
+): PublicBallotLocatorParams | undefined => {
+    const match = PUBLIC_BALLOT_LOCATOR_ROUTE.exec(pathname)
+    if (!match) {
+        return undefined
+    }
+    const [, tenantId, eventId, electionId] = match
+    return {tenantId, eventId, electionId}
+}
 
 /** The public check is offered when the election event allows it. */
 export const isPublicBallotLookupAvailable = (

@@ -1,9 +1,56 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
-
-import BallotLocator from "../routes/BallotLocator"
-
 // SPDX-License-Identifier: AGPL-3.0-only
+
+// The public ballot check loads these sections on their own.
+export const a11y = {
+    skipToContent: "Skip to main content",
+    helpAbout: "Help about {{topic}}",
+    copyToClipboard: "Copy {{label}} to clipboard",
+    previewMaterial: "Preview {{title}}",
+    ballotsTable: "Ballots",
+    ballotLocatorTabs: "Ballot locator sections",
+    ballotIdLabel: "Ballot ID",
+    votingProgress: "Voting progress",
+    stepOf: "Step {{current}} of {{total}}",
+    selectUpTo_one: "Select up to {{count}} option",
+    selectUpTo_many: "Select up to {{count}} options",
+    selectUpTo_other: "Select up to {{count}} options",
+    selectExactly_one: "Select {{count}} option",
+    selectExactly_many: "Select {{count}} options",
+    selectExactly_other: "Select {{count}} options",
+    selectBetween: "Select between {{min}} and {{max}} options",
+}
+
+export const footer = {
+    poweredBy: "Powered by <1></1>",
+}
+
+export const publicBallotLocator = {
+    title: "Check that your ballot is in the ballot box",
+    description:
+        "Enter the Ballot ID shown on your receipt to check that your ballot is recorded in the ballot box. You don't need to log in.",
+    note: "This check only shows whether the ballot is recorded. It shows nothing about its content.",
+    placeholder: "The 64-character Ballot ID",
+    check: "Check",
+    checking: "Checking…",
+    invalidBallotId:
+        "A Ballot ID has 64 characters, using the digits 0 to 9 and the letters a to f. Check that you copied all of it.",
+    found: "Your ballot is recorded in the ballot box. Ballot ID: {{ballotId}}",
+    notFound:
+        "No ballot with the Ballot ID {{ballotId}} is recorded in the ballot box of this election.",
+    notFoundReasons:
+        "Check that the Ballot ID was typed correctly. Also note that an audited ballot is never in the ballot box: auditing a ballot spoils it instead of casting it, so only the Ballot ID of the ballot you cast afterwards can be found.",
+    notFoundOtherElection:
+        "This page checks only the election of the link or QR code you opened. If you voted in more than one election, use the link or QR code on the receipt of the ballot you want to check.",
+    invalidLink: "This link is not valid. Open the link or scan the QR code on your receipt again.",
+    error: "Your ballot could not be checked right now. Please try again later.",
+    unavailable: "This check is not available for this election.",
+    loadError:
+        "The information about this election could not be loaded. Check your connection and try again. If it still fails, check that the link is complete.",
+    retry: "Try again",
+}
+
 const englishTranslation = {
     translations: {
         common: {
@@ -11,24 +58,7 @@ const englishTranslation = {
             showMore: "Show More",
             showLess: "Show Less",
         },
-        a11y: {
-            skipToContent: "Skip to main content",
-            helpAbout: "Help about {{topic}}",
-            copyToClipboard: "Copy {{label}} to clipboard",
-            previewMaterial: "Preview {{title}}",
-            ballotsTable: "Ballots",
-            ballotLocatorTabs: "Ballot locator sections",
-            ballotIdLabel: "Ballot ID",
-            votingProgress: "Voting progress",
-            stepOf: "Step {{current}} of {{total}}",
-            selectUpTo_one: "Select up to {{count}} option",
-            selectUpTo_many: "Select up to {{count}} options",
-            selectUpTo_other: "Select up to {{count}} options",
-            selectExactly_one: "Select {{count}} option",
-            selectExactly_many: "Select {{count}} options",
-            selectExactly_other: "Select {{count}} options",
-            selectBetween: "Select between {{min}} and {{max}} options",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Toggle list {{listTitle}}",
             showCandidates: "Show candidates",
@@ -49,9 +79,7 @@ const englishTranslation = {
             confirmation: "Confirmation",
             audit: "Audit",
         },
-        footer: {
-            poweredBy: "Powered by <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -545,31 +573,7 @@ const englishTranslation = {
                 cleared: "Selections cleared for {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Check that your ballot is in the ballot box",
-            description:
-                "Enter the Ballot ID shown on your receipt to check that your ballot is recorded in the ballot box. You don't need to log in.",
-            note: "This check only shows whether the ballot is recorded. It shows nothing about its content.",
-            placeholder: "The 64-character Ballot ID",
-            check: "Check",
-            checking: "Checking…",
-            invalidBallotId:
-                "A Ballot ID has 64 characters, using the digits 0 to 9 and the letters a to f. Check that you copied all of it.",
-            found: "Your ballot is recorded in the ballot box. Ballot ID: {{ballotId}}",
-            notFound:
-                "No ballot with the Ballot ID {{ballotId}} is recorded in the ballot box of this election.",
-            notFoundReasons:
-                "Check that the Ballot ID was typed correctly. Also note that an audited ballot is never in the ballot box: auditing a ballot spoils it instead of casting it, so only the Ballot ID of the ballot you cast afterwards can be found.",
-            notFoundOtherElection:
-                "This page checks only the election of the link or QR code you opened. If you voted in more than one election, use the link or QR code on the receipt of the ballot you want to check.",
-            invalidLink:
-                "This link is not valid. Open the link or scan the QR code on your receipt again.",
-            error: "Your ballot could not be checked right now. Please try again later.",
-            unavailable: "This check is not available for this election.",
-            loadError:
-                "The information about this election could not be loaded. Check your connection and try again. If it still fails, check that the link is complete.",
-            retry: "Try again",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Find your Ballot",
             titleResult: "Your Ballot Lookup Results",

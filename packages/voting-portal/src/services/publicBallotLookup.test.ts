@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {print} from "graphql"
+import {parse} from "graphql"
 import {PUBLIC_LOCATE_BALLOT} from "../queries/PublicLocateBallot"
 import {
     EPublicBallotLookupError,
@@ -68,9 +68,8 @@ describe("lookUpPublicBallot", () => {
         expect(url).toBe("http://hasura.example/v1/graphql")
         expect(init.method).toBe("POST")
         expect(init.credentials).toBe("omit")
-        expect(init.headers).toEqual({"Content-Type": "application/json"})
         expect(JSON.parse(init.body)).toEqual({
-            query: print(PUBLIC_LOCATE_BALLOT),
+            query: PUBLIC_LOCATE_BALLOT,
             variables: {
                 tenant_id: "tenant-1",
                 election_event_id: "event-1",
@@ -78,6 +77,22 @@ describe("lookUpPublicBallot", () => {
                 ballot_id: BALLOT_ID,
             },
         })
+    })
+
+    it("needs no preflight request", async () => {
+        const fetchMock = respond(200, answer("found"))
+        global.fetch = fetchMock
+
+        await lookUpPublicBallot(REQUEST)
+
+        const [url, init] = fetchMock.mock.calls[0]
+        const {headers} = new Request(url, init)
+        expect(Array.from(headers.keys())).toEqual(["content-type"])
+        expect(headers.get("content-type")).toMatch(/^text\/plain/)
+    })
+
+    it("sends one valid query", () => {
+        expect(parse(PUBLIC_LOCATE_BALLOT).definitions).toHaveLength(1)
     })
 
     it.each([
