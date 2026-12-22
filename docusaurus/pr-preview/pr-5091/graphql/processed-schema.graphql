@@ -345,10 +345,6 @@ type ExportElectionEventOutput {
   task_execution: tasks_execution_type!
 }
 
-type ExportIdpAreaMappingOutput {
-  document_id: String!
-}
-
 type ExportLogsOutput {
   document_id: String!
   task_execution: tasks_execution_type
@@ -439,10 +435,6 @@ type GenerateTemplateOutput {
 type GetBallotPublicationChangesOutput {
   current: BallotPublicationStyles!
   previous: BallotPublicationStyles
-}
-
-type GetIdpAreaMappingsOutput {
-  mappings: [IdpAreaMapping!]!
 }
 
 input GetManualVerificationInput {
@@ -549,64 +541,6 @@ type GetUsersOutput {
 
 type IdOutput {
   id: String!
-}
-
-type IdpAreaMapping {
-  error: String
-  idp_alias: String!
-  key_count: Int!
-  mapped_area_count: Int!
-  mapper_id: String!
-  mapper_name: String!
-  separator: String!
-  sources: [String!]!
-  storage: IdpAreaMappingStorage!
-  unknown_area_count: Int!
-  unmapped_area_count: Int!
-}
-
-type IdpAreaMappingError {
-  kind: IdpAreaMappingErrorKind!
-  line: Int
-  value: String!
-}
-
-enum IdpAreaMappingErrorKind {
-  AMBIGUOUS_AREA_NAME
-  AREA_NAME_MISMATCH
-  CONFLICTING_KEY
-  EMPTY_FILE
-  FILE_TOO_LARGE
-  INVALID_KEY
-  MALFORMED_ROW
-  MISSING_COLUMNS
-  OVERLAPPING_RANGE
-  SHARED_TABLE
-  UNKNOWN_AREA
-}
-
-type IdpAreaMappingImport {
-  applied: Boolean!
-  error_count: Int!
-  errors: [IdpAreaMappingError!]!
-  key_count: Int!
-  mapped_area_count: Int!
-  unmapped_area_count: Int!
-}
-
-enum IdpAreaMappingImportMode {
-  APPLY
-  VALIDATE
-}
-
-type IdpAreaMappingMatch {
-  area_id: String
-  area_name: String
-}
-
-enum IdpAreaMappingStorage {
-  MAPPER
-  REALM
 }
 
 type ImportCertificateAuthorityOutput {
@@ -1846,8 +1780,6 @@ type mutation_root {
   export_election_event(election_event_id: String, export_configurations: ExportOptions): ExportElectionEventOutput
   export_election_event_logs(election_event_id: String!, format: String!): ExportLogsOutput
   export_election_event_tasks(election_event_id: String): ExportTasksOutput
-  """export an identity provider area table as CSV"""
-  export_idp_area_mapping(election_event_id: String!, idp_alias: String!, mapper_id: String!): ExportIdpAreaMappingOutput
   export_tally_results(election_event_id: String!, tally_session_id: String!): ExportTallyResultsOutput
   export_tasks_execution(election_event_id: String!, tenant_id: String!): ExportTasksExecutionOutput
   export_template(election_event_id: String, election_id: String, tenant_id: String!): ExportTemplateOutput
@@ -1876,8 +1808,6 @@ type mutation_root {
   import_certificate_authority(election_event_id: uuid!, pem_content: String!): ImportCertificateAuthorityOutput
   """import_election_event"""
   import_election_event(check_only: Boolean, document_id: String!, password: String, sha256: String, tenant_id: String!): OptionalImportEvent
-  """check or replace an identity provider area table"""
-  import_idp_area_mapping(document_id: String!, election_event_id: String!, idp_alias: String!, mapper_id: String!, mode: IdpAreaMappingImportMode!, sha256: String): IdpAreaMappingImport
   import_templates(document_id: String!, sha256: String, tenant_id: String!): templateOutput
   import_tenant_config(document_id: String!, import_configurations: ImportOptions, sha256: String, tenant_id: String!): ImportTenantOutput
   import_users(document_id: String!, election_event_id: String, sha256: String, tenant_id: String!): taskOutput
@@ -5199,8 +5129,6 @@ type query_root {
   getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
   get_ballot_files_urls(election_event_id: String!): jsonb!
   get_document_password(document_id: String!): DocumentPasswordOutput!
-  """list the tables that map identity provider values to areas"""
-  get_idp_area_mappings(election_event_id: String!): GetIdpAreaMappingsOutput!
   """list permissions"""
   get_permissions(body: GetPermissionsInput!): GetPermissionsOutput!
   get_realm_attributes(election_event_id: String!): GetRealmAttributesOutput!
@@ -5222,8 +5150,6 @@ type query_root {
   list_user_roles(election_event_id: String, tenant_id: String!, user_id: String!): [KeycloakRole!]!
   """log an event in immudb"""
   logEvent(body: String!, election_event_id: String!, message_type: String!, user_id: String): LogEventOutput
-  """area that a key of an identity provider maps to"""
-  match_idp_area_key(election_event_id: String!, idp_alias: String!, key: String!, mapper_id: String!): IdpAreaMappingMatch!
   """
   Resolve the active results website publication for authenticated viewers
   """
