@@ -55,7 +55,7 @@ impl PgLock {
 
     /// Fails with [`lock::LockHeldError`] when another holder has the lock,
     /// which is logged at DEBUG; any other failure is logged at ERROR.
-    #[instrument]
+    #[instrument(skip_all, fields(key = %key, value = %value))]
     pub async fn acquire(
         key: String,
         value: String,
