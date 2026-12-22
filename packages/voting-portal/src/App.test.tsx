@@ -22,6 +22,9 @@ jest.mock(
     () => ({
         Footer: () => null,
         Header: () => null,
+        PresentationStyles: jest.requireActual(
+            "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
         PageBanner: ({children}: any) => <main>{children}</main>,
     }),
     {virtual: true}

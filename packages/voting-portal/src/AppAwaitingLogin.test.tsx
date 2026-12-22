@@ -26,6 +26,9 @@ jest.mock("@sequentech/ui-core", () => ({
 jest.mock(
     "@sequentech/ui-essentials",
     () => ({
+        PresentationStyles: jest.requireActual(
+            "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
         Footer: () => <footer>Default footer</footer>,
         Header: ({userProfile, logoutFn}: {userProfile?: unknown; logoutFn?: unknown}) => (
             <header data-profile={!!userProfile} data-logout={!!logoutFn}>

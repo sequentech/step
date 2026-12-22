@@ -32,6 +32,9 @@ jest.mock(
             Header: ({logoUrl}: {logoUrl?: string}) =>
                 createElement("header", {"data-logo": logoUrl}),
             NotFoundScreen: () => null,
+            PresentationStyles: jest.requireActual(
+                "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+            ).default,
             PageBanner: ({children}: React.PropsWithChildren) =>
                 createElement("main", null, children),
         }
@@ -84,6 +87,7 @@ const presentation = (css: string) => ({election_event_presentation: {css}})
 const unsafeCss = (source: string) => `
     background-image: url(https://${source}.example/image.png);
     .candidate::after { content: "${source}"; }
+    .header { width: fil "x;background-image:url(https://${source}.example/image.png);y" a-b; }
 `
 
 const renderApp = () =>
