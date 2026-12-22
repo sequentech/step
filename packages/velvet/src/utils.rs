@@ -19,8 +19,8 @@ pub fn parse_file<T: for<'a> Deserialize<'a>>(mut file: File) -> Result<T> {
     let mut contents = String::new();
     file.read_to_string(&mut contents)?;
 
-    deserialize_str(&contents).map_err(|err| {
-        Error::UnexpectedError(format!("Parse error: {:?} . Contents {contents}", err))
+    deserialize_str(&contents).map_err(|_| {
+        Error::UnexpectedError("Parse error: failed to deserialize input file".to_string())
     })
 }
 
