@@ -927,7 +927,7 @@ const basqueTranslation: TranslationType = {
                 importError: "Errorea eremu-esleipena inportatzean",
                 importSuccess: "Eremu-esleipena ordeztu da",
                 fileFormat:
-                    "CSV fitxategiak key zutabea eta area_id edo area_name zutabea behar ditu. Gakoa tarte bat izan daiteke, adibidez 09:0001..0420.",
+                    "CSV fitxategiak key eta area_id zutabeak behar ditu. Gakoa tarte bat izan daiteke, adibidez 09:0001..0420.",
                 fileErrors:
                     "Fitxategiak erroreak ditu, beraz ez da ezer aldatu. Erroreak: {{errors}}.",
                 line: "{{line}}. lerroa:",
@@ -940,15 +940,12 @@ const basqueTranslation: TranslationType = {
                     ok: "Ordeztu",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "Fitxategiak key zutabea eta area_id edo area_name zutabea behar ditu.",
+                    MISSING_COLUMNS: "Fitxategiak key eta area_id zutabeak behar ditu.",
                     MALFORMED_ROW: "Errenkadak gako bat eta eremu bat behar ditu.",
                     INVALID_KEY: "'{{value}}' gakoa ez da baliozkoa.",
                     CONFLICTING_KEY: "'{{value}}' gakoa beste eremu bati esleituta dago.",
                     OVERLAPPING_RANGE: "'{{value}}' tartea beste tarte batekin gainjartzen da.",
                     UNKNOWN_AREA: "'{{value}}' eremua ez dago hauteskunde-ekitaldi honetan.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Hainbat eremuk '{{value}}' izena dute. Erabili area_id zutabea.",
                     AREA_NAME_MISMATCH: "'{{value}}' izena ez dagokio area_id zutabeko eremuari.",
                     EMPTY_FILE: "Fitxategiak ez du errenkadarik.",
                     FILE_TOO_LARGE: "Esleipena handiegia da.",

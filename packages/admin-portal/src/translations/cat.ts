@@ -937,7 +937,7 @@ const catalanTranslation: TranslationType = {
                 importError: "Error en importar l'assignació d'àrees",
                 importSuccess: "Assignació d'àrees reemplaçada",
                 fileFormat:
-                    "El fitxer CSV necessita una columna key i una columna area_id o area_name. Una clau pot ser un rang, com ara 09:0001..0420.",
+                    "El fitxer CSV necessita una columna key i una columna area_id. Una clau pot ser un rang, com ara 09:0001..0420.",
                 fileErrors:
                     "El fitxer té errors, així que no s'ha canviat res. Errors: {{errors}}.",
                 line: "Línia {{line}}:",
@@ -950,15 +950,12 @@ const catalanTranslation: TranslationType = {
                     ok: "Reemplaça",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "El fitxer necessita una columna key i una columna area_id o area_name.",
+                    MISSING_COLUMNS: "El fitxer necessita una columna key i una columna area_id.",
                     MALFORMED_ROW: "La fila necessita una clau i una àrea.",
                     INVALID_KEY: "La clau '{{value}}' no és vàlida.",
                     CONFLICTING_KEY: "La clau '{{value}}' ja està assignada a una altra àrea.",
                     OVERLAPPING_RANGE: "El rang '{{value}}' se solapa amb un altre rang.",
                     UNKNOWN_AREA: "L'àrea '{{value}}' no és en aquest esdeveniment electoral.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Diverses àrees es diuen '{{value}}'. Fes servir la columna area_id.",
                     AREA_NAME_MISMATCH: "El nom '{{value}}' no correspon a l'àrea d'area_id.",
                     EMPTY_FILE: "El fitxer no té files.",
                     FILE_TOO_LARGE: "L'assignació és massa gran.",

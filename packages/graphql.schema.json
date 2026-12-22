@@ -4993,12 +4993,6 @@
         "interfaces": null,
         "enumValues": [
           {
-            "name": "AMBIGUOUS_AREA_NAME",
-            "description": null,
-            "isDeprecated": false,
-            "deprecationReason": null
-          },
-          {
             "name": "AREA_NAME_MISMATCH",
             "description": null,
             "isDeprecated": false,

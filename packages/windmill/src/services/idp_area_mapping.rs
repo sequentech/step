@@ -90,7 +90,6 @@ pub enum IdpAreaMappingErrorKind {
     CONFLICTING_KEY,
     OVERLAPPING_RANGE,
     UNKNOWN_AREA,
-    AMBIGUOUS_AREA_NAME,
     AREA_NAME_MISMATCH,
     EMPTY_FILE,
     FILE_TOO_LARGE,
@@ -196,11 +195,16 @@ fn describe(
     }
 }
 
-fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
-    let names: HashMap<&str, &str> = areas
+/// Names of the areas by id.
+fn area_names(areas: &[Area]) -> HashMap<&str, &str> {
+    areas
         .iter()
         .map(|area| (area.id.as_str(), area.name.as_deref().unwrap_or_default()))
-        .collect();
+        .collect()
+}
+
+fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
+    let names = area_names(areas);
     let mut writer = csv::Writer::from_writer(vec![]);
     writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
     for row in table.rows() {
@@ -213,56 +217,29 @@ fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
 }
 
-/// Finds the event's area that a row names by id, name or both.
-struct AreaFinder<'a> {
-    by_id: HashMap<&'a str, &'a str>,
-    by_name: HashMap<&'a str, Vec<&'a str>>,
+/// The event's area of a row, whose `area_name` is optional.
+fn find_area<'a>(
+    names: &HashMap<&'a str, &'a str>,
+    id: &str,
+    name: &str,
+) -> Result<&'a str, (IdpAreaMappingErrorKind, String)> {
+    if id.is_empty() {
+        return Err((IdpAreaMappingErrorKind::MALFORMED_ROW, String::new()));
+    }
+    let (id, area_name) = names
+        .get_key_value(id.to_ascii_lowercase().as_str())
+        .ok_or_else(|| (IdpAreaMappingErrorKind::UNKNOWN_AREA, id.to_string()))?;
+    // An edited name next to the old id would otherwise be ignored.
+    if !name.is_empty() && name != area_name.trim() {
+        return Err((
+            IdpAreaMappingErrorKind::AREA_NAME_MISMATCH,
+            name.to_string(),
+        ));
+    }
+    Ok(id)
 }
 
-impl<'a> AreaFinder<'a> {
-    fn new(areas: &'a [Area]) -> Self {
-        let mut by_id = HashMap::new();
-        let mut by_name: HashMap<&str, Vec<&str>> = HashMap::new();
-        for area in areas {
-            let name = area.name.as_deref().unwrap_or_default().trim();
-            by_id.insert(area.id.as_str(), name);
-            by_name.entry(name).or_default().push(&area.id);
-        }
-        Self { by_id, by_name }
-    }
-
-    fn find(&self, id: &str, name: &str) -> Result<&'a str, (IdpAreaMappingErrorKind, String)> {
-        let unknown = |value: &str| (IdpAreaMappingErrorKind::UNKNOWN_AREA, value.to_string());
-        if !id.is_empty() {
-            let (id, area_name) = self
-                .by_id
-                .get_key_value(id.to_ascii_lowercase().as_str())
-                .ok_or_else(|| unknown(id))?;
-            // An edited name next to the old id would otherwise be ignored.
-            return if name.is_empty() || name == *area_name {
-                Ok(id)
-            } else {
-                Err((
-                    IdpAreaMappingErrorKind::AREA_NAME_MISMATCH,
-                    name.to_string(),
-                ))
-            };
-        }
-        if name.is_empty() {
-            return Err((IdpAreaMappingErrorKind::MALFORMED_ROW, String::new()));
-        }
-        match self.by_name.get(name).map(Vec::as_slice) {
-            Some([id]) => Ok(id),
-            Some(_) => Err((
-                IdpAreaMappingErrorKind::AMBIGUOUS_AREA_NAME,
-                name.to_string(),
-            )),
-            None => Err(unknown(name)),
-        }
-    }
-}
-
-/// Reads a CSV file with a `key` column and an `area_id` or `area_name` one.
+/// Reads a CSV file with the columns `key` and `area_id`.
 fn read_csv(
     file: impl Read,
     areas: &[Area],
@@ -286,7 +263,7 @@ fn read_csv(
         column(AREA_ID_COLUMN),
         column(AREA_NAME_COLUMN),
     );
-    if key_column.is_none() || (id_column.is_none() && name_column.is_none()) {
+    if key_column.is_none() || id_column.is_none() {
         errors.push(IdpAreaMappingError {
             line: Some(1),
             kind: IdpAreaMappingErrorKind::MISSING_COLUMNS,
@@ -295,7 +272,7 @@ fn read_csv(
         return (table, errors);
     }
 
-    let finder = AreaFinder::new(areas);
+    let names = area_names(areas);
     let mut row_lines = vec![];
     for record in reader.records() {
         let record = match record {
@@ -316,8 +293,7 @@ fn read_csv(
                 .unwrap_or_default()
         };
         let key = field(key_column);
-        let added = finder
-            .find(field(id_column), field(name_column))
+        let added = find_area(&names, field(id_column), field(name_column))
             .and_then(|area| add_key(&mut table, key, area));
         if let Err((kind, value)) = added {
             errors.push(IdpAreaMappingError { line, kind, value });
@@ -605,18 +581,19 @@ mod tests {
     }
 
     #[test]
-    fn reads_areas_by_id_or_name() {
+    fn reads_areas_by_id() {
         let (table, errors) = read(&format!(
             "\u{feff}key,area_id,area_name\n\
              09:0001..0420,{},\n\
-             09:0500,,South\n\
-             10:0001,{NORTH},\"North, upper\"\n",
+             09:0500,{SOUTH},\n\
+             10:0001,{NORTH},\"North, upper\"\n\
+             11:0001,{TWIN_B},Twin\n",
             NORTH.to_uppercase()
         ));
         assert_eq!(errors, []);
         assert_eq!(
             table.to_text(),
-            format!("{NORTH} = 09:0001..0420, 10:0001\n{SOUTH} = 09:0500\n")
+            format!("{NORTH} = 09:0001..0420, 10:0001\n{SOUTH} = 09:0500\n{TWIN_B} = 11:0001\n")
         );
     }
 
@@ -644,29 +621,27 @@ mod tests {
         let (_, errors) = read(&format!(
             "key,area_id,area_name\n\
              1,{FOREIGN},\n\
-             2,,Nowhere\n\
-             3,,Twin\n\
-             4,{NORTH},South\n\
-             5,,\n\
-             ,,South\n\
-             6,,South\n\
+             2,,South\n\
+             3,{NORTH},South\n\
+             4,,\n\
+             ,{SOUTH},\n\
+             6,{SOUTH},\n\
              6,{NORTH},\n\
-             \"7,8\",,South\n\
-             10..20,,South\n\
+             \"7,8\",{SOUTH},\n\
+             10..20,{SOUTH},\n\
              15..30,{NORTH},\n\
-             a..b,,South\n"
+             a..b,{SOUTH},\n"
         ));
         let expected: Vec<(Option<u64>, IdpAreaMappingErrorKind, String)> = [
             (2, UNKNOWN_AREA, FOREIGN),
-            (3, UNKNOWN_AREA, "Nowhere"),
-            (4, AMBIGUOUS_AREA_NAME, "Twin"),
-            (5, AREA_NAME_MISMATCH, "South"),
+            (3, MALFORMED_ROW, ""),
+            (4, AREA_NAME_MISMATCH, "South"),
+            (5, MALFORMED_ROW, ""),
             (6, MALFORMED_ROW, ""),
-            (7, MALFORMED_ROW, ""),
-            (9, CONFLICTING_KEY, "6"),
-            (10, INVALID_KEY, "7,8"),
-            (12, OVERLAPPING_RANGE, "15..30"),
-            (13, INVALID_KEY, "a..b"),
+            (8, CONFLICTING_KEY, "6"),
+            (9, INVALID_KEY, "7,8"),
+            (11, OVERLAPPING_RANGE, "15..30"),
+            (12, INVALID_KEY, "a..b"),
         ]
         .into_iter()
         .map(|(line, kind, value)| (Some(line), kind, value.to_string()))
@@ -676,22 +651,24 @@ mod tests {
 
     #[test]
     fn refuses_files_without_the_columns_or_without_rows() {
-        for csv in ["", "key;area_id\n1;x\n", "area_id\nx\n", "key\n1\n"] {
+        for csv in [
+            "",
+            "key;area_id\n1;x\n",
+            "area_id\nx\n",
+            "key,area_name\n1,South\n",
+        ] {
             assert_eq!(read(csv).1[0].1, MISSING_COLUMNS, "{csv:?}");
         }
-        assert_eq!(read("key,area_name\n").1[0].1, EMPTY_FILE);
+        assert_eq!(read("key,area_id\n").1[0].1, EMPTY_FILE);
     }
 
     #[test]
     fn refuses_tables_keycloak_could_not_store() {
         let key = "k".repeat(1024);
         let csv: String = (0..9000)
-            .map(|row| format!("{key}-{row}x,South\n"))
+            .map(|row| format!("{key}-{row}x,{SOUTH}\n"))
             .collect();
-        assert_eq!(
-            read(&format!("key,area_name\n{csv}")).1[0].1,
-            FILE_TOO_LARGE
-        );
+        assert_eq!(read(&format!("key,area_id\n{csv}")).1[0].1, FILE_TOO_LARGE);
     }
 
     #[test]

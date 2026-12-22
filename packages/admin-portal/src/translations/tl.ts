@@ -935,7 +935,7 @@ const tagalogTranslation: TranslationType = {
                 importError: "Error sa pag-import ng pagtatalaga ng lugar",
                 importSuccess: "Napalitan ang pagtatalaga ng lugar",
                 fileFormat:
-                    "Kailangan ng CSV file ang column na key, at ang column na area_id o area_name. Maaaring range ang isang key, tulad ng 09:0001..0420.",
+                    "Kailangan ng CSV file ang mga column na key at area_id. Maaaring range ang isang key, tulad ng 09:0001..0420.",
                 fileErrors: "May mga error ang file, kaya walang binago. Mga error: {{errors}}.",
                 line: "Linya {{line}}:",
                 confirm: {
@@ -947,15 +947,12 @@ const tagalogTranslation: TranslationType = {
                     ok: "Palitan",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "Kailangan ng file ang column na key, at ang column na area_id o area_name.",
+                    MISSING_COLUMNS: "Kailangan ng file ang mga column na key at area_id.",
                     MALFORMED_ROW: "Kailangan ng row ang isang key at isang lugar.",
                     INVALID_KEY: "Hindi wasto ang key na '{{value}}'.",
                     CONFLICTING_KEY: "Nakatalaga na sa ibang lugar ang key na '{{value}}'.",
                     OVERLAPPING_RANGE: "Nag-o-overlap sa ibang range ang range na '{{value}}'.",
                     UNKNOWN_AREA: "Wala sa halalang ito ang lugar na '{{value}}'.",
-                    AMBIGUOUS_AREA_NAME:
-                        "May ilang lugar na pinangalanang '{{value}}'. Gamitin ang column na area_id.",
                     AREA_NAME_MISMATCH:
                         "Hindi tugma ang pangalang '{{value}}' sa lugar sa area_id.",
                     EMPTY_FILE: "Walang row ang file.",

@@ -644,7 +644,6 @@ export type IdpAreaMappingError = {
 };
 
 export enum IdpAreaMappingErrorKind {
-  AmbiguousAreaName = 'AMBIGUOUS_AREA_NAME',
   AreaNameMismatch = 'AREA_NAME_MISMATCH',
   ConflictingKey = 'CONFLICTING_KEY',
   EmptyFile = 'EMPTY_FILE',

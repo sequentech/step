@@ -1895,9 +1895,6 @@ custom_types:
                 value: UNKNOWN_AREA
               - description: null
                 is_deprecated: null
-                value: AMBIGUOUS_AREA_NAME
-              - description: null
-                is_deprecated: null
                 value: AREA_NAME_MISMATCH
               - description: null
                 is_deprecated: null

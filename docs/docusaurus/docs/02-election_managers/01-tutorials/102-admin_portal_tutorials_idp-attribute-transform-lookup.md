@@ -160,12 +160,12 @@ The CSV file has these columns:
 |---|---|
 | `key` | A key, or a range such as `09:0001..0420`, as described in [Lookup table format](#lookup-table-format). |
 | `area_id` | ID of the area. |
-| `area_name` | Name of the area. It can replace `area_id` when no other area has the same name. |
+| `area_name` | Name of the area, to make the exported file readable. Optional when importing. If present, it must match the area in `area_id`. |
 
 ```csv
 key,area_id,area_name
 09:0001..0420,4b1f0c1e-3a3e-4f6e-9d1a-0c6c8f1d2a11,North
-09:0421..0499,,South
+09:0421..0499,7d9a2e35-61c4-4b0f-8f57-3b2c9e1a6d42,South
 ```
 
 The file replaces the whole table. It is checked first, and the panel lists the wrong lines. Nothing

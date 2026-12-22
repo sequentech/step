@@ -937,7 +937,7 @@ const frenchTranslation: TranslationType = {
                 importError: "Erreur lors de l'importation de l'affectation des zones",
                 importSuccess: "Affectation des zones remplacée",
                 fileFormat:
-                    "Le fichier CSV doit contenir une colonne key et une colonne area_id ou area_name. Une clé peut être une plage, par exemple 09:0001..0420.",
+                    "Le fichier CSV doit contenir une colonne key et une colonne area_id. Une clé peut être une plage, par exemple 09:0001..0420.",
                 fileErrors:
                     "Le fichier contient des erreurs, rien n'a donc été modifié. Erreurs : {{errors}}.",
                 line: "Ligne {{line}} :",
@@ -951,15 +951,13 @@ const frenchTranslation: TranslationType = {
                 },
                 errors: {
                     MISSING_COLUMNS:
-                        "Le fichier doit contenir une colonne key et une colonne area_id ou area_name.",
+                        "Le fichier doit contenir une colonne key et une colonne area_id.",
                     MALFORMED_ROW: "La ligne doit contenir une clé et une zone.",
                     INVALID_KEY: "La clé '{{value}}' n'est pas valide.",
                     CONFLICTING_KEY: "La clé '{{value}}' est déjà affectée à une autre zone.",
                     OVERLAPPING_RANGE: "La plage '{{value}}' chevauche une autre plage.",
                     UNKNOWN_AREA:
                         "La zone '{{value}}' ne fait pas partie de cet événement électoral.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Plusieurs zones s'appellent '{{value}}'. Utilisez la colonne area_id.",
                     AREA_NAME_MISMATCH:
                         "Le nom '{{value}}' ne correspond pas à la zone de area_id.",
                     EMPTY_FILE: "Le fichier ne contient aucune ligne.",

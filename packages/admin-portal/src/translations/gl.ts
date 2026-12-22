@@ -931,7 +931,7 @@ const galegoTranslation: TranslationType = {
                 importError: "Erro ao importar a asignación de áreas",
                 importSuccess: "Asignación de áreas substituída",
                 fileFormat:
-                    "O ficheiro CSV necesita unha columna key e unha columna area_id ou area_name. Unha clave pode ser un rango, como 09:0001..0420.",
+                    "O ficheiro CSV necesita unha columna key e unha columna area_id. Unha clave pode ser un rango, como 09:0001..0420.",
                 fileErrors: "O ficheiro ten erros, así que non se cambiou nada. Erros: {{errors}}.",
                 line: "Liña {{line}}:",
                 confirm: {
@@ -943,15 +943,12 @@ const galegoTranslation: TranslationType = {
                     ok: "Substituír",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "O ficheiro necesita unha columna key e unha columna area_id ou area_name.",
+                    MISSING_COLUMNS: "O ficheiro necesita unha columna key e unha columna area_id.",
                     MALFORMED_ROW: "A fila necesita unha clave e unha área.",
                     INVALID_KEY: "A clave '{{value}}' non é válida.",
                     CONFLICTING_KEY: "A clave '{{value}}' xa está asignada a outra área.",
                     OVERLAPPING_RANGE: "O rango '{{value}}' solápase con outro rango.",
                     UNKNOWN_AREA: "A área '{{value}}' non está neste evento electoral.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Varias áreas chámanse '{{value}}'. Usa a columna area_id.",
                     AREA_NAME_MISMATCH: "O nome '{{value}}' non corresponde á área de area_id.",
                     EMPTY_FILE: "O ficheiro non ten filas.",
                     FILE_TOO_LARGE: "A asignación é demasiado grande.",

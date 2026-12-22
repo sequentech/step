@@ -918,7 +918,7 @@ const englishTranslation = {
                 importError: "Error importing the area mapping",
                 importSuccess: "Area mapping replaced",
                 fileFormat:
-                    "The CSV file needs a key column, and an area_id or area_name column. A key can be a range, such as 09:0001..0420.",
+                    "The CSV file needs the columns key and area_id. A key can be a range, such as 09:0001..0420.",
                 fileErrors: "The file has errors, so nothing was changed. Errors: {{errors}}.",
                 line: "Line {{line}}:",
                 confirm: {
@@ -930,15 +930,12 @@ const englishTranslation = {
                     ok: "Replace",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "The file needs a key column, and an area_id or area_name column.",
+                    MISSING_COLUMNS: "The file needs the columns key and area_id.",
                     MALFORMED_ROW: "The row needs a key and an area.",
                     INVALID_KEY: "The key '{{value}}' isn't valid.",
                     CONFLICTING_KEY: "The key '{{value}}' is already mapped to another area.",
                     OVERLAPPING_RANGE: "The range '{{value}}' overlaps another range.",
                     UNKNOWN_AREA: "The area '{{value}}' isn't in this election event.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Several areas are named '{{value}}'. Use the area_id column.",
                     AREA_NAME_MISMATCH:
                         "The name '{{value}}' doesn't belong to the area in area_id.",
                     EMPTY_FILE: "The file has no rows.",

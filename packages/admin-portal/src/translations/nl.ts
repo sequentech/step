@@ -931,7 +931,7 @@ const dutchTranslation: TranslationType = {
                 importError: "Fout bij het importeren van de gebiedstoewijzing",
                 importSuccess: "Gebiedstoewijzing vervangen",
                 fileFormat:
-                    "Het CSV-bestand heeft een kolom key nodig en een kolom area_id of area_name. Een sleutel kan een reeks zijn, zoals 09:0001..0420.",
+                    "Het CSV-bestand heeft een kolom key en een kolom area_id nodig. Een sleutel kan een reeks zijn, zoals 09:0001..0420.",
                 fileErrors:
                     "Het bestand bevat fouten, dus er is niets gewijzigd. Fouten: {{errors}}.",
                 line: "Regel {{line}}:",
@@ -944,16 +944,13 @@ const dutchTranslation: TranslationType = {
                     ok: "Vervangen",
                 },
                 errors: {
-                    MISSING_COLUMNS:
-                        "Het bestand heeft een kolom key nodig en een kolom area_id of area_name.",
+                    MISSING_COLUMNS: "Het bestand heeft een kolom key en een kolom area_id nodig.",
                     MALFORMED_ROW: "De rij heeft een sleutel en een gebied nodig.",
                     INVALID_KEY: "De sleutel '{{value}}' is niet geldig.",
                     CONFLICTING_KEY:
                         "De sleutel '{{value}}' is al toegewezen aan een ander gebied.",
                     OVERLAPPING_RANGE: "De reeks '{{value}}' overlapt een andere reeks.",
                     UNKNOWN_AREA: "Het gebied '{{value}}' hoort niet bij dit verkiezingsevenement.",
-                    AMBIGUOUS_AREA_NAME:
-                        "Meerdere gebieden heten '{{value}}'. Gebruik de kolom area_id.",
                     AREA_NAME_MISMATCH: "De naam '{{value}}' hoort niet bij het gebied in area_id.",
                     EMPTY_FILE: "Het bestand heeft geen rijen.",
                     FILE_TOO_LARGE: "De toewijzing is te groot.",
