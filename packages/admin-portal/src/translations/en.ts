@@ -2003,10 +2003,12 @@ const englishTranslation = {
                 gapiEmail: "Google Calendar Authentication Email",
                 gapiKeyHelper: "The stored key is not shown. Paste a new key to replace it.",
                 gapiKeySaved: "Google Calendar Service Account Key saved",
+                gapiEmailSaved: "Google Calendar Authentication Email saved",
             },
             errors: {
                 invalidGapiKey: "Invalid Google Calendar Service Account Key format",
                 saveGapiKey: "Could not save the Google Calendar Service Account Key",
+                saveGapiEmail: "Could not save the Google Calendar Authentication Email",
             },
         },
         lookAndFeelScreen: {
