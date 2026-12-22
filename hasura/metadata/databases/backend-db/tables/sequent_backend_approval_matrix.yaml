@@ -1,6 +1,8 @@
 table:
     name: approval_matrix
     schema: sequent_backend
+configuration:
+    comment: "Versions of an election event's enrollment approval matrix. Rows are never changed: saving the matrix adds a version, and the latest version decides new enrollments."
 select_permissions:
     - comment: ""
       permission:
