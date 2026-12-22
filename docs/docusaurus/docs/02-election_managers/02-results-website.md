@@ -23,11 +23,35 @@ Configure the policy in the election event data screen using its dedicated **Sav
 
 `publish-results-write` is required to configure the policy, publish, revoke, or rebuild discovery. `publish-results-read` is required to read publication history. The generic `admin-user` role cannot read history or change `presentation.results_website` directly.
 
+## Layout
+
+The `layout` of the policy sets how visitors reach the results:
+
+- `by_contest`, the default: they pick an election, one of its contests and one of its areas. The browser downloads the results of every area at once.
+- `by_area`: they choose or search for their area and see the results of its contests, for the area or for the whole contest. The browser only downloads the areas to choose from and the results of the chosen one, so the website stays light with tens of thousands of areas and many visitors.
+
+The data screen doesn't show the layout, but it keeps it when the policy is saved. Set it in the election event's configuration before importing it. Like the rest of the policy, it is part of a JSON text in `presentation.results_website`:
+
+```json
+"results_website": "{\"status\":\"enabled\",\"access\":\"public\",\"visibility_scope\":\"full_event\",\"layout\":\"by_area\"}"
+```
+
+With the `by_area` layout:
+
+- Access has to be `Public`. An `Authenticated` website always has the default layout.
+- So does the website of an event with weighted voting, or with a preferential contest, whose votes are counted in rounds over all the areas together.
+- An area that contains others shows its own votes and theirs added up. Its contests are the ones linked to it or to an area that contains it.
+- Each area is shown by its description or, without one, by its name. The start that it repeats from an area that contains it is left out: `Region 1 · District 2` is listed as `District 2` inside `Region 1`.
+- Visitors can search all the areas at once when there are up to 2,000. With more, they first choose one of the areas at the top, if those are up to 2,000, and then search inside it. An area that contains all the others is not listed, since its results are those of the whole event.
+- The address of the page includes the chosen area, so it can be shared.
+
+The lists of areas are labelled `Area`. Name them after what they contain, such as regions and districts, with the Results Portal [text overrides](./02-reference/02-election-event/04-election_management_election-event_localization.md) `resultsPortal.areaLookup.level1` for the areas that no other contains, `resultsPortal.areaLookup.level2` for those directly inside them, and so on. The other texts of the page can be changed in the same way.
+
 ## Publishing and routes
 
 After a tally completes, select the contests and publish from the tally screen. Event publications are available at `/:electionEventId`; election-specific publications are available at `/:electionEventId/elections/:electionId`. An election route may use an event publication only when that publication explicitly contains the requested election.
 
-Each route has monotonically increasing versions. A successful replacement supersedes the prior version and deletes its public or private artifacts. Mutable discovery indexes and latest aliases use `no-store`; immutable versioned artifacts may be cached.
+Each route has monotonically increasing versions. A successful replacement supersedes the prior version and deletes its public or private artifacts. Mutable discovery indexes and latest aliases use `no-store`; immutable versioned artifacts may be cached. A `by_area` page that is already open switches to the new version the first time it needs a deleted file.
 
 Empty tallies still render General Information and Participation Summary pie charts as 100% non-voters. Candidate, blank, explicit/implicit blank, invalid, and preferential results retain their typed tally meaning.
 
@@ -35,16 +59,21 @@ Empty tallies still render General Information and Participation Summary pie cha
 
 Revocation records `Revoked` and `revoked_at` before cleanup, so retrying the same action safely resumes cleanup after an object-store failure. Revocation removes the publication from discovery and deletes its public or private backing objects and document rows. Publication history shows the revocation time.
 
+Browsers and a CDN may keep files of a revoked `by_area` website for up to a day. Purge them from the CDN after revoking it.
+
 Publish and revoke actions are written to the electoral log with the publication id, action, route, access, visibility, contest ids, and acting user. If discovery becomes stale after an infrastructure failure, use the results-publication refresh action; retry a revoked publication's revoke action to resume artifact cleanup.
 
-## Custom CSS
+## Branding and custom CSS
 
-The published manifest captures `presentation.css` from the election event and each selected election. Event CSS loads first; the current election CSS loads second and therefore can override it. This works on both event and election routes and when the selected election changes.
+The results website has the branding of the event's Voting Portal: its logo, browser tab icon and title, platform branding policy, and custom CSS. It uses those the event has when the results are published, so publish them again after a change.
+
+The published manifest captures `presentation.css` from the election event and each selected election. The elections' CSS is the one they had when the tally ran. Event CSS loads first; the current election CSS loads second and therefore can override it. This works on both event and election routes and when the selected election changes.
 
 Stable selectors use the `seq-results-` prefix. Important examples include:
 
 - `.seq-results-page`, `.seq-results-summary`, `.seq-results-selector`, and `.seq-results-contest`;
 - BEM-style elements such as `.seq-results-summary__pie`, `.seq-results-contest__title`, and `.seq-results-selector__selected-result`;
+- in the `by_area` layout, `.seq-results-page--by-area`, `.seq-results-page__header`, `.seq-results-choices`, `.seq-results-lookup`, `.seq-results-area`, `.seq-results-figure`, and `.seq-results-candidate`;
 - fixed state classes such as `.seq-results-access--public`, `.seq-results-visibility--area_based`, and `.seq-results-contest--preferential`;
 - entity classes such as `.seq-results-event--<id>`, `.seq-results-election--<id>`, `.seq-results-contest--<id>`, `.seq-results-area--<id>`, and entity-specific row/tab classes.
 
@@ -53,3 +82,5 @@ Entity values are reproducibly normalized by replacing characters outside letter
 ## Deployment configuration
 
 `RESULTS_PORTAL_URL` must be configured before application deployment so event creation/import can create the dedicated `results-portal` Keycloak client with only the results-site redirect pattern. The results portal uses `RESULTS_PORTAL_CLIENT_ID=results-portal`. `DISABLE_AUTH` is development-only and must not be enabled in deployed environments.
+
+The portal reads the published files from `PUBLIC_BUCKET_URL`. Browsers request the discovery file and the manifest on every visit. They keep the files of the `by_area` layout, which never change once published, for a day. When many visitors are expected, serve the bucket through a CDN, which can keep those files too.

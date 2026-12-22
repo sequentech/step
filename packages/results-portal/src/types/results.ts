@@ -55,6 +55,14 @@ export interface ResultsManifestCustomCss {
     elections?: Record<string, string | null>
 }
 
+export interface ResultsAreaLookup {
+    public_path: string
+    first_level: number
+    roots: Array<{id: string; label: string}>
+    areas_per_results_file: number
+    dataset: Partial<ResultsSqliteDataset>
+}
+
 export interface ResultsManifest {
     schema_version: number
     tenant_id: string
@@ -78,6 +86,7 @@ export interface ResultsManifest {
     artifacts: {
         full_sqlite?: ResultsManifestArtifact | null
         areas?: Record<string, ResultsManifestArtifact> | null
+        area_lookup?: ResultsAreaLookup | null
     }
 }
 
@@ -138,6 +147,8 @@ export interface ResultsRow {
     blank_ballots?: ResultsSqlNumber
     blank_ballots_percent?: ResultsSqlNumber
     total_votes?: ResultsSqlNumber
+    /** Only in the results by area. In the rest it is one of the annotations. */
+    total_ballots?: ResultsSqlNumber
     total_votes_percent?: ResultsSqlNumber
     total_auditable_votes?: ResultsSqlNumber
     total_auditable_votes_percent?: ResultsSqlNumber
@@ -184,6 +195,21 @@ export interface ResultsSqliteDataset {
     results_contest_candidate: ResultsContestCandidateRow[]
     results_area_contest: ResultsAreaContestRow[]
     results_area_contest_candidate: ResultsAreaContestCandidateRow[]
+}
+
+export const EMPTY_RESULTS_DATASET: ResultsSqliteDataset = {
+    election_event: [],
+    election: [],
+    contest: [],
+    candidate: [],
+    area: [],
+    results_event: [],
+    results_election: [],
+    results_election_area: [],
+    results_contest: [],
+    results_contest_candidate: [],
+    results_area_contest: [],
+    results_area_contest_candidate: [],
 }
 
 const isObject = (value: unknown): value is {[key: string]: unknown} =>
@@ -249,12 +275,23 @@ const isManifestArtifact = (value: unknown): value is ResultsManifestArtifact =>
 const isManifestArtifactMap = (value: unknown): value is Record<string, ResultsManifestArtifact> =>
     isObject(value) && Object.values(value).every(isManifestArtifact)
 
+const isAreaLookup = (value: unknown): value is ResultsAreaLookup =>
+    isObject(value) &&
+    typeof value.public_path === "string" &&
+    typeof value.areas_per_results_file === "number" &&
+    Array.isArray(value.roots) &&
+    isObject(value.dataset) &&
+    Object.values(value.dataset).every(Array.isArray)
+
 const isManifestArtifacts = (value: unknown): value is ResultsManifest["artifacts"] =>
     isObject(value) &&
     (value.full_sqlite === undefined ||
         value.full_sqlite === null ||
         isManifestArtifact(value.full_sqlite)) &&
-    (value.areas === undefined || value.areas === null || isManifestArtifactMap(value.areas))
+    (value.areas === undefined || value.areas === null || isManifestArtifactMap(value.areas)) &&
+    (value.area_lookup === undefined ||
+        value.area_lookup === null ||
+        isAreaLookup(value.area_lookup))
 
 export const parseResultsManifest = (value: unknown): ResultsManifest => {
     if (

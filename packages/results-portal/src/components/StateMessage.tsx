@@ -8,6 +8,7 @@ import {Box, Button, Stack, Typography} from "@mui/material"
 interface StateMessageProps {
     className?: string
     title: string
+    titleComponent?: React.ElementType
     message: string
     actionLabel?: string
     onAction?: () => void
@@ -16,6 +17,7 @@ interface StateMessageProps {
 export const StateMessage: React.FC<StateMessageProps> = ({
     className,
     title,
+    titleComponent = "h1",
     message,
     actionLabel,
     onAction,
@@ -36,7 +38,11 @@ export const StateMessage: React.FC<StateMessageProps> = ({
         }}
     >
         <Stack className="seq-results-state-message__content" spacing={2} alignItems="flex-start">
-            <Typography className="seq-results-state-message__title" component="h1" variant="h4">
+            <Typography
+                className="seq-results-state-message__title"
+                component={titleComponent}
+                variant="h4"
+            >
                 {title}
             </Typography>
             <Typography className="seq-results-state-message__message" color="text.secondary">

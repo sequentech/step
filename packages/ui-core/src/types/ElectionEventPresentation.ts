@@ -137,10 +137,16 @@ export enum EResultsPublicationStatus {
     SUPERSEDED = "Superseded",
 }
 
+export enum EResultsWebsiteLayout {
+    BY_CONTEST = "by_contest",
+    BY_AREA = "by_area",
+}
+
 export interface IResultsWebsitePolicy {
     status: EResultsWebsiteStatus
     access: EResultsWebsiteAccess
     visibility_scope: EResultsWebsiteVisibilityScope
+    layout?: EResultsWebsiteLayout
 }
 
 export const defaultResultsWebsitePolicy = (): IResultsWebsitePolicy => ({
@@ -157,7 +163,7 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
         const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value
         if (!isRecord(parsed)) return undefined
 
-        const {status, access, visibility_scope: visibilityScope} = parsed
+        const {status, access, visibility_scope: visibilityScope, layout} = parsed
         if (status !== EResultsWebsiteStatus.ENABLED && status !== EResultsWebsiteStatus.DISABLED) {
             return undefined
         }
@@ -174,7 +180,12 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             return undefined
         }
 
-        return {status, access, visibility_scope: visibilityScope}
+        return {
+            status,
+            access,
+            visibility_scope: visibilityScope,
+            ...(layout === EResultsWebsiteLayout.BY_AREA && {layout}),
+        }
     } catch {
         return undefined
     }
