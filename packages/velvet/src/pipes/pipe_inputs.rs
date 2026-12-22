@@ -319,6 +319,9 @@ impl PipeInputs {
             let config = Self::read_election_list_config(&entry?.path())?;
             configs.push(config);
         }
+        // A disk lists the folders in an order of its own, and the serial
+        // numbers of the ballots follow this one.
+        configs.sort_by_key(|config| config.id);
 
         Ok(configs)
     }
@@ -339,7 +342,7 @@ impl PipeInputs {
         let election: ElectionConfig = parse_file(config_file)?;
 
         // Each contest folder holds a config file per area, so they are
-        // read in parallel, in the order they are listed.
+        // read in parallel.
         let contest_paths = Self::list_dirs(entries)?;
         let configs = contest_paths
             .par_iter()
@@ -416,7 +419,8 @@ impl PipeInputs {
         })
     }
 
-    /// The folders among `entries`, in the order they are listed.
+    /// The folders among `entries`, by name: a disk lists them in an order of
+    /// its own.
     fn list_dirs(entries: fs::ReadDir) -> Result<Vec<PathBuf>> {
         let mut dirs = vec![];
         for entry in entries {
@@ -425,6 +429,7 @@ impl PipeInputs {
                 dirs.push(path);
             }
         }
+        dirs.sort();
         Ok(dirs)
     }
 
@@ -569,7 +574,9 @@ impl Into<TreeNodeArea> for &AreaConfig {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::fixtures::elections::get_election_config_2;
     use sequent_core::ballot::BallotStyle;
+    use std::collections::BTreeSet;
     use tempfile::tempdir;
 
     fn area_input(
@@ -669,6 +676,52 @@ pub(crate) mod tests {
                 assert!(std::ptr::eq(*contest, &contests[*index].contest));
             }
         }
+    }
+
+    /// A disk lists folders in an order of its own. Ballot serial numbers
+    /// follow the elections, so theirs has to be the same on every machine.
+    #[test]
+    fn elections_contests_and_areas_are_read_in_id_order() -> Result<()> {
+        fn write_config<T: Serialize>(dir: &Path, file_name: &str, config: &T) -> Result<()> {
+            fs::create_dir_all(dir)?;
+            fs::write(dir.join(file_name), serde_json::to_vec(config)?)?;
+            Ok(())
+        }
+
+        let input_dir = tempdir()?;
+        let mut folders = BTreeSet::new();
+        for _ in 0..8 {
+            let election = ElectionConfig {
+                id: Uuid::new_v4(),
+                ..get_election_config_2()
+            };
+            let election_dir = input_dir
+                .path()
+                .join(format!("{PREFIX_ELECTION}{}", election.id));
+            write_config(&election_dir, ELECTION_CONFIG_FILE, &election)?;
+            for _ in 0..8 {
+                let contest_id = Uuid::new_v4();
+                let contest_dir = election_dir.join(format!("{PREFIX_CONTEST}{contest_id}"));
+                write_config(&contest_dir, CONTEST_CONFIG_FILE, &Contest::default())?;
+                for _ in 0..8 {
+                    let area = area_input(Uuid::new_v4(), election.id, contest_id, "Area");
+                    let area_dir = contest_dir.join(format!("{PREFIX_AREA}{}", area.id));
+                    write_config(&area_dir, AREA_CONFIG_FILE, &area.area)?;
+                    folders.insert((election.id, contest_id, area.id));
+                }
+            }
+        }
+
+        let elections = PipeInputs::read_input_dir_config(input_dir.path())?;
+
+        let read: Vec<(Uuid, Uuid, Uuid)> = elections
+            .iter()
+            .flat_map(|election| &election.contest_list)
+            .flat_map(|contest| &contest.area_list)
+            .map(|area| (area.election_id, area.contest_id, area.id))
+            .collect();
+        assert_eq!(read, folders.into_iter().collect::<Vec<_>>());
+        Ok(())
     }
 
     #[test]

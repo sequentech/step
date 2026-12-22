@@ -573,20 +573,21 @@ fn write_configs(root: &Path, contests: u128, areas: u128, areas_per_contest: u1
     }
 }
 
-/// The subfolders of `dir` in the order the file system lists them.
-fn listed_dirs(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
+/// The subfolders of `dir`, by name.
+fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
-        .collect()
+        .collect();
+    dirs.sort();
+    dirs
 }
 
 /// Every pipe starts by reading the config of every area-contest. The
-/// folders are read in parallel and listed in the order the file system
-/// lists them, as when they were read one at a time.
+/// folders are read in parallel and stay in the order of their names.
 #[test]
-fn pipe_inputs_list_contests_and_areas_in_folder_order() {
+fn pipe_inputs_list_contests_and_areas_by_folder_name() {
     let dir = tempfile::tempdir().unwrap();
     write_configs(dir.path(), 60, 40, 6);
     let cli = CliRun {
@@ -615,7 +616,7 @@ fn pipe_inputs_list_contests_and_areas_in_folder_order() {
     let inputs = inputs.unwrap();
 
     let election = &inputs.election_list[0];
-    let contest_dirs = listed_dirs(&election.path);
+    let contest_dirs = sorted_dirs(&election.path);
     assert_eq!(
         election
             .contest_list
@@ -632,7 +633,7 @@ fn pipe_inputs_list_contests_and_areas_in_folder_order() {
                 .iter()
                 .map(|area| area.path.clone())
                 .collect::<Vec<_>>(),
-            listed_dirs(contest_dir)
+            sorted_dirs(contest_dir)
         );
         for area in &contest.area_list {
             assert_eq!(area.area.id, area.id);
