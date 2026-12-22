@@ -179,7 +179,13 @@ pub async fn get_support_materials_acknowledgment_route(
     let realm = get_event_realm(&tenant_id, &input.election_event_id);
     let document_ids = get_support_materials_acknowledgment(&realm, &voter_id)
         .await
-        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+        .map_err(|_| {
+            (
+                Status::InternalServerError,
+                "Could not load the support materials acknowledgment."
+                    .to_string(),
+            )
+        })?;
 
     Ok(Json(GetSupportMaterialsAcknowledgmentOutput {
         document_ids,
