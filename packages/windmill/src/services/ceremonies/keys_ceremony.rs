@@ -20,7 +20,7 @@ use crate::ports::keys_ceremony::{
     KeysCeremonyAudit, KeysCeremonyElectionEvents, KeysCeremonyElections, KeysCeremonyTrustees,
 };
 use crate::postgres::keys_ceremony;
-use crate::postgres::trustee;
+use crate::postgres::trustee::{self, TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use crate::services::ceremonies::serialize_logs::*;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::trustee_registration::TrusteeKeysError;
@@ -34,7 +34,7 @@ use sequent_core::types::ceremonies::{
 };
 use sequent_core::types::hasura::core::KeysCeremony;
 use std::collections::HashMap;
-use tracing::{event, info, instrument, Level};
+use tracing::{event, info, instrument, warn, Level};
 
 /// Immutable custody challenge of a listed trustee. No private keys leave the runner.
 pub async fn custody_request(
@@ -301,6 +301,54 @@ pub struct KeysCeremonyRequest<'a> {
     pub policy: CeremoniesPolicy,
 }
 
+/// Who holds the keys of `row` in a new keys ceremony: the HSM when a runner
+/// manages it (`identities`, written only by runners' registrations and kept
+/// across a reset) or when its annotations declare it; otherwise what its
+/// annotations say. Relabelling a runner-managed row SELF_HELD doesn't take
+/// it out of the runner's check.
+fn effective_custody(
+    row: &sequent_core::types::hasura::core::Trustee,
+    identities: &[TrusteeRunnerIdentity],
+) -> Result<TrusteeKeysCustody> {
+    let declared = trustee::trustee_custody(row)?;
+    if identities.iter().any(|identity| identity.manages(row)) {
+        return Ok(TrusteeKeysCustody::HSM_SEALED);
+    }
+    Ok(declared)
+}
+
+/// Refuses, with [`TrusteeKeysError::RunnerNotRegistered`], a ceremony whose
+/// runner-managed or HSM-declared trustees have rows that are not exactly
+/// what their runners registered: same tenant, trustee id and name, and both
+/// public keys. A tenant reset restores older rows and empties the bindings,
+/// and a row's public fields and annotations are editable, so only the
+/// runner's own registration says that it holds the keys. The runner
+/// registers its current keys again on its own, so the error asks to retry.
+fn check_runner_bindings(
+    trustees: &[sequent_core::types::hasura::core::Trustee],
+    custodies: &HashMap<Option<String>, TrusteeKeysCustody>,
+    bindings: &[TrusteeRunnerBinding],
+) -> Result<()> {
+    let unbound = trustees
+        .iter()
+        .filter(|row| custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED))
+        .filter(|row| !bindings.iter().any(|binding| binding.binds(row)))
+        .map(|row| row.name.clone().unwrap_or_else(|| row.id.clone()))
+        .collect::<Vec<_>>();
+    if unbound.is_empty() {
+        return Ok(());
+    }
+    warn!(
+        trustees = ?unbound,
+        "a keys ceremony is refused until the HSM runners of these trustees register their current keys"
+    );
+    let error = anyhow::Error::new(TrusteeKeysError::RunnerNotRegistered);
+    Err(error.context(format!(
+        "trustees {}: their HSM runners have not registered the keys the platform holds for them; retry in a few minutes",
+        unbound.join(", ")
+    )))
+}
+
 /// Creates a keys ceremony, assigns it to its elections and records it in the
 /// electoral log. Returns the id of the new ceremony.
 pub async fn start_keys_ceremony<S, A, C, I>(
@@ -328,6 +376,12 @@ where
         policy,
     } = request;
 
+    // The reset fence comes first, tenant then trustees: a reset's claim
+    // waits for this transaction, and no ceremony starts while the tenant
+    // is RESETTING.
+    if store.hold_against_reset(tenant_id).await? {
+        return Err(TrusteeKeysError::TenantResetting.into());
+    }
     // No runner registers new keys for these trustees until the ceremony is
     // stored with the keys read here.
     store.lock_trustee_registration_shared(tenant_id).await?;
@@ -337,9 +391,12 @@ where
         .await
         .with_context(|| "can't find trustees")?;
     validate_new_ceremony_trustees(trustee_names.len(), trustees.len(), threshold)?;
+    // A trustee a runner manages, as its protected registration recorded,
+    // takes part as sealed whatever its editable annotations say.
+    let identities = store.runner_identities(tenant_id).await?;
     let custodies = trustees
         .iter()
-        .map(|row| Ok((row.name.clone(), trustee::trustee_custody(row)?)))
+        .map(|row| Ok((row.name.clone(), effective_custody(row, &identities)?)))
         .collect::<Result<HashMap<_, _>>>()?;
     let sealed = custodies
         .values()
@@ -347,6 +404,15 @@ where
         .count();
     if sealed > 0 && policy == CeremoniesPolicy::AUTOMATED_CEREMONIES {
         return Err(TrusteeKeysError::AutomatedCeremony.into());
+    }
+    if sealed > 0 {
+        let sealed_ids = trustees
+            .iter()
+            .filter(|row| custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED))
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
+        let bindings = store.runner_bindings(tenant_id, &sealed_ids).await?;
+        check_runner_bindings(&trustees, &custodies, &bindings)?;
     }
 
     // get the election event

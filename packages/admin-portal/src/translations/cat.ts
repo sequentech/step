@@ -3066,6 +3066,10 @@ const catalanTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rebutjat",
+                    skipped: "Sense canvis",
+                    mixed: "Resultats diversos",
+                    unknownOutcome: "Intentat (resultat desconegut)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3602,6 +3606,10 @@ const catalanTranslation: TranslationType = {
                     "No es pot crear la cerimònia de claus: falta almenys una etiqueta de permís.",
                 errorAllElectionsPermissionLabels:
                     "Tria una elecció: els usuaris amb etiquetes de permís no poden crear una cerimònia de claus per a totes les eleccions.",
+                errorTrusteeRunnerNotRegistered:
+                    "No s'ha creat la cerimònia de claus: l'executor HSM d'un o més dels custodis seleccionats encara no ha registrat les seves claus actuals (per exemple, després d'un reinici del tenant). Els executors es tornen a registrar sols en pocs minuts: espera i torna a crear la cerimònia de claus.",
+                errorTenantResetting:
+                    "No s'ha creat la cerimònia de claus: aquest tenant s'està reiniciant. Espera que acabi el reinici i torna a crear la cerimònia de claus.",
                 automaticCeremonyToggle: "Cerimònia automàtica",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4390,6 +4398,14 @@ const catalanTranslation: TranslationType = {
                     "El total de vots invàlids ({{totalInvalid}}) ha de ser igual als vots invàlids implícits ({{implicitInvalid}}) més els vots invàlids explícits ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de vots ({{totalVotes}}) ha de ser igual al total de vots vàlids ({{totalValidVotes}}) més el total de vots invàlids ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Aquest recompte ({{count}}) és més gran del que admet un escrutini ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Els vots dels candidats sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Els vots invàlids implícits més els explícits sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de vots vàlids més el total de vots invàlids suma {{count}}, més del que admet un escrutini ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorisme de recompte d'aquesta pregunta ({{countingAlgorithm}}) no es reconeix, de manera que no es pot determinar el nombre permès de vots de candidats. Reviseu la configuració de la pregunta.",
                 blankBallotsInconsistent:
@@ -5288,6 +5304,12 @@ const catalanTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Els intents amb noms d'usuari no registrats no pertanyen a cap lloc, de manera que només es compten per a tot l'esdeveniment.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Aquestes xifres no inclouen els intents amb noms d'usuari no registrats; es compten per a tot l'esdeveniment.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -6562,6 +6584,7 @@ const catalanTranslation: TranslationType = {
                 sendTo: "Enviar a {{count}} destins",
                 awaiting: "{{item}}: esperant signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6655,6 +6678,8 @@ const catalanTranslation: TranslationType = {
                     "La programació s'executa en el fus horari principal de l'esdeveniment, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} no és un dels fusos horaris configurats de l'esdeveniment. Trieu-ne un.",
+                pastVotingTime:
+                    "Aquesta hora ja ha passat o falten menys de {{minutes}} minuts, i obrir o tancar la votació necessita signatures, així que el planificador podria no executar-ho a temps. Si no s'executa, fes servir l'acció signada {{action}}.",
             },
             schedule: {
                 allElections: "Totes les eleccions",

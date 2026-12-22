@@ -22,6 +22,7 @@
 //! in it) and, for a source with voter dimensions, the cube. A query never
 //! finds a figure missing only because nobody is in it.
 
+use super::voting_activity::{applies_in_scope, unavailable_filters, VoteActivity};
 use chrono::{DateTime, Duration, Offset, Timelike, Utc};
 use chrono_tz::Tz;
 use sequent_core::ballot::{LifecycleWindowState, LockedDown};
@@ -66,6 +67,18 @@ pub struct VoterRow {
     /// reads it: see
     /// [`sequent_core::monitoring::sources::InterimRule::CredentialsAtPasswordSet`].
     pub credentials_at: Option<DateTime<Utc>>,
+}
+
+/// An application stored under no voter: a pending one, or a rejection
+/// that named no voter already enrolled. It counts once, for enrollment
+/// decisions only, in the elections of the area it applied in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnlinkedApplication {
+    pub id: String,
+    pub area_id: Uuid,
+    pub enrollment: Enrollment,
+    pub reason: Option<String>,
+    pub decided_at: Option<DateTime<Utc>>,
 }
 
 /// An election of the event: a Post.
@@ -128,6 +141,8 @@ pub struct EventFacts {
     pub posts: Vec<Post>,
     /// Sorted by voter.
     pub voters: Vec<VoterRow>,
+    /// Applications stored under no voter, by id.
+    pub unlinked_applications: Vec<UnlinkedApplication>,
     /// The elections each area votes in.
     pub area_elections: HashMap<Uuid, Vec<Uuid>>,
     /// Each area's region, when the settings read regions from an area
@@ -135,6 +150,9 @@ pub struct EventFacts {
     pub area_regions: HashMap<Uuid, String>,
     pub logins: Vec<LoginRow>,
     pub issues: Vec<IssueRow>,
+    /// Present only in a pseudonymous event. Already scoped and deduplicated by
+    /// the ballot box, never a timeline of named or pseudonymous individuals.
+    pub(super) private_vote_activity: Option<VoteActivity>,
 }
 
 /// Whether a source was counted, and why not.
@@ -293,9 +311,11 @@ struct Placed<'r> {
 /// The scopes a row lies in.
 fn row_scopes(placed: &Placed<'_>) -> Vec<String> {
     let row = placed.row;
-    let region = row.region.as_deref();
-    let country = row.country.as_deref();
-    let post = Some(placed.post);
+    vote_scopes(placed.post, row.region.as_deref(), row.country.as_deref())
+}
+
+pub(super) fn vote_scopes(post: Uuid, region: Option<&str>, country: Option<&str>) -> Vec<String> {
+    let post = Some(post);
     let mut scopes = vec![canonical(None, None, None), canonical(None, post, None)];
     if region.is_some() {
         scopes.push(canonical(region, None, None));
@@ -533,6 +553,7 @@ impl Tally {
             }),
             posts: Vec::new(),
             series: series(zone, &self.series, series_measures(source)),
+            private_voting_time_zone: None,
             notices: self
                 .notices
                 .into_iter()
@@ -572,7 +593,11 @@ pub fn hour_start(zone: Tz, at: DateTime<Utc>) -> DateTime<Utc> {
 
 /// Hourly buckets from the first to the last with any count, none missing
 /// between, each carrying every measure the source puts in series.
-fn series(zone: Tz, hours: &BTreeMap<DateTime<Utc>, Counts>, measures: &[Measure]) -> Vec<Bucket> {
+pub(super) fn series(
+    zone: Tz,
+    hours: &BTreeMap<DateTime<Utc>, Counts>,
+    measures: &[Measure],
+) -> Vec<Bucket> {
     let (Some(first), Some(last)) = (hours.keys().next(), hours.keys().next_back()) else {
         return Vec::new();
     };
@@ -660,6 +685,54 @@ fn voter_sources(
         count_voter(facts, &dimensions, &mut tallies, &votes, &VOTER_SOURCES);
         count_voter(facts, &dimensions, &mut tallies, &placed, &TEST_SOURCES);
     }
+    for application in &facts.unlinked_applications {
+        let rows = unlinked_rows(facts, set, &twins, application);
+        let placed: Vec<Placed> = rows
+            .iter()
+            .map(|row| Placed {
+                row,
+                post: row.election_id,
+                ballots: Ballots::Votes,
+            })
+            .collect();
+        if !placed.is_empty() {
+            count_voter(
+                facts,
+                &dimensions,
+                &mut tallies,
+                &placed,
+                &[DataSourceId::EnrollmentDecisions],
+            );
+        }
+    }
+    if let Some(activity) = &facts.private_vote_activity {
+        let scopes = tallies
+            .entry(DataSourceId::VotingEnrollmentActivity)
+            .or_default();
+        if let Some(counts) = activity.get(&set.key) {
+            for (key, votes) in counts {
+                let timeline = scopes.entry(key.clone()).or_default();
+                for (hour, voters) in votes {
+                    timeline
+                        .series
+                        .entry(*hour)
+                        .or_default()
+                        .insert(Measure::Voted, *voters);
+                }
+            }
+        }
+        let unavailable = unavailable_filters(&facts.settings.scope);
+        for (key, timeline) in scopes {
+            if let Some(scope) = ScopeKey::from_canonical(key) {
+                timeline.notices.extend(
+                    unavailable
+                        .iter()
+                        .copied()
+                        .filter(|notice| applies_in_scope(&scope, *notice)),
+                );
+            }
+        }
+    }
     let labels = post_labels(facts);
     tallies
         .into_iter()
@@ -667,13 +740,52 @@ fn voter_sources(
             let scopes = scopes
                 .into_iter()
                 .map(|(scope, tally)| {
-                    (
-                        scope,
-                        tally.payload(source, &facts.settings, facts.zone, &labels),
-                    )
+                    let mut payload = tally.payload(source, &facts.settings, facts.zone, &labels);
+                    if source == DataSourceId::VotingEnrollmentActivity
+                        && facts.private_vote_activity.is_some()
+                    {
+                        payload.private_voting_time_zone = Some(facts.zone.name().to_string());
+                    }
+                    (scope, payload)
                 })
                 .collect();
             (source, scopes)
+        })
+        .collect()
+}
+
+/// An application stored under no voter as rows of an applicant who is no
+/// voter (`application:<id>`, which no voter id is): one in each official
+/// election of the set its area votes in, in the area's region.
+fn unlinked_rows(
+    facts: &EventFacts,
+    set: &ElectionSet,
+    twins: &HashMap<Uuid, Uuid>,
+    application: &UnlinkedApplication,
+) -> Vec<VoterRow> {
+    let Some(elections) = facts.area_elections.get(&application.area_id) else {
+        return Vec::new();
+    };
+    let elections: BTreeSet<Uuid> = elections
+        .iter()
+        .copied()
+        .filter(|election| set.elections.contains(election) && !twins.contains_key(election))
+        .collect();
+    elections
+        .into_iter()
+        .map(|election_id| VoterRow {
+            voter_id: format!("application:{}", application.id),
+            election_id,
+            region: facts.area_regions.get(&application.area_id).cloned(),
+            country: None,
+            dims: BTreeMap::new(),
+            pre_enrolled_at: None,
+            first_voted_at: None,
+            has_voted: false,
+            enrollment: Some(application.enrollment),
+            enrollment_reason: application.reason.clone(),
+            enrollment_decided_at: application.decided_at,
+            credentials_at: None,
         })
         .collect()
 }
@@ -718,7 +830,14 @@ fn count_voter(
             let (counts, events) = voter_counts(source, &whole);
             add(&mut tally.totals, &counts);
             for (measure, at) in events {
-                tally.event(facts.zone, measure, at, 1);
+                // Only the chart's timed Voted measure changes. Never take an
+                // individual timestamp from the voter projection in this mode.
+                if source != DataSourceId::VotingEnrollmentActivity
+                    || measure != Measure::Voted
+                    || facts.private_vote_activity.is_none()
+                {
+                    tally.event(facts.zone, measure, at, 1);
+                }
             }
             if source.spec().voter_dimensions == VoterDimensions::Configured
                 && !dimensions.is_empty()

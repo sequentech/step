@@ -3603,6 +3603,10 @@ const englishTranslation = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refused",
+                    skipped: "No change",
+                    mixed: "Mixed outcomes",
+                    unknownOutcome: "Attempted (outcome unknown)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -4103,6 +4107,10 @@ const englishTranslation = {
                     "Cannot create Key Ceremony: one or more permission labels are missing.",
                 errorAllElectionsPermissionLabels:
                     "Choose an election: users with permission labels can't create a Key Ceremony for all elections.",
+                errorTrusteeRunnerNotRegistered:
+                    "No Key Ceremony was created: the HSM runner of one or more selected trustees has not registered its current keys yet (for example, after a tenant reset). Runners register again on their own within a few minutes: wait, then create the Key Ceremony again.",
+                errorTenantResetting:
+                    "No Key Ceremony was created: this tenant is being reset. Wait until the reset finishes, then create the Key Ceremony again.",
                 automaticCeremonyToggle: "Automatic Ceremony",
                 trusteeSelection: {
                     selectedCount: "Trustees selected: {{selected}} of {{total}}",
@@ -4949,6 +4957,14 @@ const englishTranslation = {
                     "Total invalid votes ({{totalInvalid}}) must equal implicit invalid votes ({{implicitInvalid}}) plus explicit invalid votes ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Total votes ({{totalVotes}}) must equal total valid votes ({{totalValidVotes}}) plus total invalid votes ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "This count ({{count}}) is larger than a tally can hold ({{limit}})",
+                candidateVotesOutOfRange:
+                    "The candidate votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Implicit plus explicit invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalVotesOutOfRange:
+                    "Total valid votes plus total invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
                 unknownCountingAlgorithm:
                     "This contest's counting algorithm ({{countingAlgorithm}}) is not recognised, so the allowed number of candidate votes cannot be determined. Check the contest configuration.",
                 blankBallotsInconsistent:
@@ -5836,6 +5852,10 @@ const englishTranslation = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Attempts by unregistered usernames belong to no Post, so they are counted for the whole event only.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Voting activity is unavailable with a Country filter: registry country is not recorded on private ballots. Clear Country to see the chart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Voting activity is unavailable with a Region filter: the configured region comes from voter records, not private ballots. Clear Region to see the chart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "These figures leave out attempts by unregistered usernames; they are counted for the whole event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -7184,6 +7204,7 @@ const englishTranslation = {
                 sendTo: "Send to {{count}} destinations",
                 awaiting: "{{item}}: awaiting signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -7242,6 +7263,8 @@ const englishTranslation = {
                 cronZone: "The schedule runs in the event's primary timezone, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} isn't one of the event's configured timezones. Choose one of them.",
+                pastVotingTime:
+                    "This time is in the past or less than {{minutes}} minutes away, and opening or closing voting needs signatures, so the scheduler may not run it on time. If it doesn't run, use the signed {{action}} action.",
             },
             schedule: {
                 allElections: "All elections",

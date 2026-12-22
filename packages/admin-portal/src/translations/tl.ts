@@ -3070,6 +3070,10 @@ const tagalogTranslation: TranslationType = {
                 statusKind: {
                     pending: "Nakabinbin",
                     ran: "Tumakbo",
+                    refused: "Tinanggihan",
+                    skipped: "Walang pagbabago",
+                    mixed: "Magkakaibang resulta",
+                    unknownOutcome: "Sinubukan (hindi alam ang resulta)",
                     cancelled: "Kinansela",
                     overdue: "Lampas na",
                 },
@@ -3612,6 +3616,10 @@ const tagalogTranslation: TranslationType = {
                     "Hindi maipagawa ang Key Ceremony: may nawawala sa isa o higit pang permission label.",
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
+                errorTrusteeRunnerNotRegistered:
+                    "Walang nagawang Key Ceremony: hindi pa nairerehistro ng HSM runner ng isa o higit pang napiling trustee ang kasalukuyang mga key nito (halimbawa, pagkatapos ng tenant reset). Kusang nagrerehistro muli ang mga runner sa loob ng ilang minuto: maghintay, saka gumawa muli ng Key Ceremony.",
+                errorTenantResetting:
+                    "Walang nagawang Key Ceremony: nire-reset ang tenant na ito. Maghintay hanggang matapos ang reset, saka gumawa muli ng Key Ceremony.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
                 trusteeSelection: {
                     selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
@@ -4421,6 +4429,14 @@ const tagalogTranslation: TranslationType = {
                     "Ang kabuuang bilang ng mga di-balidong boto ({{totalInvalid}}) ay dapat katumbas ng implicit na di-balidong boto ({{implicitInvalid}}) kasama ang explicit na di-balidong boto ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Ang kabuuang bilang ng boto ({{totalVotes}}) ay dapat katumbas ng kabuuang balidong boto ({{totalValidVotes}}) kasama ang kabuuang di-balidong boto ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ang bilang na ito ({{count}}) ay mas malaki kaysa kayang hawakan ng tally ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Ang kabuuan ng boto ng mga kandidato ay {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Ang implicit at explicit na di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalVotesOutOfRange:
+                    "Ang kabuuang balidong boto kasama ang kabuuang di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
                 unknownCountingAlgorithm:
                     "Hindi nakikilala ang counting algorithm ng paligsahang ito ({{countingAlgorithm}}), kaya hindi matukoy ang pinapayagang bilang ng mga boto ng kandidato. Suriin ang konpigurasyon ng paligsahan.",
                 blankBallotsInconsistent:
@@ -5328,6 +5344,10 @@ const tagalogTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Ang mga pagtatangka gamit ang hindi rehistradong username ay hindi kabilang sa anumang Post, kaya binibilang lamang ang mga ito para sa buong event.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa bansa: hindi nakalagay ang bansang nakarehistro sa mga pribadong balota. Alisin ang filter ng bansa upang makita ang tsart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa rehiyon: mula sa talaan ng mga botante ang rehiyon, hindi mula sa mga pribadong balota. Alisin ang filter ng rehiyon upang makita ang tsart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Hindi kasama sa mga bilang na ito ang mga pagtatangka gamit ang hindi rehistradong username; binibilang ang mga ito para sa buong event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -6672,6 +6692,7 @@ const tagalogTranslation: TranslationType = {
                 sendTo: "Ipadala sa {{count}} destinasyon",
                 awaiting: "{{item}}: naghihintay ng mga pirma",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6765,6 +6786,8 @@ const tagalogTranslation: TranslationType = {
                 cronZone: "Tumatakbo ang iskedyul sa pangunahing timezone ng event, {{zone}}.",
                 unconfiguredZone:
                     "Ang {{zone}} ay hindi isa sa mga naka-configure na timezone ng event. Pumili ng isa sa mga ito.",
+                pastVotingTime:
+                    "Lumipas na ang oras na ito o wala nang {{minutes}} minuto, at kailangan ng pirma ang pagbubukas o pagsasara ng botohan, kaya maaaring hindi ito mapatakbo ng scheduler sa oras. Kung hindi ito tumakbo, gamitin ang may-pirmang aksyong {{action}}.",
             },
             schedule: {
                 allElections: "Lahat ng halalan",

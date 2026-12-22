@@ -272,6 +272,30 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
 }
 
 #[test]
+fn a_signed_projects_import_uses_live_dates_even_if_rehearsals_have_the_same_action() {
+    const EVENT: &str = "01010101-0101-4101-8101-010101010101";
+    let live = schedule_csv();
+    let ert = live.replace("2028-04-10", "2028-03-10");
+    let ftl = live.replace("2028-04-10", "2028-04-05");
+    let mut files = vec![member("export_election_event-e1.json", event_document())];
+    for (role, csv) in [("ert", ert), ("ftl", ftl), ("live", live.clone())] {
+        files.push(member(&format!("scoped_dates_{role}-{EVENT}.csv"), csv));
+    }
+    let fixture = fixture_with_event(TENANT_ID, files);
+    let plan = admit_schedule(
+        &fixture.package,
+        None,
+        TENANT_ID,
+        vec![],
+        Utc::now(),
+        &browser_policy(&fixture.roster),
+        None,
+    )
+    .expect("the tenant signed this configuration");
+    assert_eq!(carried(plan).schedule, live);
+}
+
+#[test]
 fn a_plan_follows_the_tenant_import_chain() {
     let fixture = fixture_with_event(TENANT_ID, event(&schedule_csv()));
     let policy = browser_policy(&fixture.roster);

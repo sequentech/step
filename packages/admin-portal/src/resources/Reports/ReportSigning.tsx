@@ -545,14 +545,8 @@ export const ReportRequestLinks: React.FC<{
         variant === "compact" ? <ReportSignaturesCell needs={needs} chip /> : fallback
     if (!signing) return <>{compactFallback}</>
     if (error) return <Alert severity="error">{t("signing.waiting.loadError")}</Alert>
-    const held = requests.filter(
+    const ofThisReport = requests.filter(
         (request) =>
-            [
-                SigningRequestStatus.Waiting,
-                SigningRequestStatus.Completed,
-                SigningRequestStatus.Executed,
-            ].includes(request.status) &&
-            (request.status !== SigningRequestStatus.Executed || !!request.released_document_id) &&
             request.report_type === reportType &&
             (!electionId || request.election_id === electionId) &&
             (!reportId || !request.report_id || request.report_id === reportId) &&
@@ -560,6 +554,21 @@ export const ReportRequestLinks: React.FC<{
             (!resultsDocumentId || request.results_document_id === resultsDocumentId) &&
             (areaId === undefined || request.area_id === areaId)
     )
+    const live = ofThisReport.filter(
+        (request) =>
+            [
+                SigningRequestStatus.Waiting,
+                SigningRequestStatus.Completed,
+                SigningRequestStatus.Executed,
+            ].includes(request.status) &&
+            (request.status !== SigningRequestStatus.Executed || !!request.released_document_id)
+    )
+    // A report whose request failed after its signatures shows that request,
+    // which opens with its error, instead of "awaiting signatures".
+    const held =
+        live.length > 0 || variant === "compact"
+            ? live
+            : ofThisReport.filter((request) => request.status === SigningRequestStatus.Failed)
     if (held.length === 0) return <>{compactFallback}</>
     if (variant === "compact")
         return (
@@ -606,13 +615,16 @@ export const ReportRequestLinks: React.FC<{
                     signatures: request.signatures ?? 0,
                     required: request.required ?? "?",
                 })
+                const failed = request.status === SigningRequestStatus.Failed
                 const label = released
                     ? t("signing.results.downloadSignedItem", {item: title})
-                    : progress
+                    : failed
+                      ? t("signing.results.failedItem", {item: title})
+                      : progress
                 return variant === "menu" ? (
                     <MenuItem
                         key={request.request_id}
-                        className={`tally-document-item ${released ? "signed-pdf" : "awaiting"}`}
+                        className={`tally-document-item ${released ? "signed-pdf" : failed ? "failed" : "awaiting"}`}
                         onClick={released ? download : open}
                     >
                         {label} · {request.code}

@@ -3057,6 +3057,10 @@ const dutchTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Geweigerd",
+                    skipped: "Geen wijziging",
+                    mixed: "Gemengde uitkomsten",
+                    unknownOutcome: "Geprobeerd (uitkomst onbekend)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3596,6 +3600,10 @@ const dutchTranslation: TranslationType = {
                     "Sleutelceremonie kan niet worden aangemaakt: een of meer toestemmingslabels ontbreken.",
                 errorAllElectionsPermissionLabels:
                     "Kies een verkiezing: gebruikers met toestemmingslabels kunnen geen sleutelceremonie voor alle verkiezingen aanmaken.",
+                errorTrusteeRunnerNotRegistered:
+                    "Er is geen sleutelceremonie aangemaakt: de HSM-runner van een of meer geselecteerde trustees heeft zijn huidige sleutels nog niet geregistreerd (bijvoorbeeld na een tenant-reset). Runners registreren zich binnen enkele minuten vanzelf opnieuw: wacht en maak de sleutelceremonie dan opnieuw aan.",
+                errorTenantResetting:
+                    "Er is geen sleutelceremonie aangemaakt: deze tenant wordt gereset. Wacht tot de reset klaar is en maak de sleutelceremonie dan opnieuw aan.",
                 automaticCeremonyToggle: "Automatische ceremonie",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4383,6 +4391,14 @@ const dutchTranslation: TranslationType = {
                     "Het totaal aantal ongeldige stemmen ({{totalInvalid}}) moet gelijk zijn aan impliciet ongeldige stemmen ({{implicitInvalid}}) plus expliciet ongeldige stemmen ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Het totaal aantal stemmen ({{totalVotes}}) moet gelijk zijn aan het totaal aantal geldige stemmen ({{totalValidVotes}}) plus het totaal aantal ongeldige stemmen ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Dit aantal ({{count}}) is groter dan een telling kan bevatten ({{limit}})",
+                candidateVotesOutOfRange:
+                    "De stemmen op kandidaten tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Impliciet plus expliciet ongeldige stemmen tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalVotesOutOfRange:
+                    "Het totaal aantal geldige plus ongeldige stemmen telt op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
                 unknownCountingAlgorithm:
                     "Het telalgoritme van deze stemming ({{countingAlgorithm}}) wordt niet herkend, waardoor het toegestane aantal kandidaatstemmen niet kan worden bepaald. Controleer de configuratie van de stemming.",
                 blankBallotsInconsistent:
@@ -5293,6 +5309,12 @@ const dutchTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Pogingen met niet-geregistreerde gebruikersnamen horen bij geen enkele post en worden daarom alleen voor het hele evenement geteld.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Deze cijfers laten pogingen met niet-geregistreerde gebruikersnamen buiten beschouwing; die worden voor het hele evenement geteld.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -6578,6 +6600,7 @@ const dutchTranslation: TranslationType = {
                 sendTo: "Verzenden naar {{count}} bestemmingen",
                 awaiting: "{{item}}: wacht op handtekeningen",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6672,6 +6695,8 @@ const dutchTranslation: TranslationType = {
                 cronZone: "De planning loopt in de primaire tijdzone van het evenement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} is geen van de geconfigureerde tijdzones van het evenement. Kies er een.",
+                pastVotingTime:
+                    "Dit tijdstip ligt in het verleden of is minder dan {{minutes}} minuten weg, en het openen of sluiten van de stemming vereist handtekeningen, dus de planner voert het mogelijk niet op tijd uit. Als het niet wordt uitgevoerd, gebruik dan de ondertekende actie {{action}}.",
             },
             schedule: {
                 allElections: "Alle verkiezingen",

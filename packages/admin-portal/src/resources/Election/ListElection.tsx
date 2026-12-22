@@ -15,6 +15,8 @@ import {
 import {ListActions} from "../../components/ListActions"
 import {ChipList} from "../../components/ChipList"
 import {Typography} from "@mui/material"
+import {ThemeProvider} from "@mui/material/styles"
+import {useDatagridSelectionTheme} from "@/hooks/useDatagridSelectionTheme"
 import {generateRowClickHandler} from "../../services/RowClickService"
 import {useTenantStore} from "../../providers/TenantContextProvider"
 import {electionSearchQuery, electionSearchText} from "../../services/ElectionSearch"
@@ -79,13 +81,14 @@ const PresentationName: React.FC<{label?: string}> = () => {
 
 export const ListElection: React.FC<ListElectionProps & PropsWithChildren> = ({aside}) => {
     const {t} = useTranslation()
+    const selectionTheme = useDatagridSelectionTheme()
     const [tenantId] = useTenantStore()
     const [openDrawer, setOpenDrawer] = React.useState<boolean>(false)
 
     const rowClickHandler = generateRowClickHandler(["election_event_id"])
 
     return (
-        <>
+        <ThemeProvider theme={selectionTheme}>
             <Typography variant="h5">Elections</Typography>
             <List
                 actions={
@@ -120,6 +123,6 @@ export const ListElection: React.FC<ListElectionProps & PropsWithChildren> = ({a
                     </ReferenceField>
                 </DatagridConfigurable>
             </List>
-        </>
+        </ThemeProvider>
     )
 }

@@ -62,6 +62,11 @@ pub struct ScopePayload {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub series: Vec<Bucket>,
 
+    /// Present for the private voting activity source, even if that scope has
+    /// no buckets. It is the zone of the counted revision, not the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_voting_time_zone: Option<String>,
+
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -162,9 +167,23 @@ pub enum Notice {
     /// Detections are counted from sign-in events by Step's own rules until
     /// an attack detection feed is connected.
     DetectionsBySignInRules,
+    /// The registry Country filter would require linking private ballots to voter attributes.
+    VotingActivityUnavailableForCountry,
+    /// The configured Region filter would require linking private ballots to voter attributes.
+    VotingActivityUnavailableForRegion,
     /// Issues are the ones recorded in Step until a helpdesk system is
     /// connected.
     IssuesRecordedInStep,
+}
+
+impl Notice {
+    pub fn private_vote_timing_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::VotingActivityUnavailableForCountry
+                | Self::VotingActivityUnavailableForRegion
+        )
+    }
 }
 
 impl Cube {

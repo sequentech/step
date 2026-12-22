@@ -320,7 +320,8 @@ export const ActionRefused: Story = {
             },
         },
     },
-    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    // FailedRequestAlert has its own section; this is the panel showing it.
+    parameters: {widgets: ["StatusLine", "SignerList"]},
     play: async () => {
         const view = await panel()
         await expect(view.getByTestId("signing-status")).toHaveTextContent(/^Failed/)
@@ -349,7 +350,8 @@ export const ActionFailed: Story = {
             executionResult: {error: "Synthetic action failure"},
         },
     },
-    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    // FailedRequestAlert has its own section; this is the panel showing it.
+    parameters: {widgets: ["StatusLine", "SignerList"]},
     play: async () => {
         const view = await panel()
         await expect(

@@ -49,5 +49,17 @@
                    class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!} ${properties.kcButtonLargeClass!}"
                    value="${msg("doSubmit")}"/>
         </form>
+        <script>
+            // One code, one post; re-enabled if the post never navigates away.
+            (function () {
+                var form = document.getElementById("kc-totp-settings-form");
+                var button = document.getElementById("authenticator-app-submit");
+                form.addEventListener("submit", function (event) {
+                    if (button.disabled) { event.preventDefault(); return; }
+                    setTimeout(function () { button.disabled = true; }, 0);
+                    setTimeout(function () { button.disabled = false; }, 12000);
+                });
+            })();
+        </script>
     </#if>
 </@layout.registrationLayout>

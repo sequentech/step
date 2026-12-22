@@ -95,6 +95,7 @@
 //!   box's sequencer (each round; refused, its ballots stay pending), the
 //!   signing-log and audit-log outboxes (refused: no failure counted), the
 //!   tally's sealed-box records, the ballot-box seal (refused: pending, busy),
+//!   a disabled Datafix voter's ballot discard (refused: nothing is discarded),
 //!   admin keys and the relay's announcements on the tenant log, and the CSV and
 //!   transfer restores (nothing signed). Only the batch task (the drainer) appends
 //!   without admission, under its scopes' leases. `electoral_log_append_coverage`

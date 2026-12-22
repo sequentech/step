@@ -13,6 +13,7 @@ import {
 import ChannelChoice, {asksForChannel, useChannelChoice} from "../enrollment/ChannelChoice"
 import {approvedConsentNotice, consentNoticeFor} from "../enrollment/consentPlacement"
 import CredentialFields from "../enrollment/CredentialFields"
+import {releaseHiddenRequired} from "../enrollment/requiredVisibility"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
 import ProfileFields, {useProfileForm, withRequired} from "../enrollment/ProfileFields"
 import {credentialPlacement, visibleAttributes} from "../enrollment/profile"
@@ -170,6 +171,9 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
                         className="auth-submit"
                         endIcon={<ArrowIcon />}
                         disabled={submitting}
+                        // Before the browser validates: it must never refuse the form over a
+                        // required field the voter can't see.
+                        onClick={(event) => releaseHiddenRequired(event.currentTarget.form)}
                     >
                         {i18n.msgStr("doRegister")}
                     </Button>

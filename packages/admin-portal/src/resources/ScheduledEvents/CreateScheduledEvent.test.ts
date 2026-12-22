@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
-import CreateEvent, {EventProcessors, warningParams} from "./CreateScheduledEvent"
+import CreateEvent, {EventProcessors, isTooSoonToSign, warningParams} from "./CreateScheduledEvent"
 import {adminDateTimeFormat} from "@/components/timezones/timeZoneService"
 
 jest.mock("@sequentech/ui-core", () => ({
@@ -18,7 +18,8 @@ const mockNotify = jest.fn()
 const mockRefetch = jest.fn()
 const mockSetValue = jest.fn()
 jest.mock("react-hook-form", () => ({useFormContext: () => ({setValue: mockSetValue})}))
-const mockT = (key: string) => key
+const mockT = (key: string, options?: {action?: unknown}) =>
+    typeof options?.action === "string" ? `${key}(${options.action})` : key
 let mockEvent: Record<string, unknown> | undefined
 let mockElectionEvent: Record<string, unknown> | undefined
 jest.mock("@apollo/client", () => ({
@@ -176,7 +177,7 @@ it("keeps a chosen election's schedule scoped to that election", async () => {
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
-it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {
+it("shows a voting transition's refusal as the server gives it and leaves the editor open", async () => {
     const setIsOpenDrawer = jest.fn()
     render(React.createElement(CreateEvent, {...props, setIsOpenDrawer}))
     enterTime()
@@ -185,7 +186,7 @@ it("keeps the ordinary schedule error message and leaves the editor open on a re
     })
     fireEvent.click(screen.getByText("Save"))
     await waitFor(() =>
-        expect(mockNotify).toHaveBeenCalledWith("eventsScreen.messages.createError", {
+        expect(mockNotify).toHaveBeenCalledWith("Synthetic schedule conflict", {
             type: "error",
         })
     )
@@ -380,6 +381,34 @@ it("reports the save's warnings without blocking it", async () => {
     )
 })
 
+it("saves a signed opening in the past and then warns to use the signed action (meta#15875)", async () => {
+    mockSave.mockResolvedValueOnce({
+        data: {
+            manage_election_dates: {
+                scheduled_date: "2026-11-20T09:00:00Z",
+                warnings: [
+                    {
+                        code: "signed-transition-too-soon",
+                        message_key: "lifecycle.input.pastVotingTime",
+                        params: {minutes: 10, action_key: "signing.actions.open-voting.label"},
+                    },
+                ],
+            },
+        },
+    })
+    render(React.createElement(CreateEvent, props))
+    enterTime("2026-11-20T09:00")
+    fireEvent.click(screen.getByText("Save"))
+    await waitFor(() =>
+        expect(mockNotify).toHaveBeenCalledWith(
+            "eventsScreen.messages.createSuccess lifecycle.input.pastVotingTime(signing.actions.open-voting.label)",
+            {type: "warning", multiLine: true}
+        )
+    )
+    expect(mockSave).toHaveBeenCalledTimes(1)
+    expect(props.setIsOpenDrawer).toHaveBeenCalledWith(false)
+})
+
 it("saves an untouched row's time exactly as stored, seconds included", async () => {
     mockEvent = {
         event_processor: "END_VOTING_PERIOD",
@@ -513,5 +542,27 @@ describe("new save warnings", () => {
             end_local: "May 08, 2028, 01:00",
             time_zone: "HST",
         })
+    })
+})
+
+describe("isTooSoonToSign (meta#15852)", () => {
+    const now = new Date("2026-12-08T07:21:24Z")
+    it("flags a voting opening or closing in the past or within the lead time", () => {
+        for (const processor of [
+            EventProcessors.START_VOTING_PERIOD,
+            EventProcessors.END_VOTING_PERIOD,
+        ]) {
+            expect(isTooSoonToSign(processor, "2026-11-20T09:00:00Z", now)).toBe(true)
+            expect(isTooSoonToSign(processor, "2026-12-08T07:26:24Z", now)).toBe(true)
+            expect(isTooSoonToSign(processor, "2026-12-08T07:31:24Z", now)).toBe(false)
+            expect(isTooSoonToSign(processor, "2026-12-20T09:00:00Z", now)).toBe(false)
+            // A stored time saved unchanged isn't flagged.
+            expect(
+                isTooSoonToSign(processor, "2026-11-20T09:00:00Z", now, "2026-11-20T09:00:00Z")
+            ).toBe(false)
+        }
+        expect(
+            isTooSoonToSign(EventProcessors.START_ENROLLMENT_PERIOD, "2026-11-20T09:00:00Z", now)
+        ).toBe(false)
     })
 })

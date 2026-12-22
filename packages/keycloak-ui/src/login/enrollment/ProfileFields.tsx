@@ -11,6 +11,7 @@ import type {I18n} from "../i18n"
 import type {KcContext} from "../KcContext"
 import {ScriptKind, loadScript} from "./assets"
 import PhoneField from "./PhoneField"
+import {keepRequiredVisible} from "./requiredVisibility"
 import {
     annotation,
     fieldToggles,
@@ -400,8 +401,15 @@ function ProfileField({
     const required = form.toggles[name]?.required ?? attribute.required
     const input = {attribute, name, form, required, invalid, describedBy}
     const values = form.values[name] ?? []
+    // A required field never depends on the realm's CSS to be on screen.
+    const keepVisible = useCallback(
+        (block: HTMLDivElement | null) => {
+            if (block !== null) keepRequiredVisible(block, required)
+        },
+        [required]
+    )
     return (
-        <div>
+        <div ref={keepVisible} data-field={name}>
             {choices ? (
                 <span id={`${name}-label`} className="auth-field-label">
                     {label}

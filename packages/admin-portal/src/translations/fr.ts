@@ -3073,6 +3073,10 @@ const frenchTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refusé",
+                    skipped: "Aucun changement",
+                    mixed: "Résultats mixtes",
+                    unknownOutcome: "Tentative (résultat inconnu)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3619,6 +3623,10 @@ const frenchTranslation: TranslationType = {
                     "Impossible de créer la cérémonie de clés : une ou plusieurs étiquettes d’autorisations sont manquantes.",
                 errorAllElectionsPermissionLabels:
                     "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
+                errorTrusteeRunnerNotRegistered:
+                    "Aucune cérémonie de clés n’a été créée : l’exécuteur HSM d’un ou de plusieurs dépositaires sélectionnés n’a pas encore enregistré ses clés actuelles (par exemple, après une réinitialisation du tenant). Les exécuteurs se réenregistrent d’eux-mêmes en quelques minutes : patientez, puis créez à nouveau la cérémonie de clés.",
+                errorTenantResetting:
+                    "Aucune cérémonie de clés n’a été créée : ce tenant est en cours de réinitialisation. Attendez la fin de la réinitialisation, puis créez à nouveau la cérémonie de clés.",
                 automaticCeremonyToggle: "Cérémonie automatique",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4414,6 +4422,14 @@ const frenchTranslation: TranslationType = {
                     "Le total des votes invalides ({{totalInvalid}}) doit être égal aux votes invalides implicites ({{implicitInvalid}}) plus les votes invalides explicites ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Le total des votes ({{totalVotes}}) doit être égal au total des votes valides ({{totalValidVotes}}) plus le total des votes invalides ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ce décompte ({{count}}) dépasse ce qu'un dépouillement peut contenir ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Les votes des candidats totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Les votes invalides implicites et explicites totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalVotesOutOfRange:
+                    "Le total des votes valides plus le total des votes invalides donne {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorithme de dépouillement de ce scrutin ({{countingAlgorithm}}) n'est pas reconnu, le nombre autorisé de votes de candidats ne peut donc pas être déterminé. Vérifiez la configuration du scrutin.",
                 blankBallotsInconsistent:
@@ -5322,6 +5338,12 @@ const frenchTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Les tentatives avec des noms d'utilisateur non enregistrés n'appartiennent à aucun poste ; elles ne sont donc comptées que pour l'ensemble de l'événement.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Ces chiffres excluent les tentatives avec des noms d'utilisateur non enregistrés ; elles sont comptées pour l'ensemble de l'événement.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -6604,6 +6626,7 @@ const frenchTranslation: TranslationType = {
                 sendTo: "Envoyer à {{count}} destinations",
                 awaiting: "{{item}} : en attente de signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6697,6 +6720,8 @@ const frenchTranslation: TranslationType = {
                     "La planification s'exécute dans le fuseau horaire principal de l'événement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ne fait pas partie des fuseaux horaires configurés de l'événement. Choisissez-en un.",
+                pastVotingTime:
+                    "Cette heure est passée ou dans moins de {{minutes}} minutes, et l'ouverture ou la clôture du vote nécessite des signatures : le planificateur pourrait ne pas l'exécuter à temps. S'il ne s'exécute pas, utilisez l'action signée {{action}}.",
             },
             schedule: {
                 allElections: "Toutes les élections",

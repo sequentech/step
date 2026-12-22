@@ -537,6 +537,20 @@ const FILL_LEAST = 1.001
 const FILL_BLEED = 1
 /** A part of the box this much of its size, a shade over the camera, grows with it whatever it reaches. */
 const FILL_SHADE = 0.95
+/**
+ * A part of the box no thicker than this is a line, such as Scanovate's
+ * moving line (`moving_line`, 3 px) sweeping across the camera, not the frame
+ * the document goes in: measured as the frame, it would move the camera under
+ * itself as it sweeps.
+ */
+const FILL_LINE = 8
+/**
+ * A window at least this high is not a phone held sideways. When the frame the
+ * document goes in keeps the camera from covering such a window, as on a large
+ * tablet held sideways, the camera is kept whole in it rather than pushed off
+ * its bottom by the clearance under the title.
+ */
+const FILL_WHOLE_HEIGHT = 600
 
 type Edges = Pick<DOMRectReadOnly, "top" | "bottom" | "width" | "height">
 
@@ -729,11 +743,57 @@ const pixels = (value: number) => `${Math.round(value * 100) / 100}px`
 function framePart(part: Element, area: DOMRect): DOMRect | null {
     if (part.localName === "video" || part.localName === "canvas") return null
     const shape = part.getBoundingClientRect()
-    if (shape.width === 0 || shape.height === 0) return null
+    if (shape.width <= FILL_LINE || shape.height <= FILL_LINE) return null
     if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
         return null
     }
     return shape
+}
+
+/** Whether a pixel at `at` in RGBA `data` is the white line Scanovate strokes round its frame. */
+function strokeAt(data: Uint8ClampedArray, at: number): boolean {
+    return data[at + 3] > 200 && data[at] > 200 && data[at + 1] > 200 && data[at + 2] > 200
+}
+
+/** The first and last pixels of a line of RGBA `data` that are the frame's stroke; null if none. */
+function strokeEnds(data: Uint8ClampedArray): [number, number] | null {
+    let [first, last] = [-1, -1]
+    for (let at = 0; at < data.length / 4; at++) {
+        if (!strokeAt(data, at * 4)) continue
+        if (first < 0) first = at
+        last = at
+    }
+    return first < 0 || last <= first ? null : [first, last + 1]
+}
+
+/**
+ * The frame the document goes in as Scanovate draws it: the hole with a
+ * white line round it it cuts in the shade on its overlay canvas. Read along
+ * the canvas's middle row and column, in the window's pixels; null if the
+ * box has no such canvas or nothing is drawn on it yet.
+ */
+function overlayFrame(box: HTMLElement): DOMRect | null {
+    const canvas = box.querySelector<HTMLCanvasElement>(":scope > canvas.overlay-canvas")
+    if (canvas === null || canvas.width < 2 || canvas.height < 2) return null
+    let across: [number, number] | null
+    let down: [number, number] | null
+    try {
+        const context = canvas.getContext("2d", {willReadFrequently: true})
+        if (context === null) return null
+        const row = Math.floor(canvas.height / 2)
+        const column = Math.floor(canvas.width / 2)
+        across = strokeEnds(context.getImageData(0, row, canvas.width, 1).data)
+        down = strokeEnds(context.getImageData(column, 0, 1, canvas.height).data)
+    } catch {
+        return null
+    }
+    if (across === null || down === null) return null
+    const rect = canvas.getBoundingClientRect()
+    const left = rect.left + (across[0] / canvas.width) * rect.width
+    const right = rect.left + (across[1] / canvas.width) * rect.width
+    const top = rect.top + (down[0] / canvas.height) * rect.height
+    const bottom = rect.top + (down[1] / canvas.height) * rect.height
+    return new DOMRect(Math.min(left, right), top, Math.abs(right - left), bottom - top)
 }
 
 /**
@@ -760,9 +820,15 @@ function fill(box: HTMLElement, width: number, height: number, clear: Clearance)
     const laidX = middleX - (filled ? ownNumber(box, FILL_X) : 0)
     const laidY = middleY - (filled ? ownNumber(box, FILL_Y) : 0)
     let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity]
+    // Scanovate's own frame, drawn on its overlay canvas, where there is one:
+    // its title, close button and instruction are not the frame.
+    const drawn = overlayFrame(box)
     for (const part of box.children) {
-        const shape = framePart(part, area)
+        const shape = drawn === null ? framePart(part, area) : null
         mark(part, FILL_PART, shape !== null)
+    }
+    const shapes = drawn === null ? [...box.children].map((part) => framePart(part, area)) : [drawn]
+    for (const shape of shapes) {
         if (shape === null) continue
         left = Math.min(left, (shape.left - middleX) / scaled)
         right = Math.max(right, (shape.right - middleX) / scaled)
@@ -783,12 +849,22 @@ function fill(box: HTMLElement, width: number, height: number, clear: Clearance)
         framed ? (height - clear.top - clear.bottom) / (bottom - top) : Infinity
     )
     if (!(scale > 0)) return false
-    const x = framed
+    const framedX = framed
         ? place(width / 2, clear.side - scale * left, width - clear.side - scale * right)
         : width / 2
-    const y = framed
+    const framedY = framed
         ? place(height / 2, clear.top - scale * top, height - clear.bottom - scale * bottom)
         : height / 2
+    const shownHalfX = (scale * boxWidth) / 2
+    const shownHalf = (scale * boxHeight) / 2
+    // A box that covers the window on a side is never moved in from its edges.
+    const x = 2 * shownHalfX >= width ? place(framedX, width - shownHalfX, shownHalfX) : framedX
+    const y =
+        2 * shownHalf >= height
+            ? place(framedY, height - shownHalf, shownHalf)
+            : height >= FILL_WHOLE_HEIGHT
+              ? place(framedY, shownHalf, height - shownHalf)
+              : framedY
     setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
     setOwn(box, FILL_X, pixels(x - laidX))
     setOwn(box, FILL_Y, pixels(y - laidY))

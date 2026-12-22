@@ -3046,6 +3046,10 @@ const galegoTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rexeitado",
+                    skipped: "Sen cambios",
+                    mixed: "Resultados mixtos",
+                    unknownOutcome: "Tentado (resultado descoñecido)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3582,6 +3586,10 @@ const galegoTranslation: TranslationType = {
                     "Non se pode crear a cerimonia de chaves: falta unha ou máis etiquetas de permisos.",
                 errorAllElectionsPermissionLabels:
                     "Escolle unha elección: os usuarios con etiquetas de permisos non poden crear unha cerimonia de chaves para todas as eleccións.",
+                errorTrusteeRunnerNotRegistered:
+                    "Non se creou a cerimonia de chaves: o executor HSM dun ou máis dos custodios seleccionados aínda non rexistrou as súas chaves actuais (por exemplo, tras un reinicio do tenant). Os executores rexístranse de novo sós en poucos minutos: agarda e volve crear a cerimonia de chaves.",
+                errorTenantResetting:
+                    "Non se creou a cerimonia de chaves: este tenant estase a reiniciar. Agarda a que remate o reinicio e volve crear a cerimonia de chaves.",
                 automaticCeremonyToggle: "Ceremonia automática",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4371,6 +4379,14 @@ const galegoTranslation: TranslationType = {
                     "O total de votos non válidos ({{totalInvalid}}) debe ser igual aos votos non válidos implícitos ({{implicitInvalid}}) máis os votos non válidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "O total de votos ({{totalVotes}}) debe ser igual ao total de votos válidos ({{totalValidVotes}}) máis o total de votos non válidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este reconto ({{count}}) é maior do que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Os votos das candidaturas suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Os votos non válidos implícitos máis os explícitos suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "O total de votos válidos máis o total de votos non válidos suma {{count}}, máis do que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "O algoritmo de reconto desta pregunta ({{countingAlgorithm}}) non se recoñece, polo que non se pode determinar o número permitido de votos de candidatos. Revise a configuración da pregunta.",
                 blankBallotsInconsistent:
@@ -5261,6 +5277,12 @@ const galegoTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Os intentos con nomes de usuario non rexistrados non pertencen a ningún posto, polo que só se contan para todo o evento.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Estas cifras non inclúen os intentos con nomes de usuario non rexistrados; cóntanse para todo o evento.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -6530,6 +6552,7 @@ const galegoTranslation: TranslationType = {
                 sendTo: "Enviar a {{count}} destinos",
                 awaiting: "{{item}}: agardando sinaturas",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6621,6 +6644,8 @@ const galegoTranslation: TranslationType = {
                 cronZone: "A programación execútase no fuso horario principal do evento, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} non é un dos fusos horarios configurados do evento. Escolle un deles.",
+                pastVotingTime:
+                    "Esta hora xa pasou ou faltan menos de {{minutes}} minutos, e abrir ou pechar a votación precisa sinaturas, así que o planificador podería non executalo a tempo. Se non se executa, usa a acción asinada {{action}}.",
             },
             schedule: {
                 allElections: "Todas as eleccións",

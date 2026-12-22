@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
-import {useState} from "react"
+import {useEffect, useState} from "react"
 import Box from "@mui/material/Box"
 import Button from "@mui/material/Button"
 import {getAuthenticatorAppCopy} from "../authenticatorApp/copy"
@@ -16,6 +16,9 @@ enum CopyState {
     Copied = "COPIED",
     Failed = "FAILED",
 }
+
+// Re-enables the confirm button if the post never navigates away, so the voter is not stuck.
+export const SUBMIT_RETRY_MS = 12_000
 
 const canCopy = () =>
     typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function"
@@ -34,6 +37,13 @@ export default function EnrollmentAuthenticatorApp(
     const digits = Number(setup.digits)
     const [code, setCode] = useState("")
     const [copyState, setCopyState] = useState(CopyState.Idle)
+    // One code, one post: a second click would be refused as already approved.
+    const [submitting, setSubmitting] = useState(false)
+    useEffect(() => {
+        if (!submitting) return
+        const timer = setTimeout(() => setSubmitting(false), SUBMIT_RETRY_MS)
+        return () => clearTimeout(timer)
+    }, [submitting])
     const codeError = messagesPerField.existsError("totp")
     const pageError = !codeError && message?.type === "error"
     const copyKey = async () => {
@@ -72,6 +82,10 @@ export default function EnrollmentAuthenticatorApp(
                 className="auth-form"
                 action={url.loginAction}
                 method="post"
+                onSubmit={(event) => {
+                    if (submitting) event.preventDefault()
+                    else setSubmitting(true)
+                }}
             >
                 <ol id="authenticator-app-steps" className="auth-app-steps">
                     <li>
@@ -180,6 +194,7 @@ export default function EnrollmentAuthenticatorApp(
                         fullWidth
                         className="auth-submit"
                         endIcon={<ArrowIcon />}
+                        disabled={submitting}
                     >
                         {msgStr("doSubmit")}
                     </Button>

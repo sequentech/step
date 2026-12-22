@@ -7,6 +7,7 @@ use crate::ports::keys_ceremony::{
     KeysCeremonies, KeysCeremonyAudit, KeysCeremonyElectionEvents, KeysCeremonyElections,
     KeysCeremonyTasks, KeysCeremonyTrustees,
 };
+use crate::postgres::trustee::{TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use anyhow::{anyhow, Result};
 use sequent_core::types::ceremonies::Log;
 use sequent_core::types::hasura::core::{Election, ElectionEvent, KeysCeremony, Trustee};
@@ -38,6 +39,15 @@ pub struct StatusUpdate {
 pub struct KeysCeremonyTables {
     pub keys_ceremonies: Vec<KeysCeremony>,
     pub trustees: Vec<Trustee>,
+    /// What the trustees' runners registered.
+    pub runner_bindings: Vec<TrusteeRunnerBinding>,
+    /// The trustees runners manage.
+    pub runner_identities: Vec<TrusteeRunnerIdentity>,
+    /// The tenants being reset.
+    pub resetting: HashSet<String>,
+    /// The store calls about trustees, in order, to check that the reset
+    /// fence comes first.
+    pub trustee_calls: Vec<&'static str>,
     pub elections: Vec<Election>,
     pub election_events: Vec<ElectionEvent>,
     pub status_updates: Vec<StatusUpdate>,
@@ -219,13 +229,35 @@ impl KeysCeremonies for MemoryKeysCeremonyStore {
 }
 
 impl KeysCeremonyTrustees for MemoryKeysCeremonyStore {
+    async fn hold_against_reset(&self, tenant_id: &str) -> Result<bool> {
+        let mut tables = self.tables();
+        tables.trustee_calls.push("hold_against_reset");
+        Ok(tables.resetting.contains(tenant_id))
+    }
+
     async fn lock_trustee_registration_shared(&self, tenant_id: &str) -> Result<()> {
-        self.tables().registration_locks.push(tenant_id.to_string());
+        let mut tables = self.tables();
+        tables
+            .trustee_calls
+            .push("lock_trustee_registration_shared");
+        tables.registration_locks.push(tenant_id.to_string());
         Ok(())
+    }
+
+    async fn runner_identities(&self, tenant_id: &str) -> Result<Vec<TrusteeRunnerIdentity>> {
+        let mut tables = self.tables();
+        tables.trustee_calls.push("runner_identities");
+        Ok(tables
+            .runner_identities
+            .iter()
+            .filter(|identity| identity.tenant_id == tenant_id)
+            .cloned()
+            .collect())
     }
 
     async fn trustees_by_name(&self, tenant_id: &str, names: &[String]) -> Result<Vec<Trustee>> {
         let mut tables = self.tables_for(StoreCall::TrusteesByName)?;
+        tables.trustee_calls.push("trustees_by_name");
         let locked = tables
             .registration_locks
             .iter()
@@ -251,6 +283,25 @@ impl KeysCeremonyTrustees for MemoryKeysCeremonyStore {
             .trustees
             .iter()
             .filter(|trustee| trustee.tenant_id == tenant_id && ids.contains(&trustee.id))
+            .cloned()
+            .collect())
+    }
+
+    async fn runner_bindings(
+        &self,
+        tenant_id: &str,
+        trustee_ids: &[String],
+    ) -> Result<Vec<TrusteeRunnerBinding>> {
+        // As the database does: by tenant and trustee id only, so that a
+        // binding of another tenant is never read.
+        let mut tables = self.tables();
+        tables.trustee_calls.push("runner_bindings");
+        Ok(tables
+            .runner_bindings
+            .iter()
+            .filter(|binding| {
+                binding.tenant_id == tenant_id && trustee_ids.contains(&binding.trustee_id)
+            })
             .cloned()
             .collect())
     }

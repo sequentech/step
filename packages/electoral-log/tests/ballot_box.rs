@@ -12,7 +12,7 @@ use electoral_log::adapters::ballot_box::{
 };
 use electoral_log::adapters::ballot_box_reads::{
     tally_ballots_query, BallotIdMatch, BucketRange, DirectCastEvidence, FirstValidVote,
-    FirstValidVotes, IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
+    FirstValidVotes, FirstVoteScope, IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
 };
 use electoral_log::adapters::ballot_box_received::{
     ReceiptEvidence, ReceiveBallot, ReceiveOutcome, ReceivedSignature, ReceivedStatus,
@@ -21,12 +21,17 @@ use electoral_log::adapters::ballot_box_seal::{
     box_ballots, insert_seal, is_ballot_box_sealed, is_sealed_refusal, try_lock_ballot_box,
     BallotBoxId, BoxBallot, NewSeal, SealOutcome,
 };
-use electoral_log::adapters::ballot_box_status::{BallotToReview, VoterBallotState};
+use electoral_log::adapters::ballot_box_status::{
+    reject_voter_ballots_in, BallotToReview, VoterBallotState,
+};
 use electoral_log::adapters::postgres::{append_in, PostgresStore};
+use electoral_log::adapters::privacy::BallotIdentity;
 use electoral_log::ports::ElectoralLogStore;
 use electoral_log::{ElectoralLogMessage, LogEntry, StoredRecord};
 use std::time::Duration;
 use uuid::Uuid;
+use voting_crypto::ballot::{encrypt_payload, BallotCiphertext};
+use voting_crypto::{Context as _, RistrettoCtx};
 
 /// Applying the schema takes locks that deadlock with the appends of tests running
 /// at the same time, so each test binary applies it once.
@@ -1296,6 +1301,133 @@ async fn a_sealed_box_refuses_every_write_and_other_boxes_take_them() -> Result<
     store.delete_board(&board).await
 }
 
+async fn ballot_status(store: &PostgresStore, event: &str, voter: &str, id: &str) -> BallotStatus {
+    store
+        .voter_ballots(event, voter)
+        .await
+        .expect("voter's ballots")
+        .into_iter()
+        .find(|ballot| ballot.id == id)
+        .expect("ballot")
+        .status
+}
+
+async fn votes(store: &PostgresStore, event: &str, election: &str, voter: &str) -> i32 {
+    store
+        .voter_state(event, election, voter)
+        .await
+        .expect("voter state")
+        .expect("voter")
+        .votes
+}
+
+/// Rejects a voter's ballots in a transaction of its own and ends it with
+/// `commit`, or rolls it back.
+async fn reject_in_transaction(
+    store: &PostgresStore,
+    event: &str,
+    voter: &str,
+    kept: &[(String, String)],
+    commit: bool,
+) -> anyhow::Result<Vec<String>> {
+    let mut client = store.client().await.expect("client");
+    let tx = client.transaction().await.expect("transaction");
+    let rejected = reject_voter_ballots_in(&tx, event, voter, kept).await;
+    if commit && rejected.is_ok() {
+        tx.commit().await.expect("commit");
+    } else {
+        tx.rollback().await.expect("rollback");
+    }
+    rejected
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn a_voters_rejection_in_a_transaction_commits_with_it_and_keeps_the_given_boxes() {
+    let store = store().await.expect("store");
+    let (event, election, area, other_area) = ids();
+    let other_election = Uuid::new_v4().to_string();
+    store.create_ballot_box(&event).await.expect("ballot box");
+    let (_, kept_id) = Vote::new(&event, &election, &area, "voter-a", 0)
+        .accept_with_id(&store)
+        .await
+        .expect("valid ballot");
+    let (_, pending_id) = Vote::new(&event, &other_election, &other_area, "voter-a", 0)
+        .with_status(BallotStatus::Pending)
+        .accept_with_id(&store)
+        .await
+        .expect("pending ballot");
+    let (_, other_voter_id) = Vote::new(&event, &election, &area, "voter-b", 0)
+        .accept_with_id(&store)
+        .await
+        .expect("other voter's ballot");
+
+    // Rolled back, the rejection leaves the ballots and the votes as they were.
+    let mut both = vec![kept_id.clone(), pending_id.clone()];
+    both.sort();
+    assert_eq!(
+        reject_in_transaction(&store, &event, "voter-a", &[], false)
+            .await
+            .expect("rejection"),
+        both
+    );
+    assert_eq!(
+        ballot_status(&store, &event, "voter-a", &kept_id).await,
+        BallotStatus::Valid
+    );
+    assert_eq!(
+        ballot_status(&store, &event, "voter-a", &pending_id).await,
+        BallotStatus::Pending
+    );
+    assert_eq!(votes(&store, &event, &other_election, "voter-a").await, 1);
+
+    // Committed, it rejects the ballots outside the kept boxes and gives their votes
+    // back.
+    let kept = [(election.clone(), area.clone())];
+    assert_eq!(
+        reject_in_transaction(&store, &event, "voter-a", &kept, true)
+            .await
+            .expect("rejection"),
+        vec![pending_id.clone()]
+    );
+    assert_eq!(
+        ballot_status(&store, &event, "voter-a", &kept_id).await,
+        BallotStatus::Valid
+    );
+    assert_eq!(
+        ballot_status(&store, &event, "voter-a", &pending_id).await,
+        BallotStatus::Rejected
+    );
+    assert_eq!(votes(&store, &event, &election, "voter-a").await, 1);
+    assert_eq!(votes(&store, &event, &other_election, "voter-a").await, 0);
+    assert_eq!(
+        ballot_status(&store, &event, "voter-b", &other_voter_id).await,
+        BallotStatus::Valid
+    );
+
+    // A sealed box that isn't kept refuses the whole rejection.
+    let board = format!("rejecttest{}", Uuid::new_v4().simple());
+    store.create_board(&board).await.expect("board");
+    seal_box(&store, &board, ballot_box(&event, &election, &area), false)
+        .await
+        .expect("seal");
+    let error = reject_in_transaction(&store, &event, "voter-b", &[], true)
+        .await
+        .unwrap_err();
+    assert!(is_sealed_refusal(&error), "{error:#}");
+    assert!(
+        reject_in_transaction(&store, &event, "voter-b", &kept, true)
+            .await
+            .expect("rejection")
+            .is_empty()
+    );
+    assert_eq!(
+        ballot_status(&store, &event, "voter-b", &other_voter_id).await,
+        BallotStatus::Valid
+    );
+    store.delete_board(&board).await.expect("delete board");
+}
+
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn writes_wait_for_a_seal_in_progress_and_a_seal_waits_for_no_write() -> Result<()> {
@@ -2337,4 +2469,333 @@ async fn first_valid_votes_are_read_again_while_a_vote_may_be_in_progress() -> R
     assert!(after.votes.is_empty());
     assert_eq!(after.next_seq, later);
     drop_ballot_box(&store, &event).await
+}
+
+/// A freshly encrypted ciphertext answering `contest_id`.
+fn ciphertext(contest_id: &str) -> BallotCiphertext {
+    let joint_key = RistrettoCtx::random_element();
+    let (ciphertext, _) = encrypt_payload(7, &joint_key, &[1; 30]).expect("encrypts");
+    BallotCiphertext::new(vec![contest_id.to_string()], ciphertext)
+}
+
+/// `original`'s ciphertext answering another contest, as a voter copying it would.
+fn copy_of(original: &BallotCiphertext) -> BallotCiphertext {
+    BallotCiphertext::new(
+        vec!["other contest".to_string()],
+        original.ciphertext.clone(),
+    )
+}
+
+/// A ballot's content with these ciphertexts, one per contest.
+fn content(entries: &[&BallotCiphertext]) -> &'static str {
+    let contests: Vec<String> = entries.iter().map(|entry| entry.encode()).collect();
+    Box::leak(
+        serde_json::json!({ "contests": contests })
+            .to_string()
+            .into_boxed_str(),
+    )
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn a_ciphertext_belongs_to_the_voter_who_cast_it_first() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, _) = ids();
+    let (other_event, ..) = ids();
+    store.create_ballot_box(&event).await?;
+    store.create_ballot_box(&other_event).await?;
+    let original = ciphertext("contest");
+    let cast = content(&[&original]);
+
+    let first = Vote::new(&event, &election, &area, "voter-a", 0).with_content(cast);
+    first.accept(&store).await?;
+
+    // Another voter's ballot carrying it, under any contest, is refused and
+    // counts nothing for that voter.
+    let copied = content(&[&ciphertext("contest"), &copy_of(&original)]);
+    let copy = Vote::new(&event, &election, &area, "voter-b", 0).with_content(copied);
+    assert_eq!(
+        store.accept_ballot(&copy.request()).await?,
+        AcceptOutcome::CiphertextAlreadyCast
+    );
+    assert!(store
+        .voter_state(&event, &election, "voter-b")
+        .await?
+        .is_none());
+
+    // Its voter can cast it again, and the other voter a ballot of their own.
+    Vote::new(&event, &election, &area, "voter-a", 0)
+        .with_content(cast)
+        .accept(&store)
+        .await?;
+    Vote::new(&event, &election, &area, "voter-b", 0)
+        .with_content(content(&[&ciphertext("contest")]))
+        .accept(&store)
+        .await?;
+    // Another election event does not share ciphertexts.
+    Vote::new(&other_event, &election, &area, "voter-b", 0)
+        .with_content(cast)
+        .accept(&store)
+        .await?;
+
+    drop_ballot_box(&store, &other_event).await?;
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn concurrent_casts_of_one_ciphertext_accept_one_voter() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, _) = ids();
+    store.create_ballot_box(&event).await?;
+    let cast = content(&[&ciphertext("contest")]);
+    let mut tasks = Vec::new();
+    for voter in 0..16 {
+        let store = store.clone();
+        let vote =
+            Vote::new(&event, &election, &area, &format!("voter-{voter}"), 0).with_content(cast);
+        tasks.push(tokio::spawn(async move {
+            store.accept_ballot(&vote.request()).await
+        }));
+    }
+    let mut outcomes = Vec::new();
+    for task in tasks {
+        outcomes.push(task.await??);
+    }
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, AcceptOutcome::Accepted { .. }))
+            .count(),
+        1
+    );
+    assert!(outcomes.iter().all(|outcome| matches!(
+        outcome,
+        AcceptOutcome::Accepted { .. } | AcceptOutcome::CiphertextAlreadyCast
+    )));
+    assert_eq!(store.pending_count(&event).await?, 1);
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn a_received_ciphertext_belongs_to_its_voter_before_it_is_cast() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, _) = ids();
+    store.create_ballot_box(&event).await?;
+    let original = ciphertext("contest");
+    let received_content = content(&[&original]);
+    let received = Received::new(&event, &election, &area, "voter-a");
+    let request = ReceiveBallot {
+        content: received_content,
+        ..received.request()
+    };
+    let ballot_id = short_ballot_id();
+    let ReceiveOutcome::Received(_) = store
+        .receive_ballot(&request, received_at(), |_| Ok(receipt(&ballot_id)))
+        .await?
+    else {
+        anyhow::bail!("not received");
+    };
+
+    // Another voter can neither receive nor cast it while it waits to be cast.
+    let copied = content(&[&copy_of(&original)]);
+    let other = Received::new(&event, &election, &area, "voter-b");
+    let other_request = ReceiveBallot {
+        content: copied,
+        ..other.request()
+    };
+    assert_eq!(
+        store
+            .receive_ballot(&other_request, received_at(), |_| {
+                Ok(receipt(&short_ballot_id()))
+            })
+            .await?,
+        ReceiveOutcome::CiphertextAlreadyCast
+    );
+    assert!(store
+        .received_ballot(&event, &election, "voter-b", &other.hash)
+        .await?
+        .is_none());
+    let copy = Vote::new(&event, &election, &area, "voter-b", 0).with_content(copied);
+    assert_eq!(
+        store.accept_ballot(&copy.request()).await?,
+        AcceptOutcome::CiphertextAlreadyCast
+    );
+
+    // Its own voter casts it.
+    let vote = received.vote(1).with_content(received_content);
+    assert!(matches!(
+        store
+            .accept_received_ballot(&vote.request(), &cast(&ballot_id))
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn private_first_vote_hours_are_deduplicated_after_scope_before_bucketing() -> Result<()> {
+    let store = store().await?;
+    let event = Uuid::new_v4();
+    let event_text = event.to_string();
+    let (a, b, area_a, area_b, other_area) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    store.create_ballot_box(&event_text).await?;
+    store
+        .set_ballot_identity(&event_text, BallotIdentity::Pseudonym)
+        .await?;
+    let voters = ["synthetic-a".to_string(), "synthetic-b".to_string()];
+    store
+        .allocate_voter_pseudonyms(&event_text, &voters)
+        .await?;
+    let p1 = store
+        .voter_pseudonym(&event_text, &voters[0])
+        .await?
+        .unwrap();
+    let p2 = store
+        .voter_pseudonym(&event_text, &voters[1])
+        .await?
+        .unwrap();
+    let client = store.client().await?;
+    for (election, area, voter, hour, status) in [
+        (a, area_a, &p1, "2026-12-01T15:30:00Z", "valid"),
+        (a, area_a, &p1, "2026-12-01T16:30:00Z", "valid"),
+        (b, area_b, &p1, "2026-12-01T17:30:00Z", "valid"),
+        (b, area_b, &p2, "2026-12-01T17:40:00Z", "valid"),
+        (a, area_a, &p2, "2026-12-01T14:30:00Z", "pending"),
+        (a, other_area, &p1, "2026-12-01T13:30:00Z", "rejected"),
+        (b, other_area, &p2, "2026-12-01T16:45:00Z", "valid"),
+    ] {
+        client
+            .execute(
+                "INSERT INTO ballot_box_ballot (
+                election_event_id, ballot_id, election_id, area_id, voter_id,
+                format, content, pseudonym_hash, ballot_hash, voting_channel, accepted_at, status
+             ) VALUES ($1, $2, $3, $4, $5, 'test', 'synthetic', $6, $6, 'ONLINE', $7, $8)",
+                &[
+                    &event,
+                    &Uuid::new_v4().to_string(),
+                    &election,
+                    &area,
+                    &voter,
+                    &&[0u8; 64][..],
+                    &hour.parse::<DateTime<Utc>>()?,
+                    &status,
+                ],
+            )
+            .await?;
+    }
+    let scopes = [
+        FirstVoteScope {
+            scope: 0,
+            election_id: a,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 0,
+            election_id: b,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 1,
+            election_id: b,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 2,
+            election_id: b,
+            area_id: Some(area_b),
+        },
+    ];
+    let results = |rows: Vec<electoral_log::adapters::ballot_box_reads::FirstVoteHour>| -> Vec<_> {
+        rows.into_iter()
+            .map(|row| (row.scope, row.start.to_rfc3339(), row.voters))
+            .collect()
+    };
+    let expected = |scope, hour, voters| (scope, format!("2026-12-01T{hour}:00:00+00:00"), voters);
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        ),
+        [
+            expected(0, "15", 1),
+            expected(0, "16", 1),
+            expected(1, "16", 1),
+            expected(1, "17", 1),
+            expected(2, "17", 2),
+        ]
+    );
+    client.execute(
+        "UPDATE ballot_box_ballot SET status = 'valid' WHERE election_event_id = $1 AND status = 'pending'",
+        &[&event],
+    ).await?;
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "14", 1), expected(0, "15", 1),]
+    );
+    assert_eq!(
+        store
+            .private_first_vote_hours(event, "Asia/Kathmandu", &scopes)
+            .await?[0]
+            .start
+            .to_rfc3339(),
+        "2026-12-01T14:15:00+00:00"
+    );
+    // A valid acceptance is not visible until sequenced. Keep the original
+    // acceptance hour once the queue advances, not the time of that advance.
+    let queued: i64 = client
+        .query_one(
+            "WITH accepted AS (INSERT INTO ballot_box_ballot (
+            election_event_id, ballot_id, election_id, area_id, voter_id,
+            format, content, pseudonym_hash, ballot_hash, voting_channel, accepted_at, status
+         ) VALUES ($1, $2, $3, $4, $5, 'test', 'synthetic', $6, $6, 'ONLINE',
+                   '2026-12-01T12:30:00Z', 'valid') RETURNING seq)
+         INSERT INTO ballot_box_pending (election_event_id, seq)
+         SELECT $1, seq FROM accepted RETURNING seq",
+            &[
+                &event,
+                &Uuid::new_v4().to_string(),
+                &b,
+                &area_b,
+                &p2,
+                &&[0u8; 64][..],
+            ],
+        )
+        .await?
+        .get(0);
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "14", 1), expected(0, "15", 1),]
+    );
+    store.remove_pending(&event_text, &[queued]).await?;
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "12", 1), expected(0, "15", 1),]
+    );
+    assert!(store
+        .private_first_vote_hours(Uuid::new_v4(), "Asia/Manila", &scopes)
+        .await?
+        .is_empty());
+    drop_ballot_box(&store, &event_text).await
 }

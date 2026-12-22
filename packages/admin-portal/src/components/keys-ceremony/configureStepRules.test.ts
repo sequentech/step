@@ -4,11 +4,40 @@
 import {
     availableSelectedTrustees,
     canChooseAllElections,
+    createKeysErrorMessage,
     defaultTrusteeNames,
     needsMoreTrustees,
     trusteeShortfall,
     unavailableTrustees,
 } from "./configureStepRules"
+import {CreateKeysError} from "../../types/ceremonies"
+
+describe("createKeysErrorMessage", () => {
+    it("keeps the permission label messages", () => {
+        expect(createKeysErrorMessage(CreateKeysError.PERMISSION_LABELS)).toBe(
+            "keysGeneration.configureStep.errorPermisionLabels"
+        )
+        expect(createKeysErrorMessage(CreateKeysError.ALL_ELECTIONS_WITH_PERMISSION_LABELS)).toBe(
+            "keysGeneration.configureStep.errorAllElectionsPermissionLabels"
+        )
+    })
+
+    it("asks to retry once the HSM runners register or the reset finishes", () => {
+        expect(createKeysErrorMessage("trustee-runner-not-registered")).toBe(
+            "keysGeneration.configureStep.errorTrusteeRunnerNotRegistered"
+        )
+        expect(createKeysErrorMessage("tenant-resetting")).toBe(
+            "keysGeneration.configureStep.errorTenantResetting"
+        )
+    })
+
+    it("leaves a success or an unknown error to the generic handling", () => {
+        expect(createKeysErrorMessage(undefined)).toBeNull()
+        expect(createKeysErrorMessage(null)).toBeNull()
+        expect(createKeysErrorMessage("")).toBeNull()
+        expect(createKeysErrorMessage("something else")).toBeNull()
+    })
+})
 
 describe("canChooseAllElections", () => {
     it("is allowed for users without permission labels", () => {

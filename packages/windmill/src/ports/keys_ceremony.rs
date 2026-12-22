@@ -7,6 +7,7 @@
 //! names so that one store can implement all of them.
 
 use crate::domain::keys_ceremony::{KeygenAuditEntry, NewKeysCeremony};
+use crate::postgres::trustee::{TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use anyhow::Result;
 use sequent_core::types::hasura::core::{Election, ElectionEvent, KeysCeremony, Trustee};
 use serde_json::Value;
@@ -65,6 +66,10 @@ pub trait KeysCeremonies: Sync {
 
 /// Stored trustees of a tenant.
 pub trait KeysCeremonyTrustees: Sync {
+    /// Whether the tenant is being reset. Until the transaction ends, it also
+    /// holds a reset's claim back: taken first, before any other lock.
+    fn hold_against_reset(&self, tenant_id: &str) -> impl Future<Output = Result<bool>> + Send;
+
     /// Holds the tenant's trustee registrations back until the transaction
     /// ends, so the trustees read after it keep their keys and custody. Other
     /// holders of this shared lock go on.
@@ -84,6 +89,20 @@ pub trait KeysCeremonyTrustees: Sync {
         tenant_id: &str,
         ids: &[String],
     ) -> impl Future<Output = Result<Vec<Trustee>>> + Send;
+
+    /// What the runners of the tenant's trustees of these ids last
+    /// registered.
+    fn runner_bindings(
+        &self,
+        tenant_id: &str,
+        trustee_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<TrusteeRunnerBinding>>> + Send;
+
+    /// The tenant's trustees that HSM runners manage.
+    fn runner_identities(
+        &self,
+        tenant_id: &str,
+    ) -> impl Future<Output = Result<Vec<TrusteeRunnerIdentity>>> + Send;
 
     /// Fails when no trustee has the name.
     fn trustee_by_name(
