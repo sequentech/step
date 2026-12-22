@@ -36,7 +36,7 @@ Upstream `docker-entrypoint.sh` on start:
 
 ## Security
 
-Keep `HASURA_GRAPHQL_DEV_MODE` off and `query-log` out of `HASURA_GRAPHQL_ENABLED_LOG_TYPES` in every deployment: the first shows callers without a token the internal details of failed actions, and the second logs the variables of every request.
+Keep `HASURA_GRAPHQL_DEV_MODE` off in every deployment: it shows callers without a token the internal details of failed actions. In `HASURA_GRAPHQL_ENABLED_LOG_TYPES`, leave out the log type that records whole GraphQL requests, because it logs the variables of every request.
 
 Image runs as non-root user **`hasura` (UID/GID 1001)**. Prefer matching `securityContext` / `runAsUser: 1001` in gitops if you set an explicit user.
 

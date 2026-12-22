@@ -79,9 +79,9 @@ those requests too: the page sends less than 1 KB.
 Hasura writes no Ballot ID to its logs, except when it gets no answer from
 harvest at all, for example while harvest restarts. It then logs an error with
 the whole request in `error.internal`, next to the caller's address. Remove that
-field where logs are collected. Do not enable Hasura's `query-log`, which
-records the variables of every request, nor `HASURA_GRAPHQL_DEV_MODE`, which
-shows the same details to the caller.
+field where logs are collected. Do not enable the Hasura log type that records
+whole GraphQL requests, nor `HASURA_GRAPHQL_DEV_MODE`, which shows the same
+details to the caller.
 
 ### Upgrading
 
