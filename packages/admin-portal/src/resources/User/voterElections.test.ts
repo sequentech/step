@@ -59,10 +59,15 @@ describe("listedElectionKeys", () => {
         expect(listedElectionKeys([])).toBeNull()
     })
 
-    it("is null when a value is null", () => {
+    it("is null when there are only null values", () => {
         expect(listedElectionKeys(null)).toBeNull()
         expect(listedElectionKeys([null])).toBeNull()
-        expect(listedElectionKeys(["election-a", null])).toBeNull()
+        expect(listedElectionKeys([null, null])).toBeNull()
+    })
+
+    it("skips null values next to listed keys", () => {
+        expect(listedElectionKeys(["election-a", null])).toEqual(["election-a"])
+        expect(listedElectionKeys([null, ELECTION_B_ID])).toEqual([ELECTION_B_ID])
     })
 
     it("returns the listed keys once each", () => {
@@ -128,7 +133,16 @@ describe("voterElectionKeys", () => {
         ])
     })
 
-    it("shows the area's elections for a voter with a null value", () => {
+    it("shows only the listed election when the list also holds a null", () => {
+        expect(
+            voterElectionKeys(
+                {area: {id: AREA_X}, attributes: {"authorized-election-ids": ["election-a", null]}},
+                KEYS_BY_AREA
+            )
+        ).toEqual(["election-a"])
+    })
+
+    it("shows the area's elections for a voter with only null values", () => {
         expect(
             voterElectionKeys(
                 {area: {id: AREA_Y}, attributes: {"authorized-election-ids": [null]}},
