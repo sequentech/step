@@ -13,9 +13,7 @@
 //! back onto anything else.
 
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
-use crate::services::audit_log::{
-    stage, AdminAction, AdminChange, AuditActor, AuditObject, FieldChange,
-};
+use crate::services::audit_log::{AdminAction, AdminChange, AuditActor, AuditObject, FieldChange};
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::electoral_log::ElectoralLog;
@@ -174,7 +172,11 @@ pub async fn apply_reconciliation_patch(
     body: ApplyReconciliationPatchBody,
     task_execution: TasksExecution,
 ) -> Result<()> {
-    match run_apply_reconciliation_patch(&body).await {
+    let run = run_apply_reconciliation_patch(&body).await;
+    // Once per run, failed or not: each applied voter's audit entry was
+    // queued right after its edit.
+    kick_audit_log_outbox();
+    match run {
         Ok((applied_count, row_failures)) => {
             info!(
                 "Reconciliation apply completed: {applied_count} row(s) applied, {} row failure(s)",
@@ -492,11 +494,6 @@ async fn run_apply_reconciliation_patch(
         .commit()
         .await
         .map_err(|err| format!("Error committing transaction: {err}"))?;
-    if applied_voters_count > 0 {
-        // The applied voters' audit entries committed above.
-        kick_audit_log_outbox();
-    }
-
     Ok((applied_voters_count, row_failures))
 }
 
@@ -569,13 +566,16 @@ async fn process_voter_group<W: Write>(
             audit_writer
                 .write_batch(voter_items.iter())
                 .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
-            // Staged in the run's transaction, so the entry commits with it.
+            // Queued right after the voter's Keycloak edit, which the run's
+            // transaction cannot roll back: a run that fails later keeps the
+            // entries of the voters it already changed, as it keeps the
+            // changes.
             let change = voter_reconciled(body, &voter_username, &voter_items).map_err(|err| {
                 format!("Error building the audit entry of {voter_username}: {err:#}")
             })?;
             if let Some(change) = change {
-                stage(hasura_transaction, &change).await.map_err(|err| {
-                    format!("Error queuing the audit entry of {voter_username}: {err:#}")
+                task_audit::commit(change).await.map_err(|err| {
+                    format!("Voter {voter_username} edited, but its audit entry could not be queued: {err:#}")
                 })?;
             }
         }

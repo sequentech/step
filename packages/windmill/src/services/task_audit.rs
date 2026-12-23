@@ -206,15 +206,22 @@ pub fn csv_rows<F: Read + Seek>(file: &mut F, separator: u8) -> Result<usize> {
 /// asks a worker to post it.
 #[instrument(skip_all, err)]
 pub async fn record(change: AdminChange) -> Result<()> {
+    commit(change).await?;
+    kick_audit_log_outbox();
+    Ok(())
+}
+
+/// Queues the entry in its own transaction without asking a worker to post
+/// it: for a task that queues many entries and asks once at the end.
+#[instrument(skip_all, err)]
+pub async fn commit(change: AdminChange) -> Result<()> {
     provide_hasura_transaction(|hasura_transaction| {
         Box::pin(async move {
             stage(hasura_transaction, &change).await?;
             Ok(())
         })
     })
-    .await?;
-    kick_audit_log_outbox();
-    Ok(())
+    .await
 }
 
 /// The SHA-256 of a whole file, in hex. The file is left at its start.
