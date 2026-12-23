@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
+use crate::services::audit_log::AuditActor;
 use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::database::get_hasura_pool;
@@ -21,7 +22,9 @@ use crate::services::external::utils::{
 };
 use crate::services::external::voterview_requests::SoapSendError;
 use crate::services::pg_lock::PgLock;
+use crate::services::task_audit;
 use crate::services::tasks_execution::{update_complete, update_fail};
+use crate::services::voter_secret_attributes::redact_user;
 use crate::types::error::{Error, Result};
 use anyhow::Context;
 use celery::error::TaskError;
@@ -39,7 +42,7 @@ use sequent_core::types::keycloak::{
     User, ATTR_RESET_VALUE, VOTED_CHANNEL, VOTED_CHANNEL_INTERNET_VALUE,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio_postgres::IsolationLevel;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
@@ -64,6 +67,13 @@ pub struct EditUserTaskBody {
     /// it only for a password change, as `password_change_initiator`.
     #[serde(default, alias = "password_change_initiator")]
     pub initiator: Option<ElectoralLogAdminContext>,
+    /// The admin who requested the edit, for its audit entry. A task queued
+    /// before this field existed records the entry without an actor.
+    #[serde(default)]
+    pub audit_actor: Option<AuditActor>,
+    /// The voter's secret attributes, redacted in the edit's audit entry.
+    #[serde(default)]
+    pub redacted_attribute_names: Vec<String>,
 }
 
 /// Response of the `/edit-user` route. For Datafix election events the edit is
@@ -245,12 +255,36 @@ async fn voter_cast_vote_state(
     get_voter_ballot_state(&transaction, tenant_id, election_event_id, voter_id).await
 }
 
-/// Applies the requested Keycloak fields.
+/// Queues the audit entry of the edit, from the voter before and after it.
+#[instrument(skip_all, err)]
+async fn record_voter_edit(
+    body: &EditUserTaskBody,
+    before: &User,
+    after: &User,
+) -> anyhow::Result<()> {
+    let secret_names: HashSet<String> = body.redacted_attribute_names.iter().cloned().collect();
+    let (mut before, mut after) = (before.clone(), after.clone());
+    redact_user(&mut before, &secret_names);
+    redact_user(&mut after, &secret_names);
+    let change = task_audit::voter_edited(
+        body.audit_actor.clone(),
+        &body.tenant_id,
+        &body.election_event_id,
+        &before,
+        &after,
+    )?;
+    if change.changes.is_empty() {
+        return Ok(());
+    }
+    task_audit::record(change).await
+}
+
+/// Applies the requested Keycloak fields and returns the edited voter.
 #[instrument(skip(ctx, client), err)]
 async fn edit_keycloak_voter(
     ctx: &DatafixEditCtx<'_>,
     client: KeycloakAdminClient,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<User, String> {
     let body = ctx.body;
     client
         .edit_user(
@@ -266,7 +300,6 @@ async fn edit_keycloak_voter(
             body.temporary,
         )
         .await
-        .map(|_| ())
         .map_err(|err| format!("Error editing Datafix voter in Keycloak: {err:?}"))
 }
 
@@ -606,7 +639,10 @@ async fn run_datafix_voter_edit(
     };
     let discard_initiator = release_initiator(body, &plan)?;
 
-    edit_keycloak_voter(ctx, client).await?;
+    let edited_user = edit_keycloak_voter(ctx, client).await?;
+    record_voter_edit(body, &current_user, &edited_user)
+        .await
+        .map_err(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"))?;
 
     if let Some(admin) = password_change_initiator {
         post_voter_password_change(
@@ -859,6 +895,8 @@ mod tests {
             password: None,
             temporary: None,
             initiator: None,
+            audit_actor: None,
+            redacted_attribute_names: vec![],
         }
     }
 

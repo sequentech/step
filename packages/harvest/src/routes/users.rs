@@ -2125,6 +2125,11 @@ pub async fn edit_user(
                 password: input.password.clone(),
                 temporary: input.temporary,
                 initiator: Some(ElectoralLogAdminContext::from_claims(&claims)),
+                audit_actor: Some(audit::actor(&claims)),
+                redacted_attribute_names: secret_names
+                    .iter()
+                    .cloned()
+                    .collect(),
             };
 
             let celery_app = get_celery_app().await;
