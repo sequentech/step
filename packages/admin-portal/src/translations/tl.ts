@@ -602,6 +602,15 @@ const tagalogTranslation: TranslationType = {
                 css: "Custom CSS",
                 skipElectionList: "Laktawan ang Screen ng Listahan ng Halalan",
                 showUserProfile: "Ipakita ang Profile ng Gumagamit",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Pampublikong paghahanap ng balota",
+                    helperText:
+                        "Kapag Naka-enable, sinumang may Ballot ID ay makakasuri nang hindi nagla-log in kung nasa ballot box ang balotang iyon. Ang sagot ay natagpuan o hindi natagpuan lamang. Ang link at QR code sa resibo ay tumuturo na sa pampublikong pahinang iyon. Pagkatapos itong baguhin, i-generate at i-publish muli ang mga balota para makita ito ng pampublikong pahina.",
+                    options: {
+                        disabled: "Naka-disable",
+                        enabled: "Naka-enable",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Patakaran sa Ipakita ng mga Log ng Pagboto",
                     options: {
@@ -2665,6 +2674,14 @@ const tagalogTranslation: TranslationType = {
                     "Ang kabuuang bilang ng mga di-balidong boto ({{totalInvalid}}) ay dapat katumbas ng implicit na di-balidong boto ({{implicitInvalid}}) kasama ang explicit na di-balidong boto ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Ang kabuuang bilang ng boto ({{totalVotes}}) ay dapat katumbas ng kabuuang balidong boto ({{totalValidVotes}}) kasama ang kabuuang di-balidong boto ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ang bilang na ito ({{count}}) ay mas malaki kaysa kayang hawakan ng tally ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Ang kabuuan ng boto ng mga kandidato ay {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Ang implicit at explicit na di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalVotesOutOfRange:
+                    "Ang kabuuang balidong boto kasama ang kabuuang di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
                 unknownCountingAlgorithm:
                     "Hindi nakikilala ang counting algorithm ng paligsahang ito ({{countingAlgorithm}}), kaya hindi matukoy ang pinapayagang bilang ng mga boto ng kandidato. Suriin ang konpigurasyon ng paligsahan.",
                 blankBallotsInconsistent:

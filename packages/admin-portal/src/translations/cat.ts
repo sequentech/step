@@ -600,6 +600,15 @@ const catalanTranslation: TranslationType = {
                 css: "CSS personalitzat",
                 skipElectionList: "Saltar pantalla per escollir elecció",
                 showUserProfile: "Mostra el perfil de l'usuari",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de paperetes",
+                    helperText:
+                        "Amb Activada, qualsevol persona amb un ID de papereta pot comprovar sense iniciar la sessió si aquesta papereta és a l'urna. La resposta és només trobada o no trobada. L'enllaç i el codi QR del justificant porten llavors a aquesta pàgina pública. Després de canviar-lo, genereu i publiqueu de nou les paperetes perquè la pàgina pública el tingui en compte.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostra els registres de votació",
                     options: {
@@ -2665,6 +2674,14 @@ const catalanTranslation: TranslationType = {
                     "El total de vots invàlids ({{totalInvalid}}) ha de ser igual als vots invàlids implícits ({{implicitInvalid}}) més els vots invàlids explícits ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de vots ({{totalVotes}}) ha de ser igual al total de vots vàlids ({{totalValidVotes}}) més el total de vots invàlids ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Aquest recompte ({{count}}) és més gran del que admet un escrutini ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Els vots dels candidats sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Els vots invàlids implícits més els explícits sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de vots vàlids més el total de vots invàlids suma {{count}}, més del que admet un escrutini ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorisme de recompte d'aquesta pregunta ({{countingAlgorithm}}) no es reconeix, de manera que no es pot determinar el nombre permès de vots de candidats. Reviseu la configuració de la pregunta.",
                 blankBallotsInconsistent:
