@@ -18,6 +18,7 @@ use tracing::{event, instrument, Level};
 use uuid::Uuid;
 use windmill::services::audit_log::AuditObject;
 use windmill::services::celery_app::get_celery_app;
+use windmill::services::task_password::store_task_password;
 use windmill::services::tasks_execution::*;
 use windmill::tasks::export_election_event::{self, ExportOptions};
 use windmill::tasks::export_trustees;
@@ -84,13 +85,31 @@ pub async fn export_trustees_route(
     };
 
     let document_id = Uuid::new_v4().to_string();
+
+    // The task message carries only the vault secret id of the password.
+    let password_secret_id = match store_task_password(
+        &tenant_id,
+        &task_execution.id,
+        &body.password,
+    )
+    .await
+    {
+        Ok(secret_id) => secret_id,
+        Err(error) => {
+            let message =
+                format!("Failed to store the export password: {error:?}");
+            let _ = update_fail(&task_execution, &message).await;
+            return Err((Status::InternalServerError, message));
+        }
+    };
+
     let celery_app = get_celery_app().await;
 
     let celery_task = celery_app
         .send_task(export_trustees::export_trustees_task::new(
             tenant_id,
             document_id.clone(),
-            body.password.clone(),
+            password_secret_id,
             task_execution.clone(),
         ))
         .await
