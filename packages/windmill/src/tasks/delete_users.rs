@@ -343,6 +343,7 @@ mod tests {
             annotations: None,
             labels: None,
             logs: None,
+            progress: None,
             executed_by_user: "Ada".to_string(),
         }
     }

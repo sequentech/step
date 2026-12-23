@@ -321,6 +321,7 @@ async fn get_task_by_id_with_transaction_returns_the_task_with_its_columns() {
             annotations: Some(json!({"document_id": "d"})),
             labels: Some(json!({"origin": "admin"})),
             logs: Some(json!([{"log_text": "Done"}])),
+            progress: None,
             executed_by_user: "admin-user".into(),
         }
     );

@@ -854,6 +854,7 @@ mod tests {
             annotations: None,
             labels: None,
             logs: None,
+            progress: None,
             executed_by_user: username.to_string(),
         }
     }

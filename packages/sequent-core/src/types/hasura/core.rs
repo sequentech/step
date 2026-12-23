@@ -22,6 +22,7 @@ use crate::{
             KeysCeremonyExecutionStatus, KeysCeremonySettings,
             KeysCeremonyStatus, TallyRunReason,
         },
+        hasura::extra::TaskProgress,
         participation::VotesByChannel,
         tally_sheets::{AreaContestResults, TallySheetStatus},
     },
@@ -787,6 +788,10 @@ pub struct TasksExecution {
     pub annotations: Option<Value>,
     pub labels: Option<Value>,
     pub logs: Option<Value>,
+    /// Defaults to `None`: tasks travel inside queue messages, which may come
+    /// from a server that doesn't report progress yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskProgress>,
     pub executed_by_user: String,
 }
 
