@@ -247,7 +247,10 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     const downloadTrigger = exportDocumentId ? (
         <DownloadDocument
             documentId={exportDocumentId}
-            showReportPasswordDialog={task.type === ETasksExecution.GENERATE_REPORT}
+            showReportPasswordDialog={
+                task.type === ETasksExecution.GENERATE_REPORT ||
+                task.type === ETasksExecution.RUN_SIGNED_ACTION
+            }
             electionEventId={task.election_event_id ?? ""}
             fileName={null}
             onDownload={() => {

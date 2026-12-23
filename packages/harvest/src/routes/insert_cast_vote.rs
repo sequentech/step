@@ -307,7 +307,8 @@ pub(crate) fn cast_vote_error_response(
             ErrorCode::InternalServerError.to_string().as_str(),
             ErrorCode::InternalServerError,
         ),
-        CastVoteError::PokValidationFailed(_) => ErrorResponse::new(
+        CastVoteError::PokValidationFailed(_)
+        | CastVoteError::CiphertextAlreadyCast => ErrorResponse::new(
             Status::BadRequest,
             ErrorCode::PokValidationFailed.to_string().as_str(),
             ErrorCode::PokValidationFailed,
@@ -319,6 +320,7 @@ pub(crate) fn cast_vote_error_response(
         ),
         CastVoteError::BallotVoterSignatureFailed(_)
         | CastVoteError::BallotVoterSignatureRequired
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotStyleMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureRequired
@@ -344,7 +346,19 @@ pub(crate) fn cast_vote_error_response(
             &msg,
             ErrorCode::BallotIdMismatch,
         ),
+        CastVoteError::DemoPublication => ErrorResponse::new(
+            Status::Conflict,
+            ErrorCode::DemoPublication.to_string().as_str(),
+            ErrorCode::DemoPublication,
+        ),
         CastVoteError::GetBallotStyleFailed(_) => ErrorResponse::new(
+            Status::InternalServerError,
+            ErrorCode::InternalServerError.to_string().as_str(),
+            ErrorCode::InternalServerError,
+        ),
+        // The event's sealing (its key, its pin) is not the voter's to fix:
+        // nothing about it is answered.
+        CastVoteError::BallotSealFailed(_) => ErrorResponse::new(
             Status::InternalServerError,
             ErrorCode::InternalServerError.to_string().as_str(),
             ErrorCode::InternalServerError,

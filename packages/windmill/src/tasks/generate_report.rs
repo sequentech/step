@@ -11,9 +11,11 @@ use crate::services::reports::template_renderer::{
 };
 use crate::services::reports::{
     activity_log::ActivityLogsTemplate, ballot_images::BallotImagesTemplate,
-    ballot_receipt::BallotTemplate, electoral_results::ElectoralResults,
+    ballot_receipt::BallotTemplate, configuration_report::ConfigurationReportTemplate,
+    electoral_results::ElectoralResults, enrollment_status::EnrollmentStatusTemplate,
     initialization::InitializationTemplate, manual_verification::ManualVerificationTemplate,
-    participation::ParticipationReportTemplate, transmission_report::TransmissionReport,
+    ov_who_voted::OVUsersWhoVotedTemplate, participation::ParticipationReportTemplate,
+    transmission_report::TransmissionReport,
     voter_information_letter::VoterInformationLetterTemplate,
 };
 use crate::services::serialize_tasks_logs::append_general_log;
@@ -174,15 +176,26 @@ pub async fn generate_report(
             let report = BallotImagesTemplate::new(ids);
             execute_report!(report)
         }
+        Ok(ReportType::VVPAT) => {
+            let report = crate::services::reports::vvpat::VvpatTemplate::new(ids);
+            execute_report!(report)
+        }
         Ok(ReportType::BALLOT_RECEIPT) => {
             let report = BallotTemplate::new(ids, None);
             execute_report!(report)
         }
         Ok(ReportType::ACTIVITY_LOGS) => {
-            let report = configured_activity_logs(ids, &report_clone)?;
+            let report = configured_activity_logs(ids, &report_clone)?
+                .with_report_options(&hasura_transaction)
+                .await?;
             execute_report!(report)
         }
         Ok(ReportType::MANUAL_VERIFICATION) => {
+            if report_mode != GenerateReportMode::PREVIEW {
+                return Err(anyhow!(
+                    "Manual verification documents must be requested from the voter action"
+                ));
+            }
             let report = ManualVerificationTemplate::new(ids);
             execute_report!(report)
         }
@@ -192,6 +205,18 @@ pub async fn generate_report(
         }
         Ok(ReportType::TRANSMISSION_REPORT) => {
             let report = TransmissionReport::new(ids);
+            execute_report!(report)
+        }
+        Ok(ReportType::OV_WHO_VOTED) => {
+            let report = OVUsersWhoVotedTemplate::new(ids);
+            execute_report!(report)
+        }
+        Ok(ReportType::ENROLLMENT_STATUS) => {
+            let report = EnrollmentStatusTemplate::new(ids);
+            execute_report!(report)
+        }
+        Ok(ReportType::CONFIGURATION_REPORT) => {
+            let report = ConfigurationReportTemplate::new(ids);
             execute_report!(report)
         }
         Ok(ReportType::CREDENTIALS) => {

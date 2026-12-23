@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {ReactElement, createContext, useContext, useMemo} from "react"
+import React, {ReactElement, createContext, useContext, useEffect, useMemo, useRef} from "react"
 import {styled} from "@mui/material/styles"
 import {
     DatagridConfigurable,
@@ -66,6 +66,11 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {IKeysCeremonyExecutionStatus} from "@/services/KeyCeremony"
 import {Add} from "@mui/icons-material"
 import {useKeysPermissions} from "../ElectionEvent/useKeysPermissions"
+import {
+    ETrusteeKeysUploadScreen,
+    savedTrusteeKeysUploadTarget,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
 import {GET_TRUSTEES_NAMES} from "@/queries/GetTrusteesNames"
 import {StyledChip} from "@/components/StyledChip"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
@@ -211,6 +216,20 @@ export const ListTally: React.FC<ListAreaProps> = () => {
 
     const {setTallyId, setCreatingFlag} = useElectionEventTallyStore()
     const isTrustee = authContext.isAuthorized(true, tenantId, IPermissions.TRUSTEE_CEREMONY)
+
+    // Back from the sign-in, the tally whose upload was saved opens again.
+    const resumedUpload = useRef(false)
+    useEffect(() => {
+        if (resumedUpload.current || !canTrusteeCeremony || !electionEventRecord?.id) return
+        resumedUpload.current = true
+        const tallySessionId = savedTrusteeKeysUploadTarget(
+            trusteeKeysUploadStorage(),
+            ETrusteeKeysUploadScreen.Tally,
+            electionEventRecord.id,
+            Date.now()
+        )
+        if (tallySessionId) setTallyId(tallySessionId, true)
+    }, [canTrusteeCeremony, electionEventRecord?.id, setTallyId])
     const canRecountTally = authContext.isAuthorized(
         true,
         tenantId,

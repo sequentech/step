@@ -6,13 +6,14 @@ import {SelectInput, required} from "react-admin"
 import {useFormContext} from "react-hook-form"
 import {useTranslation} from "react-i18next"
 import {Typography} from "@mui/material"
-import {EReceiptsPolicy, EVoterSigningPolicy} from "@sequentech/ui-core"
+import {EReceiptsPolicy} from "@sequentech/ui-core"
 import type {IElectionEventStatus} from "@sequentech/ui-core"
 import {
     RECEIPTS_POLICY_SOURCE,
     VOTER_SIGNING_POLICY_SOURCE,
     hasVotingStarted,
     receiptsHelperTextKey,
+    voterSigningPolicyForReceipts,
 } from "@/services/BallotReceipts"
 
 interface BallotReceiptsInputProps {
@@ -27,7 +28,7 @@ interface BallotReceiptsInputProps {
  */
 export const BallotReceiptsInput: React.FC<BallotReceiptsInputProps> = ({canEdit, status}) => {
     const {t} = useTranslation()
-    const {setValue} = useFormContext()
+    const {getValues, setValue} = useFormContext()
     const votingStarted = hasVotingStarted(status)
 
     return (
@@ -45,9 +46,11 @@ export const BallotReceiptsInput: React.FC<BallotReceiptsInputProps> = ({canEdit
                 disabled={!canEdit || votingStarted}
                 onChange={(event) => {
                     if (event.target.value === EReceiptsPolicy.SIGNED_BY_BALLOT_BOX) {
-                        setValue(VOTER_SIGNING_POLICY_SOURCE, EVoterSigningPolicy.WITH_SIGNATURE, {
-                            shouldDirty: true,
-                        })
+                        setValue(
+                            VOTER_SIGNING_POLICY_SOURCE,
+                            voterSigningPolicyForReceipts(getValues(VOTER_SIGNING_POLICY_SOURCE)),
+                            {shouldDirty: true}
+                        )
                     }
                 }}
             />

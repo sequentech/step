@@ -40,7 +40,7 @@ jest.mock("react-i18next", () => ({
 function header(
     refreshMs: number,
     snapshot: MonitoringHeaderProps["snapshot"] = null,
-    actions: Pick<MonitoringHeaderProps, "onExport" | "onEditDashboard"> = {}
+    actions: Pick<MonitoringHeaderProps, "onExport" | "onHelpdesk" | "onEditDashboard"> = {}
 ) {
     render(
         <MonitoringHeader
@@ -85,6 +85,20 @@ describe("MonitoringHeader", () => {
         header(30_000)
         expect(screen.getByRole("button", {name: "monitoring.header.export"})).toBeDisabled()
         expect(screen.queryByRole("button", {name: "monitoring.header.editDashboard"})).toBeNull()
+    })
+
+    it("offers Helpdesk issues, in the same group, only to who may log them", () => {
+        const onHelpdesk = jest.fn()
+        header(30_000, null, {onHelpdesk})
+        const helpdesk = screen.getByRole("button", {name: "monitoring.header.helpdesk"})
+        expect(helpdesk.parentElement).toHaveClass("list-actions")
+        fireEvent.click(helpdesk)
+        expect(onHelpdesk).toHaveBeenCalled()
+    })
+
+    it("hides Helpdesk issues from viewers who may not log them", () => {
+        header(30_000)
+        expect(screen.queryByRole("button", {name: "monitoring.header.helpdesk"})).toBeNull()
     })
 
     it("names the preset the dashboards came from", () => {

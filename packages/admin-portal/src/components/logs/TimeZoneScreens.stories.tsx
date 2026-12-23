@@ -24,6 +24,7 @@ import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {
     STORY_IDS,
+    areaRecords,
     electionPresentation,
     electionRecord,
     eventPresentation,
@@ -191,6 +192,7 @@ const meta = {
         data = resourceBoundary({
             electoral_log: logRows(args.configuration),
             sequent_backend_election: elections(args.configuration),
+            sequent_backend_area: areaRecords(),
         })
         graphql = graphqlBoundary(
             {
@@ -334,6 +336,9 @@ export const TzLogsExport: Story = {
                         electionId: null,
                         areaId: null,
                         username: null,
+                        areaIds: null,
+                        accountKind: null,
+                        tallyAuthorization: false,
                         createdFrom: zonedToInstant("2028-04-01T00:00", zone).instant,
                         createdTo: zonedToInstant("2028-04-09T23:59", zone).instant,
                         timeZone: zone,

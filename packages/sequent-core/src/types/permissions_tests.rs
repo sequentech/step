@@ -85,6 +85,34 @@ fn every_realm_grants_monitoring_to_its_administrators_only() {
     }
 }
 
+/// Administrators record helpdesk issues; no other group does.
+#[test]
+fn every_realm_grants_the_helpdesk_issue_log_to_its_administrators_only() {
+    let write = Permissions::MONITORING_HELPDESK_WRITE.to_string();
+    assert_eq!(write, "monitoring-helpdesk-write");
+    assert_eq!(
+        Permissions::from_str(&write),
+        Ok(Permissions::MONITORING_HELPDESK_WRITE)
+    );
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert!(
+            realm["roles"]["realm"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|role| role["name"] == write.as_str()),
+            "{name}: no {write} role"
+        );
+        assert_eq!(
+            groups_granting(&realm, &write),
+            BTreeSet::from(["admin".to_string()]),
+            "{name}: {write}"
+        );
+    }
+}
+
 /// Only administrators save new versions of the enrollment approval matrix.
 #[test]
 fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
@@ -115,7 +143,7 @@ fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
 
 /// The permissions of Election Event > Signatures and of signing each
 /// protected action, with their realm role names.
-const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
+const SIGNING_PERMISSIONS: [(&str, Permissions); 24] = [
     (
         "election-event-signatures-tab",
         Permissions::ELECTION_EVENT_SIGNATURES_TAB,
@@ -156,11 +184,20 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
         Permissions::SIGN_GENERATE_ELECTION_RETURNS,
     ),
     ("sign-generate-reports", Permissions::SIGN_GENERATE_REPORTS),
+    ("sign-generate-vvpat", Permissions::SIGN_GENERATE_VVPAT),
     ("sign-transmit-results", Permissions::SIGN_TRANSMIT_RESULTS),
     ("sign-approve-voter", Permissions::SIGN_APPROVE_VOTER),
     (
+        "sign-authorize-manual-verification",
+        Permissions::SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    ),
+    (
         "sign-approve-configuration",
         Permissions::SIGN_APPROVE_CONFIGURATION,
+    ),
+    (
+        "sign-change-signing-rules",
+        Permissions::SIGN_CHANGE_SIGNING_RULES,
     ),
     ("sign-key-ceremony", Permissions::SIGN_KEY_CEREMONY),
     ("sign-tally-key", Permissions::SIGN_TALLY_KEY),
@@ -214,8 +251,12 @@ fn signing_presets(
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        // VVPAT: one inspector signs (meta#15669).
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
+        // A configuration version is co-signed by an election's own members.
+        "sign-approve-configuration",
     ];
     [
         ("tenant realm template", vec![("admin", ALL_SIGNING)]),
@@ -546,6 +587,19 @@ fn realm_templates_declare_the_optional_signer_title() {
     }
 }
 
+/// Registering a trustee runner for sealed keys, and the step-up sign-in
+/// level that opens them, have their realm names.
+#[test]
+fn trustee_keys_permissions_have_their_realm_names() {
+    for (name, permission) in [
+        ("trustee-keys-register", Permissions::TRUSTEE_KEYS_REGISTER),
+        ("gold-mfa", Permissions::GOLD_MFA),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
 #[test]
 fn messaging_permissions_have_stable_names() {
     for (name, permission) in [
@@ -812,4 +866,37 @@ fn the_tenant_template_grants_projects_to_its_administrators_only() {
             "{name}: {permission}"
         );
     }
+}
+
+/// Both realms define `publish-election-write`. The COMELEC template's groups
+/// publish one election's own publication at a time; only `admin` also holds
+/// `publish-write`, which publishes the whole election event too
+/// (sequentech/meta#15827).
+#[test]
+fn comelec_groups_publish_one_election_at_a_time() {
+    let whole = Permissions::PUBLISH_WRITE.to_string();
+    let one = Permissions::PUBLISH_ELECTION_WRITE.to_string();
+    assert_eq!(one, "publish-election-write");
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let defined = realm["roles"]["realm"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|role| role["name"] == one.as_str());
+        assert!(defined, "{name} does not define {one}");
+    }
+    let comelec: Value = serde_json::from_str(REALMS[1].1).unwrap();
+    assert_eq!(
+        groups_granting(&comelec, &whole),
+        BTreeSet::from(["admin".to_string()])
+    );
+    assert_eq!(
+        groups_granting(&comelec, &one),
+        ["admin", "admin-light", "admin-lockdown", "sbei"]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    );
 }

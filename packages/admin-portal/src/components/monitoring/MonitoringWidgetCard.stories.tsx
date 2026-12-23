@@ -24,9 +24,11 @@ import {
     MONITORING_SNAPSHOT,
     WIDGETS,
     getDashboardResponse,
+    helpdeskIssues,
     monitoringHandlers,
     overviewDashboard,
     refusal,
+    storyFeed,
 } from "./__stories__/MonitoringFixture"
 
 /** How the renderer answers after the first chart. */
@@ -53,24 +55,35 @@ interface Scenario {
     configure: EMonitoringCapability
     onConfigureWidget: (widgetId: string, width?: number) => void
     onDuplicateWidget: (widgetId: string) => void
+    /** Who the event's settings say delivers the attack detection feed. */
+    detectionsOwner?: string | null
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
 
+/** The overview's widgets, and those of no dashboard that a story shows on its own. */
+const STORY_WIDGETS = [...WIDGETS, helpdeskIssues, storyFeed]
+
 function cellOf(widgetId: string): LayoutCell {
     const index = overviewDashboard.layout.findIndex((item) => item.widget === widgetId)
-    const item = overviewDashboard.layout[index]
+    const item = overviewDashboard.layout[index] ?? {widget: widgetId, width: 6}
     return {
         key: `${index}:${widgetId}`,
         widgetId,
         width: item.width,
         values: item.values ?? {},
-        widget: WIDGETS.find((widget) => widget.id === widgetId) ?? null,
+        widget: STORY_WIDGETS.find((widget) => widget.id === widgetId) ?? null,
         revision: 2,
     }
 }
 
-function Fixture({widgetId, configure, onConfigureWidget, onDuplicateWidget}: Scenario) {
+function Fixture({
+    widgetId,
+    configure,
+    onConfigureWidget,
+    onDuplicateWidget,
+    detectionsOwner,
+}: Scenario) {
     const response = getDashboardResponse()
     const [pollCount, setPollCount] = useState(0)
     return (
@@ -96,6 +109,7 @@ function Fixture({widgetId, configure, onConfigureWidget, onDuplicateWidget}: Sc
                             configVersion: "3/1/1",
                             pollCount,
                             configure,
+                            detectionsOwner,
                         }}
                     />
                 </Box>
@@ -215,14 +229,42 @@ export const SelectorRendersAgain: Story = {
 }
 
 export const NotConnected: Story = {
-    args: {widgetId: "attack-detections"},
+    args: {widgetId: storyFeed.id},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(
-            canvas.getByText("Not connected · no attack detection feed is connected")
-        ).toBeVisible()
+        // A reason this build has no words for, read as words.
+        await expect(canvas.getByText("Not connected · Story feed")).toBeVisible()
         // Nothing to draw, so nothing is asked of the renderer.
         expect(renders()).toHaveLength(0)
+    },
+}
+
+/** Counted by Step's own rules until the feed the event's settings name is connected. */
+export const InterimDetectionsNamingOwner: Story = {
+    args: {widgetId: "attack-detections", detectionsOwner: "Story SOC"},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByTitle("Attack detections chart")).toBeVisible()
+        await expect(
+            canvas.getByText(
+                "Interim figures: detections are counted from sign-in events by Step's own rules until Story SOC's attack detection feed is connected."
+            )
+        ).toBeVisible()
+        expect(canvas.queryByText(/^Not connected/)).toBeNull()
+    },
+}
+
+export const InterimHelpdeskIssues: Story = {
+    args: {widgetId: helpdeskIssues.id, detectionsOwner: "Story SOC"},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByTitle("Helpdesk issues chart")).toBeVisible()
+        // The owner of the detection feed has no part in the helpdesk's notice.
+        await expect(
+            canvas.getByText(
+                "Interim figures: issues recorded in Step until a helpdesk system is connected."
+            )
+        ).toBeVisible()
     },
 }
 

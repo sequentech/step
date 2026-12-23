@@ -12,6 +12,7 @@
 //! uploads the seal record: a private event document, or a public one, by
 //! the event's Seal Record Publication policy.
 
+pub mod database;
 pub mod deadline;
 pub mod publish;
 pub mod record;
@@ -26,7 +27,7 @@ use crate::services::documents::{
     upload_and_return_document, upload_and_return_public_event_document,
 };
 use crate::services::electoral_log_board::{
-    get_board_signing_key, get_event_databases, get_event_store,
+    get_board_signer, get_event_databases, get_event_store,
 };
 use crate::services::users::{
     census_voters_from_ballot_identities, list_keycloak_enabled_users_with_identity,
@@ -38,6 +39,7 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::adapters::ballot_box_seal::is_sealed_refusal;
 use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::signer::SharedSigner;
 use sequent_core::ballot::{
     BallotBoxSealPolicy, BallotBoxSealRecordPolicy, BallotStyle as SequentBallotStyle,
     DelegatedVotingPolicy, ElectionEventPresentation, WeightedVotingPolicy,
@@ -97,8 +99,8 @@ impl From<CloseProvenance> for ClosedBy {
 }
 
 /// The event's Ballot Box Seal Policy, read from its presentation like the
-/// SQL `ballot_box_seal_policy()`: only `seal-at-close` seals; a missing or
-/// unknown value, or a presentation that doesn't parse, doesn't.
+/// SQL `ballot_box_seal_policy()`: only `do-not-seal` doesn't seal; a missing
+/// or unknown value, or a presentation that doesn't parse, seals.
 pub fn seal_policy(election_event: &ElectionEvent) -> BallotBoxSealPolicy {
     election_event
         .presentation
@@ -268,7 +270,7 @@ pub trait SealEnvironment: Send + Sync {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey>;
+    ) -> Result<SharedSigner>;
 
     /// The census of the area for the election (alias `election_alias`), keyed
     /// by the event's ballot identity: pseudonym for privacy events, otherwise voter ID.
@@ -320,8 +322,8 @@ impl SealEnvironment for ProductionSealEnvironment {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey> {
-        get_board_signing_key(
+    ) -> Result<SharedSigner> {
+        get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),

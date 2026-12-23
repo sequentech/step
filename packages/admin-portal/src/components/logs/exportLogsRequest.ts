@@ -29,6 +29,18 @@ export interface IExportLogsChoice {
     username: string
     electionId: string | null
     areaId: string | null
+    /** Filters of the whole log as CSV or PDF (the activity logs report). */
+    postId?: string | null
+    areaIds?: string[]
+    accountKind?: EExportLogsAccountKind | null
+    tallyAuthorization?: boolean
+}
+
+/** The kinds of account the whole log can be filtered by. */
+export enum EExportLogsAccountKind {
+    SBEI = "SBEI",
+    OFOV = "OFOV",
+    VOTER = "VOTER",
 }
 
 export interface IExportLogsRange {
@@ -103,8 +115,41 @@ export const eventExportVariables = (
     electionEventId,
     format,
     scope: choice.scope,
-    electionId: choice.scope === EExportLogsScope.ELECTION ? choice.electionId : null,
+    electionId:
+        choice.scope === EExportLogsScope.ELECTION
+            ? choice.electionId
+            : wholeLogReport(choice, format)
+              ? (choice.postId ?? null)
+              : null,
     areaId: choice.scope === EExportLogsScope.AREA ? choice.areaId : null,
     username: usernameOf(choice),
+    areaIds: wholeLogReport(choice, format) && choice.areaIds?.length ? choice.areaIds : null,
+    accountKind: wholeLogReport(choice, format) ? (choice.accountKind ?? null) : null,
+    tallyAuthorization: wholeLogReport(choice, format) ? !!choice.tallyAuthorization : null,
     ...range,
 })
+
+/** The whole event's log as CSV or PDF: the activity logs report, which takes filters. */
+export const wholeLogReport = (choice: IExportLogsChoice, format: EExportLogsFormat): boolean =>
+    choice.scope === EExportLogsScope.ALL && format !== EExportLogsFormat.SQL
+
+/**
+ * Why the server refused an export, as it said it (for example, which
+ * elections are outside the admin's permission labels), or undefined when
+ * the error carries no message. Takes GraphQL errors as returned or thrown.
+ */
+export function exportFailureMessage(error: unknown): string | undefined {
+    const messageOf = (value: unknown): string | undefined => {
+        const message = (value as {message?: unknown} | null | undefined)?.message
+        return typeof message === "string" && message.trim() ? message.trim() : undefined
+    }
+    if (Array.isArray(error)) {
+        const messages = error.map(messageOf).filter((m): m is string => !!m)
+        return messages.length > 0 ? messages.join("; ") : undefined
+    }
+    const graphQLErrors = (error as {graphQLErrors?: unknown} | null | undefined)?.graphQLErrors
+    if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+        return exportFailureMessage(graphQLErrors)
+    }
+    return messageOf(error)
+}

@@ -36,6 +36,10 @@ import {
     formatDate,
 } from "./model"
 import {ImportProject, NewProjectMode} from "./ImportProject"
+import {PackageScheduleImport} from "./PackageScheduleImport"
+
+/** The tenant permission the package upload needs. */
+const DOCUMENT_UPLOAD = "document-upload"
 import {ProjectView} from "./ProjectView"
 
 const PAGE_SIZE = 1000
@@ -49,8 +53,17 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
     const [error, setError] = useState("")
     const [state, setState] = useState(ProjectState.Active)
     const [dialog, setDialog] = useState<NewProjectMode | null>(null)
+    const [packageDialog, setPackageDialog] = useState(false)
     const canWrite = host.can(Permission.Write)
     const canManage = host.can(Permission.Manage)
+    // Mirrors the server, which enforces both: planning needs projects-manage,
+    // and uploading a package also needs document-upload. The package applied
+    // in Settings is named by its receipt, so it needs no upload.
+    const canUploadPackage = host.can(DOCUMENT_UPLOAD) && Boolean(host.uploadDocument)
+    const canPlanPackage =
+        canManage &&
+        Boolean(host.packageSchedule) &&
+        (canUploadPackage || Boolean(host.appliedPackage))
 
     const load = useCallback(async () => {
         setError("")
@@ -77,6 +90,15 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
                     onClick={() => setDialog(NewProjectMode.Import)}
                 >
                     {t("projects.list.import")}
+                </Button>
+            )}
+            {canPlanPackage && (
+                <Button
+                    variant="outlined"
+                    startIcon={<UploadFileIcon />}
+                    onClick={() => setPackageDialog(true)}
+                >
+                    {t("projects.package.open")}
                 </Button>
             )}
             {canManage && (
@@ -234,6 +256,17 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
                     onCreated={(project: Saved<Project>) => {
                         setDialog(null)
                         onOpen(project.id)
+                    }}
+                />
+            )}
+            {packageDialog && (
+                <PackageScheduleImport
+                    host={host}
+                    canUpload={canUploadPackage}
+                    onClose={() => setPackageDialog(false)}
+                    onImported={(projectId) => {
+                        setPackageDialog(false)
+                        onOpen(projectId)
                     }}
                 />
             )}

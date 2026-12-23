@@ -9,15 +9,14 @@
  * arrangement is now a contract between the voting portal and the Election
  * Architect's preview rather than the inside of one route.
  *
- * The block that matters most here is the ballot identifier. It has two
- * renderings — one for a wide screen and one for a phone, because the raw hash
- * does not fit — and both are always in the DOM with CSS deciding which is seen.
- * A test that asserted "the identifier appears once" would be wrong about the
- * component and would fail the moment somebody looked at it on a phone.
+ * The block that matters most here is the ballot identifier. It is rendered once,
+ * the same way at every width: its heading, the whole value (wrapping, never cut),
+ * and the copy and help buttons. A phone used to get a second rendering, a sentence
+ * that the event's CSS could cut down to "Your Ballot …".
  */
 
 import {ThemeProvider} from "@mui/material/styles"
-import {render as mount, screen} from "@testing-library/react"
+import {act, fireEvent, render as mount, screen} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import React from "react"
 
@@ -33,18 +32,98 @@ const render = (ui: React.ReactElement) => mount(<ThemeProvider theme={theme}>{u
 
 const props = {ballotId: "abc123"}
 
-describe("the confirmation screen's arrangement", () => {
-    it("shows the identifier twice, once for each width", () => {
-        render(<ConfirmationLayout {...props} />)
+const LONG_ID = "eee6fe54bc8a5f3fce2d2b8aa1909259ceaf7df3266302b7ce1a65ad85a53a92"
 
-        expect(screen.getAllByText("abc123")).toHaveLength(2)
+const COPY_LABELS = {
+    copy: "Copy ballot ID",
+    copied: "Ballot ID copied",
+    error: "Could not copy ballot ID",
+    short: {copy: "Copy", copied: "Copied"},
+}
+
+/**
+ * jsdom leaves `@media` rules out of `getComputedStyle`, so the breakpoint rules
+ * that apply at `width` are folded in here: enough to tell whether an element, or
+ * one of its ancestors, is `display: none` at that width.
+ */
+const hiddenAt = (element: Element, width: number): boolean => {
+    const matchesWidth = (media: string) =>
+        Array.from(media.matchAll(/\((min|max)-width:\s*([\d.]+)px\)/g)).every(([, bound, px]) =>
+            bound === "min" ? width >= Number(px) : width <= Number(px)
+        )
+    const displayOf = (node: Element) => {
+        let display = getComputedStyle(node).display
+        for (const sheet of Array.from(document.styleSheets)) {
+            for (const rule of Array.from(sheet.cssRules)) {
+                if (rule instanceof CSSMediaRule && matchesWidth(rule.media.mediaText)) {
+                    for (const inner of Array.from(rule.cssRules)) {
+                        const style = (inner as CSSStyleRule).style
+                        if (style?.display && node.matches((inner as CSSStyleRule).selectorText)) {
+                            display = style.display
+                        }
+                    }
+                }
+            }
+        }
+        return display
+    }
+    for (let node: Element | null = element; node; node = node.parentElement) {
+        if (displayOf(node) === "none") {
+            return true
+        }
+    }
+    return false
+}
+
+describe("the confirmation screen's arrangement", () => {
+    it.each([375, 1024])(
+        "shows the identifier once, whole and under its heading, at %i px",
+        (width) => {
+            render(
+                <ConfirmationLayout
+                    ballotId={LONG_ID}
+                    ballotIdCopyLabels={COPY_LABELS}
+                    onBallotIdHelp={() => undefined}
+                />
+            )
+
+            const [value, ...others] = screen.getAllByTestId("ballot-id")
+            expect(others).toHaveLength(0)
+            expect(value).toHaveTextContent(LONG_ID)
+            expect(screen.getAllByText(LONG_ID)).toHaveLength(1)
+            expect(document.querySelector(".ballot-id-value-mobile")).toBeNull()
+
+            const label = screen.getByRole("heading", {name: "confirmationScreen.ballotId"})
+            const copy = screen.getByRole("button", {name: COPY_LABELS.copy})
+            const help = document.querySelector(".ballot-id-help-button")!
+            for (const element of [label, value, copy, help]) {
+                expect(hiddenAt(element, width)).toBe(false)
+            }
+            expect(copy).toHaveTextContent("Copy")
+            expect(getComputedStyle(value).textOverflow).not.toBe("ellipsis")
+            expect(getComputedStyle(value).overflowWrap).toBe("anywhere")
+        }
+    )
+
+    it("keeps the copy and help buttons together, after the identifier", () => {
+        render(
+            <ConfirmationLayout
+                {...props}
+                ballotIdCopyLabels={COPY_LABELS}
+                onBallotIdHelp={() => undefined}
+            />
+        )
+
+        const actions = document.querySelector(".ballot-id-border > .ballot-id-actions")!
+        expect(actions.previousElementSibling).toBe(screen.getByTestId("ballot-id"))
+        expect(actions.querySelector(".hash-copy-button")).not.toBeNull()
+        expect(actions.querySelector(".ballot-id-help-button")).not.toBeNull()
     })
 
-    it("says something different on a phone when given something different", () => {
-        render(<ConfirmationLayout {...props} ballotIdOnPhone="Ballot abc123" />)
+    it("has no empty actions group when there is nothing to copy or explain", () => {
+        render(<ConfirmationLayout {...props} />)
 
-        expect(screen.getByText("abc123")).toBeInTheDocument()
-        expect(screen.getByText("Ballot abc123")).toBeInTheDocument()
+        expect(document.querySelector(".ballot-id-actions")).toBeNull()
     })
 
     it("renders the identifier as plain text when it links nowhere", () => {
@@ -65,9 +144,9 @@ describe("the confirmation screen's arrangement", () => {
             <ConfirmationLayout {...props} onBallotIdClick={onBallotIdClick} />
         )
 
-        const [wide] = screen.getAllByRole("button", {name: "abc123"})
+        const identifier = screen.getByRole("button", {name: "abc123"})
         expect(container.querySelector("a[href]")).toBeNull()
-        wide.focus()
+        identifier.focus()
         await userEvent.keyboard("{Enter}")
         expect(onBallotIdClick).toHaveBeenCalledTimes(1)
     })
@@ -75,9 +154,9 @@ describe("the confirmation screen's arrangement", () => {
     it("links to the tracker when there is one, in a new tab", () => {
         render(<ConfirmationLayout {...props} ballotIdHref="https://verify.example/abc123" />)
 
-        const [wide] = screen.getAllByRole("link")
-        expect(wide).toHaveAttribute("href", "https://verify.example/abc123")
-        expect(wide).toHaveAttribute("target", "_blank")
+        const link = screen.getByRole("link")
+        expect(link).toHaveAttribute("href", "https://verify.example/abc123")
+        expect(link).toHaveAttribute("target", "_blank")
     })
 
     it("leaves out the QR when nothing was given to encode", () => {
@@ -188,10 +267,10 @@ describe("the ovcs fixes carried into the shared confirmation screen", () => {
         expect(screen.queryAllByRole("button")).toHaveLength(0)
     })
 
-    it("marks both renderings of the identifier for tests", () => {
+    it("marks the identifier for tests", () => {
         render(<ConfirmationLayout {...props} />)
 
-        expect(screen.getAllByTestId("ballot-id")).toHaveLength(2)
+        expect(screen.getAllByTestId("ballot-id")).toHaveLength(1)
     })
 
     it("offers to copy the identifier when given the words for it", () => {
@@ -199,6 +278,34 @@ describe("the ovcs fixes carried into the shared confirmation screen", () => {
         render(<ConfirmationLayout {...props} ballotIdCopyLabels={labels} />)
 
         expect(screen.getByRole("button", {name: "Copy"})).toBeInTheDocument()
+    })
+
+    it("prints the short copy label when given one, and copies the whole identifier", async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText}})
+        try {
+            render(<ConfirmationLayout ballotId={LONG_ID} ballotIdCopyLabels={COPY_LABELS} />)
+
+            await act(async () =>
+                fireEvent.click(screen.getByRole("button", {name: COPY_LABELS.copy}))
+            )
+
+            expect(writeText).toHaveBeenCalledWith(LONG_ID)
+            expect(screen.getByRole("button", {name: COPY_LABELS.copied})).toHaveTextContent(
+                "Copied"
+            )
+        } finally {
+            Reflect.deleteProperty(navigator, "clipboard")
+        }
+    })
+
+    it("makes the help button a 44 px target", () => {
+        render(<ConfirmationLayout {...props} onBallotIdHelp={() => undefined} />)
+
+        expect(document.querySelector(".ballot-id-help-button")).toHaveStyle({
+            width: "44px",
+            height: "44px",
+        })
     })
 
     it("names its help buttons", () => {

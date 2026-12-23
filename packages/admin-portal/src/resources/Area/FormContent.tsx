@@ -208,7 +208,6 @@ export const FormContent: React.FC<UpsertAreaProps> = (props) => {
                                 election_event_id: electionEventId,
                             }}
                             perPage={100} // // Setting initial larger records size
-                            enableGetChoices={({q}) => q && q.length >= 3}
                         >
                             <AutocompleteArrayInput
                                 className="area-contest"

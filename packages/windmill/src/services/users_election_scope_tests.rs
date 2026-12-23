@@ -128,8 +128,9 @@ async fn election_scoped_voters_are_authorized_by_external_id_or_id() -> Result<
 
     // The election's display alias is not what the attribute holds, so a
     // caller passing it must not hide the voters authorized by external id.
-    // A NULL value authorizes the voter, as in the census, and a voter with
-    // several values is listed once.
+    // As in the census, a NULL value alone authorizes the voter for every
+    // election and adds nothing beside another value. A voter with several
+    // values is listed once.
     let by_external_id_voters = vec!["external-id", "null-and-key", "null-value", "unrestricted"];
     assert_eq!(
         voters(by_external_id, Some("Mayor")).await?,
@@ -139,7 +140,7 @@ async fn election_scoped_voters_are_authorized_by_external_id_or_id() -> Result<
     // Without an external id, Keycloak names the election by its id.
     assert_eq!(
         voters(by_id, None).await?,
-        vec!["election-id", "null-and-key", "null-value", "unrestricted"]
+        vec!["election-id", "null-value", "unrestricted"]
     );
     // An election that doesn't exist matches no voter instead of failing.
     assert!(voters(Uuid::new_v4(), None).await?.is_empty());
@@ -167,7 +168,7 @@ async fn election_scoped_voters_are_authorized_by_external_id_or_id() -> Result<
     };
     assert_eq!(
         count_keycloak_users(&transaction, &transaction, uppercase_id).await?,
-        4
+        3
     );
     transaction.rollback().await?;
     Ok(())

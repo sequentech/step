@@ -52,6 +52,30 @@ public class OcrResults {
   private static final Pattern MRZ_DATE = Pattern.compile("\\d{6}");
 
   /**
+   * What a reading holds, without any value: the names of the fields read from the document,
+   * sorted, and the number of words of each name, such as {@code first_name_english=2w}. Safe to
+   * log: it shows whether the service gives a field, such as a middle name, and whether the given
+   * names include it, but not the voter's data.
+   */
+  public static String fieldSummary(JsonNode results) {
+    List<String> fields = new ArrayList<>();
+    results
+        .path(OCR_PROCESS)
+        .fields()
+        .forEachRemaining(
+            field -> {
+              String name = field.getKey();
+              if (name.contains("name") && field.getValue().isTextual()) {
+                String text = field.getValue().asText().trim();
+                name += "=" + (text.isEmpty() ? 0 : text.split("\\s+").length) + "w";
+              }
+              fields.add(name);
+            });
+    fields.sort(null);
+    return fields.toString();
+  }
+
+  /**
    * Combines the readings of every side of the responses, front first. A field read from several
    * sides keeps the first value that isn't empty.
    *

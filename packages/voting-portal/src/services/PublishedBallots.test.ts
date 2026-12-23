@@ -4,6 +4,8 @@
 import {ApolloClient, InMemoryCache, ApolloLink} from "@apollo/client"
 import {
     capDisplayVotingClose,
+    PUBLICATION_FETCH_TIMEOUT_MS,
+    PUBLICATION_RETRY_DELAY_MS,
     fetchPublicationJson,
     mapPublicationFiles,
     loadPublicationList,
@@ -232,4 +234,92 @@ test("selected S3 ballot reconstruction preserves the exact signed EML bytes", a
     expect(style.ballot_eml).toBe(prefix + presentation + suffix)
     expect(style.ballot_signature).toBe("signature")
     client.stop()
+})
+
+describe("publication download timeout", () => {
+    afterEach(() => jest.useRealTimers())
+
+    const hangingFetch = () =>
+        jest.fn(
+            (_url: string, init?: RequestInit) =>
+                new Promise<Response>((_, reject) => {
+                    // Never resolves on its own; only an abort settles it.
+                    init?.signal?.addEventListener("abort", () =>
+                        reject(new DOMException("Aborted", "AbortError"))
+                    )
+                })
+        )
+
+    test("a fetch that never resolves times out, is evicted, and the next call refetches", async () => {
+        jest.useFakeTimers()
+        const client = new ApolloClient({cache: new InMemoryCache(), link: ApolloLink.empty()})
+        global.fetch = hangingFetch() as unknown as typeof fetch
+        const first = fetchPublicationJson(client, "https://private/hang")
+        const settled = expect(first).rejects.toThrow("Unable to download published ballot data")
+        // The first attempt and its automatic retry each hit the deadline.
+        await jest.advanceTimersByTimeAsync(PUBLICATION_FETCH_TIMEOUT_MS)
+        expect(global.fetch).toHaveBeenCalledTimes(1)
+        // The retry waits for its backoff before issuing a second request.
+        await jest.advanceTimersByTimeAsync(PUBLICATION_RETRY_DELAY_MS)
+        expect(global.fetch).toHaveBeenCalledTimes(2)
+        await jest.advanceTimersByTimeAsync(PUBLICATION_FETCH_TIMEOUT_MS)
+        await settled
+        // The rejected promise must not stay cached.
+        global.fetch = jest.fn(async () => new Response('{"ok":true}'))
+        await expect(fetchPublicationJson(client, "https://private/hang")).resolves.toEqual({
+            ok: true,
+        })
+        expect(global.fetch).toHaveBeenCalledTimes(1)
+        client.stop()
+    })
+
+    test("the automatic retry succeeds when the second fetch resolves", async () => {
+        jest.useFakeTimers()
+        const client = new ApolloClient({cache: new InMemoryCache(), link: ApolloLink.empty()})
+        const hang = hangingFetch()
+        global.fetch = jest
+            .fn()
+            .mockImplementationOnce(hang)
+            .mockImplementationOnce(async () => new Response('{"id":"retry"}')) as typeof fetch
+        const request = fetchPublicationJson(client, "https://private/retry")
+        await jest.advanceTimersByTimeAsync(
+            PUBLICATION_FETCH_TIMEOUT_MS + PUBLICATION_RETRY_DELAY_MS
+        )
+        await expect(request).resolves.toEqual({id: "retry"})
+        expect(global.fetch).toHaveBeenCalledTimes(2)
+        // A successful result stays cached for later taps.
+        await expect(fetchPublicationJson(client, "https://private/retry")).resolves.toEqual({
+            id: "retry",
+        })
+        expect(global.fetch).toHaveBeenCalledTimes(2)
+        client.stop()
+    })
+
+    test("a network error is retried once; authorization errors are not", async () => {
+        jest.useFakeTimers()
+        const client = new ApolloClient({cache: new InMemoryCache(), link: ApolloLink.empty()})
+        global.fetch = jest
+            .fn()
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockResolvedValueOnce(new Response("{}")) as typeof fetch
+        const net = fetchPublicationJson(client, "https://private/net")
+        await jest.advanceTimersByTimeAsync(PUBLICATION_RETRY_DELAY_MS)
+        await expect(net).resolves.toEqual({})
+        expect(global.fetch).toHaveBeenCalledTimes(2)
+        global.fetch = jest.fn(async () => new Response("denied", {status: 401}))
+        await expect(fetchPublicationJson(client, "https://private/auth")).rejects.toThrow()
+        expect(global.fetch).toHaveBeenCalledTimes(1)
+        client.stop()
+    })
+
+    test("a double click shares one in-flight request", async () => {
+        const client = new ApolloClient({cache: new InMemoryCache(), link: ApolloLink.empty()})
+        global.fetch = jest.fn(async () => new Response("{}"))
+        await Promise.all([
+            fetchPublicationJson(client, "https://private/double"),
+            fetchPublicationJson(client, "https://private/double"),
+        ])
+        expect(global.fetch).toHaveBeenCalledTimes(1)
+        client.stop()
+    })
 })

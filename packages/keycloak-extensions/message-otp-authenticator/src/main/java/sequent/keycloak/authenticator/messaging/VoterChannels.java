@@ -7,6 +7,7 @@ package sequent.keycloak.authenticator.messaging;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -14,6 +15,7 @@ import java.util.stream.Collectors;
 import lombok.experimental.UtilityClass;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.UserModel;
+import org.keycloak.utils.EmailValidationUtil;
 
 /** Which channels can reach a voter, and where. */
 @UtilityClass
@@ -63,6 +65,37 @@ public class VoterChannels {
 
   public boolean isE164(String value) {
     return value != null && E164.matcher(value).matches();
+  }
+
+  /** The longest email address Keycloak's user profile accepts. */
+  public final int MAX_EMAIL_LENGTH = 255;
+
+  /**
+   * The email address a voter typed, as it is sent and saved: trimmed and in lower case, like
+   * Rust's {@code normalize_email} and Keycloak's own records. Empty when Keycloak's user profile
+   * would refuse it (its email format, at most 255 characters), or Rust would (a dot in the domain,
+   * no whitespace).
+   */
+  public Optional<String> normalizeEmail(String raw) {
+    if (raw == null) {
+      return Optional.empty();
+    }
+    String email = MessageChannel.trim(raw).toLowerCase(Locale.ROOT);
+    return email.length() <= MAX_EMAIL_LENGTH
+            && rustAcceptsEmail(email)
+            && EmailValidationUtil.isValidEmail(email)
+        ? Optional.of(email)
+        : Optional.empty();
+  }
+
+  /** Whether Rust's {@code normalize_email} accepts an address already trimmed and lowered. */
+  private boolean rustAcceptsEmail(String email) {
+    int at = email.indexOf('@');
+    if (at <= 0 || email.chars().anyMatch(c -> MessageChannel.isWhitespace((char) c))) {
+      return false;
+    }
+    String domain = email.substring(at + 1);
+    return domain.contains(".") && !domain.startsWith(".");
   }
 
   /**
@@ -153,16 +186,13 @@ public class VoterChannels {
 
   /** Rust's {@code normalize_email}, then the mask; {@code •••} for what it refuses. */
   String maskEmail(String raw) {
-    String email = MessageChannel.trim(raw).toLowerCase(java.util.Locale.ROOT);
-    int at = email.indexOf('@');
-    if (at <= 0 || email.chars().anyMatch(c -> MessageChannel.isWhitespace((char) c))) {
+    String email = MessageChannel.trim(raw).toLowerCase(Locale.ROOT);
+    if (!rustAcceptsEmail(email)) {
       return BULLETS;
     }
+    int at = email.indexOf('@');
     String local = email.substring(0, at);
     String domain = email.substring(at + 1);
-    if (!domain.contains(".") || domain.startsWith(".")) {
-      return BULLETS;
-    }
     int characters = local.codePointCount(0, local.length());
     int shown = Math.min(2, characters - 1);
     String first = local.substring(0, local.offsetByCodePoints(0, shown));

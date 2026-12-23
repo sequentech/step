@@ -14,6 +14,11 @@ use crate::postgres::results_contest::insert_results_contests;
 use crate::postgres::results_contest_candidate::insert_results_contest_candidates;
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
+use crate::postgres::tally_provenance::{
+    fallback_results_event, latest_session_results_event, record_results_documents_provenance,
+    record_tally_document_provenance, record_tally_results_provenance, TallyDocumentProvenance,
+    TallyFileKind,
+};
 use crate::services::ceremonies::result_documents::save_result_documents;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
@@ -31,12 +36,19 @@ use std::cmp;
 use std::path::PathBuf;
 use tempfile::{NamedTempFile, TempPath};
 use tracing::info;
-use tracing::{event, instrument, Level};
+use tracing::{event, instrument, warn, Level};
 use uuid::Uuid;
 use velvet::cli::state::State;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
 use velvet::pipes::generate_reports::ElectionReportDataComputed;
 use velvet::pipes::pipe_name::PipeNameOutputDir;
+
+/// The results tables store counts as i64: a larger count fails the save
+/// instead of being written as a negative number.
+fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
+    i64::try_from(count)
+        .map_err(|_| anyhow::anyhow!("{field} ({count}) does not fit the results tables"))
+}
 
 #[instrument(skip_all)]
 pub async fn save_results(
@@ -66,15 +78,18 @@ pub async fn save_results(
             election_id: election.election_id.clone(),
             results_event_id: results_event_id.into(),
             name: None,
-            elegible_census: Some(election.census as i64),
-            total_voters: Some(election.total_votes as i64),
+            elegible_census: Some(db_count(election.census, "census")?),
+            total_voters: Some(db_count(election.total_votes, "total_votes")?),
             created_at: None,
             last_updated_at: None,
             labels: None,
             annotations: None,
             total_voters_percent: Some(total_voters_percent.clamp(0.0, 1.0).try_into()?),
             documents: None,
-            blank_ballots: election.blank_ballots.map(|n| n as i64),
+            blank_ballots: election
+                .blank_ballots
+                .map(|n| db_count(n, "blank_ballots"))
+                .transpose()?,
             blank_ballots_percent: blank_ballots_percent
                 .map(|p| p.clamp(0.0, 1.0).try_into())
                 .transpose()?,
@@ -123,32 +138,56 @@ pub async fn save_results(
                     contest_id: current_contest.id.clone(),
                     area_id: area.id.clone(),
                     results_event_id: results_event_id.into(),
-                    elegible_census: Some(contest_result.census as i64),
-                    total_votes: Some(contest_result.total_votes as i64),
+                    elegible_census: Some(db_count(contest_result.census, "census")?),
+                    total_votes: Some(db_count(contest_result.total_votes, "total_votes")?),
                     total_votes_percent: Some(total_votes_percent.clamp(0.0, 1.0).try_into()?),
-                    total_auditable_votes: Some(contest_result.auditable_votes as i64),
+                    total_auditable_votes: Some(db_count(
+                        contest_result.auditable_votes,
+                        "auditable_votes",
+                    )?),
                     total_auditable_votes_percent: Some(
                         auditable_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_valid_votes: Some(contest_result.total_valid_votes as i64),
+                    total_valid_votes: Some(db_count(
+                        contest_result.total_valid_votes,
+                        "total_valid_votes",
+                    )?),
                     total_valid_votes_percent: Some(
                         total_valid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_invalid_votes: Some(contest_result.total_invalid_votes as i64),
+                    total_invalid_votes: Some(db_count(
+                        contest_result.total_invalid_votes,
+                        "total_invalid_votes",
+                    )?),
                     total_invalid_votes_percent: Some(
                         total_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    explicit_invalid_votes: Some(contest_result.invalid_votes.explicit as i64),
+                    explicit_invalid_votes: Some(db_count(
+                        contest_result.invalid_votes.explicit,
+                        "invalid_votes_explicit",
+                    )?),
                     explicit_invalid_votes_percent: Some(
                         explicit_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    implicit_invalid_votes: Some(contest_result.invalid_votes.implicit as i64),
+                    implicit_invalid_votes: Some(db_count(
+                        contest_result.invalid_votes.implicit,
+                        "invalid_votes_implicit",
+                    )?),
                     implicit_invalid_votes_percent: Some(
                         implicit_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_blank_votes: Some(contest_result.total_blank_votes as i64),
-                    explicit_blank_votes: Some(contest_result.blank_votes.explicit as i64),
-                    implicit_blank_votes: Some(contest_result.blank_votes.implicit as i64),
+                    total_blank_votes: Some(db_count(
+                        contest_result.total_blank_votes,
+                        "total_blank_votes",
+                    )?),
+                    explicit_blank_votes: Some(db_count(
+                        contest_result.blank_votes.explicit,
+                        "blank_votes_explicit",
+                    )?),
+                    implicit_blank_votes: Some(db_count(
+                        contest_result.blank_votes.implicit,
+                        "blank_votes_implicit",
+                    )?),
                     total_blank_votes_percent: Some(
                         total_blank_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -176,7 +215,7 @@ pub async fn save_results(
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
                         area_id: area.id.clone(),
-                        cast_votes: Some(candidate.total_count as i64),
+                        cast_votes: Some(db_count(candidate.total_count, "total_count")?),
                         cast_votes_percent: Some(cast_votes_percent.clamp(0.0, 1.0).try_into()?),
                         winning_position: candidate.winning_position.map(|val| val as i64),
                         points: None,
@@ -195,13 +234,31 @@ pub async fn save_results(
                     election_id: election.election_id.clone(),
                     contest_id: current_contest.id.clone(),
                     results_event_id: results_event_id.into(),
-                    elegible_census: Some(contest_result.census as i64),
-                    total_valid_votes: Some(contest_result.total_valid_votes as i64),
-                    explicit_invalid_votes: Some(contest_result.invalid_votes.explicit as i64),
-                    implicit_invalid_votes: Some(contest_result.invalid_votes.implicit as i64),
-                    total_blank_votes: Some(contest_result.total_blank_votes as i64),
-                    explicit_blank_votes: Some(contest_result.blank_votes.explicit as i64),
-                    implicit_blank_votes: Some(contest_result.blank_votes.implicit as i64),
+                    elegible_census: Some(db_count(contest_result.census, "census")?),
+                    total_valid_votes: Some(db_count(
+                        contest_result.total_valid_votes,
+                        "total_valid_votes",
+                    )?),
+                    explicit_invalid_votes: Some(db_count(
+                        contest_result.invalid_votes.explicit,
+                        "invalid_votes_explicit",
+                    )?),
+                    implicit_invalid_votes: Some(db_count(
+                        contest_result.invalid_votes.implicit,
+                        "invalid_votes_implicit",
+                    )?),
+                    total_blank_votes: Some(db_count(
+                        contest_result.total_blank_votes,
+                        "total_blank_votes",
+                    )?),
+                    explicit_blank_votes: Some(db_count(
+                        contest_result.blank_votes.explicit,
+                        "blank_votes_explicit",
+                    )?),
+                    implicit_blank_votes: Some(db_count(
+                        contest_result.blank_votes.implicit,
+                        "blank_votes_implicit",
+                    )?),
                     voting_type: current_contest.voting_type.clone(),
                     counting_algorithm: current_contest
                         .counting_algorithm
@@ -211,7 +268,10 @@ pub async fn save_results(
                     last_updated_at: None,
                     labels: None,
                     annotations: Some(annotations),
-                    total_invalid_votes: Some(contest_result.total_invalid_votes as i64),
+                    total_invalid_votes: Some(db_count(
+                        contest_result.total_invalid_votes,
+                        "total_invalid_votes",
+                    )?),
                     total_invalid_votes_percent: Some(
                         total_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -233,10 +293,13 @@ pub async fn save_results(
                     implicit_blank_votes_percent: Some(
                         implicit_blank_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_votes: Some(contest_result.total_votes as i64),
+                    total_votes: Some(db_count(contest_result.total_votes, "total_votes")?),
                     total_votes_percent: Some(total_votes_percent.clamp(0.0, 1.0).try_into()?),
                     documents: None,
-                    total_auditable_votes: Some(contest_result.auditable_votes as i64),
+                    total_auditable_votes: Some(db_count(
+                        contest_result.auditable_votes,
+                        "auditable_votes",
+                    )?),
                     total_auditable_votes_percent: Some(
                         auditable_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -252,7 +315,7 @@ pub async fn save_results(
                         contest_id: current_contest.id.clone(),
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
-                        cast_votes: Some(candidate.total_count as i64),
+                        cast_votes: Some(db_count(candidate.total_count, "total_count")?),
                         winning_position: candidate.winning_position.map(|val| val as i64),
                         points: None,
                         created_at: None,
@@ -368,6 +431,7 @@ pub async fn process_results_tables(
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     force_new_id: bool,
+    execution_complete: bool,
 ) -> Result<Option<String>> {
     let results_event_id_opt = generate_results_id_if_necessary(
         hasura_transaction,
@@ -381,35 +445,100 @@ pub async fn process_results_tables(
     )
     .await?;
 
-    if let (Some(results_event_id), Some(state)) = (results_event_id_opt.clone(), state_opt) {
-        if let Ok(results) = state.get_results(false) {
-            save_results(
+    if let (Some(results_event_id), Some(state)) = (results_event_id_opt.clone(), &state_opt) {
+        // The results event was created by this run: without its results no
+        // provenance is recorded and its SQLite would be left unrecorded, so
+        // the tally fails and rolls back instead.
+        let results = state
+            .get_results(false)
+            .with_context(|| format!("Error reading the results of {results_event_id}"))?;
+        save_results(
+            hasura_transaction,
+            results.clone(),
+            tenant_id,
+            election_event_id,
+            &results_event_id,
+        )
+        .await?;
+        // The results event's tally session and Posts, from this task
+        // and its results, in the transaction that inserted it: the
+        // tally session and execution rows are editable by admin-user.
+        // Recorded before the files, which are recorded as its own.
+        let tallied: Vec<String> = results
+            .iter()
+            .map(|result| result.election_id.clone())
+            .collect();
+        let recorded = !tallied.is_empty();
+        if recorded {
+            record_tally_results_provenance(
                 hasura_transaction,
-                results.clone(),
                 tenant_id,
                 election_event_id,
                 &results_event_id,
+                tally_session_id,
+                &tallied,
             )
             .await?;
-            save_result_documents(
+        } else {
+            warn!("Results event {results_event_id} counts no Post: no provenance recorded");
+        }
+        save_result_documents(
+            hasura_transaction,
+            results.clone(),
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+            &results_event_id,
+            base_tally_path,
+            areas,
+            default_language,
+            tally_type_enum,
+            sqlite_transaction_opt,
+            execution_complete,
+        )
+        .await?;
+        // Every file the results rows of this results event now list (its
+        // archives, and each Post's, country's and contest's reports) is
+        // recorded as its file, with its Post, in this transaction.
+        if recorded {
+            record_results_documents_provenance(
                 hasura_transaction,
-                results.clone(),
                 tenant_id,
                 election_event_id,
-                tally_session_id,
                 &results_event_id,
-                base_tally_path,
-                areas,
-                default_language,
-                tally_type_enum,
-                sqlite_transaction_opt,
+                tally_session_id,
             )
             .await?;
         }
 
         Ok(results_event_id_opt)
     } else {
-        Ok(previous_execution.results_event_id)
+        // No results event was created: the run goes on with the newest one
+        // the tally worker recorded for this session, never with the one the
+        // last execution (editable by admin-user) names. Only a session with
+        // no recorded results (a legacy one) goes on with the execution's.
+        let recorded = latest_session_results_event(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+        )
+        .await?;
+        let tallied: Option<Vec<String>> = match (&recorded, &state_opt) {
+            (Some(_), Some(state)) => {
+                let results = state
+                    .get_results(false)
+                    .context("Error reading the tally's results")?;
+                let posts = results.iter().map(|result| result.election_id.clone());
+                Some(posts.collect())
+            }
+            _ => None,
+        };
+        fallback_results_event(
+            recorded.as_ref(),
+            previous_execution.results_event_id.as_deref(),
+            tallied.as_deref(),
+        )
     }
 }
 
@@ -428,6 +557,7 @@ pub async fn populate_results_tables(
     tally_type_enum: TallyType,
     is_empty: bool,
     force_new_id: bool,
+    execution_complete: bool,
 ) -> Result<(Option<String>, Option<TallySessionDocuments>)> {
     let velvet_output_dir = base_tally_path.join("output");
     let base_database_path = velvet_output_dir.join(PipeNameOutputDir::GenerateDatabase.as_ref());
@@ -455,6 +585,7 @@ pub async fn populate_results_tables(
                         tally_type_enum,
                         Some(&sqlite_transaction),
                         force_new_id,
+                        execution_complete,
                     )
                     .await
                 })?;
@@ -480,6 +611,7 @@ pub async fn populate_results_tables(
                         tally_type_enum,
                         None,
                         force_new_id,
+                        execution_complete,
                     )
                     .await
                 })?;
@@ -505,6 +637,24 @@ pub async fn populate_results_tables(
             false,
         )
         .await?;
+
+        // The SQLite holds every Post of its results event: it is recorded
+        // as that results event's file, which must be of this tally session.
+        // It is left unrecorded only in a session with no recorded results
+        // (a legacy one); in any other session that fails the tally.
+        let provenance = record_tally_document_provenance(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &document_id,
+            results_event_id,
+            tally_session_id,
+            TallyFileKind::Sqlite,
+        )
+        .await?;
+        if provenance == TallyDocumentProvenance::Legacy {
+            warn!("Tally session {tally_session_id} has no provenance: its SQLite is not recorded");
+        }
 
         let documents = TallySessionDocuments {
             sqlite: Some(document_id.to_string()),

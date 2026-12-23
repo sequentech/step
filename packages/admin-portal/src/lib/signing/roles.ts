@@ -12,13 +12,12 @@ import {SIGNING_ACTIONS, SigningAction} from "./types"
 
 /** The widget's calls, grouped by the roles their Hasura action allows. */
 export enum SigningOperation {
-    /** signingGetRequest: admin-user, every sign-<action> and signing-requests-read. */
+    /** Signing request readers, signers, or a manual-verification initiator (their request only). */
     GetRequest = "get-request",
-    /**
-     * signingCheckCertificate, signingPdfPrepare, signingApprove, signingOpenFailure and
-     * signingHandover: admin-user and the sign-<action> permissions.
-     */
+    /** Certificate checks, PDF preparation and approvals: admin-user or signing permissions. */
     Sign = "sign",
+    /** Signing handover permits the manual-verification requester, not just a signer. */
+    Handover = "handover",
     /**
      * signingCancel: admin-user, signing-requests-cancel, the sign-<action> permissions and
      * the permissions that start an action (a requester cancels their own request;
@@ -27,7 +26,9 @@ export enum SigningOperation {
     Cancel = "cancel",
 }
 
-const SIGN_PERMISSIONS = Object.values(SIGNING_ACTIONS).map((info) => info.signPermission)
+const SIGN_PERMISSIONS = Array.from(
+    new Set(Object.values(SIGNING_ACTIONS).map((info) => info.signPermission))
+)
 
 /**
  * The permission of the route that starts each action, which its requester holds:
@@ -36,17 +37,31 @@ const SIGN_PERMISSIONS = Object.values(SIGNING_ACTIONS).map((info) => info.signP
  * from its package, a voter from the application's decision, a configuration
  * version from Publish, and the trustee steps from the ceremonies.
  */
-const START_PERMISSIONS: Record<SigningAction, IPermissions> = {
+const START_PERMISSIONS: Record<SigningAction, IPermissions | IPermissions[]> = {
     [SigningAction.InitializeVoting]: IPermissions.ADMIN_CEREMONY,
     [SigningAction.OpenVoting]: IPermissions.ELECTION_STATE_WRITE,
     [SigningAction.CloseVoting]: IPermissions.ELECTION_STATE_WRITE,
     [SigningAction.GenerateElectionReturns]: IPermissions.ADMIN_CEREMONY,
     [SigningAction.GenerateReports]: IPermissions.REPORT_READ,
+    // Results > Actions > Download VVPAT.
+    [SigningAction.GenerateVvpat]: IPermissions.REPORT_READ,
     [SigningAction.TransmitResults]: IPermissions.MIRU_CREATE,
     [SigningAction.ApproveVoter]: IPermissions.APPLICATION_WRITE,
-    [SigningAction.ApproveConfiguration]: IPermissions.PUBLISH_WRITE,
+    [SigningAction.AuthorizeManualVerification]: IPermissions.VOTER_MANUALLY_VERIFY,
+    // The whole election event's publication, or one election's own.
+    [SigningAction.ApproveConfiguration]: [
+        IPermissions.PUBLISH_WRITE,
+        IPermissions.PUBLISH_ELECTION_WRITE,
+    ],
+    // Signatures > Protected actions, whose save it gates.
+    [SigningAction.ChangeSigningRules]: IPermissions.SIGNING_RULES_WRITE,
     [SigningAction.ConfirmCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
     [SigningAction.ContributeCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
+    // Started like Publish, from the same publication.
+    [SigningAction.PublishDesign]: [
+        IPermissions.PUBLISH_WRITE,
+        IPermissions.PUBLISH_ELECTION_WRITE,
+    ],
 }
 
 /**
@@ -67,14 +82,24 @@ export const signingOperationRole = (
                 IPermissions.SIGNING_REQUESTS_CANCEL,
                 ownSign,
                 IPermissions.ADMIN_USER,
-                action ? START_PERMISSIONS[action] : undefined
+                ...(action ? [START_PERMISSIONS[action]].flat() : [])
             )
         case SigningOperation.GetRequest:
             return held(
                 ownSign,
                 IPermissions.SIGNING_REQUESTS_READ,
                 IPermissions.ADMIN_USER,
-                ...SIGN_PERMISSIONS
+                ...SIGN_PERMISSIONS,
+                IPermissions.VOTER_MANUALLY_VERIFY
+            )
+        case SigningOperation.Handover:
+            return held(
+                ownSign,
+                IPermissions.ADMIN_USER,
+                ...SIGN_PERMISSIONS,
+                action === SigningAction.AuthorizeManualVerification
+                    ? IPermissions.VOTER_MANUALLY_VERIFY
+                    : undefined
             )
         case SigningOperation.Sign:
             return held(ownSign, IPermissions.ADMIN_USER, ...SIGN_PERMISSIONS)

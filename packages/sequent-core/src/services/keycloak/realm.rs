@@ -37,12 +37,234 @@ const CLI_ACCOUNT_ADMIN_CLIENT_ID: &str = "cli-account-admin";
 const ACCOUNT_CONSOLE_CLIENT_ID: &str = "account-console";
 const CONDITIONAL_CLIENT_ID: &str = "conditional-client";
 const ADMIN_PORTAL_URL_ENV_VAR: &str = "ADMIN_PORTAL_URL";
+const KEYCLOAK_PUBLIC_URL_ENV_VAR: &str = "KEYCLOAK_PUBLIC_URL";
 const PKCE_CODE_CHALLENGE_METHOD_ATTR: &str = "pkce.code.challenge.method";
 const PKCE_S256_METHOD: &str = "S256";
 const POST_LOGOUT_REDIRECT_URIS_ATTR: &str = "post.logout.redirect.uris";
 const REQUEST_URIS_ATTR: &str = "request.uris";
 const SAME_AS_REDIRECT_URIS: &str = "+";
 const AUTH_BASE_URL: &str = "${authBaseUrl}";
+/// Separates the URLs of a client attribute that holds several.
+const ATTRIBUTE_URL_SEPARATOR: &str = "##";
+const HTTP_SCHEME: &str = "http://";
+const HTTPS_SCHEME: &str = "https://";
+const LOCALHOST: &str = "localhost";
+const IPV6_LOOPBACK: &str = "[::1]";
+
+/// The services of the development container, which serves each on its own
+/// loopback port. Its realm files, and realms exported from it, point their
+/// clients there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DevcontainerService {
+    VotingPortal,
+    BallotVerifier,
+    AdminPortal,
+    KioskVotingPortal,
+    ResultsPortal,
+    Keycloak,
+}
+
+impl DevcontainerService {
+    fn on_port(port: u16) -> Option<Self> {
+        match port {
+            3000 => Some(Self::VotingPortal),
+            3001 => Some(Self::BallotVerifier),
+            3002 => Some(Self::AdminPortal),
+            3003 => Some(Self::KioskVotingPortal),
+            3004 => Some(Self::ResultsPortal),
+            8090 | 8443 => Some(Self::Keycloak),
+            _ => None,
+        }
+    }
+
+    /// The portal whose host stands for a realm's loopback URLs on a port
+    /// the development container serves nothing on.
+    fn realm_portal(realm_name: &str) -> Self {
+        match parse_realm(realm_name) {
+            Some((_, None)) => Self::AdminPortal,
+            _ => Self::VotingPortal,
+        }
+    }
+}
+
+/// The URLs Windmill's environment gives the site's services.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SiteUrls {
+    voting_portal: String,
+    ballot_verifier: String,
+    admin_portal: Option<String>,
+    kiosk_voting_portal: String,
+    results_portal: Option<String>,
+    keycloak: Option<String>,
+}
+
+impl SiteUrls {
+    fn of(&self, service: DevcontainerService) -> Option<&str> {
+        let url = match service {
+            DevcontainerService::VotingPortal => Some(&self.voting_portal),
+            DevcontainerService::BallotVerifier => Some(&self.ballot_verifier),
+            DevcontainerService::AdminPortal => self.admin_portal.as_ref(),
+            DevcontainerService::KioskVotingPortal => {
+                Some(&self.kiosk_voting_portal)
+            }
+            DevcontainerService::ResultsPortal => self.results_portal.as_ref(),
+            DevcontainerService::Keycloak => self.keycloak.as_ref(),
+        };
+        url.map(|url| url.trim()).filter(|url| !url.is_empty())
+    }
+}
+
+/// How a client setting holds a URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClientUrlKind {
+    /// A URL whose path is kept: root, base and admin URLs, redirect URIs.
+    Address,
+    /// A web origin: a scheme, a host and a port.
+    Origin,
+}
+
+/// The scheme, host and port of an absolute URL.
+fn url_origin(url: &str) -> &str {
+    let Some(start) = url.find("://").map(|at| at + "://".len()) else {
+        return url;
+    };
+    match url[start..].find(['/', '?', '#']) {
+        Some(end) => &url[..start + end],
+        None => url,
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case(LOCALHOST)
+        || host == IPV6_LOOPBACK
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// The port and what follows it of an http(s) URL on this machine's
+/// loopback, its path kept as written; `None` for any other URL.
+fn loopback_url(url: &str) -> Option<(Option<u16>, &str)> {
+    let rest = [HTTP_SCHEME, HTTPS_SCHEME].iter().find_map(|scheme| {
+        url.get(..scheme.len())
+            .filter(|prefix| prefix.eq_ignore_ascii_case(scheme))
+            .map(|_| &url[scheme.len()..])
+    })?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let (host, port) = match authority.rfind(':') {
+        Some(at) if !authority[at..].contains(']') => (
+            &authority[..at],
+            Some(authority[at + 1..].parse::<u16>().ok()?),
+        ),
+        _ => (authority, None),
+    };
+    is_loopback_host(host).then_some((port, path))
+}
+
+/// The site's URL for a loopback URL: the URL the site serves the
+/// development container service of its port on, followed by its path, or
+/// that URL's origin for a web origin. A port the development container
+/// serves nothing on is `realm_portal`'s. `None` keeps the URL: it is not on
+/// the loopback, or the site gives that service no URL or one on the loopback
+/// itself, as the development container does.
+fn site_url(
+    url: &str,
+    site: &SiteUrls,
+    realm_portal: DevcontainerService,
+    kind: ClientUrlKind,
+) -> Option<String> {
+    let (port, path) = loopback_url(url)?;
+    let service = port
+        .and_then(DevcontainerService::on_port)
+        .unwrap_or(realm_portal);
+    let target = site.of(service)?;
+    if loopback_url(target).is_some() {
+        return None;
+    }
+    Some(match kind {
+        ClientUrlKind::Address => {
+            format!("{}{path}", target.trim_end_matches('/'))
+        }
+        ClientUrlKind::Origin => url_origin(target).to_string(),
+    })
+}
+
+/// Replaces the loopback URLs of a list with the site's, dropping the
+/// duplicates that leaves. A list without one is left as it is.
+fn site_url_list(
+    urls: &[String],
+    site: &SiteUrls,
+    realm_portal: DevcontainerService,
+    kind: ClientUrlKind,
+) -> Option<Vec<String>> {
+    let rewritten: Vec<Option<String>> = urls
+        .iter()
+        .map(|url| site_url(url, site, realm_portal, kind))
+        .collect();
+    if rewritten.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut kept = HashSet::new();
+    Some(
+        urls.iter()
+            .zip(rewritten)
+            .map(|(url, rewritten)| rewritten.unwrap_or_else(|| url.clone()))
+            .filter(|url| kept.insert(url.clone()))
+            .collect(),
+    )
+}
+
+/// Points the clients' loopback URLs at the site's hosts: their root, base
+/// and admin URLs, redirect URIs, web origins and the URLs their attributes
+/// hold. The development container's realm files and the realms exported
+/// from one point there, and no browser of a site can reach them.
+fn point_clients_at_site(
+    clients: &mut [ClientRepresentation],
+    site: &SiteUrls,
+    realm_portal: DevcontainerService,
+) {
+    for client in clients {
+        for url in [
+            &mut client.root_url,
+            &mut client.base_url,
+            &mut client.admin_url,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(rewritten) =
+                site_url(url, site, realm_portal, ClientUrlKind::Address)
+            {
+                *url = rewritten;
+            }
+        }
+        for (urls, kind) in [
+            (&mut client.redirect_uris, ClientUrlKind::Address),
+            (&mut client.web_origins, ClientUrlKind::Origin),
+        ] {
+            if let Some(list) = urls.as_mut() {
+                if let Some(rewritten) =
+                    site_url_list(list, site, realm_portal, kind)
+                {
+                    *list = rewritten;
+                }
+            }
+        }
+        for value in client.attributes.iter_mut().flat_map(HashMap::values_mut)
+        {
+            let urls: Vec<String> = value
+                .split(ATTRIBUTE_URL_SEPARATOR)
+                .map(str::to_string)
+                .collect();
+            if let Some(rewritten) =
+                site_url_list(&urls, site, realm_portal, ClientUrlKind::Address)
+            {
+                *value = rewritten.join(ATTRIBUTE_URL_SEPARATOR);
+            }
+        }
+    }
+}
 
 fn kiosk_voting_portal_url(
     voting_portal_url: &str,
@@ -1030,10 +1252,19 @@ impl KeycloakAdminClient {
         let ballot_verifier_url = env::var("BALLOT_VERIFIER_URL")
             .with_context(|| "Error fetching BALLOT_VERIFIER_URL env var")?;
         let results_portal_url = env::var("RESULTS_PORTAL_URL").ok();
+        let admin_portal_url_env = env::var(ADMIN_PORTAL_URL_ENV_VAR).ok();
         let admin_portal_url = admin_portal_url_for_realm(
             board_name,
-            env::var(ADMIN_PORTAL_URL_ENV_VAR).ok(),
+            admin_portal_url_env.clone(),
         )?;
+        let site_urls = SiteUrls {
+            voting_portal: voting_portal_url_env.clone(),
+            ballot_verifier: ballot_verifier_url.clone(),
+            admin_portal: admin_portal_url_env,
+            kiosk_voting_portal: kiosk_voting_portal_url_env.clone(),
+            results_portal: results_portal_url.clone(),
+            keycloak: env::var(KEYCLOAK_PUBLIC_URL_ENV_VAR).ok(),
+        };
 
         let mut clients = realm.clients.take().unwrap_or_default();
         let voting_portal_template = clients
@@ -1129,6 +1360,11 @@ impl KeycloakAdminClient {
                 }
             }
         }
+        point_clients_at_site(
+            &mut clients,
+            &site_urls,
+            DevcontainerService::realm_portal(board_name),
+        );
         harden_realm_clients(&mut clients, board_name);
         realm.clients = Some(clients);
 
@@ -1175,13 +1411,15 @@ mod tests {
     use super::{
         admin_portal_redirect_uris, admin_portal_url_for_realm,
         harden_realm_clients, include_results_portal_in_client_condition,
-        kiosk_voting_portal_url, results_portal_redirect_uris,
-        scope_tenant_realm_clients, voting_portal_redirect_uris,
-        ACCOUNT_CONSOLE_CLIENT_ID, ADMIN_PORTAL_CLIENT_ID, AUTH_BASE_URL,
-        CLI_ACCOUNT_ADMIN_CLIENT_ID, HASURA_DEFAULT_ROLE_MAPPER,
-        PKCE_CODE_CHALLENGE_METHOD_ATTR, PKCE_S256_METHOD,
-        POST_LOGOUT_REDIRECT_URIS_ATTR, PUBLIC_BROWSER_CLIENT_IDS,
-        REQUEST_URIS_ATTR, SAME_AS_REDIRECT_URIS,
+        kiosk_voting_portal_url, point_clients_at_site,
+        results_portal_redirect_uris, scope_tenant_realm_clients, site_url,
+        voting_portal_redirect_uris, ClientUrlKind, DevcontainerService,
+        SiteUrls, ACCOUNT_CONSOLE_CLIENT_ID, ADMIN_PORTAL_CLIENT_ID,
+        AUTH_BASE_URL, CLI_ACCOUNT_ADMIN_CLIENT_ID, HASURA_DEFAULT_ROLE_MAPPER,
+        ONSITE_VOTING_PORTAL_CLIENT_ID, PKCE_CODE_CHALLENGE_METHOD_ATTR,
+        PKCE_S256_METHOD, POST_LOGOUT_REDIRECT_URIS_ATTR,
+        PUBLIC_BROWSER_CLIENT_IDS, REQUEST_URIS_ATTR, RESULTS_PORTAL_CLIENT_ID,
+        SAME_AS_REDIRECT_URIS,
     };
     use crate::serialization::deserialize_with_path::deserialize_str;
     use keycloak::types::{ClientRepresentation, RealmRepresentation};
@@ -1659,5 +1897,432 @@ mod tests {
         let before = serde_json::to_value(&service).unwrap();
         harden_realm_clients(std::slice::from_mut(&mut service), "tenant-t");
         assert_eq!(serde_json::to_value(&service).unwrap(), before);
+    }
+
+    const PORTAL_URL: &str = "https://portal.example.test";
+    const VERIFIER_URL: &str = "https://verifier.example.test/";
+    const KIOSK_URL: &str = "https://kiosk.example.test";
+    const RESULTS_URL: &str = "https://results.example.test";
+    const KEYCLOAK_URL: &str = "https://login.example.test";
+
+    fn site() -> SiteUrls {
+        SiteUrls {
+            voting_portal: PORTAL_URL.to_string(),
+            ballot_verifier: VERIFIER_URL.to_string(),
+            admin_portal: Some(ADMIN_PORTAL_URL.to_string()),
+            kiosk_voting_portal: KIOSK_URL.to_string(),
+            results_portal: Some(RESULTS_URL.to_string()),
+            keycloak: Some(KEYCLOAK_URL.to_string()),
+        }
+    }
+
+    /// The development container's Windmill environment.
+    fn devcontainer() -> SiteUrls {
+        SiteUrls {
+            voting_portal: "http://127.0.0.1:3000".to_string(),
+            ballot_verifier: "http://127.0.0.1:3001/".to_string(),
+            admin_portal: Some("http://127.0.0.1:3002".to_string()),
+            kiosk_voting_portal: "http://127.0.0.1:3003".to_string(),
+            results_portal: Some("http://127.0.0.1:3004".to_string()),
+            keycloak: Some("http://127.0.0.1:8090".to_string()),
+        }
+    }
+
+    const DEVCONTAINER_ADDRESSES: [&str; 9] = [
+        "127.0.0.1",
+        "localhost",
+        ":3000",
+        ":3001",
+        ":3002",
+        ":3003",
+        ":3004",
+        ":8090",
+        ":8443",
+    ];
+
+    /// The client settings holding a development container address, as
+    /// "client setting URL".
+    fn devcontainer_urls(clients: &[ClientRepresentation]) -> Vec<String> {
+        let mut found = vec![];
+        for client in clients {
+            let id = client.client_id.clone().unwrap_or_default();
+            let mut settings = vec![];
+            for (name, url) in [
+                ("rootUrl", &client.root_url),
+                ("baseUrl", &client.base_url),
+                ("adminUrl", &client.admin_url),
+            ] {
+                settings.extend(url.iter().map(|url| (name, url.as_str())));
+            }
+            for (name, urls) in [
+                ("redirectUris", &client.redirect_uris),
+                ("webOrigins", &client.web_origins),
+            ] {
+                settings.extend(
+                    urls.iter().flatten().map(|url| (name, url.as_str())),
+                );
+            }
+            for (name, value) in client.attributes.iter().flatten() {
+                settings.push((name.as_str(), value.as_str()));
+            }
+            found.extend(
+                settings
+                    .into_iter()
+                    .filter(|(_, url)| {
+                        DEVCONTAINER_ADDRESSES
+                            .iter()
+                            .any(|address| url.contains(address))
+                    })
+                    .map(|(name, url)| format!("{id} {name} {url}")),
+            );
+        }
+        found
+    }
+
+    fn template_clients(template: &str) -> Vec<ClientRepresentation> {
+        let realm: RealmRepresentation =
+            deserialize_str(template).expect("realm template");
+        realm.clients.unwrap_or_default()
+    }
+
+    fn on_site(url: &str, realm_name: &str, kind: ClientUrlKind) -> String {
+        site_url(
+            url,
+            &site(),
+            DevcontainerService::realm_portal(realm_name),
+            kind,
+        )
+        .unwrap_or_else(|| url.to_string())
+    }
+
+    #[test]
+    fn the_development_realms_clients_point_at_the_site() {
+        for (template, realm_name) in [
+            (TENANT_REALM_TEMPLATE, TENANT_REALM),
+            (EVENT_REALM_TEMPLATE, EVENT_REALM),
+        ] {
+            let mut clients = template_clients(template);
+            assert!(!devcontainer_urls(&clients).is_empty(), "{realm_name}");
+            point_clients_at_site(
+                &mut clients,
+                &site(),
+                DevcontainerService::realm_portal(realm_name),
+            );
+            assert_eq!(
+                devcontainer_urls(&clients),
+                Vec::<String>::new(),
+                "{realm_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn back_to_application_opens_the_realms_portal() {
+        for (template, realm_name, portal) in [
+            (TENANT_REALM_TEMPLATE, TENANT_REALM, ADMIN_PORTAL_URL),
+            (EVENT_REALM_TEMPLATE, EVENT_REALM, PORTAL_URL),
+        ] {
+            let mut clients = template_clients(template);
+            point_clients_at_site(
+                &mut clients,
+                &site(),
+                DevcontainerService::realm_portal(realm_name),
+            );
+            assert_eq!(
+                find_client(&clients, ACCOUNT_CONSOLE_CLIENT_ID)
+                    .base_url
+                    .as_deref(),
+                Some(format!("{portal}/").as_str()),
+                "{realm_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_event_realms_clients_get_each_services_url() {
+        let mut clients = template_clients(EVENT_REALM_TEMPLATE);
+        point_clients_at_site(
+            &mut clients,
+            &site(),
+            DevcontainerService::VotingPortal,
+        );
+        let login = format!(
+            "{PORTAL_URL}/tenant/90505c8a-23a9-4cdf-a26b-4e19f6a097d5/event/33f18502-a67c-4853-8333-a58630663559/login"
+        );
+        let onsite = find_client(&clients, ONSITE_VOTING_PORTAL_CLIENT_ID);
+        assert_eq!(onsite.root_url.as_deref(), Some(PORTAL_URL));
+        assert_eq!(onsite.base_url.as_deref(), Some(login.as_str()));
+        assert_eq!(
+            onsite.admin_url.as_deref(),
+            Some(format!("{KIOSK_URL}/").as_str())
+        );
+        assert_eq!(
+            onsite.redirect_uris,
+            Some(vec![
+                "/*".to_string(),
+                "https://verifier.example.test/*".to_string(),
+                format!("{PORTAL_URL}/*"),
+            ])
+        );
+        let results = find_client(&clients, RESULTS_PORTAL_CLIENT_ID);
+        assert_eq!(results.root_url.as_deref(), Some(RESULTS_URL));
+        assert_eq!(
+            results.redirect_uris,
+            Some(vec![format!("{RESULTS_URL}/*")])
+        );
+        let certificates = find_client(&clients, "voting-portal-certs");
+        assert_eq!(
+            certificates.redirect_uris,
+            Some(vec![format!("{KEYCLOAK_URL}/*"), "/*".to_string()])
+        );
+        assert_eq!(certificates.web_origins, Some(vec!["/*".to_string()]));
+        let sso = find_client(&clients, "vp-sso");
+        assert_eq!(
+            attribute(sso, "saml_assertion_consumer_url_post"),
+            Some(format!("{KEYCLOAK_URL}/realms/{EVENT_REALM}/redirect-provider/redirect").as_str())
+        );
+        assert_eq!(
+            attribute(sso, "saml_idp_initiated_sso_relay_state"),
+            Some(login.as_str())
+        );
+        assert_eq!(
+            attribute(sso, "saml_signature_canonicalization_method"),
+            Some("http://www.w3.org/2001/10/xml-exc-c14n#")
+        );
+    }
+
+    #[test]
+    fn the_development_container_keeps_its_own_urls() {
+        for (template, realm_name) in [
+            (TENANT_REALM_TEMPLATE, TENANT_REALM),
+            (EVENT_REALM_TEMPLATE, EVENT_REALM),
+        ] {
+            let clients = template_clients(template);
+            let mut kept = clients.clone();
+            point_clients_at_site(
+                &mut kept,
+                &devcontainer(),
+                DevcontainerService::realm_portal(realm_name),
+            );
+            assert!(kept == clients, "{realm_name}");
+        }
+    }
+
+    #[test]
+    fn each_development_port_becomes_its_services_url() {
+        for (url, realm_name, expected) in [
+            (
+                "http://127.0.0.1:3000/x",
+                EVENT_REALM,
+                "https://portal.example.test/x",
+            ),
+            (
+                "http://localhost:3001/*",
+                EVENT_REALM,
+                "https://verifier.example.test/*",
+            ),
+            (
+                "http://127.0.0.1:3002/",
+                EVENT_REALM,
+                "https://admin.example.test/",
+            ),
+            ("http://127.0.0.1:3003", EVENT_REALM, KIOSK_URL),
+            (
+                "http://localhost:3004/?a=b#c",
+                EVENT_REALM,
+                "https://results.example.test/?a=b#c",
+            ),
+            (
+                "http://localhost:8090/realms/r",
+                TENANT_REALM,
+                "https://login.example.test/realms/r",
+            ),
+            (
+                "https://127.0.0.1:8443/*",
+                EVENT_REALM,
+                "https://login.example.test/*",
+            ),
+            (
+                "http://[::1]:3000/",
+                EVENT_REALM,
+                "https://portal.example.test/",
+            ),
+            (
+                "http://127.1.2.3:3002/",
+                EVENT_REALM,
+                "https://admin.example.test/",
+            ),
+            (
+                "HTTPS://LocalHost:3000/",
+                EVENT_REALM,
+                "https://portal.example.test/",
+            ),
+            (
+                "http://localhost:5173/x",
+                EVENT_REALM,
+                "https://portal.example.test/x",
+            ),
+            (
+                "http://localhost/x",
+                TENANT_REALM,
+                "https://admin.example.test/x",
+            ),
+            (
+                "http://[::1]/x",
+                EVENT_REALM,
+                "https://portal.example.test/x",
+            ),
+        ] {
+            assert_eq!(
+                on_site(url, realm_name, ClientUrlKind::Address),
+                expected,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_web_origin_gets_the_services_origin_only() {
+        let mut site = site();
+        site.voting_portal = "https://example.test/vote/".to_string();
+        let portal = DevcontainerService::VotingPortal;
+        assert_eq!(
+            site_url(
+                "http://localhost:3000",
+                &site,
+                portal,
+                ClientUrlKind::Origin
+            )
+            .as_deref(),
+            Some("https://example.test")
+        );
+        assert_eq!(
+            site_url(
+                "http://localhost:3000/login",
+                &site,
+                portal,
+                ClientUrlKind::Address
+            )
+            .as_deref(),
+            Some("https://example.test/vote/login")
+        );
+    }
+
+    #[test]
+    fn urls_off_the_loopback_are_kept() {
+        for url in [
+            "/*",
+            "+",
+            ANY_URI,
+            AUTH_BASE_URL,
+            "${authBaseUrl}/realms/r/account/",
+            "",
+            "https://portal.example.test/",
+            "http://127.0.0.1.example.test:3000/",
+            "http://localhost.example.test:3000/",
+            "http://user@localhost:3000/",
+            "http://localhost:http/",
+            "localhost:3000",
+            "ftp://localhost:3000/",
+        ] {
+            for kind in [ClientUrlKind::Address, ClientUrlKind::Origin] {
+                assert_eq!(on_site(url, EVENT_REALM, kind), url, "{url}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_service_without_a_site_url_keeps_its_loopback_urls() {
+        let site = SiteUrls {
+            results_portal: None,
+            keycloak: Some(" ".to_string()),
+            ..site()
+        };
+        for url in ["http://localhost:3004/", "http://localhost:8090/"] {
+            assert_eq!(
+                site_url(
+                    url,
+                    &site,
+                    DevcontainerService::VotingPortal,
+                    ClientUrlKind::Address
+                ),
+                None,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rewritten_lists_drop_the_duplicates_they_get() {
+        let mut clients = vec![ClientRepresentation {
+            client_id: Some(RESULTS_PORTAL_CLIENT_ID.to_string()),
+            redirect_uris: Some(vec![
+                "http://127.0.0.1:3004/*".to_string(),
+                "/*".to_string(),
+                "http://localhost:3004/*".to_string(),
+            ]),
+            web_origins: Some(vec![
+                "http://127.0.0.1:3004".to_string(),
+                "http://localhost:3004".to_string(),
+            ]),
+            attributes: Some(HashMap::from([(
+                POST_LOGOUT_REDIRECT_URIS_ATTR.to_string(),
+                "http://127.0.0.1:3004/*##http://localhost:3004/*##/*"
+                    .to_string(),
+            )])),
+            ..Default::default()
+        }];
+        point_clients_at_site(
+            &mut clients,
+            &site(),
+            DevcontainerService::VotingPortal,
+        );
+        let results = &clients[0];
+        assert_eq!(
+            results.redirect_uris,
+            Some(vec![format!("{RESULTS_URL}/*"), "/*".to_string()])
+        );
+        assert_eq!(results.web_origins, Some(vec![RESULTS_URL.to_string()]));
+        assert_eq!(
+            attribute(results, POST_LOGOUT_REDIRECT_URIS_ATTR),
+            Some(format!("{RESULTS_URL}/*##/*").as_str())
+        );
+    }
+
+    #[test]
+    fn lists_without_a_loopback_url_are_left_as_they_are() {
+        let lists = vec!["/*".to_string(), "/*".to_string()];
+        let mut clients = vec![ClientRepresentation {
+            redirect_uris: Some(lists.clone()),
+            web_origins: Some(lists.clone()),
+            attributes: Some(HashMap::from([(
+                POST_LOGOUT_REDIRECT_URIS_ATTR.to_string(),
+                "/*##/*".to_string(),
+            )])),
+            ..Default::default()
+        }];
+        let before = clients.clone();
+        point_clients_at_site(
+            &mut clients,
+            &site(),
+            DevcontainerService::VotingPortal,
+        );
+        assert!(clients == before);
+    }
+
+    #[test]
+    fn a_tenant_realms_portal_is_the_admin_portal() {
+        assert_eq!(
+            DevcontainerService::realm_portal(TENANT_REALM),
+            DevcontainerService::AdminPortal
+        );
+        assert_eq!(
+            DevcontainerService::realm_portal(EVENT_REALM),
+            DevcontainerService::VotingPortal
+        );
+        assert_eq!(
+            DevcontainerService::realm_portal("master"),
+            DevcontainerService::VotingPortal
+        );
     }
 }

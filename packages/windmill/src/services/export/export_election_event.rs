@@ -602,6 +602,7 @@ pub async fn process_export_zip(
                 include_secret_attributes: export_config.contains_voter_secrets,
             },
             Some(permitted_election_ids),
+            None,
         )
         .await
         .map_err(|e| anyhow!("Error exporting users file: {e:?}"))?;

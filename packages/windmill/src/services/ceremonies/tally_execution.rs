@@ -34,6 +34,13 @@ pub async fn select_execution_trustees_with(
     Ok(select_trustees(available, threshold))
 }
 
+/// Saves the execution's record and acts on how the run concluded. A
+/// completed run marks the session completed and refreshes the event's
+/// status, then, for an initialization report, records the initialization
+/// of each Post once. That locks the event's row before any Post's, and the
+/// Posts by id, the order of voting status changes, so that two runs
+/// completing at once, or a run and a status change, wait for each other
+/// instead of deadlocking.
 pub async fn persist_execution_with(
     ledger: &impl ExecutionLedger,
     logs: &impl ExecutionLogs,
@@ -53,8 +60,11 @@ pub async fn persist_execution_with(
             ledger.complete(scope).await?;
             ledger.refresh_event_status(scope).await?;
             if tally_type == TallyType::INITIALIZATION_REPORT {
-                for election in elections {
-                    ledger.mark_initialization(scope, &election).await?;
+                let mut posts = elections;
+                posts.sort();
+                posts.dedup();
+                for post in posts {
+                    ledger.mark_initialization(scope, &post).await?;
                 }
             }
         }

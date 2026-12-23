@@ -136,6 +136,97 @@ fn a_system_row_drops_a_stray_user() {
     assert_eq!(message.username, None);
 }
 
+fn voter() -> StepSubject {
+    StepSubject {
+        user_id: "user-ramon".to_string(),
+        username: Some("ov-madrid-0042".to_string()),
+    }
+}
+
+fn step() -> LogStep {
+    LogStep {
+        kind: SigningStatementKind::SigningRequestCompleted,
+        user: Actor {
+            user_id: "user-maria".to_string(),
+            username: "sbei-madrid-1".to_string(),
+        },
+        system: SystemOutcome::Info,
+        scope: LogScope {
+            tenant_id: Uuid::new_v4(),
+            election_event_id: Uuid::new_v4(),
+            election_id: None,
+            area_id: None,
+        },
+        description: "Required approvals collected".to_string(),
+        details: json!({"code": "7F3A-91C2"}),
+    }
+}
+
+/// The voter an enrollment approval admits: the SYSTEM entries of its steps
+/// name them, so the steps show in the voter's own logs; the USER entries
+/// still name who acted.
+#[test]
+fn a_system_row_names_the_person_its_step_is_about() {
+    let keys = Keys::new();
+    for event_type in [StatementEventType::USER, StatementEventType::SYSTEM] {
+        let mut row = row(event_type.clone(), StatementLogType::INFO);
+        if event_type == StatementEventType::SYSTEM {
+            row.user_id = None;
+            row.username = None;
+        }
+        row.body = step_body(&step(), Some(&voter()));
+        let message = outbox_message(&row, &keys.signing_data()).unwrap();
+        let held = outbox_board_message(&row, &keys.signing_data()).unwrap();
+        let expected = match event_type {
+            StatementEventType::USER => ("user-maria", "sbei-madrid-1"),
+            StatementEventType::SYSTEM => ("user-ramon", "ov-madrid-0042"),
+        };
+        assert_eq!(message.user_id.as_deref(), Some(expected.0));
+        assert_eq!(message.username.as_deref(), Some(expected.1));
+        assert_eq!(held.user_id.as_deref(), Some(expected.0));
+        assert_eq!(held.username.as_deref(), Some(expected.1));
+        // The person isn't part of the entry's details.
+        let details: Value = serde_json::from_str(&entry_of(&message).details_json).unwrap();
+        assert_eq!(details, json!({"code": "7F3A-91C2"}));
+        assert_eq!(
+            stored_payload_hash(&held).unwrap(),
+            payload_hash(&row).unwrap()
+        );
+    }
+
+    // A voter whose username couldn't be read is still named by account.
+    let mut row = row(StatementEventType::SYSTEM, StatementLogType::INFO);
+    let nameless = StepSubject {
+        username: None,
+        ..voter()
+    };
+    row.body = step_body(&step(), Some(&nameless));
+    let message = outbox_message(&row, &keys.signing_data()).unwrap();
+    assert_eq!(message.user_id.as_deref(), Some("user-ramon"));
+    assert_eq!(message.username, None);
+
+    // Who the entry names is part of what it says.
+    let mut other = row.clone();
+    other.body[SUBJECT]["user_id"] = json!("user-rosa");
+    assert_ne!(payload_hash(&other).unwrap(), payload_hash(&row).unwrap());
+}
+
+#[test]
+fn a_step_body_holds_a_subject_only_when_the_step_has_one() {
+    assert_eq!(
+        step_body(&step(), None),
+        json!({"description": "Required approvals collected", "details": {"code": "7F3A-91C2"}})
+    );
+    assert_eq!(
+        step_body(&step(), Some(&voter())),
+        json!({
+            "description": "Required approvals collected",
+            "details": {"code": "7F3A-91C2"},
+            "subject": {"user_id": "user-ramon", "username": "ov-madrid-0042"},
+        })
+    );
+}
+
 #[test]
 fn an_error_row_is_an_error_entry() {
     let keys = Keys::new();
@@ -309,9 +400,30 @@ struct FakeStore {
     log: Arc<Mutex<Vec<String>>>,
     entries: Arc<Mutex<Vec<LogEntry>>>,
     unreachable: bool,
+    /// The log has entries waiting: admission is refused (for its order).
+    gated: bool,
 }
 
 impl SigningLogStore for FakeStore {
+    type Admission = ();
+
+    async fn admit(&self, scope: &str) -> Result<()> {
+        self.log.lock().unwrap().push(format!("admit {scope}"));
+        if self.gated {
+            return Err(anyhow::Error::new(
+                crate::services::electoral_log_deferral::ScopeWaiting {
+                    scope: scope.to_string(),
+                    waiting: 1,
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    async fn end(&self, _admission: ()) {
+        self.log.lock().unwrap().push("end".to_string());
+    }
+
     async fn append(&self, board: &str, entries: &[LogEntry]) -> Result<Vec<StoredRecord>> {
         self.log
             .lock()
@@ -446,6 +558,7 @@ fn entries_are_signed_with_the_loaded_keys() {
     let electoral_log = |keys: &Keys| ElectoralLog {
         sd: keys.signing_data(),
         elog_database: "board".to_string(),
+        scope: None,
     };
     keys.system = Some(electoral_log(&event));
     keys.admins
@@ -478,4 +591,71 @@ fn a_long_error_is_cut_on_a_character_boundary() {
     let text = error_text(&long);
     assert_eq!(text.chars().count(), MAX_ERROR_CHARS);
     assert!(text.starts_with("insert failed: é"));
+}
+
+/// While its electoral log has entries waiting, a pass is refused for the
+/// log's order: its admission is refused before anything is signed, nothing
+/// is appended, and the board is free again for the next pass.
+#[tokio::test]
+async fn a_refused_admission_appends_nothing_and_a_later_one_does() {
+    let store = FakeStore {
+        gated: true,
+        ..FakeStore::default()
+    };
+    let log = store.log.clone();
+    let mut board = BoardSigningLog::new(store);
+    let error = board.admit("tenant/event").await.unwrap_err();
+    assert!(
+        crate::services::electoral_log_deferral::is_scope_gated(&error),
+        "{error:#}"
+    );
+    board.end_admission().await;
+    assert_eq!(*log.lock().unwrap(), ["admit tenant/event".to_string()]);
+
+    let store = FakeStore::default();
+    let (log, entries) = (store.log.clone(), store.entries.clone());
+    let mut board = BoardSigningLog::new(store);
+    board.admit("tenant/event").await.unwrap();
+    let written = board
+        .deliver("event-board", &deliveries(&Keys::new()))
+        .await
+        .unwrap();
+    board.end_admission().await;
+    assert_eq!(written, vec![true, true]);
+    assert_eq!(entries.lock().unwrap().len(), 2);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "admit tenant/event".to_string(),
+            "append event-board 2".to_string(),
+            "end".to_string()
+        ]
+    );
+}
+
+#[test]
+fn unavailable_actor_key_is_not_a_system_key_or_a_different_actors_failure() {
+    let event = row(StatementEventType::USER, StatementLogType::INFO);
+    let mut keys = ElectoralLogKeys::new();
+    keys.unavailable_admins
+        .insert(event.user_id.clone().unwrap());
+    assert!(SigningLogKeys::signing_data(&keys, &event)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("Could not prepare the actor's key"));
+    let mut other = event.clone();
+    other.user_id = Some("different-person".to_string());
+    assert!(SigningLogKeys::signing_data(&keys, &other)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("No signing key loaded"));
+    let mut system = event;
+    system.event_type = StatementEventType::SYSTEM;
+    assert!(SigningLogKeys::signing_data(&keys, &system)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("No signing key loaded"));
 }

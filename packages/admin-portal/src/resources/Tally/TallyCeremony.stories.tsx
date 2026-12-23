@@ -34,7 +34,9 @@ const FIXED_TIME = "2026-01-15T12:00:00Z"
 const event = {
     id: EVENT_ID,
     tenant_id: TENANT_ID,
-    presentation: {i18n: {en: {name: "Council event"}}},
+    // These stories show the tally rules themselves; under Seal at close (the default since
+    // #4445) a tally also waits for every ballot box's seal, so the event says it doesn't seal.
+    presentation: {i18n: {en: {name: "Council event"}}, ballot_box_seal_policy: "do-not-seal"},
 }
 /** Election status at each step: tallying needs published elections whose voting ended. */
 function electionStatus(workflow: EStoryWorkflow) {

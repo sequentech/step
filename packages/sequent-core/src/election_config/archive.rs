@@ -80,6 +80,13 @@ pub fn layout(bundle: &Bundle) -> Layout {
         &bundle.export,
     )];
 
+    if !bundle.scoped_parameters.is_empty() {
+        importable.push(Artifact::json(
+            super::parameter_scope::MEMBER,
+            &serde_json::json!(bundle.scoped_parameters),
+        ));
+    }
+
     // The census, only when there is one — same rule as `reports` below, and for a
     // sharper reason. A plan may carry the shape of an election long before anybody
     // has the membership list, and with no Voters sheet `build_voters` returns a
@@ -94,19 +101,44 @@ pub fn layout(bundle: &Bundle) -> Layout {
         ));
     }
 
-    // The scheduled-events member is the JSON-in-CSV shape, always written even
-    // when empty: the voting window lives here, so an absent file and an empty one
-    // should not be told apart by whether the source had a sheet.
-    let schedule_columns: Vec<&str> = bundle
-        .scheduled_events
-        .columns
-        .iter()
-        .map(String::as_str)
-        .collect();
-    importable.push(Artifact::text(
-        member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
-        json_csv(&schedule_columns, &bundle.scheduled_events.rows),
-    ));
+    // The ERT event's own census, beside the official one and named apart from
+    // it: the census rule (`package_contract::is_census_member`) never matches
+    // it, so the official import never reads it, and the importer gives it to
+    // the ERT event alone.
+    if let Some(ert) = bundle.ert_voters.as_ref().filter(|ert| !ert.is_empty())
+    {
+        importable.push(Artifact::csv(
+            member::file_name(
+                super::companion::ERT_CENSUS_MEMBER_STEM,
+                suffix,
+                "csv",
+            ),
+            ert,
+        ));
+    }
+
+    // Keep the legacy member byte-identical unless a row is scoped. New
+    // members deliberately do not match an old receiver's global schedule.
+    let mut schedule = |name: String, table: &super::build::JsonTable| {
+        let columns: Vec<_> =
+            table.columns.iter().map(String::as_str).collect();
+        importable.push(Artifact::text(name, json_csv(&columns, &table.rows)));
+    };
+    if let Some(companions) = &bundle.companion_schedules {
+        use super::schedule_scope::ScheduleTarget;
+        for (target, table) in [
+            (ScheduleTarget::Live, &bundle.scheduled_events),
+            (ScheduleTarget::Ert, &companions.ert),
+            (ScheduleTarget::Ftl, &companions.ftl),
+        ] {
+            schedule(target.member_name(suffix), table);
+        }
+    } else {
+        schedule(
+            member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
+            &bundle.scheduled_events,
+        );
+    }
 
     if let Some(reports) = &bundle.reports {
         importable.push(Artifact::csv(
@@ -152,6 +184,8 @@ pub fn layout(bundle: &Bundle) -> Layout {
 /// Files the source describes that are not part of the event import.
 fn auxiliary(bundle: &Bundle) -> Vec<Artifact> {
     let mut written = Vec::new();
+    #[cfg(feature = "election_config_archive")]
+    written.extend(bundle.workbook_tenant_artifacts.iter().cloned());
 
     if let Some(admin_users) = &bundle.admin_users {
         written.push(Artifact::csv("admin_users.csv", admin_users));
@@ -198,6 +232,20 @@ fn auxiliary(bundle: &Bundle) -> Vec<Artifact> {
             "keycloak_event_realm_patch.json",
             &realm_patch_document(bundle),
         ));
+    }
+
+    // The delivery project plan, loose at the delivery root: not in the
+    // event zip (the importer must never see it) and not in the Admin Portal
+    // zip (nothing there loads it). Written whenever the source stated one,
+    // an empty list included, so the signed manifest authenticates "no
+    // tasks" as distinctly as it authenticates a list; never written when it
+    // did not. The manifest digests every root member, so this is signed
+    // with no change to the manifest format.
+    if let Some(tasks) = &bundle.project_tasks {
+        written.push(Artifact {
+            name: super::project_tasks::MEMBER.to_string(),
+            bytes: super::project_tasks::member_bytes(tasks),
+        });
     }
 
     written
@@ -279,6 +327,7 @@ pub const TRUSTEES_MEMBER: &str = "trustees_public.json";
 fn admin_portal_member(name: &str) -> bool {
     name == "admin_users.csv"
         || name == TRUSTEES_MEMBER
+        || name == super::portable_messaging::MEMBER
         || name.starts_with(TENANT_SETTINGS_PREFIX)
         || name.starts_with(TENANT_CONFIGURATION_PREFIX)
         || name.starts_with("export_permissions-")
@@ -946,6 +995,49 @@ mod tests {
         assert_eq!(loose, ["keycloak_event_realm_patch.json"]);
     }
 
+    /// A `ProjectTasks` tab becomes `projects_tasks.json`, loose at the
+    /// delivery root: not imported, not an Admin Portal setting. A
+    /// header-only tab is still the member (an explicit empty list); no tab
+    /// is no member.
+    #[test]
+    fn a_project_tasks_tab_is_a_loose_member_and_no_tab_is_none() {
+        use crate::election_config::project_tasks::{member_bytes, MEMBER};
+        let header: Vec<Cell> = ["id", "kind", "title", "start", "end"]
+            .into_iter()
+            .map(text)
+            .collect();
+        let without = layout(&bundle(vec![]));
+        assert!(!names(&without.auxiliary).contains(&MEMBER));
+
+        let empty =
+            layout(&bundle(vec![("ProjectTasks", vec![header.clone()])]));
+        let member = empty.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        assert_eq!(member.bytes, member_bytes(&[]));
+        assert!(!admin_portal_member(MEMBER));
+        assert!(!names(&empty.importable).contains(&MEMBER));
+
+        let filled = layout(&bundle(vec![(
+            "ProjectTasks",
+            vec![
+                header,
+                vec![
+                    text("go-live"),
+                    text("milestone"),
+                    text("Go live"),
+                    text("2027-03-01T00:00:00Z"),
+                    Cell::Blank,
+                ],
+            ],
+        )]));
+        let member =
+            filled.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        let document =
+            crate::election_config::project_tasks::parse_member(&member.bytes)
+                .unwrap();
+        assert_eq!(document.tasks.len(), 1);
+        assert_eq!(document.tasks[0].id, "go-live");
+    }
+
     #[test]
     fn every_member_a_delivery_writes_has_a_known_disposition() {
         // **The guard on the shared consumer table.** A member this module
@@ -956,7 +1048,10 @@ mod tests {
             coverage, CensusRequirement, Disposition, Requirements, Section,
         };
         use crate::election_config::tenant_package;
-        let source = portal_bundle();
+        let mut source = portal_bundle();
+        source.export["messaging_config"] = serde_json::json!({
+            "version":1, "channels":[{"channel":"SMS","account_id":"package:sms"}]
+        });
         let mut layout = layout(&source);
         // The bundle already writes administrators and roles from its sheets;
         // the package adds the three sections no sheet carries.
@@ -964,6 +1059,7 @@ mod tests {
             "format": "sequent.tenant-package/1",
             "tenantConfiguration": {"votingChannels": {"online": true}},
             "tenantSettings": {"displayName": "Example"},
+             "messagingAccounts": {"format":"sequent.tenant-messaging-accounts/1","accounts":[{"reference":"sms","name":"Example SMS","sender":{"provider":"AWS_SNS"}}]},
             "trustees": [{"name": "t", "signingPublicKey": "AAAA", "shareEncryptionPublicKey": "AAAA"}]
         }))
         .unwrap();
@@ -1199,6 +1295,7 @@ pub const WORKBOOK_MEMBER: &str = "election_workbook.xlsx";
 pub fn delivery(
     layout: &Layout,
 ) -> Result<Artifact, crate::election_config::Problem> {
+    super::portable_messaging::validate_delivery(layout)?;
     let importable = zip_stored(&layout.importable)?;
 
     let mut members = Vec::with_capacity(layout.auxiliary.len() + 2);
@@ -1276,6 +1373,16 @@ pub fn save_file(
 ) -> Result<Artifact, crate::election_config::Problem> {
     use crate::election_config::problem::Code;
     use crate::election_config::sources::BATCH;
+
+    super::demo_credentials::reject_ordinary_credentials(&plan.platform)
+        .map_err(|_| crate::election_config::Problem::error(
+            Code::NotApproved, "save", "ordinary plans cannot carry administrator or trustee credentials"
+        ))?;
+
+    super::portable_messaging::validate_workbook_sheets(
+        &plan.platform,
+        plan.base_export.as_ref(),
+    )?;
 
     let refused = |message: String| {
         crate::election_config::Problem::error(

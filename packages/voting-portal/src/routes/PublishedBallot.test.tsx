@@ -14,7 +14,12 @@ jest.mock("../providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({globalSettings: {DISABLE_AUTH: false}}),
 }))
 jest.mock("../hooks/useVoterContext", () => ({
-    useVoterContext: () => ({data: mockData, loading: !mockData}),
+    useVoterContext: () => ({
+        data: mockData,
+        loading: !mockData && !mockError,
+        error: mockError,
+        retry: mockRetry,
+    }),
 }))
 
 const eml = ELECTION_WITH_INVALID
@@ -31,8 +36,12 @@ const initialData = () => ({
     sequent_backend_ballot_style: [record],
 })
 let mockData: ReturnType<typeof initialData> | undefined = initialData()
+let mockError: Error | undefined
+const mockRetry = jest.fn()
 beforeEach(() => {
     mockData = initialData()
+    mockError = undefined
+    mockRetry.mockReset()
     store.dispatch(clearVoterSession())
 })
 
@@ -195,4 +204,14 @@ test("changing elections waits for the new ballot instead of reusing the previou
     await screen.findByText("Voting")
     expect(store.getState().ballotStyles.other?.id).toBe("other-style")
     mounted.unmount()
+})
+
+test("a failed publication download shows Try again instead of an endless spinner", async () => {
+    mockData = undefined
+    mockError = new Error("Unable to load published ballot data")
+    const mounted = render(view())
+    const retry = await mounted.findByRole("button", {name: "startup.retry"})
+    expect(mounted.container.querySelector(".published-ballot-loading-progress")).toBeNull()
+    act(() => retry.click())
+    expect(mockRetry).toHaveBeenCalledTimes(1)
 })

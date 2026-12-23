@@ -22,6 +22,7 @@ import {useQuery} from "@apollo/client"
 import {GET_ELECTION_STATS} from "@/queries/GetElectionStats"
 import {IElectionStatistics} from "@sequentech/ui-core"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {electionAuthorizationAlias} from "@/services/electionAuthorizationAlias"
 
 export default function DashboardElection() {
     const [tenantId] = useTenantStore()
@@ -31,6 +32,9 @@ export default function DashboardElection() {
         DEFAULT_VOTES_TIME_SELECTION
     )
 
+    // Voters' `authorized-election-ids` hold the external_id (or id), never
+    // the translated display alias.
+    const authorizationAlias = electionAuthorizationAlias(record)
     const endDate = getToday()
     const startDate = daysBefore(endDate, 6)
     const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -49,6 +53,7 @@ export default function DashboardElection() {
             electionId: record?.id,
             startDate: formatDate(startDate),
             endDate: formatDate(endDate),
+            electionAlias: authorizationAlias ?? undefined,
             userTimezone,
             timeResolution: votesTimeSelection.resolution,
             bucketCount: getVotesBucketCount(votesTimeSelection),

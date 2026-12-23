@@ -62,7 +62,7 @@ const answered = () =>
         refetch: jest.fn(() => Promise.resolve()),
     })
 
-/** The list action failed, as it does where the fake provider routes aren't mounted. */
+/** The list action failed, as it does where the local provider routes aren't mounted. */
 const failed = () =>
     useQueryMock.mockReturnValue({
         data: undefined,
@@ -146,6 +146,8 @@ it.each([
         "votes@staff-association.fake-provider.example.org",
         "votes@staff-association.demo-provider.example.org",
     ],
+    ["elections@demo-provider.example.org", "elections@demo-provider.example.org"],
+    ["elections@local-provider.example.org", "elections@local-provider.example.org"],
     ["Staff Association", "Staff Association"],
     ["real@example.org", "real@example.org"],
 ])("displays the demo sender label %s as %s", (before, after) => {
@@ -359,7 +361,7 @@ describe("fix round 3 (R7)", () => {
         expect(frame.body.textContent).toContain("top")
     })
 
-    it("R7-20: maps every reason the fake provider shows, and none it no longer writes", () => {
+    it("R7-20: maps every reason the local provider shows, and none it no longer writes", () => {
         const fake = readFileSync(
             resolve(__dirname, "../../../../../harvest/src/routes/fake_provider.rs"),
             "utf8"

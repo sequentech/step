@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {EReceiptsPolicy, EVotingStatus} from "@sequentech/ui-core"
+import {EReceiptsPolicy, EVoterSigningPolicy, EVotingStatus} from "@sequentech/ui-core"
 import type {IElectionEventPresentation, IElectionEventStatus} from "@sequentech/ui-core"
 
 export const RECEIPTS_POLICY_SOURCE = "presentation.receipts.policy"
@@ -10,6 +10,15 @@ export const VOTER_SIGNING_POLICY_SOURCE = "presentation.voter_signing_policy"
 export const areReceiptsSignedByBallotBox = (
     presentation?: Pick<IElectionEventPresentation, "receipts">
 ): boolean => presentation?.receipts?.policy === EReceiptsPolicy.SIGNED_BY_BALLOT_BOX
+
+// The ballot box receives only signed ballots: turning receipts on keeps a
+// signing policy the event already has, and otherwise has voters sign.
+export const voterSigningPolicyForReceipts = (
+    current?: EVoterSigningPolicy
+): EVoterSigningPolicy =>
+    current === EVoterSigningPolicy.WITH_CREDENTIAL
+        ? EVoterSigningPolicy.WITH_CREDENTIAL
+        : EVoterSigningPolicy.WITH_SIGNATURE
 
 // Ballots already received or cast were made under the published setting.
 export const hasVotingStarted = (status?: Partial<IElectionEventStatus> | null): boolean =>

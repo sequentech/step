@@ -18,6 +18,12 @@ export const GENERATE_TEMPLATE = gql`
             type: $type
         ) {
             document_id
+            signing_request {
+                id
+                code
+                required
+                expires_at
+            }
             task_execution {
                 id
                 name

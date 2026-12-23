@@ -1,0 +1,4 @@
+{
+  "error": "bad request: the file's fields are not the ones sealed in it",
+  "code": "bad_request"
+}

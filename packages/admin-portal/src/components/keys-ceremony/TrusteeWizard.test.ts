@@ -10,7 +10,9 @@ import {
     IKeysCeremonyExecutionStatus as EStatus,
     IKeysCeremonyTrusteeStatus as TStatus,
 } from "@/services/KeyCeremony"
+import {saveTrusteeKeysUpload} from "@/services/trusteeKeysStepUp"
 import {CeremonyStepProps} from "./CeremonyStep"
+import {ConfigureStepProps} from "./StartStep"
 import {TrusteeWizard, WizardStep} from "./TrusteeWizard"
 
 interface BreadCrumbStepsProps {
@@ -22,6 +24,9 @@ const CEREMONY_ID = "ceremony-1"
 
 const mockBreadCrumbSteps = jest.fn((props: BreadCrumbStepsProps): null => null)
 const mockCeremonyStep = jest.fn((props: CeremonyStepProps): null => null)
+const mockStartStep = jest.fn((props: ConfigureStepProps) =>
+    React.createElement("div", {"data-testid": "start-step"})
+)
 
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({t: (key: string) => key}),
@@ -53,7 +58,7 @@ jest.mock("./CeremonyStep", () => ({
     CeremonyStep: (props: CeremonyStepProps) => mockCeremonyStep(props),
 }))
 jest.mock("./StartStep", () => ({
-    StartStep: () => require("react").createElement("div", {"data-testid": "start-step"}),
+    StartStep: (props: ConfigureStepProps) => mockStartStep(props),
 }))
 jest.mock("./DownloadStep", () => ({
     DownloadStep: () => require("react").createElement("div", {"data-testid": "download-step"}),
@@ -106,6 +111,7 @@ const lastSelectedStep = (): number | undefined => mockBreadCrumbSteps.mock.last
 beforeEach(() => {
     mockBreadCrumbSteps.mockClear()
     mockCeremonyStep.mockClear()
+    mockStartStep.mockClear()
 })
 
 afterEach(cleanup)
@@ -145,14 +151,14 @@ describe("TrusteeWizard terminal routing", () => {
     })
 
     it("sends a participating trustee with generated keys to the start step", () => {
-        renderWizard(
-            buildCeremony(EStatus.IN_PROGRESS, [
-                {name: TRUSTEE_NAME, status: TStatus.CUSTODY_REQUEST_RETRIEVED},
-            ])
-        )
+        const currentCeremony = buildCeremony(EStatus.IN_PROGRESS, [
+            {name: TRUSTEE_NAME, status: TStatus.CUSTODY_REQUEST_RETRIEVED},
+        ])
+        renderWizard(currentCeremony)
 
         expect(lastSelectedStep()).toBe(WizardStep.Start)
         expect(screen.getByTestId("start-step")).not.toBeNull()
+        expect(mockStartStep.mock.lastCall?.[0].currentCeremony).toBe(currentCeremony)
         expect(mockCeremonyStep).not.toHaveBeenCalled()
     })
 })
@@ -180,6 +186,44 @@ describe("native key generation readiness", () => {
             )
             expect(lastSelectedStep()).toBe(WizardStep.Not_Generated)
             expect(lastCeremonyStepProps().isNextDisabled).toBe(true)
+        }
+    )
+})
+
+describe("TrusteeWizard back from the sign-in a custody upload needed", () => {
+    const withSavedUpload = (executionStatus: EStatus) => {
+        const ceremony = {
+            ...buildCeremony(executionStatus, [
+                {name: TRUSTEE_NAME, status: TStatus.CUSTODY_CONFIRMED},
+            ]),
+            election_event_id: electionEvent.id,
+        } as Sequent_Backend_Keys_Ceremony
+        saveTrusteeKeysUpload(
+            window.sessionStorage,
+            {election_event_id: electionEvent.id, keys_ceremony_id: CEREMONY_ID},
+            "custody file",
+            Date.now()
+        )
+        return ceremony
+    }
+
+    afterEach(() => window.sessionStorage.clear())
+
+    it.each([EStatus.IN_PROGRESS, EStatus.SUCCESS])(
+        "resumes the custody reconfirmation of a %s ceremony",
+        (executionStatus) => {
+            renderWizard(withSavedUpload(executionStatus))
+            expect(lastSelectedStep()).toBe(WizardStep.Check)
+            expect(screen.getByTestId("check-step")).not.toBeNull()
+        }
+    )
+
+    it.each([EStatus.CANCELLED, EStatus.FAILED])(
+        "shows the status of a %s ceremony",
+        (executionStatus) => {
+            renderWizard(withSavedUpload(executionStatus))
+            expect(lastSelectedStep()).toBe(WizardStep.Status)
+            expect(screen.queryByTestId("check-step")).toBeNull()
         }
     )
 })

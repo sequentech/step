@@ -55,7 +55,7 @@ export const EditPreview: React.FC<EditPreviewProps> = (props) => {
     const {data: taskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
         variables: {task_id: taskId},
         skip: !taskId,
-        pollInterval: taskId ? globalSettings.QUERY_POLL_INTERVAL_MS : 0,
+        pollInterval: taskId ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS : 0,
     })
 
     // Load identifiers, not the truncated and potentially very large EML diff.

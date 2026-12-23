@@ -19,8 +19,15 @@ pub async fn read_export_data(
     transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
+    permission_labels: &[String],
 ) -> Result<Vec<TasksExecution>> {
-    let tasks = get_tasks_by_election_event_id(&transaction, tenant_id, election_event_id).await?;
+    let tasks = get_tasks_by_election_event_id(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        permission_labels,
+    )
+    .await?;
 
     Ok(tasks)
 }
@@ -64,6 +71,7 @@ pub async fn process_export(
     tenant_id: &str,
     election_event_id: &str,
     document_id: &str,
+    permission_labels: &[String],
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -76,7 +84,13 @@ pub async fn process_export(
         .await
         .map_err(|err| anyhow!("Error starting hasura transaction: {err}"))?;
 
-    let export_data = read_export_data(&hasura_transaction, tenant_id, election_event_id).await?;
+    let export_data = read_export_data(
+        &hasura_transaction,
+        tenant_id,
+        election_event_id,
+        permission_labels,
+    )
+    .await?;
     write_export_document(
         &hasura_transaction,
         export_data,

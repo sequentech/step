@@ -38,7 +38,7 @@ const PROBLEMS: Partial<Record<number, CaptureProblem>> = {
     [ScanovateErrorCode.CameraPermissionBlocked]: CaptureProblem.Camera,
     [ScanovateErrorCode.CameraNotFound]: CaptureProblem.Camera,
     [ScanovateErrorCode.CouldNotOpenCamera]: CaptureProblem.Camera,
-    [ScanovateErrorCode.CameraPermissionDismissed]: CaptureProblem.Camera,
+    [ScanovateErrorCode.CameraPermissionDismissed]: CaptureProblem.CameraDismissed,
     [ScanovateErrorCode.SessionExpired]: CaptureProblem.Expired,
     [ScanovateErrorCode.InvalidToken]: CaptureProblem.InvalidToken,
     [ScanovateErrorCode.UserPressedClose]: CaptureProblem.Closed,
@@ -48,6 +48,28 @@ export function problemFor(code: number | null): CaptureProblem {
     return (code === null ? undefined : PROBLEMS[code]) ?? CaptureProblem.Generic
 }
 
+/** What the page does around the face check, by device. */
+export enum FaceCheckPolicy {
+    // A failed face check goes to Keycloak's verdict.
+    Direct = "DIRECT",
+    // A failed face check is offered once more, with the device's advice
+    // (iPads: Center Stage).
+    Guided = "GUIDED",
+}
+
+/**
+ * How many more face checks a guided page offers after a failed one, with the
+ * same token: once per capture page (sequentech/meta#15788).
+ */
+export const FACE_RETRIES = 1
+
+/** The problem as the voter sees it: the dismissed camera has its own card on an iPad only. */
+export function shownProblem(problem: CaptureProblem, faceCheck: FaceCheckPolicy): CaptureProblem {
+    return problem === CaptureProblem.CameraDismissed && faceCheck !== FaceCheckPolicy.Guided
+        ? CaptureProblem.Camera
+        : problem
+}
+
 export type CaptureState = {
     stage: CaptureStage
     problem: CaptureProblem | null
@@ -55,6 +77,9 @@ export type CaptureState = {
     attempt: number
     // Whether Keycloak asks for the photo of the voter holding their document.
     holding: boolean
+    faceCheck: FaceCheckPolicy
+    // The face checks the page opened again after a failed one.
+    faceRetries: number
 }
 
 export type CaptureEvent =
@@ -62,9 +87,22 @@ export type CaptureEvent =
     | {type: "error"; code: number | null}
     | {type: "problem"; problem: CaptureProblem}
     | {type: "tryAgain"}
+    // Keycloak already has a failed face check: straight to its verdict, without
+    // the photo holding the document, which could not change it.
+    | {type: "faceFailed"}
 
-export function initialCaptureState(holding = false): CaptureState {
-    return {stage: CaptureStage.Document, problem: null, attempt: 0, holding}
+export function initialCaptureState(
+    holding = false,
+    faceCheck: FaceCheckPolicy = FaceCheckPolicy.Direct
+): CaptureState {
+    return {
+        stage: CaptureStage.Document,
+        problem: null,
+        attempt: 0,
+        holding,
+        faceCheck,
+        faceRetries: 0,
+    }
 }
 
 function next(state: CaptureState): CaptureStage {
@@ -92,7 +130,21 @@ export function captureReducer(state: CaptureState, event: CaptureEvent): Captur
             return {...state, problem: event.problem}
         case "tryAgain":
             if (state.problem === null) return state
-            return {...state, problem: null, attempt: state.attempt + 1}
+            return {
+                ...state,
+                problem: null,
+                attempt: state.attempt + 1,
+                faceRetries:
+                    state.problem === CaptureProblem.FaceNotConfirmed
+                        ? state.faceRetries + 1
+                        : state.faceRetries,
+            }
+        case "faceFailed":
+            if (state.problem !== null || state.stage !== CaptureStage.Face) return state
+            if (state.faceCheck === FaceCheckPolicy.Guided && state.faceRetries < FACE_RETRIES) {
+                return {...state, problem: CaptureProblem.FaceNotConfirmed}
+            }
+            return {...state, stage: CaptureStage.Checking}
     }
 }
 
@@ -123,4 +175,55 @@ export function acceptsMessage(
     } catch {
         return false
     }
+}
+
+// What Keycloak says of the face check: whether it passed, or null when it
+// can't tell yet (or can't be asked), and the page goes on as before.
+export type FaceVerdict = boolean | null
+
+export type VerdictFetch = (
+    url: string,
+    init: {headers: Record<string, string>; cache: "no-store"; credentials: "same-origin"}
+) => Promise<{ok: boolean; json: () => Promise<unknown>}>
+
+/**
+ * Asks Keycloak whether the face check that just ended passed, waiting a little
+ * for Liveness Plus's result to reach it (it may come after the page says done).
+ * Asking uses nothing up: the attempt is only counted when the form is sent, as
+ * before. Any failure to ask is null, and the voter goes on to the next step.
+ */
+export async function askFaceVerdict(
+    fetcher: VerdictFetch,
+    url: string,
+    token: string,
+    {
+        tries = 8,
+        intervalMs = 500,
+        wait = sleep,
+    }: {tries?: number; intervalMs?: number; wait?: (ms: number) => Promise<void>} = {}
+): Promise<FaceVerdict> {
+    for (let attempt = 0; attempt < tries; attempt++) {
+        if (attempt > 0) await wait(intervalMs)
+        try {
+            const response = await fetcher(url, {
+                headers: {"X-Capture-Token": token},
+                cache: "no-store",
+                credentials: "same-origin",
+            })
+            if (!response.ok) return null
+            const body = await response.json()
+            const result =
+                typeof body === "object" && body !== null && "result" in body ? body.result : null
+            if (result === "passed") return true
+            if (result === "failed") return false
+            if (result !== "pending") return null
+        } catch {
+            return null
+        }
+    }
+    return null
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
 }

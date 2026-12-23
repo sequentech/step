@@ -16,6 +16,7 @@ import {STORY_IDS, electionPresentation, storyId} from "@/__stories__/fixtures"
 import type {GetTallyDataQuery} from "@/gql/graphql"
 import {TallyStoryContext, TALLY_IDS, tallyData} from "./__stories__/TallyFixture"
 import {TallyElectionsResults} from "./TallyElectionsResults"
+import {EStoryLocale} from "../../../../ui-essentials/.storybook/globals"
 
 interface Scenario {
     /** The loaded results: the tally's, another results event's, or none yet. */
@@ -200,5 +201,28 @@ export const NoElectionResults: Story = {
         expect(canvasElement.querySelector(".seq-admin-tally-results__loading")).toBeNull()
         expect(within(canvasElement).queryByRole("grid")).toBeNull()
         expect(chartTitle(canvasElement)).toBeNull()
+    },
+}
+
+// Tagalog has the longest participation labels: the legend wraps inside the
+// card, and the card stays in its column, clear of the table.
+export const ParticipationLegendInTagalog: Story = {
+    globals: {locale: EStoryLocale.TAGALOG},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("Kabuuang mga Botante")).toBeVisible()
+        const card = chartTitle(canvasElement) as HTMLElement
+        const bounds = card.getBoundingClientRect()
+        for (const entry of Array.from(
+            card.querySelectorAll(".seq-tally-results-pie__legend-item")
+        )) {
+            const entryBounds = entry.getBoundingClientRect()
+            await expect(entryBounds.left).toBeGreaterThanOrEqual(bounds.left)
+            await expect(entryBounds.right).toBeLessThanOrEqual(bounds.right)
+        }
+        const column = card.closest(".seq-admin-tally-results__chart-column")
+        await expect(bounds.right).toBeLessThanOrEqual(
+            column?.getBoundingClientRect().right ?? bounds.right
+        )
     },
 }

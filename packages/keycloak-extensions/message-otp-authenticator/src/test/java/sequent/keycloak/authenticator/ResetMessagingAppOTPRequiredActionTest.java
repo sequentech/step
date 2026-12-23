@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.authentication.InitiatedActionSupport;
 import org.keycloak.authentication.RequiredActionContext;
+import org.keycloak.email.EmailSenderProvider;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.http.HttpRequest;
@@ -37,10 +38,13 @@ import org.keycloak.models.ThemeManager;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.provider.ProviderConfigProperty;
+import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.sessions.RootAuthenticationSessionModel;
 import org.keycloak.theme.Theme;
+import org.keycloak.userprofile.UserProfileProvider;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
 import sequent.keycloak.authenticator.gateway.SmsSenderProvider;
 import sequent.keycloak.authenticator.messaging.CreateMessengerLinkResponse;
@@ -58,6 +62,9 @@ class ResetMessagingAppOTPRequiredActionTest {
   private static final String EVENT = "11111111-2222-3333-4444-555555555555";
   private static final String NEW_NUMBER = "+15550177777";
   private static final String MASKED_NEW_NUMBER = "+1 ••• ••• 777";
+  private static final String ACCOUNT_EMAIL = "maria.cruz@example.test";
+  private static final String NEW_EMAIL = "new.address@example.test";
+  private static final String MASKED_NEW_EMAIL = "ne••••••••@example.test";
   private static final String PROJECTION =
       """
       {"version": 1, "channels": [
@@ -125,7 +132,7 @@ class ResetMessagingAppOTPRequiredActionTest {
         .thenAnswer(i -> Stream.of());
 
     when(user.getId()).thenReturn("voter-1");
-    when(user.getEmail()).thenReturn("maria.cruz@example.test");
+    when(user.getEmail()).thenReturn(ACCOUNT_EMAIL);
     when(user.getFirstAttribute(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD))
         .thenReturn("+15550123456");
     when(user.getAttributeStream(MessagingAttributes.AUTHORIZED_ELECTIONS))
@@ -231,7 +238,6 @@ class ResetMessagingAppOTPRequiredActionTest {
     verify(form)
         .setAttribute("messagingChannels", List.of("WHATSAPP", "MESSENGER", "SMS", "EMAIL"));
     verify(form).setAttribute("messagingPage", "Synthetic Page");
-    verify(form).setAttribute("messagingEmail", "ma••••••••@example.test");
     verify(form).createForm("message-otp.enter-app-contact.ftl");
     verify(context).challenge(response);
     verify(sender, never()).send(any());
@@ -774,5 +780,384 @@ class ResetMessagingAppOTPRequiredActionTest {
     when(realm.getAuthenticatorConfigById("other")).thenReturn(null);
     action.requiredActionChallenge(context);
     verify(context).challenge(response);
+  }
+
+  /** Keycloak's own email: the realm's email theme, and the sender that writes to an address. */
+  private EmailSenderProvider keycloakEmail() throws Exception {
+    FakeEmailTheme.install(
+        session,
+        Map.of(
+            Utils.SEND_CODE_EMAIL_SUBJECT,
+            "{0}: your code",
+            ResetMessagingAppOTPRequiredAction.CONTACT_CHANGED_SUBJECT_KEY,
+            "{0}: contact changed"),
+        "code");
+    UserProfileProvider profiles = mock(UserProfileProvider.class);
+    when(profiles.getConfiguration()).thenReturn(new UPConfig());
+    when(session.getProvider(UserProfileProvider.class)).thenReturn(profiles);
+    EmailSenderProvider email = mock(EmailSenderProvider.class);
+    when(session.getProvider(EmailSenderProvider.class)).thenReturn(email);
+    return email;
+  }
+
+  /** The account's address, which saving a new address replaces. */
+  private void accountEmail(String address) {
+    String[] current = {address};
+    when(user.getEmail()).thenAnswer(i -> current[0]);
+    doAnswer(
+            i -> {
+              current[0] = i.getArgument(0);
+              return null;
+            })
+        .when(user)
+        .setEmail(any());
+  }
+
+  /** Another account of the realm, whose email is {@code address}. */
+  private void anotherAccountWith(String address) {
+    UserModel other = mock(UserModel.class);
+    when(other.getId()).thenReturn("voter-2");
+    when(other.getEmail()).thenReturn(address);
+    when(users.searchForUserStream(eq(realm), eq(Map.of(UserModel.SEARCH, address)), any(), any()))
+        .thenAnswer(i -> Stream.of(other));
+  }
+
+  private void verifyNothingSaved() {
+    verify(context, never()).success();
+    verify(user, never()).setEmail(any());
+    verify(user, never()).setEmailVerified(anyBoolean());
+    verify(user, never()).setSingleAttribute(anyString(), anyString());
+  }
+
+  /** A voter whose account has no email address can choose email and enter one. */
+  @Test
+  void anAccountWithoutAnEmailIsOfferedEmailToEnterAnAddress() {
+    when(user.getEmail()).thenReturn(null);
+    action.requiredActionChallenge(context);
+
+    verify(form)
+        .setAttribute("messagingChannels", List.of("WHATSAPP", "MESSENGER", "SMS", "EMAIL"));
+    verify(form, never()).setAttribute(eq("messagingEmail"), any());
+    verify(form).createForm("message-otp.enter-app-contact.ftl");
+  }
+
+  /** The email field starts with the account's address, which the voter may keep or replace. */
+  @Test
+  void theEmailFieldIsPrefilledWithTheAccountsAddress() {
+    action.requiredActionChallenge(context);
+    verify(form).setAttribute("messagingEmail", ACCOUNT_EMAIL);
+  }
+
+  @Test
+  void anEmailCodeGoesToTheEnteredAddressWhichIsSavedOnlyAfterTheCorrectCode() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    accountEmail(null);
+    enter(MessageChannel.EMAIL, "  New.Address@Example.TEST ");
+
+    String code = notes.get(Utils.CODE);
+    verify(email)
+        .send(any(), eq(NEW_EMAIL), eq("Synthetic Commission: your code"), contains(code), any());
+    verify(sender, never()).send(any());
+    verify(form).createForm("message-otp.enter-otp.ftl");
+    verify(form).setAttribute("channel", "EMAIL");
+    verify(form).setAttribute("contact", MASKED_NEW_EMAIL);
+    verify(form, never()).setAttribute("contact", NEW_EMAIL);
+    verify(user, never()).setEmail(any());
+    verify(user, never()).setSingleAttribute(anyString(), anyString());
+
+    submitCode(code);
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(user).setEmailVerified(true);
+    verifyReplacedWith(MessageChannel.EMAIL);
+    verify(user).removeAttribute(MessagingAttributes.MESSAGE_NUMBER);
+    verify(user).removeAttribute(MessagingAttributes.MESSENGER_ID);
+    verify(user)
+        .setSingleAttribute(
+            eq(MessagingAttributes.MESSAGE_CONSENT),
+            argThat(consent -> consent.contains("\"channel\":\"EMAIL\"")));
+    verify(context).success();
+    assertNull(notes.get(Utils.CODE));
+    assertNull(notes.get("email"));
+  }
+
+  /** When harvest carries email, it gets the code for the entered address. */
+  @Test
+  void harvestCarriesTheEmailCodeToTheEnteredAddress() throws Exception {
+    FakeEmailTheme.install(
+        session, Map.of(Utils.SEND_CODE_EMAIL_SUBJECT, "{0}: your code"), "code");
+    when(sender.getChannels()).thenReturn(Set.of(MessageChannel.WHATSAPP, MessageChannel.EMAIL));
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+
+    ArgumentCaptor<SendMessageRequest> captor = ArgumentCaptor.forClass(SendMessageRequest.class);
+    verify(sender).send(captor.capture());
+    assertEquals(MessageChannel.EMAIL, captor.getValue().channel());
+    assertEquals(MessagePurpose.OTP, captor.getValue().purpose());
+    assertEquals(NEW_EMAIL, captor.getValue().destination());
+    assertEquals(notes.get(Utils.CODE), captor.getValue().content().code());
+    verify(session, never()).getProvider(EmailSenderProvider.class);
+  }
+
+  /**
+   * The address's format is checked before anything is sent, with Keycloak's and harvest's rules.
+   */
+  @Test
+  void anInvalidEmailAddressIsRefusedBeforeAnythingIsSent() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    String tooLong =
+        "a".repeat(64)
+            + "@"
+            + String.join(".", "b".repeat(60), "c".repeat(60), "d".repeat(60), "example.test");
+    List<String> invalid =
+        List.of(
+            "",
+            "maria.cruz",
+            "maria.cruz@",
+            "@example.test",
+            "maria.cruz@example",
+            "maria cruz@example.test",
+            "maria.cruz@.example.test",
+            "maria..cruz@example.test",
+            tooLong);
+    for (String address : invalid) {
+      enter(MessageChannel.EMAIL, address);
+    }
+    enter(MessageChannel.EMAIL, null);
+
+    verify(form, times(invalid.size() + 1)).setError("messaging.email.invalid");
+    verifyNoInteractions(email);
+    verify(sender, never()).send(any());
+    assertNull(notes.get(Utils.CODE));
+    assertNull(notes.get(Utils.CODE_TTL));
+    assertNull(notes.get(MessagingAttributes.NOTE_RESET_CHANNEL));
+    assertNull(notes.get("email"));
+  }
+
+  /** After a refused entry, the page keeps the chosen channel and what the voter typed. */
+  @Test
+  void aRefusedEntryKeepsTheChosenChannelAndWhatWasTyped() {
+    enter(MessageChannel.EMAIL, " maria.cruz@example ");
+    verify(form).setAttribute("messagingChosen", "EMAIL");
+    InOrder typedWins = inOrder(form);
+    typedWins.verify(form).setAttribute("messagingEmail", ACCOUNT_EMAIL);
+    typedWins.verify(form).setAttribute("messagingEmail", "maria.cruz@example");
+
+    enter(MessageChannel.WHATSAPP, "0917 555 0100");
+    verify(form).setAttribute("messagingChosen", "WHATSAPP");
+    verify(form).setAttribute("messagingNumber", "0917 555 0100");
+  }
+
+  @Test
+  void aWrongEmailCodeChangesNothing() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    verify(email).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+
+    submitCode(wrong(notes.get(Utils.CODE)));
+
+    verify(form).setError("resetAppOtp.auth.error.codeInvalid");
+    verifyNothingSaved();
+  }
+
+  @Test
+  void anExpiredEmailCodeChangesNothing() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    verify(email).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    String code = notes.get(Utils.CODE);
+    notes.put(Utils.CODE_TTL, Long.toString(System.currentTimeMillis() - 1_000L));
+
+    submitCode(code);
+
+    verify(form).setError("resetAppOtp.auth.error.codeExpired");
+    verifyNothingSaved();
+  }
+
+  /** An email code has the same lifetime, resend timer and attempt limit as the other channels. */
+  @Test
+  void anEmailCodeHasTheActionsLifetimeResendTimerAndAttemptLimit() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    configMap.put(Utils.CODE_TTL, "120");
+    configMap.put(Utils.MAX_CODE_ATTEMPTS, "2");
+    long before = System.currentTimeMillis();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    long expiry = Long.parseLong(notes.get(Utils.CODE_TTL));
+    assertTrue(expiry >= before + 120_000 && expiry <= System.currentTimeMillis() + 120_000);
+    String code = notes.get(Utils.CODE);
+
+    parameters.clear();
+    parameters.putSingle("resend", "true");
+    action.processAction(context);
+    verify(form).setError("resetAppOtp.auth.error.resendTimer");
+    verify(email, times(1)).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+
+    submitCode(wrong(code));
+    submitCode(wrong(code));
+    verify(form).setError("messageOtp.auth.tooManyAttempts");
+    submitCode(code);
+    verifyNothingSaved();
+  }
+
+  /**
+   * A realm that keeps emails unique refuses an address another account has, whatever the reuse
+   * limit, with enrollment's neutral message, once the voter has entered the address's code.
+   */
+  @Test
+  void anAddressAnotherAccountUsesIsRefused() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "0");
+    anotherAccountWith(NEW_EMAIL);
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    verify(email).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    verify(form, never()).setError("resetAppOtp.auth.error.maxReceiverReuse");
+
+    submitCode(notes.get(Utils.CODE));
+
+    verify(form).setError("resetAppOtp.auth.error.maxReceiverReuse");
+    verifyNothingSaved();
+  }
+
+  /** Keeping the account's own address is no reuse: it is nobody else's. */
+  @Test
+  void theAccountsOwnAddressIsNotAnotherAccounts() throws Exception {
+    keycloakEmail();
+    when(users.searchForUserStream(eq(realm), anyMap(), any(), any()))
+        .thenAnswer(i -> Stream.of(user));
+    enter(MessageChannel.EMAIL, ACCOUNT_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(form, never()).setError("resetAppOtp.auth.error.maxReceiverReuse");
+    verify(user).setEmail(ACCOUNT_EMAIL);
+    verify(context).success();
+  }
+
+  /** A realm that allows duplicate emails lets accounts share one up to the reuse limit. */
+  @Test
+  void aRealmThatAllowsDuplicateEmailsSharesAnAddressUpToTheReuseLimit() throws Exception {
+    keycloakEmail();
+    when(realm.isDuplicateEmailsAllowed()).thenReturn(true);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "2");
+    anotherAccountWith(NEW_EMAIL);
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(context).success();
+  }
+
+  @Test
+  void aRealmThatAllowsDuplicateEmailsStillAppliesTheDefaultReuseLimit() throws Exception {
+    keycloakEmail();
+    when(realm.isDuplicateEmailsAllowed()).thenReturn(true);
+    anotherAccountWith(NEW_EMAIL);
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(form).setError("resetAppOtp.auth.error.maxReceiverReuse");
+    verifyNothingSaved();
+  }
+
+  /**
+   * R3-05 for a new address: the old address is told about the change by Keycloak's email, at the
+   * old address, never at the new one.
+   */
+  @Test
+  void theOldAddressIsToldAboutTheNewOne() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    accountEmail(ACCOUNT_EMAIL);
+    when(user.getAttributeStream(MessagingAttributes.MESSAGE_CHANNEL))
+        .thenAnswer(i -> Stream.of(MessageChannel.EMAIL.name()));
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(context).success();
+    verify(email)
+        .send(any(), eq(ACCOUNT_EMAIL), eq("Synthetic Commission: contact changed"), any(), any());
+    verify(email, times(1)).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    verify(email).send(any(), eq(NEW_EMAIL), eq("Synthetic Commission: your code"), any(), any());
+  }
+
+  /** A voter with no contact on file yet saves the address, and no old contact gets a notice. */
+  @Test
+  void aVoterWithNoContactYetSavesTheAddressWithoutANotice() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    accountEmail(null);
+    when(user.getFirstAttribute(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD)).thenReturn(null);
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(context).success();
+    verify(email, times(1)).send(any(), anyString(), anyString(), anyString(), any());
+  }
+
+  /** A resent email code goes to the entered address again, and that code saves it. */
+  @Test
+  void aResentEmailCodeGoesToTheEnteredAddress() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+
+    resendTimerElapsed();
+    parameters.clear();
+    parameters.putSingle("resend", "true");
+    action.processAction(context);
+
+    verify(email, times(2)).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    verify(email, never()).send(any(), eq(ACCOUNT_EMAIL), anyString(), anyString(), any());
+    submitCode(notes.get(Utils.CODE));
+    verify(user).setEmail(NEW_EMAIL);
+    verify(context).success();
+  }
+
+  /** After changing the contact, another address gets its own code; the first is never saved. */
+  @Test
+  void anotherAddressAfterChangingTheContactGetsItsOwnCode() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, "first.try@example.test");
+    parameters.clear();
+    parameters.putSingle("changeValue", "true");
+    action.processAction(context);
+    assertNull(notes.get("email"));
+
+    resendTimerElapsed();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    verify(email).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    submitCode(notes.get(Utils.CODE));
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(user, never()).setEmail("first.try@example.test");
+    verify(context).success();
+  }
+
+  /** An email entry changed to SMS saves the number and leaves the account's email alone. */
+  @Test
+  void anEmailEntryChangedToSmsSavesNoEmail() throws Exception {
+    keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    parameters.clear();
+    parameters.putSingle("changeValue", "true");
+    action.processAction(context);
+
+    resendTimerElapsed();
+    enter(MessageChannel.SMS, NEW_NUMBER);
+    submitCode(notes.get(Utils.CODE));
+
+    verifyReplacedWith(MessageChannel.SMS);
+    verify(user).setSingleAttribute(MessagingAttributes.MESSAGE_NUMBER, NEW_NUMBER);
+    verify(user, never()).setEmail(any());
+    verify(user, never()).setEmailVerified(anyBoolean());
+    verify(context).success();
+  }
+
+  /** The address is looked up as saved, in lower case, so another case is the same address. */
+  @Test
+  void anAddressAnotherAccountUsesIsRefusedInAnyCase() throws Exception {
+    keycloakEmail();
+    anotherAccountWith(NEW_EMAIL);
+    enter(MessageChannel.EMAIL, "NEW.Address@EXAMPLE.test");
+    submitCode(notes.get(Utils.CODE));
+
+    verify(form).setError("resetAppOtp.auth.error.maxReceiverReuse");
+    verifyNothingSaved();
   }
 }

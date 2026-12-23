@@ -194,10 +194,12 @@ export const MiruAddsTransmissionAndBallotImages: Story = {
         const report = i18n.t("tally.generateReport", {
             name: i18n.t(`template.type.${ETemplateType.BALLOT_IMAGES}`),
         })
-        expect(itemNames(menu).slice(-3)).toEqual([
+        // The ballot images come in two kinds: the images and the VVPAT.
+        expect(itemNames(menu).slice(-4)).toEqual([
             areaItem,
             i18n.t("tally.exportElectionArea", {name: "South district"}),
             report,
+            i18n.t("tally.downloadVvpat"),
         ])
         await userEvent.click(menu.getByRole("menuitem", {name: areaItem}))
         expect(args.onCreateTransmissionPackage).toHaveBeenCalledWith({

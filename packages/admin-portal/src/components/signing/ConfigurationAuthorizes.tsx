@@ -44,7 +44,41 @@ export const LIFECYCLE_SUBJECT_KEYS = [
     "open_voting",
     "close_voting",
     "post_channels",
+    "report_templates",
 ]
+
+/**
+ * The report templates a configuration approval covers (meta#15657): each
+ * template alias with the digest it signs, sorted by alias. Null for a
+ * request from before the field, which covers none.
+ */
+export const reportTemplatesOf = (
+    subject: Record<string, unknown> | null | undefined
+): Array<[string, string]> | null => {
+    const value = subject?.report_templates
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null
+    return Object.entries(value as Record<string, unknown>)
+        .map(([alias, digest]): [string, string] => [alias, String(digest)])
+        .sort(([a], [b]) => a.localeCompare(b))
+}
+
+/**
+ * The aliases whose template differs from the one the previous approved
+ * configuration signed: a digest that changed, or a template it didn't
+ * cover. Empty when there is nothing to compare with.
+ */
+export const changedTemplates = (
+    previous: Record<string, unknown> | null | undefined,
+    next: Record<string, unknown>
+): Set<string> => {
+    const before = reportTemplatesOf(previous)
+    const after = reportTemplatesOf(next)
+    if (!before || !after) return new Set()
+    const signed = new Map(before)
+    return new Set(
+        after.filter(([alias, digest]) => signed.get(alias) !== digest).map(([alias]) => alias)
+    )
+}
 
 /** The voting channels each Post had when the configuration was approved (election id → channels). */
 export const postChannelsOf = (
@@ -269,6 +303,8 @@ export const ConfigurationAuthorizes: React.FC<{
     const diffs = previous
         ? configurationDiff(t, snapshotOfSubject(previous.subject), snapshot, postName, countryName)
         : null
+    const reportTemplates = reportTemplatesOf(subject)
+    const templatesChanged = changedTemplates(previous?.subject, subject)
     const policies = policiesOf(snapshot.policies)
     const reportPolicies = Object.entries(snapshot.initialization_report_policies ?? {})
     const placeOf = (transition: IScheduledTransition) => {
@@ -400,6 +436,43 @@ export const ConfigurationAuthorizes: React.FC<{
                             )
                         )}
                     </Box>
+                </Box>
+            ) : null}
+            {reportTemplates?.length ? (
+                <Box data-testid="authorizes-report-templates">
+                    <Typography variant="body2" sx={{fontWeight: 600}}>
+                        {t("lifecycle.authorizes.reportTemplates")}
+                    </Typography>
+                    <Box component="ul" sx={{m: 0, pl: 2}}>
+                        {reportTemplates.map(([alias, digest]) => (
+                            <li key={alias}>
+                                <Typography variant="body2">
+                                    {t("lifecycle.authorizes.reportTemplateOf", {
+                                        alias,
+                                        digest: digest.slice(0, 16),
+                                    })}
+                                    {templatesChanged.has(alias) ? (
+                                        <Typography
+                                            component="span"
+                                            variant="body2"
+                                            color="warning.main"
+                                            sx={{fontWeight: 600, ml: 1}}
+                                            data-testid="report-template-changed"
+                                        >
+                                            {t("lifecycle.authorizes.templateChanged")}
+                                        </Typography>
+                                    ) : null}
+                                </Typography>
+                            </li>
+                        ))}
+                    </Box>
+                    {reportTemplatesOf(previous?.subject) ? (
+                        <Typography variant="body2" color="text.secondary">
+                            {t("lifecycle.authorizes.templatesComparedWith", {
+                                code: previous?.code,
+                            })}
+                        </Typography>
+                    ) : null}
                 </Box>
             ) : null}
             {reportPolicies.length ? (
