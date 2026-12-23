@@ -1417,11 +1417,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                                         return <span>{t("common.label.loadingData")}</span>
                                     }
                                     if (status === "error") {
-                                        return (
-                                            <div role="alert">
-                                                {adminTranslate("ra.message.error")}
-                                            </div>
-                                        )
+                                        return <span>{adminTranslate("ra.message.error")}</span>
                                     }
                                     return (
                                         <ReferenceArrayField
