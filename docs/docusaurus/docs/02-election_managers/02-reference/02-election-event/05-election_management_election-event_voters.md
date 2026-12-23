@@ -31,7 +31,7 @@ The **Elections** column shows the Elections each voter is authorized for. It ap
 
 - A voter whose attribute lists Elections shows those Elections. Each value is matched to an Election by its external ID, or by its ID when the Election has no external ID.
 - A voter without the attribute, or whose attribute is empty or holds only null values, shows every Election linked to their Area, because that voter is authorized for all of them. A null value next to listed Elections is ignored.
-- A voter with no Area shows no Elections.
+- A voter who has no listed Elections and no Area shows no Elections. A voter with listed Elections shows them with or without an Area.
 
 See [Restricting voters to specific Elections](../03-election/04-election_management_election_voters.md#restricting-voters-to-specific-elections) for how the attribute works.
 
