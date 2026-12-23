@@ -16,7 +16,7 @@ use tempfile::{NamedTempFile, TempPath};
 use tracing::{event, info, instrument, Level};
 use zip::write::FileOptions;
 
-#[instrument(err, skip(transaction))]
+#[instrument(err, skip(transaction, encryption_password))]
 pub async fn read_trustees_config_base(
     transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -101,7 +101,7 @@ pub async fn read_trustees_config_base(
     Ok(())
 }
 
-#[instrument(err, skip(transaction))]
+#[instrument(err, skip(transaction, encryption_password))]
 pub async fn read_trustees_config(
     transaction: &Transaction<'_>,
     tenant_id: &str,
