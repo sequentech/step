@@ -34,8 +34,6 @@ public class MultiAttributeIdentifyDirectGrantAuthenticator
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
-    context.clearUser();
-
     AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
     List<String> mapsTos = Utils.getMultivalueString(authConfig, CONFIG_MAPS_TO, List.of());
     List<String> kinds = Utils.getMultivalueString(authConfig, CONFIG_KIND, List.of());

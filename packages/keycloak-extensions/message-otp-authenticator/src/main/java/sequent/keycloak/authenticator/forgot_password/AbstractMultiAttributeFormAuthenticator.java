@@ -122,11 +122,10 @@ public abstract class AbstractMultiAttributeFormAuthenticator
   }
 
   /**
-   * Drops the user and any username an earlier step noted, so that Keycloak's flow engine, which
-   * logs a failure against them after this authenticator returns, finds nobody to charge.
+   * Drops any username an earlier step noted, so that Keycloak's flow engine, which logs a failure
+   * against it when no user is selected, finds nobody to charge.
    */
-  protected static void forgetAttemptedUser(AuthenticationFlowContext context) {
-    context.clearUser();
+  protected static void forgetAttemptedUsername(AuthenticationFlowContext context) {
     AuthenticationSessionModel authenticationSession = context.getAuthenticationSession();
     if (authenticationSession != null) {
       authenticationSession.removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);

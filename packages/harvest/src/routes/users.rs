@@ -16,6 +16,7 @@ use rocket::response::{Responder, Result as ResponseResult};
 use rocket::serde::json::Json;
 use rocket::Request;
 use sequent_core::services::jwt;
+use sequent_core::services::keycloak::validate_keycloak_scope;
 use sequent_core::services::keycloak::{
     get_event_realm, get_realm_password_policy, get_tenant_realm,
     get_user_profile_validation_errors, is_keycloak_bad_request,
@@ -32,7 +33,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::env;
-use tracing::{info, instrument};
+use tracing::{error, info, instrument};
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::services::cast_votes::get_users_with_vote_info;
@@ -253,6 +254,11 @@ pub async fn delete_user(
     body: Json<DeleteUserBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_DELETE
     } else {
@@ -330,6 +336,11 @@ pub async fn delete_users(
     body: Json<DeleteUsersBody>,
 ) -> Result<Json<DeleteUsersOutput>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_DELETE
     } else {
@@ -1416,6 +1427,11 @@ pub async fn edit_user(
     body: Json<EditUserBody>,
 ) -> Result<Json<EditUserOutput>, EditUserError> {
     let mut input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let password_only = input.election_event_id.is_some()
         && input.password.is_some()
         && input.enabled.is_none()
@@ -1781,17 +1797,7 @@ pub async fn edit_user(
                 username: input.username.clone(),
                 password: input.password.clone(),
                 temporary: input.temporary,
-                password_change_initiator: input.password.as_ref().map(|_| {
-                    ElectoralLogAdminContext {
-                        user_id: claims.hasura_claims.user_id.clone(),
-                        username: claims.preferred_username.clone(),
-                        authorized_election_ids: claims
-                            .hasura_claims
-                            .authorized_election_ids
-                            .clone(),
-                        area_id: claims.hasura_claims.area_id.clone(),
-                    }
-                }),
+                initiator: Some(ElectoralLogAdminContext::from_claims(&claims)),
             };
 
             let celery_app = get_celery_app().await;
@@ -1904,6 +1910,11 @@ pub async fn get_user(
     body: Json<GetUserBody>,
 ) -> Result<Json<User>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_READ
     } else {
@@ -1968,6 +1979,11 @@ pub async fn reveal_voter_secret_attribute(
     body: Json<RevealSecretAttributeBody>,
 ) -> Result<Json<RevealSecretAttributeOutput>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        Some(input.election_event_id.as_str()),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -2117,20 +2133,37 @@ pub async fn import_users_f(
         .then(|| ElectoralLogAdminContext::from_claims(&claims));
     task_input.privileges = import_users_privileges(&claims, &input.tenant_id);
 
-    let _celery_task = match celery_app
+    if let Err(err) = celery_app
         .send_task(import_users::import_users::new(
             task_input,
             task_execution.clone(),
         ))
         .await
     {
-        Ok(celery_task) => celery_task,
-        Err(_) => {
-            return Ok(Json(ImportUsersOutput {
-                task_execution: task_execution.clone(),
-            }));
-        }
-    };
+        error!(
+            "Failed to send IMPORT_USERS task {}: {err:?}",
+            task_execution.id
+        );
+        // The send may have failed after the task reached the queue, so only a
+        // task still in progress is failed and a worker's final status is kept.
+        // The portal's task widget reads the task by id and shows this log.
+        update_export_fail(
+            &task_execution,
+            &format!(
+                "Could not send the Import Voters task to the task queue: {err:?}. It is not known whether the task reached the queue, so check the voters before importing the file again."
+            ),
+        )
+        .await
+        .map_err(|update_error| {
+            (
+                Status::InternalServerError,
+                format!(
+                    "Error sending Import Voters task: {err:?}; failed to mark the task as failed: {update_error:?}"
+                ),
+            )
+        })?;
+        return Ok(Json(ImportUsersOutput { task_execution }));
+    }
 
     info!("Sent IMPORT_USERS task {}", task_execution.id);
 

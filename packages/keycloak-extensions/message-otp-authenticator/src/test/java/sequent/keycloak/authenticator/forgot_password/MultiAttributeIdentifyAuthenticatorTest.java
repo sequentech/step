@@ -155,9 +155,9 @@ class MultiAttributeIdentifyAuthenticatorTest {
     authenticator.action(context);
 
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(alice);
     inOrder.verify(context).success();
+    verify(context, never()).clearUser();
     verify(context, never()).success(anyString());
     verify(context, never()).forceChallenge(any());
     verify(context, never()).failureChallenge(any(), any());
@@ -222,11 +222,11 @@ class MultiAttributeIdentifyAuthenticatorTest {
     verify(event).error(Errors.USER_NOT_FOUND);
     InOrder inOrder = inOrder(context, authenticationSession);
     inOrder.verify(context).forceChallenge(challengeResponse);
-    inOrder.verify(context).clearUser();
     inOrder
         .verify(authenticationSession)
         .removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
     verify(context, never()).setUser(any());
+    verify(context, never()).clearUser();
     verify(context, never()).failureChallenge(any(), any());
     verify(context, never()).success();
   }
@@ -255,6 +255,7 @@ class MultiAttributeIdentifyAuthenticatorTest {
                   : Errors.USER_TEMPORARILY_DISABLED);
       verify(lockedContext).forceChallenge(challengeResponse);
       verify(lockedContext, never()).setUser(any());
+      verify(lockedContext, never()).clearUser();
       verify(lockedContext, never()).failureChallenge(any(), any());
     }
   }

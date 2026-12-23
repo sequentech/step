@@ -243,6 +243,139 @@ async fn materialized_dates_match_schedule_contract_and_remain_tenant_scoped() {
     transaction.rollback().await.unwrap();
 }
 
+/// Adds an END_VOTING_PERIOD for `election`, or for the whole event of
+/// `fixture` when `election` is `None`, and returns its task name.
+async fn insert_end_schedule(
+    transaction: &Transaction<'_>,
+    fixture: &ElectionFixture,
+    election: Option<&str>,
+    payload: serde_json::Value,
+    date: &str,
+) -> String {
+    let task = generate_manage_date_task_name(
+        &fixture.tenant.to_string(),
+        &fixture.event.to_string(),
+        election,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    transaction
+        .execute(
+            r#"
+        INSERT INTO sequent_backend.scheduled_event
+            (tenant_id, election_event_id, task_id, event_payload, cron_config)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+            &[
+                &fixture.tenant,
+                &fixture.event,
+                &task,
+                &payload,
+                &json!({ "scheduled_date": date }),
+            ],
+        )
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn event_wide_close_is_read_next_to_the_election_close() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    let election = fixture.election.to_string();
+    let event_close = "2026-10-01T12:00:00Z";
+    let own_close = "2026-10-01T11:00:00Z";
+    // The cast check orders the event-wide closes itself.
+    let closes = |loaded: CastVoteConfiguration| {
+        let mut event_closes = loaded.event_end_dates;
+        event_closes.sort();
+        (loaded.dates.end_date, event_closes)
+    };
+    let some = |date: &str| Some(date.to_string());
+    let all = |dates: &[&str]| {
+        dates
+            .iter()
+            .map(|date| date.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    insert_end_schedule(
+        &transaction,
+        &fixture,
+        None,
+        json!({ "election_id": null, "voting_channels": ["ONLINE", "KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close]))
+    );
+
+    // The election's own close is the close date; the event's stays apart.
+    let own = insert_end_schedule(
+        &transaction,
+        &fixture,
+        Some(&election),
+        json!({ "election_id": election }),
+        own_close,
+    )
+    .await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (some(own_close), all(&[event_close]))
+    );
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&own],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close]))
+    );
+
+    // Every event-wide close is read: each one runs.
+    let later_close = "2026-10-01T13:00:00Z";
+    insert_end_schedule(&transaction, &fixture, None, json!({}), later_close).await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close, later_close]))
+    );
+
+    // An event close without ONLINE, or an archived one, doesn't apply, and
+    // another event's close never does.
+    let kiosk_only = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    insert_end_schedule(
+        &transaction,
+        &kiosk_only,
+        None,
+        json!({ "voting_channels": ["KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert_eq!(
+        closes(kiosk_only.load(&transaction).await),
+        (None, all(&[]))
+    );
+    let archived = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    let archived_task =
+        insert_end_schedule(&transaction, &archived, None, json!({}), event_close).await;
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&archived_task],
+        )
+        .await
+        .unwrap();
+    assert_eq!(closes(archived.load(&transaction).await), (None, all(&[])));
+    transaction.rollback().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
@@ -428,9 +561,7 @@ async fn concurrent_casts_of_one_ciphertext_by_two_voters_accept_one() {
 
 pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
     use super::*;
-    use crate::services::electoral_log_outbox::{
-        publish_log_event, relay_log_events, PendingLogEvent,
-    };
+    use crate::services::electoral_log_outbox::PendingLogEvent;
     use crate::services::electoral_log_queue::{
         drain_log_event_queue, AmqpLogEventQueue, BoardDelivery, LogEventPreparation, LogEventStore,
     };
@@ -603,6 +734,59 @@ pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
         assert_eq!(count(&client, "electoral_log_outbox", &fixture).await, 1);
         remove(&client, &fixture).await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn discarding_a_voters_ballots_returns_the_ids_it_discarded() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let tenant = Uuid::new_v4();
+    let event = Uuid::new_v4();
+    let mut expected = Vec::new();
+    for (voter, status) in [
+        ("voter", CastVoteStatus::Valid),
+        ("voter", CastVoteStatus::InProgress),
+        ("voter", CastVoteStatus::Discarded),
+        ("other-voter", CastVoteStatus::Valid),
+    ] {
+        let row = transaction
+            .query_one(
+                r#"
+            INSERT INTO sequent_backend.cast_vote
+                (tenant_id, election_event_id, election_id, voter_id_string, status)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id
+            "#,
+                &[
+                    &tenant,
+                    &event,
+                    &Uuid::new_v4(),
+                    &voter,
+                    &status.to_string(),
+                ],
+            )
+            .await
+            .unwrap();
+        if voter == "voter" && status != CastVoteStatus::Discarded {
+            expected.push(row.get::<_, Uuid>("id"));
+        }
+    }
+
+    let mut discarded =
+        postgres::cast_vote::discard_voter_cast_votes(&transaction, &tenant, &event, "voter")
+            .await
+            .unwrap();
+    discarded.sort();
+    expected.sort();
+    assert_eq!(discarded, expected);
+    assert!(
+        postgres::cast_vote::discard_voter_cast_votes(&transaction, &tenant, &event, "voter")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    transaction.rollback().await.unwrap();
 }
 
 /// The cast check and the tally read only the ballot styles of published

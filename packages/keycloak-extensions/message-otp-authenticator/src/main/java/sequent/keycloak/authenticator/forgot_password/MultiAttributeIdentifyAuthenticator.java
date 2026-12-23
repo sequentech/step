@@ -45,9 +45,6 @@ public class MultiAttributeIdentifyAuthenticator extends AbstractMultiAttributeF
       return;
     }
 
-    // A retry in the same authentication session may still carry an earlier step's user.
-    context.clearUser();
-
     List<String> matchAttributes = configuredMatchAttributes(context);
     Map<String, String> submittedValues =
         collectSubmittedValues(context.getSession(), matchAttributes, formData);
@@ -66,6 +63,9 @@ public class MultiAttributeIdentifyAuthenticator extends AbstractMultiAttributeF
             sourceAddress(context.getSession()));
 
     if (result.authenticatedUser().isPresent()) {
+      // Selected only on a match: since 26.8.3 Keycloak doesn't let the session's user be changed
+      // or cleared without restarting the flow. If an earlier step selected somebody else, this
+      // fails as a USER_CONFLICT, as Keycloak's Username Form does.
       context.setUser(result.authenticatedUser().get());
       // No credential type: nothing was verified, so this must not clear the user's brute-force
       // failures the way a password login does.
@@ -85,7 +85,7 @@ public class MultiAttributeIdentifyAuthenticator extends AbstractMultiAttributeF
     // forceChallenge: no failure is logged against anyone, because none can be attributed - see
     // MultiAttributeCredentialResolver#resolveIdentifiedUser.
     context.forceChallenge(challengeResponse);
-    forgetAttemptedUser(context);
+    forgetAttemptedUsername(context);
   }
 
   protected MultiAttributeCredentialResolver.Resolution resolveIdentifiedUser(

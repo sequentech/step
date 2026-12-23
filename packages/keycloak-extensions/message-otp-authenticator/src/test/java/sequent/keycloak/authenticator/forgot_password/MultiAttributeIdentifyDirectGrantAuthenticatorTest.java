@@ -125,6 +125,7 @@ class MultiAttributeIdentifyDirectGrantAuthenticatorTest {
   private void verifyGenericFailure() {
     verify(context).failure(any(AuthenticationFlowError.class), any());
     verify(context, never()).setUser(any());
+    verify(context, never()).clearUser();
     verify(context, never()).success();
   }
 
@@ -137,9 +138,10 @@ class MultiAttributeIdentifyDirectGrantAuthenticatorTest {
     authenticator.authenticate(context);
 
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(alice);
     inOrder.verify(context).success();
+    // Since Keycloak 26.8.3 clearUser() restarts the flow, whose first step is this one: endlessly.
+    verify(context, never()).clearUser();
     verify(context, never()).success(anyString());
     verify(context, never()).failure(any(), any());
   }
