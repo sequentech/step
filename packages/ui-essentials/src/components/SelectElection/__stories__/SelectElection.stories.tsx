@@ -6,6 +6,7 @@ import {Meta, StoryObj} from "@storybook/react-vite"
 import SelectElection, {SelectElectionProps} from "../SelectElection"
 import {INITIAL_VIEWPORTS} from "storybook/viewport"
 import {Box} from "@mui/material"
+import {fn} from "storybook/test"
 
 const SelectElectionWrapper: React.FC<SelectElectionProps & {className?: string}> = ({
     className,
@@ -204,4 +205,16 @@ export const WithoutWebsite: Story = {
             first_started_at: "2025-10-29T14:00:00.000Z",
         },
     },
+}
+
+/** With the ballot locator: "Locate your ballot" next to a voted card. */
+export const OpenVotedWithLocator: Story = {
+    ...OpenVoted,
+    args: {...OpenVoted.args, onClickBallotLocator: fn()},
+}
+
+/** With the ballot locator, on a card not voted yet. */
+export const OpenNotVotedWithLocator: Story = {
+    ...OpenVoted,
+    args: {...OpenVoted.args, hasVoted: false, onClickBallotLocator: fn()},
 }

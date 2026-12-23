@@ -56,11 +56,13 @@ import {
     ELogScope,
     LOG_EVENT_TYPES,
     LOG_FILTER_EVENT_TYPE,
+    LOG_FILTER_REFERENCE,
     LOG_FILTER_LOG_TYPE,
     LOG_SCOPE_META,
     LOG_TYPES,
     EVENT_LOG_STATEMENT_KINDS,
     TENANT_LOG_STATEMENT_KINDS,
+    statementKindOptionName,
     logListLayout,
     type ILogTarget,
 } from "./logs/logScope"
@@ -379,7 +381,7 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
         () =>
             EVENT_LOG_STATEMENT_KINDS.map((kind) => ({
                 id: kind,
-                name: String(t(`logsScreen.statementKind.${kind}`)),
+                name: statementKindOptionName(kind, String(t(`logsScreen.statementKind.${kind}`))),
             })).sort((a, b) => a.name.localeCompare(b.name)),
         [t]
     )
@@ -428,6 +430,11 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
             key={"username"}
             source={"username"}
             label={String(t("logsScreen.column.username"))}
+        />,
+        <TextInput
+            key={LOG_FILTER_REFERENCE}
+            source={LOG_FILTER_REFERENCE}
+            label={String(t("logsScreen.filter.reference"))}
         />,
         <LogRangeDateTimeInput
             defaultZone={zones.primary}

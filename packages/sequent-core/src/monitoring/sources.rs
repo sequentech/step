@@ -307,6 +307,17 @@ pub enum InterimRule {
     /// `monitoring_voter.credentials_at`. DEV-ENROLLMENT's credential-issued
     /// event replaces it by writing that column from the event instead.
     CredentialsAtPasswordSet,
+    /// Attack detections are counted from the sign-in counters Access and
+    /// security reads, by [`DetectionCategory`]: each account lockout
+    /// Keycloak records is a brute force detection, and each quarter hour
+    /// in which failures for unknown usernames, or password reset requests,
+    /// reach the settings' threshold is a credential stuffing or an OTP
+    /// abuse detection. A detection feed replaces it.
+    DetectionsBySignInRules,
+    /// Helpdesk issues are the ones recorded in Step's own issue log,
+    /// `monitoring_helpdesk_issue`. A helpdesk system replaces it by pushing
+    /// its tickets into that table, keyed by their own reference.
+    IssuesRecordedInStep,
 }
 
 impl InterimRule {
@@ -315,6 +326,12 @@ impl InterimRule {
         match self {
             InterimRule::CredentialsAtPasswordSet => {
                 PendingProducer::CredentialIssuedEvent
+            }
+            InterimRule::DetectionsBySignInRules => {
+                PendingProducer::AttackDetectionFeed
+            }
+            InterimRule::IssuesRecordedInStep => {
+                PendingProducer::HelpdeskIntegration
             }
         }
     }
@@ -325,7 +342,77 @@ impl InterimRule {
             InterimRule::CredentialsAtPasswordSet => {
                 Notice::CredentialsIssuedWhenPasswordSet
             }
+            InterimRule::DetectionsBySignInRules => {
+                Notice::DetectionsBySignInRules
+            }
+            InterimRule::IssuesRecordedInStep => Notice::IssuesRecordedInStep,
         }
+    }
+}
+
+/// What an attack detection was, as the `category` dimension of the attack
+/// detections source names it.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    Display,
+    EnumString,
+    EnumIter,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum DetectionCategory {
+    BruteForce,
+    CredentialStuffing,
+    OtpAbuse,
+}
+
+impl DetectionCategory {
+    /// How a chart labels the category.
+    pub fn label(self) -> &'static str {
+        match self {
+            DetectionCategory::BruteForce => "Brute force",
+            DetectionCategory::CredentialStuffing => "Credential stuffing",
+            DetectionCategory::OtpAbuse => "OTP abuse",
+        }
+    }
+}
+
+/// Where a helpdesk issue stands. Every issue not resolved is pending.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    Display,
+    EnumString,
+    EnumIter,
+)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
+pub enum HelpdeskIssueStatus {
+    Open,
+    InProgress,
+    Resolved,
+}
+
+impl HelpdeskIssueStatus {
+    pub fn is_pending(self) -> bool {
+        self != HelpdeskIssueStatus::Resolved
     }
 }
 
@@ -337,12 +424,8 @@ impl InterimRule {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum PendingProducer {
-    /// Elections cannot yet be marked as test elections.
-    TestElectionDesignation,
     /// Issuing credentials does not yet record an event.
     CredentialIssuedEvent,
-    /// Final testing and lockdown have no recorded state per Post yet.
-    FinalTestingLockdownState,
     /// No attack detection feed is connected.
     AttackDetectionFeed,
     /// No helpdesk system is connected.
@@ -523,7 +606,7 @@ impl DataSourceId {
                 VOTER_TEMPLATES,
                 SCOPE,
                 VoterDimensions::Configured,
-                Producer::Pending(PendingProducer::TestElectionDesignation),
+                Producer::Available,
             ),
             EnrollmentDecisions => (
                 CountingUnit::LatestDecisionPerVoter,
@@ -555,7 +638,7 @@ impl DataSourceId {
                 POST_TEMPLATES,
                 POSTS_BY_STATE,
                 VoterDimensions::NotApplicable,
-                Producer::Pending(PendingProducer::FinalTestingLockdownState),
+                Producer::Available,
             ),
             CountingTransmission => (
                 CountingUnit::PostsInScope,
@@ -594,7 +677,7 @@ impl DataSourceId {
                 &[T::Summary, T::ByGroup, T::Timeseries, T::ByMeasure],
                 &[D::Category],
                 VoterDimensions::NotApplicable,
-                Producer::Pending(PendingProducer::AttackDetectionFeed),
+                Producer::Interim(InterimRule::DetectionsBySignInRules),
             ),
             Helpdesk => (
                 CountingUnit::ReportedIssues,
@@ -602,7 +685,7 @@ impl DataSourceId {
                 &[T::Summary, T::ByGroup, T::Timeseries, T::ByMeasure],
                 ISSUES,
                 VoterDimensions::NotApplicable,
-                Producer::Pending(PendingProducer::HelpdeskIntegration),
+                Producer::Interim(InterimRule::IssuesRecordedInStep),
             ),
         };
         SourceSpec {

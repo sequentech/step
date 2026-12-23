@@ -444,6 +444,13 @@ async fn generate_election_event_ballot_styles(
         )
         .await?;
     }
+    super::ballot_publication::validate_generated_started_election_keys(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        &ballot_publication,
+    )
+    .await?;
     let data = publication_files::publication_data(
         &transaction,
         tenant_id,

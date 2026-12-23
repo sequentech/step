@@ -84,10 +84,10 @@ pub async fn enrollment_scope(
         request.tenant_id,
         request.election_event_id,
         application_area,
-        application.permission_label.as_deref(),
     )
     .await?;
-    let resolved = choose_post(&posts).map_err(|_| unavailable())?;
+    let resolved =
+        choose_post(&posts, application.permission_label.as_deref()).map_err(|_| unavailable())?;
     let expected = RequestScope {
         tenant_id: request.tenant_id,
         election_event_id: request.election_event_id,

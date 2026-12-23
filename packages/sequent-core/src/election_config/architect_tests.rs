@@ -119,6 +119,7 @@ fn sound() -> Blueprint {
             key_ceremony: Some(at("2027-02-01T10:00")),
             voting_opens: Some(at("2027-03-01T09:00")),
             voting_closes: Some(at("2027-03-15T17:00")),
+            planned_close: None,
             tally_ceremony: Some(at("2027-03-16T10:00")),
             milestones: vec![Milestone {
                 event: "Candidate nominations close".to_string(),
@@ -6608,6 +6609,7 @@ fn a_compiled_plan_becomes_a_revisions_content() {
             copies: 7,
             template: None,
             template_sha256: None,
+            election: Some("officers".to_string()),
         }],
         "no formats means the type's default"
     );
@@ -6691,14 +6693,15 @@ fn a_plan_declaring_its_final_test_is_written_as_a_version_a_v5_build_refuses()
 }
 
 #[test]
-fn a_version_five_plan_opens_as_version_six_without_companions() {
+fn a_version_five_plan_opens_as_the_current_version_without_companions() {
     use crate::election_config::companion::CompanionEventsPolicy;
 
     let mut document = serde_json::to_value(sound()).unwrap();
     document["version"] = serde_json::json!(5);
     let read = read_plan_value(document).expect("a v5 plan still opens");
-    assert_eq!(read.plan.version, 6);
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
     assert_eq!(read.plan.companion_events, CompanionEventsPolicy::None);
+    assert_eq!(read.plan.project_tasks, None);
 }
 
 #[test]
@@ -6742,6 +6745,7 @@ fn a_carried_reports_row_is_in_the_revisions_content() {
                 copies: 1,
                 template: None,
                 template_sha256: None,
+                election: None,
             },
             ReportSetting {
                 report_type: "ELECTORAL_RESULTS".to_string(),
@@ -6749,6 +6753,7 @@ fn a_carried_reports_row_is_in_the_revisions_content() {
                 copies: 7,
                 template: None,
                 template_sha256: None,
+                election: Some("officers".to_string()),
             },
         ],
         "every row of the reports file is approved, not only the plan's own"
@@ -6894,6 +6899,8 @@ fn a_reports_file_written_before_copies_and_formats_reads_with_the_defaults() {
         copies: 1,
         template: None,
         template_sha256: None,
+        // The election the row is set for, by its external id.
+        election: Some("officers".to_string()),
     };
     assert_eq!(
         revision.content.reports,
@@ -7370,13 +7377,12 @@ fn trust_configuration_an_opened_archive_had_is_reported_on_every_validation() {
 }
 
 #[test]
-fn a_signing_bearing_plan_warns_that_its_workbook_needs_a_current_architect() {
+fn a_signing_bearing_plan_is_not_warned_about_older_architects() {
+    // Which Architect will reopen the workbook later is not something the
+    // plan can be wrong about, so the review never warns about it.
     let plan = opened(&native_export_with_signing());
+    assert!(!plan.signing.is_policy_empty());
     let report = validate_plan(&plan, &Sources::default());
-    assert!(report.problems.iter().any(|p| {
-        p.id.as_deref() == Some("signing.workbook-needs-current-architect")
-    }));
-    let report = validate_plan(&sound(), &Sources::default());
     assert!(!report.problems.iter().any(|p| {
         p.id.as_deref() == Some("signing.workbook-needs-current-architect")
     }));
@@ -8296,6 +8302,93 @@ fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
         .any(|p| p.message.contains("names no election")));
 }
 
+// -- voting that opens on schedule and is allowed to end (Meta #15588) --------
+
+/// The window opens for the whole event and nothing stops it automatically:
+/// every election has an ALLOW_VOTING_PERIOD_END dated in the past instead.
+fn opens_and_allowed_to_end(
+    posts: &[&'static str],
+) -> (Blueprint, Vec<(&'static str, &'static str, &'static str)>) {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = sound().schedule.voting_opens;
+    let rows = posts
+        .iter()
+        .map(|post| (*post, "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT))
+        .collect();
+    (plan, rows)
+}
+
+fn window_warnings(report: &Report) -> Vec<String> {
+    report
+        .problems
+        .iter()
+        .filter(|p| {
+            p.message.contains("window is incomplete")
+                || p.message.contains("voting period will not")
+        })
+        .map(|p| p.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_start_and_allow_voting_period_end_for_every_election_is_a_complete_window()
+{
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS);
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&plan, &rows),
+    )
+    .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|p| p.message.contains("ALLOW_VOTING_PERIOD_END")),
+        "ALLOW_VOTING_PERIOD_END is kept, not dropped: {}",
+        read.report
+    );
+    assert_eq!(window_warnings(&checked(&read.plan)), Vec::<String>::new());
+
+    let (_, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+    let allowed: Vec<_> = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(kind, ..)| kind == "ALLOW_VOTING_PERIOD_END")
+        .map(|(_, election, when)| (election, when))
+        .collect();
+    assert_eq!(allowed.len(), INIT_REPORT_POSTS.len(), "{allowed:?}");
+    for post in INIT_REPORT_POSTS {
+        assert!(
+            allowed.contains(&(post.to_string(), INIT_REPORT_AT.to_string()))
+        );
+    }
+}
+
+#[test]
+fn an_event_wide_allow_voting_period_end_completes_every_elections_window() {
+    let (plan, _) = opens_and_allowed_to_end(&[]);
+    let rows = [("", "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT)];
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&checked(&plan)), Vec::<String>::new());
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+}
+
+#[test]
+fn an_election_without_a_close_or_allow_voting_period_end_still_warns() {
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS[1..]);
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert!(!window_warnings(&checked(&plan)).is_empty());
+    let built = window_warnings(&compiled.report);
+    assert!(
+        built.iter().any(|w| w.contains(INIT_REPORT_POSTS[0])),
+        "{built:?}"
+    );
+    assert!(
+        !built.iter().any(|w| w.contains(INIT_REPORT_POSTS[1])),
+        "{built:?}"
+    );
+}
+
 /// The ERT roster policy both ways: an ERT event needs its synthetic test
 /// voters, and test voters need an ERT event.
 #[test]
@@ -8348,4 +8441,658 @@ fn the_ert_roster_and_the_ert_event_come_together() {
             refused.into_iter().map(String::from).collect();
         assert_eq!(ids, expected, "{policy:?} with ERT rows: {with_ert_rows}");
     }
+}
+
+/// A plan's message templates reach the package's "Message templates"
+/// section: one platform template per language, read back the way applying a
+/// package reads them (meta#15596).
+#[test]
+fn message_templates_reach_the_packages_templates_file() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let mut subject = Translated::new("Application approved");
+    subject
+        .by_language
+        .insert("tl".into(), "Naaprubahan".into());
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "enrollment-approved".into(),
+        name: "Enrollment approved".into(),
+        template_type: "CREDENTIALS".into(),
+        subject,
+        body: Translated::new("You may vote at {{vote_url}}"),
+        sms: Translated::new("You may vote at {{vote_url}}"),
+        ..Default::default()
+    }];
+
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("a sound plan compiles");
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("a templates CSV");
+    let read = crate::election_config::package_templates::read(&csv.bytes)
+        .expect("it reads");
+    let aliases: Vec<&str> =
+        read.iter().map(|each| each.alias.as_str()).collect();
+    assert_eq!(aliases, ["enrollment-approved", "enrollment-approved-tl"]);
+    assert_eq!(read[0].template_type, "CREDENTIALS");
+    assert_eq!(read[0].communication_method, "EMAIL");
+    assert_eq!(read[0].template["email"]["subject"], "Application approved");
+    assert_eq!(
+        read[0].template["sms"]["message"],
+        "You may vote at {{vote_url}}"
+    );
+    assert_eq!(
+        read[0].template["selected_methods"],
+        serde_json::json!({"EMAIL": true, "SMS": true})
+    );
+    assert_eq!(read[1].template["name"], "Enrollment approved (TL)");
+    assert_eq!(read[1].template["email"]["subject"], "Naaprubahan");
+    assert!(read[1].template.get("sms").is_none());
+}
+
+// -- report designs (Meta #15597) ---------------------------------------------
+
+/// A report's design as the editor saves it: a stored template with the
+/// Handlebars and its page setup, in one Templates row. The editor writes it
+/// as compact JSON with sorted keys, the form a sheet cell holding JSON is
+/// read back as, so the cell is the same bytes after every round trip.
+const DESIGN_DOCUMENT: &str = r#"{"document":"<h1>{{t \"Electoral Results\"}}</h1>\n{{#each contests}}<p>{{this.name}}</p>{{/each}}","pdf_options":{"landscape":false,"margin_bottom":0.59,"margin_left":0.47,"margin_right":0.47,"margin_top":0.59,"paper_height":11.69,"paper_width":8.27,"print_background":true}}"#;
+
+fn templates_sheet(rows: &[(&str, &str)]) -> Sheet {
+    let mut grid: Vec<Vec<&str>> = vec![vec![
+        "alias",
+        "name",
+        "type",
+        "communication_method",
+        "template.document",
+    ]];
+    for (alias, kind) in rows {
+        grid.push(vec![alias, *alias, kind, "DOCUMENT", DESIGN_DOCUMENT]);
+    }
+    let grid: Vec<&[&str]> = grid.iter().map(Vec::as_slice).collect();
+    platform_sheet("Templates", &grid)
+}
+
+fn designed(alias: &str, sheet: Sheet) -> Blueprint {
+    let mut plan = with_reports(vec![PlannedReport {
+        template: Some(alias.to_string()),
+        ..election_returns()
+    }]);
+    plan.platform = vec![sheet];
+    plan
+}
+
+#[test]
+fn a_report_whose_design_is_on_the_templates_sheet_passes() {
+    let report = checked(&designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    assert!(
+        with_id(&report, "reports.unknown-template").is_empty(),
+        "{report}"
+    );
+    assert!(
+        with_id(&report, "reports.template-type-mismatch").is_empty(),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_report_whose_design_the_workbook_does_not_have_is_a_problem() {
+    let report = checked(&designed(
+        "comelec-result",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    let unknown = with_id(&report, "reports.unknown-template");
+    assert_eq!(unknown.len(), 1, "{report}");
+    assert_eq!(unknown[0].severity, Severity::Error);
+    assert_eq!(unknown[0].path, "reports[0].template");
+    assert_eq!(unknown[0].details["template"], "comelec-result");
+
+    // No Templates sheet at all is the same problem.
+    let mut bare = designed("comelec-results", templates_sheet(&[]));
+    bare.platform.clear();
+    assert_eq!(
+        with_id(&checked(&bare), "reports.unknown-template").len(),
+        1
+    );
+}
+
+#[test]
+fn a_report_drawn_with_another_reports_template_is_a_problem() {
+    let report = checked(&designed(
+        "results-compact",
+        templates_sheet(&[("results-compact", "INITIALIZATION_REPORT")]),
+    ));
+    let mismatch = with_id(&report, "reports.template-type-mismatch");
+    assert_eq!(mismatch.len(), 1, "{report}");
+    assert_eq!(
+        mismatch[0].details["template_type"],
+        "INITIALIZATION_REPORT"
+    );
+    assert_eq!(mismatch[0].details["report"], "ELECTORAL_RESULTS");
+}
+
+#[test]
+fn a_template_with_no_type_is_not_a_mismatch() {
+    let report = checked(&designed("plain", templates_sheet(&[("plain", "")])));
+    assert!(with_id(&report, "reports.template-type-mismatch").is_empty());
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+#[test]
+fn a_report_with_no_design_is_not_checked_against_the_templates_sheet() {
+    let report = checked(&with_reports(vec![election_returns()]));
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+/// UC16: the design and its page setup come back from the workbook and leave
+/// in the package exactly as they were written: workbook → plan → package.
+#[test]
+fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
+    let plan = designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    );
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+    let carried: Vec<String> = back
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .filter_map(|row| row.get("template.document"))
+        .map(|cell| match cell {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(carried, vec![DESIGN_DOCUMENT.to_string()]);
+
+    let compiled = compiled_plan(&back);
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("the templates CSV");
+    let packaged =
+        crate::election_config::package_templates::read(&csv.bytes).unwrap();
+    let design = packaged
+        .iter()
+        .find(|template| template.alias == "comelec-results")
+        .expect("the design is packaged");
+    assert_eq!(design.template_type, "ELECTORAL_RESULTS");
+    assert_eq!(design.communication_method, "DOCUMENT");
+    let written: serde_json::Value =
+        serde_json::from_str(DESIGN_DOCUMENT).unwrap();
+    assert_eq!(
+        design.template["document"].as_str().map(str::as_bytes),
+        written["document"].as_str().map(str::as_bytes)
+    );
+    assert_eq!(
+        serde_json::to_string(&design.template["pdf_options"]).unwrap(),
+        serde_json::to_string(&written["pdf_options"]).unwrap()
+    );
+}
+
+/// meta#15660 item 8: two elections' rows of one report type, each drawn with
+/// its own design, travel from the workbook to the package apart, every row
+/// naming its election and approving its own design's digest.
+#[test]
+fn two_elections_rows_of_one_report_type_reach_the_package_apart() {
+    use crate::election_config::manifest::{revision_content, template_sha256};
+
+    let documents = [
+        r#"{"document":"<h1>Officers</h1>"}"#,
+        r#"{"document":"<h1>Second</h1>"}"#,
+    ];
+    let templates = platform_sheet(
+        "Templates",
+        &[
+            &[
+                "alias",
+                "name",
+                "type",
+                "communication_method",
+                "template.document",
+            ],
+            &[
+                "results-officers",
+                "results-officers",
+                "ELECTORAL_RESULTS",
+                "DOCUMENT",
+                documents[0],
+            ],
+            &[
+                "results-second",
+                "results-second",
+                "ELECTORAL_RESULTS",
+                "DOCUMENT",
+                documents[1],
+            ],
+        ],
+    );
+    let mut plan = designed("results-officers", templates);
+    let mut second = plan.elections[0].clone();
+    second.external_id = "second".into();
+    second.contests[0].external_id = "second-president".into();
+    for candidate in &mut second.contests[0].candidates {
+        candidate.external_id = format!("second-{}", candidate.external_id);
+    }
+    plan.elections.push(second);
+    plan.reports.push(PlannedReport {
+        election: Some("second".to_string()),
+        template: Some("results-second".to_string()),
+        ..election_returns()
+    });
+    let report = checked(&plan);
+    assert!(with_id(&report, "reports.duplicate").is_empty(), "{report}");
+
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+
+    let revision = revision_content(&compiled_plan(&back), &[]).unwrap();
+    let digests = documents.map(template_sha256);
+    let rows: Vec<(String, Option<&str>, Option<&str>, Option<&str>)> =
+        revision
+            .content
+            .reports
+            .iter()
+            .map(|setting| {
+                (
+                    setting.report_type.clone(),
+                    setting.election.as_deref(),
+                    setting.template.as_deref(),
+                    setting.template_sha256.as_deref(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "ELECTORAL_RESULTS".to_string(),
+                Some("officers"),
+                Some("results-officers"),
+                Some(digests[0].as_str()),
+            ),
+            (
+                "ELECTORAL_RESULTS".to_string(),
+                Some("second"),
+                Some("results-second"),
+                Some(digests[1].as_str()),
+            ),
+        ]
+    );
+}
+
+// -- a planned close, display only (meta#15607) --------------------------------
+
+/// A planned close reaches every election's presentation and schedules nothing.
+#[test]
+fn a_planned_close_is_shown_on_every_election_and_schedules_nothing() {
+    let mut plan = sound();
+    plan.schedule.planned_close = Some(at("2027-03-20T19:00"));
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let elections =
+        workbook.rows(crate::election_config::sheet::SHEET_ELECTIONS);
+    assert!(!elections.is_empty());
+    for row in elections.iter() {
+        let at = row
+            .get("presentation.planned_voting_close.scheduled_at")
+            .map(|cell| format!("{cell}"))
+            .unwrap_or_default();
+        assert!(at.contains("2027-03-20T19:00"), "planned close: {at}");
+    }
+    let without = {
+        let mut plan = plan.clone();
+        plan.schedule.planned_close = None;
+        workbook_of(&plan).expect("the plan compiles to rows")
+    };
+    assert_eq!(
+        workbook.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        without.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        "a planned close adds no scheduled event"
+    );
+}
+
+// -- the delivery project plan (ProjectTasks) ---------------------------------
+
+fn project_tasks() -> Vec<crate::election_config::project_tasks::ProjectTask> {
+    use crate::election_config::project_tasks::{ProjectTask, ProjectTaskKind};
+    vec![
+        ProjectTask {
+            id: "proof-ballots".into(),
+            kind: ProjectTaskKind::Task,
+            title: "Proof the ballots".into(),
+            start: "2027-03-01T09:00:00+01:00".into(),
+            end: Some("2027-03-05T17:00:00+01:00".into()),
+        },
+        ProjectTask {
+            id: "sign-off".into(),
+            kind: ProjectTaskKind::Milestone,
+            title: "Client sign-off".into(),
+            start: "2027-03-08T12:00:00Z".into(),
+            end: None,
+        },
+    ]
+}
+
+fn compiled_layout(
+    plan: &Blueprint,
+) -> crate::election_config::archive::Layout {
+    let templates = TemplateSet::builtin().unwrap();
+    compile_plan(Compile {
+        plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("the plan compiles")
+    .layout
+}
+
+fn project_member(
+    layout: &crate::election_config::archive::Layout,
+) -> Option<Vec<u8>> {
+    assert!(
+        layout
+            .importable
+            .iter()
+            .all(|a| a.name != crate::election_config::project_tasks::MEMBER),
+        "never inside the importable archive"
+    );
+    layout
+        .auxiliary
+        .iter()
+        .find(|a| a.name == crate::election_config::project_tasks::MEMBER)
+        .map(|a| a.bytes.clone())
+}
+
+/// The version contract: a plan that never states a project plan keeps its
+/// version 5 (or, with companions, 6) label and bytes; one that does, an
+/// empty list included, is written as 7, which a v6-only build refuses as
+/// newer instead of dropping the field and signing without it.
+#[test]
+fn only_a_plan_stating_project_tasks_is_written_as_version_seven() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut plan = sound();
+    let written = |plan: &Blueprint| -> serde_json::Value {
+        serde_json::from_str(&written_plan(plan)).unwrap()
+    };
+    assert_eq!(written(&plan)["version"], serde_json::json!(5));
+    assert!(written(&plan).get("project_tasks").is_none());
+
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    assert_eq!(
+        written(&plan)["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITH_COMPANIONS)
+    );
+
+    for (companions, tasks) in [
+        (CompanionEventsPolicy::None, Vec::new()),
+        (CompanionEventsPolicy::None, project_tasks()),
+        (CompanionEventsPolicy::FinalTest, project_tasks()),
+    ] {
+        plan.companion_events = companions;
+        plan.project_tasks = Some(tasks.clone());
+        let value = written(&plan);
+        assert_eq!(value["version"], serde_json::json!(7));
+        assert_eq!(BLUEPRINT_VERSION_WITH_PROJECT_TASKS, 7);
+        assert_eq!(
+            value["project_tasks"],
+            serde_json::to_value(&tasks).unwrap()
+        );
+        let read = read_plan_value(value).unwrap();
+        assert_eq!(read.plan.version, BLUEPRINT_VERSION);
+        assert_eq!(read.plan.project_tasks, Some(tasks));
+    }
+}
+
+#[test]
+fn a_version_six_plan_opens_with_no_project_plan() {
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(6);
+    let read = read_plan_value(document).expect("a v6 plan still opens");
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
+    assert_eq!(read.plan.project_tasks, None);
+}
+
+/// Opened as Blueprint JSON, a plan's `project_tasks` follows exactly the
+/// policy of the `ProjectTasks` tab: absent and `null` are none, `[]` is an
+/// explicit empty list, and an invalid list is refused, not dropped.
+#[test]
+fn a_plan_opened_as_json_follows_the_tabs_policy() {
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(BLUEPRINT_VERSION);
+    let open = |tasks: serde_json::Value| {
+        let mut document = document.clone();
+        document["project_tasks"] = tasks;
+        read_plan_value(document)
+    };
+    assert_eq!(
+        open(serde_json::Value::Null).unwrap().plan.project_tasks,
+        None
+    );
+    assert_eq!(
+        open(serde_json::json!([])).unwrap().plan.project_tasks,
+        Some(vec![])
+    );
+    for bad in [
+        serde_json::json!([{"id": "Upper", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "task", "title": "x", "start": "2027-03-01T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z", "end": "2027-03-02T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z", "owner": "me"}]),
+    ] {
+        let refused = open(bad.clone()).map(|_| ()).unwrap_err();
+        assert!(
+            refused
+                .id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("project-tasks.")),
+            "{bad}: {refused:?}"
+        );
+    }
+}
+
+/// An in-memory edit the doors would refuse is refused before a build.
+#[test]
+fn validate_plan_applies_the_same_rules_to_an_edited_list() {
+    let mut plan = sound();
+    let mut tasks = project_tasks();
+    tasks[1].id = tasks[0].id.clone();
+    plan.project_tasks = Some(tasks);
+    let report = checked(&plan);
+    assert!(report.has_errors());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.id.as_deref() == Some("project-tasks.duplicate-id")
+            && p.path == "project_tasks[1].id"));
+}
+
+/// The wizard round trip: plan → workbook → plan, and plan → JSON → plan,
+/// with absent, empty and filled lists each coming back as they went.
+#[test]
+fn project_tasks_round_trip_through_the_workbook_and_the_saved_plan() {
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    for stated in [None, Some(Vec::new()), Some(project_tasks())] {
+        let mut plan = sound();
+        plan.project_tasks = stated.clone();
+
+        let workbook = workbook_of(&plan).unwrap();
+        assert_eq!(
+            workbook.has(
+                crate::election_config::project_tasks::SHEET_PROJECT_TASKS
+            ),
+            stated.is_some()
+        );
+        assert_eq!(
+            plan_from_workbook(&workbook).unwrap().plan.project_tasks,
+            stated
+        );
+
+        let saved = written_plan(&plan);
+        assert_eq!(read_plan(&saved).unwrap().plan.project_tasks, stated);
+    }
+}
+
+/// The Milestones handout and the election's schedule are untouched by a
+/// project plan: same Milestones rows, same ScheduledEvents rows, same
+/// ceremony_schedule.json, same event document.
+#[test]
+fn project_tasks_change_no_milestone_or_election_schedule() {
+    let plain = sound();
+    let mut planned = sound();
+    planned.project_tasks = Some(project_tasks());
+
+    let (a, b) = (workbook_of(&plain).unwrap(), workbook_of(&planned).unwrap());
+    for key in [sheet::SHEET_MILESTONES, sheet::SHEET_SCHEDULED_EVENTS] {
+        assert_eq!(a.rows(key), b.rows(key), "{key}");
+    }
+    let ceremony = |plan: &Blueprint| {
+        side_files(plan)
+            .into_iter()
+            .find(|(name, _)| name == "ceremony_schedule.json")
+    };
+    assert_eq!(ceremony(&plain), ceremony(&planned));
+    assert_eq!(compiled(&plain).export, compiled(&planned).export);
+}
+
+/// What a build hands over: no member without a project plan, the typed
+/// document (an empty list included) with one, loose beside the importable
+/// archive.
+#[test]
+fn a_compiled_plan_carries_projects_tasks_json_only_when_it_states_one() {
+    use crate::election_config::project_tasks::{member_bytes, parse_member};
+    let mut plan = sound();
+    assert_eq!(project_member(&compiled_layout(&plan)), None);
+
+    for tasks in [Vec::new(), project_tasks()] {
+        plan.project_tasks = Some(tasks.clone());
+        let bytes =
+            project_member(&compiled_layout(&plan)).expect("the member");
+        assert_eq!(bytes, member_bytes(&tasks));
+        assert_eq!(parse_member(&bytes).unwrap().tasks, tasks);
+    }
+}
+
+/// The package shape a signer and a verifier see: `projects_tasks.json` is a
+/// loose root member of the delivery (not in either nested zip), so the
+/// manifest lists it with the SHA-256 of its exact bytes, and the package
+/// contract reports it as record-only. Signing a delivery therefore
+/// authenticates it with no change to the manifest format.
+#[cfg(feature = "election_config_archive")]
+#[test]
+fn the_delivery_lists_projects_tasks_json_as_a_signed_record_only_root_member()
+{
+    use crate::election_config::archive::{
+        delivery, ADMIN_PORTAL_MEMBER, IMPORTABLE_MEMBER,
+    };
+    use crate::election_config::manifest::{
+        file_entries, read_zip, sha256_hex,
+    };
+    use crate::election_config::package_contract::{
+        coverage, Disposition, Requirements,
+    };
+    use crate::election_config::project_tasks::{member_bytes, MEMBER};
+
+    for tasks in [Vec::new(), project_tasks()] {
+        let mut plan = sound();
+        plan.project_tasks = Some(tasks.clone());
+        let delivered = delivery(&compiled_layout(&plan)).unwrap();
+        let entries =
+            file_entries(&read_zip(&delivered.bytes, "delivery").unwrap())
+                .unwrap();
+        let bytes = member_bytes(&tasks);
+        let entry = entries
+            .iter()
+            .find(|e| e.path == MEMBER)
+            .expect("a root member");
+        assert_eq!(entry.sha256, sha256_hex(&bytes));
+        assert_eq!(entry.size, bytes.len() as u64);
+        assert!(entry.members.is_empty());
+        for nested in entries.iter().filter(|e| {
+            e.path == IMPORTABLE_MEMBER || e.path == ADMIN_PORTAL_MEMBER
+        }) {
+            assert!(nested.members.iter().all(|m| m.path != MEMBER));
+        }
+        let covered = coverage(&entries, &Requirements::default());
+        let record = covered
+            .members
+            .iter()
+            .find(|m| m.path == MEMBER && m.container.is_none())
+            .unwrap();
+        assert_eq!(record.disposition, Disposition::RecordOnly);
+    }
+
+    let delivered = delivery(&compiled_layout(&sound())).unwrap();
+    let entries =
+        file_entries(&read_zip(&delivered.bytes, "delivery").unwrap()).unwrap();
+    assert!(
+        entries.iter().all(|e| e.path != MEMBER),
+        "none stated, none carried"
+    );
+}
+
+/// How the member gets signed: a revision's signed content is every delivery
+/// member's entry, so `projects_tasks.json` is in `content.files` with its
+/// digest, and its presence (even as an empty list) changes the content
+/// digest the approvers and the final signer sign.
+#[cfg(feature = "election_config_archive")]
+#[test]
+fn a_revisions_signed_content_binds_projects_tasks_json() {
+    use crate::election_config::manifest::{revision_content, sha256_hex};
+    use crate::election_config::project_tasks::{member_bytes, MEMBER};
+    let templates = TemplateSet::builtin().unwrap();
+    let content = |plan: &Blueprint| {
+        let compiled = compile_plan(Compile {
+            plan,
+            templates: &templates,
+            options: &BuildOptions::default(),
+            profile: None,
+            sources: None,
+        })
+        .unwrap();
+        revision_content(&compiled, &[]).unwrap().content
+    };
+    let mut plan = sound();
+    let none = content(&plan);
+    assert!(none.files.iter().all(|e| e.path != MEMBER));
+
+    plan.project_tasks = Some(Vec::new());
+    let empty = content(&plan);
+    let entry = empty.files.iter().find(|e| e.path == MEMBER).unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&member_bytes(&[])));
+    assert_ne!(empty.files, none.files);
+
+    plan.project_tasks = Some(project_tasks());
+    let filled = content(&plan);
+    let entry = filled.files.iter().find(|e| e.path == MEMBER).unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&member_bytes(&project_tasks())));
 }

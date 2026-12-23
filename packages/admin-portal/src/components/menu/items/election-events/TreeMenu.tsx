@@ -36,6 +36,7 @@ import {useCreateElectionEventStore} from "@/providers/CreateElectionEventContex
 import RefreshIcon from "@mui/icons-material/Refresh"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {usePathnameChange} from "@/hooks/usePathnameChange"
+import {needsTreeLevelAnchor, TreeLevelAnchor} from "./TreeLevelAnchor"
 
 export const mapAddResource: Record<ResourceName, string> = {
     sequent_backend_election_event: "createResource.electionEvent",
@@ -265,6 +266,10 @@ function TreeLeaves({
                         <MenuStyles.StyledHiddenDiv />
                     </MenuStyles.CreateElectionContainer>
                 )}
+                {needsTreeLevelAnchor(
+                    treeResourceNames[0],
+                    !isArchivedElectionEvents && canShowCreateMenu
+                ) && <TreeLevelAnchor resourceName={treeResourceNames[0]} />}
             </MenuStyles.TreeLeavesContainer>
             <Menu
                 id="treemenu-create-election-event-menu"

@@ -145,6 +145,9 @@ const tagalogTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error sa pag-convert ng write-in mula bytes patungong UTF-8 na string: {{errorMessage}}",
                 ballotTooLarge: "Ang balota ay mas malaki kaysa sa inaasahan",
+                duplicatedSelection: "Ang parehong pagpipilian ay napili nang higit sa isang beses",
+                blankBallotWithSelections:
+                    "Ang balota ay minarkahang blangko ngunit may mga napili sa tanong",
             },
             implicit: {
                 selectedMax_one: "Alisin ang {{count}} kandidato.",
@@ -170,6 +173,8 @@ const tagalogTranslation: TranslationType = {
                     "Di-wastong boto! Ang pagkakasunod-sunod ng kagustuhan ay may isa o higit pang puwang.",
                 duplicatedPosition:
                     "Di-wastong boto! Ang parehong posisyon ay napili para sa dalawa o higit pang kandidato.",
+                selectedDisabledCandidate:
+                    "Di-wastong boto! May napiling kandidatong hindi pinagana.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const tagalogTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Kopyahin ang hash",
+            copied: "Nakopya ang hash",
+            copyUnavailable:
+                "Hindi available ang pagkopya rito. Naka-select ang hash: kopyahin ito gamit ang keyboard.",
         },
         logout: {
             buttonText: "Mag-logout",
@@ -217,6 +226,8 @@ const tagalogTranslation: TranslationType = {
                 "Magsisimula ang halalan sa loob ng {{years}} taon, {{months}} buwan, {{weeks}} linggo, {{days}} araw, {{hours}} oras, {{minutes}} minuto, {{seconds}} segundo",
             openElection: "Bukas na",
             closedElection: "Sarado",
+            pausedElection: "Naka-pause",
+            notStartedElection: "Hindi pa nagsisimula",
             voted: "Nakaboto",
             notVoted: "Hindi pa nakaboto",
             resultsButton: "Mga Resulta ng Balota",
@@ -1064,6 +1075,40 @@ const tagalogTranslation: TranslationType = {
                         text: "Hindi mabasa ang plan — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Hindi kilalang uri ng gawain",
+                        text: "Hindi kilalang uri ng gawain — ang uri ay task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Tinanggihan ang file ng mga gawain",
+                        text: "Tinanggihan ang file ng mga gawain — hindi pumasa sa mga pagsusuri ang mga gawain ng proyekto sa package: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Kulang o umuulit na column ng gawain",
+                        text: "Kulang o umuulit na column ng gawain — kailangan ng tab na ProjectTasks ang bawat isa sa id, kind, title, start, end nang eksaktong isang beses.",
+                    },
+                    "text-required": {
+                        lead: "Halaga ng gawain na hindi teksto",
+                        text: "Halaga ng gawain na hindi teksto — dapat teksto ang mga cell ng ProjectTasks. Isulat ang mga petsa bilang ISO 8601 timestamp na may offset, tulad ng 2027-03-01T09:00:00+01:00, para hindi ito gawing petsa ng spreadsheet.",
+                    },
+                    "too-many": {
+                        lead: "Sobrang dami ng gawain ng proyekto",
+                        text: "Sobrang dami ng gawain ng proyekto — {{message}}. Hatiin ang trabaho sa mas kaunting gawain.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos ng gawain na walang header",
+                        text: "Datos ng gawain na walang header — {{message}}. Lagyan ng header ang column na iyon o burahin ang laman.",
+                    },
+                    "unknown-column": {
+                        lead: "Hindi kilalang column ng ProjectTasks",
+                        text: "Hindi kilalang column ng ProjectTasks — ang tab na ProjectTasks ay may mga column na id, kind, title, start, end lamang. Palitan ang pangalan nito o burahin.",
+                    },
+                    "unreadable": {
+                        lead: "Hindi mabasa ang mga gawain ng proyekto",
+                        text: "Hindi mabasa ang mga gawain ng proyekto — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Dalawang beses itinakda ang report",
@@ -1073,9 +1118,17 @@ const tagalogTranslation: TranslationType = {
                         lead: "Walang kopya",
                         text: "Walang kopya — nakatakdang walang kopyang i-print ang report na {{report}}. Magtakda ng kahit isa.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template na ibang uri",
+                        text: "Template na ibang uri — ginagamit ng report na {{report}} ang template na '{{template}}', na isang template na {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Hindi kilalang halalan",
                         text: "Hindi kilalang halalan — tungkol sa halalang '{{election}}' ang report na {{report}}, na wala sa plan na ito.",
+                    },
+                    "unknown-template": {
+                        lead: "Hindi kilalang template",
+                        text: "Hindi kilalang template — ginagamit ng report na {{report}} ang template na '{{template}}', na wala sa Templates sheet ng workbook.",
                     },
                     "unsupported-format": {
                         lead: "Hindi available ang format",
@@ -1162,10 +1215,6 @@ const tagalogTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Kailangan ang katugmang receiver",
                         text: "Kailangan ang katugmang receiver — hindi maipapatupad ng receiver na ito ang ‘{{action}}’. Nananatili ang patakaran sa workbook at plano. Para gumawa ng delivery, gumamit ng Architect at receiver na sumusuporta sa pagpirma para sa manual na beripikasyon.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Kailangan ng bagong Architect ang workbook",
-                        text: "Kailangan ng bagong Architect ang workbook — itinatago ng workbook ang signing policy na ito sa mga sheet na binabalewala ng mas lumang Architect. Buksan muli mula sa blueprint.json o sa delivery zip para mapanatili ito.",
                     },
                 },
                 "threshold": {

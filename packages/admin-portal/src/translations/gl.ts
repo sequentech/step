@@ -73,14 +73,35 @@ const galegoTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importar deste paquete",
+                help: "O que a previsualización e a aplicación importan de verdade. Unha parte desmarcada non se previsualiza nin se cambia neste cliente, aínda que o paquete a traia, e o resultado indícaa como omitida. Cambiar isto descarta a previsualización actual.",
+                section: "Importar {{section}}",
+                trusteesHelp:
+                    "Desmarcado por defecto. Mentres o estea, non se rexistra nin se cambia ningunha autoridade nin chave de autoridade, e os administradores que o paquete asigna a unha autoridade bloquean a previsualización.",
+                needsEvent: "Require o evento electoral: seleccione antes a súa importación.",
+                census: "Importar o censo do evento electoral",
+                censusHelp:
+                    "Vai co evento electoral: o evento asinado impórtase completo, así que o seu censo non se pode importar nin deixar fóra por separado.",
+                summary: "Impórtanse {{selected}} de {{available}} seccións",
+                summarySkipped: "Omitidas: {{sections}}",
+                summaryAll: "Impórtanse todas as seccións que trae o paquete",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Omitida",
+                },
+            },
             reset: {
                 title: "Zona de perigo",
                 explain:
                     "Restablecer devolve este inquilino a como estaba antes do seu primeiro paquete de configuración: elimínanse os seus eventos electorais, votantes, axustes importados, contas de persoal e os ficheiros que usan, para poder importar de novo o paquete e a súa lista de asinantes. Consérvanse o rexistro propio do inquilino e a constancia deste restablecemento.",
                 unfinished:
                     "Un restablecemento deste inquilino non rematou. O inquilino non admite cambios ata que remate: execútao de novo para rematalo.",
-                noBaselineHint:
-                    "O restablecemento está dispoñible para inquilinos que non tiñan ningún evento electoral cando se subiu o seu primeiro paquete de configuración, despois de introducir esta función.",
+                noBaseline:
+                    "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral. Un restablecemento devólveo ao estado dun inquilino recén creado.",
                 open: "Restablecer inquilino…",
                 finish: "Rematar o restablecemento…",
                 dialogTitle: "Restablecer o inquilino",
@@ -90,6 +111,8 @@ const galegoTranslation: TranslationType = {
                 succeeded:
                     "O inquilino restableceuse. Podes importar de novo o paquete de configuración e a súa lista de asinantes.",
                 failed: "O restablecemento non rematou. O inquilino segue bloqueado ata que remate un: execútao de novo.",
+                failedUnchanged:
+                    "O restablecemento rexeitouse antes de cambiar nada: o inquilino non está bloqueado.",
                 previewFailed: "Non se puido ler que borraría un restablecemento.",
                 retry: "Tentar de novo",
                 unknown:
@@ -98,30 +121,55 @@ const galegoTranslation: TranslationType = {
                 willDelete:
                     "Eliminaranse {{events}} evento(s) electoral(is) e {{rows}} rexistro(s), cos seus votantes, papeletas, rexistros, ficheiros e dominios de acceso. Non se pode desfacer.",
                 keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
-                freshLogin:
-                    "Inicia sesión de novo para confirmar a túa identidade antes de restablecer.",
-                signIn: "Iniciar sesión de novo",
+                keepsNewTenant:
+                    "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal creadas antes do seu primeiro paquete de configuración. Os seus axustes, a súa imaxe e os grupos e textos de inicio de sesión volven aos dun inquilino novo.",
+                gold: "Para restablecer hai que verificar con Gold: confirmas co teu segundo factor (código da aplicación de autenticación ou chave de acceso). Cando volvas, o restablecemento comeza se aínda está permitido.",
+                goldIncomplete:
+                    "A verificación con Gold non se completou, así que non se restableceu nada. Verifica de novo con Gold para restablecer.",
+                confirmWithGold: "Verificar con Gold e restablecer",
                 erasePhrase:
-                    "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
-                confirmLabel: "Escribe {{slug}} para confirmar",
+                    "Emitíronse papeletas ou seláronse urnas. Para borralas tamén, escribe {{phrase}}",
+                otherTenants:
+                    "Este é o inquilino de administración. Os demais inquilinos consérvanse tal como están e seguen funcionando. Para borrar algúns deles con este restablecemento, con todo o que conteñen, márcaos:",
+                deleteTenant:
+                    "Borrar {{slug}}: {{events}} evento(s) electoral(es), {{rows}} rexistro(s) gardado(s)",
+                tenantRefusals: "Non se pode borrar agora: {{reasons}}",
+                deletesTenants:
+                    "O restablecemento tamén borra {{count}} inquilino(s), con todo o que conteñen. Non se pode desfacer.",
+                deleteTenantLabel: "Escribe {{slug}} para borrar este inquilino",
+                confirmLabel: "Escribe {{phrase}} para confirmar",
+                votingOpenIn: "Aberta en: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} papeleta(s) emitida(s), {{sealed}} urna(s) selada(s)",
+                ballotsInDeletedEvents:
+                    "Eventos electorais eliminados: {{cast}} papeleta(s) emitida(s)",
                 confirm: "Restablecer inquilino",
                 cancel: "Cancelar",
                 close: "Pechar",
                 noTask: "O servidor non devolveu a tarefa de restablecemento.",
                 refusal: {
                     disabled: "Os restablecementos están desactivados neste despregamento.",
-                    super_admin_tenant:
-                        "O inquilino de administración non se pode restablecer mentres existan outros inquilinos.",
-                    no_baseline:
-                        "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral.",
+                    other_tenant: "Inquilino {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "Configurouno o operador do despregamento ({{tables}}), así que non se pode borrar.",
                     nothing_to_reset: "Aínda non se importou nada neste inquilino.",
                     task_running: "Agarda a que remate a tarefa en curso: {{name}}.",
                     voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",
                     locked_down: "{{event}} está bloqueado.",
                     ballots:
-                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Este despregamento non permite borralas.",
+                        "Emitíronse papeletas ({{cast}}) ou seláronse urnas ({{sealed}}). Este despregamento non permite borralas.",
                     ballots_overridable:
-                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Escribe a frase de abaixo para borralas tamén.",
+                        "Emitíronse papeletas ({{cast}}) ou seláronse urnas ({{sealed}}). Escribe a frase de abaixo para borralas tamén.",
+                    ballots_unknown:
+                        "Agora non se poden contar as súas papeletas, así que non se sabe que borraría eliminalo. Téntao máis tarde.",
+                    caller_access: {
+                        groups_deleted:
+                            "A túa conta obtén acceso de grupos que o restablecemento elimina ({{groups}}). Pídelle a un administrador con acceso de grupos que se conservan que restableza o inquilino.",
+                        roles_lost:
+                            "A túa conta perdería roles que agora lle dan os seus grupos ({{roles}}). Pídelle a un administrador que conserve eses roles que restableza o inquilino.",
+                        emails_held:
+                            "Hai usuarios con correos que eran doutros usuarios antes da primeira importación ({{emails}}), e o restablecemento non pode liberalos. Cambia os correos deses usuarios e volve restablecer.",
+                    },
                 },
             },
         },
@@ -140,6 +188,18 @@ const galegoTranslation: TranslationType = {
             run: "Executar verificación",
             running: "Verificando preparación…",
             error: "Non se puido completar a verificación. Revise o rexistro antes de tentalo de novo; a resposta pode terse perdido tras rexistrar a evidencia.",
+            refused: "O servidor rexeitou a verificación antes de rexistrar nada.",
+            labels: {
+                preflight:
+                    "Non ten as etiquetas de permiso: {{labels}}. A verificación sería rexeitada, así que aínda non se pode executar.",
+                list: "Eleccións ás que non ten acceso",
+                election: "{{election}} ({{event}}): etiqueta {{label}}",
+                fix: "Pida a un xestor de usuarios que conceda {{labels}} a este administrador (Usuarios, Etiquetas de permiso) e volva iniciar sesión.",
+                refused:
+                    "Non ten as etiquetas de permiso: {{labels}}. A verificación rexeitouse antes de rexistrar nada.",
+                refusedUnnamed:
+                    "Non ten as etiquetas de permiso de todas as eleccións dos dous eventos. A verificación rexeitouse antes de rexistrar nada.",
+            },
             downloadError: "Non se puido descargar o informe. Ténteo de novo.",
             success:
                 "Preparación verificada. Rexistrouse evidencia asinada no rexistro do evento oficial.",
@@ -152,6 +212,22 @@ const galegoTranslation: TranslationType = {
             noDetail: "O servidor non deu máis detalle sobre esta comprobación.",
             reasons: "Por que fallou",
             noArea: "ningunha área ou unha área descoñecida",
+            peer: {
+                ambiguous:
+                    "Varios eventos teñen o id externo {{externalId}}, así que non se preseleccionou ningún. Escolla o evento correcto polo seu ID.",
+                refused:
+                    "{{event}} non pode ser o evento {{slot}} desta comparación: {{reason}}. Escolla outro evento ou outra comparación.",
+                signed: "o seu paquete asinado importouno como {{role}}",
+                externalId: "o seu id externo {{externalId}} identifícao como {{role}}",
+                pending:
+                    "Lendo como importaron ambos eventos os seus paquetes asinados. A comparación poderá executarse cando se coñeza.",
+                unresolved:
+                    "Non se puido ler como importaron estes eventos os seus paquetes asinados, así que a comparación non se pode executar. Ténteo de novo ou escolla outro evento.",
+                roles: {
+                    finalTest: "unha proba final",
+                    ert: "un ensaio ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparación",
                 readOnly:
@@ -252,15 +328,19 @@ const galegoTranslation: TranslationType = {
                 voting_started: "{{scope}}: a canle {{channel}} está en {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: a canle {{channel}} ten datas de votación rexistradas.",
+                lifecycle_unverifiable:
+                    "{{scope}} non ten papeletas nin estado de votación, ou ten un que o seu ciclo de vida non pode producir: non se pode verificar se tivo votación.",
                 no_elections: "O evento {{event}} non ten eleccións.",
                 publication_missing: "O evento {{event}} non ten ningunha publicación activa.",
                 publication_mismatch:
-                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non coinciden con todos os deseños da súa configuración asinada.",
+                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non son exactamente os deseños asinados das eleccións que publican.",
                 publication_empty:
                     "Os deseños de papeleta publicados do evento {{event}} non se puideron comprobar cunha configuración asinada.",
-                channels_open: "O evento de proba aínda ten canles de votación sen pechar.",
+                channels_open: "{{scope}} abriu a votación e aínda non rematou de pechala.",
                 seal_at_close_off: "O evento de proba non sela as urnas ao peche.",
-                no_expected_boxes: "A publicación do evento de proba non espera ningunha urna.",
+                no_expected_boxes: "{{scope}} non ten ningunha urna que selar.",
+                no_election_voted:
+                    "Ningunha elección do evento {{event}} chegou a abrir a votación.",
                 boxes_unsealed:
                     "A elección {{election}} do evento de proba ten {{unsealed}} urnas sen selar.",
             },
@@ -400,13 +480,17 @@ const galegoTranslation: TranslationType = {
                 deleted: "Eliminouse «{{title}}».",
                 archived: "Proxecto arquivado.",
                 restored: "Proxecto restaurado.",
+                minSpan:
+                    "Unha tarefa non pode durar menos dun minuto. O seu fin segue despois do inicio.",
+                moveConflict:
+                    "«{{title}}» non se moveu: {{actor}} cambiouna mentres tanto. A liña de tempo amosa agora a súa versión.",
             },
             panel: {
                 details: "Detalles da tarefa",
                 edit: "Editar tarefa",
                 add: "Engadir tarefa",
                 close: "Pechar os detalles da tarefa",
-                hint: "Selecciona unha tarefa na liña de tempo para ver aquí os seus detalles.",
+                hint: "Selecciona unha tarefa na liña de tempo para ver os seus detalles baixo a súa fila.",
                 noTasks: "Este proxecto aínda non ten tarefas.",
             },
             conflict: {
@@ -472,6 +556,8 @@ const galegoTranslation: TranslationType = {
                 toFix_other: "{{count}} campos por corrixir",
                 save: "Gardar",
                 delete: "Eliminar",
+                scheduleNote:
+                    "Esta tarefa vén da programación dun paquete. A próxima importación da programación restablece o seu título, tipo e datas.",
             },
             validation: {
                 title: "Introduce un título de como máximo 200 caracteres.",
@@ -504,16 +590,26 @@ const galegoTranslation: TranslationType = {
                 tasks_other: "{{count}} tarefas",
                 empty: "Aínda non hai tarefas.",
                 editHelp:
-                    "Sinala ou enfoca unha tarefa para ver un resumo; selecciónaa para editala abaixo. Arrastra unha barra ou usa ← → para movela 24 horas; engade Maiús para cambiar o fin.",
+                    "Sinala ou enfoca unha tarefa para ver un resumo; selecciónaa para editala baixo a súa fila, ou preme F2 para renomeala. Arrastra unha barra ou usa ← → para movela 24 horas; arrastra o seu bordo de inicio ou de fin, ou engade Maiús ás frechas, para cambiar un extremo.",
                 viewHelp:
                     "Sinala ou enfoca unha tarefa para ver un resumo. Selecciónaa para ver os seus detalles abaixo.",
                 touchEditHelp:
-                    "Toca unha tarefa para editala abaixo, ou arrastra unha barra para movela días enteiros.",
+                    "Toca unha tarefa para editala baixo a súa fila. Arrastra unha barra para movela días enteiros, ou o bordo dunha barra seleccionada para cambiar o seu inicio ou o seu fin.",
                 touchViewHelp: "Toca unha tarefa para ver os seus detalles abaixo.",
                 taskLabel: "{{title}}, de {{start}} a {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, fito o {{at}}, {{status}}",
-                previewEdit: "Fai clic ou preme Intro para editar",
+                previewEdit: "Fai clic ou preme Intro para editar, F2 para renomear",
                 previewView: "Fai clic ou preme Intro para ver os detalles",
+                resizeStart: "Arrastra para cambiar o inicio",
+                resizeEnd: "Arrastra para cambiar o fin",
+                renameLabel: "Renomear «{{title}}». Intro garda, Escape cancela.",
+                addTask: "Nova tarefa",
+                addMilestone: "Novo fito",
+                untitled: "Sen título",
+                unsaved: "sen gardar",
+                unsavedLabel: "{{label}}; cambios sen gardar, título «{{title}}»",
+                fromSchedule: "Da programación",
+                dragReadout: "Solta para gardar. Escape cancela.",
             },
         },
         philippinePassport: "Pasaporte filipino",
@@ -523,6 +619,7 @@ const galegoTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando o provedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importacións de actas de escrutinio",
             subtitle:
@@ -748,7 +845,7 @@ const galegoTranslation: TranslationType = {
                         "O evento oficial nunca abriu a votación e non ten votos nin sesións de reconto.",
                     publication: "A publicación oficial coincide coa súa configuración asinada.",
                     tested_finished:
-                        "As canles de votación do evento probado están pechadas e todas as urnas previstas están seladas.",
+                        "Cada elección probada que abriu a votación está pechada e as súas urnas están seladas; as eleccións sen usar non o precisan.",
                 },
                 fields: {
                     report: "Informe de preparación",
@@ -979,7 +1076,10 @@ const galegoTranslation: TranslationType = {
                     adminKey: "Clave de administración de {{name}}",
                     systemOnly: "Só a clave de sistema do rexistro",
                     systemSignature: "Sinatura do sistema",
-                    approverKeyFingerprint: "Pegada dixital da chave de quen aprobou",
+                    approverKeyFingerprint:
+                        "Pegada dixital SHA-256 da chave pública de quen aprobou",
+                    approverKeyFingerprintDetail:
+                        "Tal como a rexistrou esta aprobación. Non é a pegada do certificado, a sinatura, unha chave en uso hoxe nin a sinatura do sistema do rexistro.",
                     publicKey: "Clave de administración publicada",
                 },
             },
@@ -1021,6 +1121,17 @@ const galegoTranslation: TranslationType = {
                 username: "Nome de usuario",
                 election: "Elección",
                 area: "Área",
+                filters: {
+                    all: "Todos",
+                    countries: "Países",
+                    accountKind: "Tipo de conta",
+                    tallyAuthorization: "Só autorizacións de escrutinio e peche (sinaturas SBEI)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Votantes",
+                    },
+                },
                 withElectionEvents: "Incluír as entradas desta conta en cada evento electoral",
                 rowsNameLog: "As filas dos eventos electorais indican o seu rexistro.",
                 recorded: "A propia exportación queda rexistrada neste rexistro.",
@@ -1036,6 +1147,7 @@ const galegoTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Creado desde",
+                reference: "Código de referencia",
                 createdTo: "ata",
                 statementTimestampFrom: "Marca de tempo da declaración desde",
                 statementTimestampTo: "Marca de tempo da declaración ata",
@@ -1077,7 +1189,7 @@ const galegoTranslation: TranslationType = {
                 MonitoringConfigChanged: "Configuración da monitorización cambiada",
                 SigningRequestCreated: "Solicitude de sinatura creada",
                 SigningCertificateOpenFailed: "Non se puido abrir o certificado de sinatura",
-                SigningRequestSigned: "Aprobación asinada",
+                SigningRequestSigned: "Solicitude de sinatura asinada",
                 SigningSignatureRefused: "Sinatura rexeitada",
                 SigningCertificateRegistered: "Certificado de sinatura rexistrado",
                 SigningHandover: "Sinatura traspasada",
@@ -1730,6 +1842,35 @@ const galegoTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    title: "Setup locked since {{date}}",
+                    titleUnknown: "Setup locked",
+                    lockedList:
+                        "Locked: generating new ballot publications, signing rules, lifecycle policies, monitoring settings, schedule changes other than voting, deleting the event.",
+                    hiddenList:
+                        "Hidden during lockdown: areas, texts, messaging and the Publish tab.",
+                    stillWorks:
+                        "Still works: voting (online and kiosk), voters and approvals, opening/closing/extending voting, keys, tally, reports.",
+                    endsAt: "Ends {{date}}.",
+                    noEnd: "No end scheduled.",
+                    endAction: "End lockdown…",
+                    endDialogTitle: "End lockdown",
+                    endNowOption: "Now",
+                    endAtOption: "At a date and time",
+                    endConfirm:
+                        "Setup becomes editable again. This is logged. No approval is required.",
+                    endContinue: "Choose date and time…",
+                    now: {
+                        start: "Bloquear agora",
+                        end: "Rematar o bloqueo agora",
+                        startConfirm:
+                            "Bloquear agora este evento electoral? A súa configuración (papeletas, áreas, contendas, candidatos, configuración e regras de sinatura) conxélase en segundos. As aprobacións, os votantes, as datas de votación, as claves e o reconto seguen dispoñibles.",
+                        endConfirm:
+                            "Rematar agora o bloqueo deste evento electoral? A súa configuración volve ser editable en segundos.",
+                        startOk: "Bloquear",
+                        endOk: "Rematar o bloqueo",
+                        startScheduled: "Bloqueo programado para agora; aplícase en segundos.",
+                        endScheduled: "Fin do bloqueo programado para agora; aplícase en segundos.",
+                    },
                     scheduleEnd: "Programar o fin do bloqueo",
                     replaceEnd: "Cambiar o fin programado",
                     cancelEnd: "Cancelar o fin programado",
@@ -2554,6 +2695,8 @@ const galegoTranslation: TranslationType = {
                 "admin-dashboard-view": "Vista del Panel de Administración",
                 "monitoring-view": "Ver Paneis de Monitorización",
                 "monitoring-configure": "Configurar Paneis de Monitorización",
+                "monitoring-helpdesk-write":
+                    "Rexistrar incidencias de soporte e cambiar o seu estado",
                 "election-event-signatures-tab": "Lapela Sinaturas do Evento Electoral",
                 "signing-rules-read": "Sinaturas: ver accións protexidas",
                 "signing-rules-write": "Sinaturas: editar accións protexidas",
@@ -2570,6 +2713,7 @@ const galegoTranslation: TranslationType = {
                 "sign-close-voting": "Asinar: pechar a votación",
                 "sign-generate-election-returns": "Asinar: xerar actas electorais",
                 "sign-generate-reports": "Asinar: xerar outros informes electorais",
+                "sign-generate-vvpat": "Asinar: xerar o VVPAT",
                 "sign-transmit-results": "Asinar: transmitir resultados",
                 "sign-approve-voter": "Asinar: aprobar unha solicitude de inscrición",
                 "sign-authorize-manual-verification":
@@ -2893,10 +3037,23 @@ const galegoTranslation: TranslationType = {
                 subtitle: "Editar configuración do Evento Programado.",
                 delete: "¿Estás seguro de que queres eliminar este Evento Programado?",
             },
+            lockedNote: "Locked: only voting rows can be changed.",
             fields: {
                 electionId: "Elección",
                 eventProcessor: "Tipo",
                 stoppedAt: "Detido o",
+                status: "Status",
+                statusKind: {
+                    pending: "Pending",
+                    ran: "Ran",
+                    refused: "Rexeitado",
+                    skipped: "Sen cambios",
+                    mixed: "Resultados mixtos",
+                    unknownOutcome: "Tentado (resultado descoñecido)",
+                    cancelled: "Cancelled",
+                    overdue: "Overdue",
+                },
+                predictedOutcome: "Predicted outcome",
                 scheduledDate: "Programado para",
             },
         },
@@ -2923,6 +3080,9 @@ const galegoTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Verificación Manual",
                 PARTICIPATION_REPORT: "Informe de Participación",
                 OV_WHO_VOTED: "Lista de votantes que votaron",
+                ENROLLMENT_STATUS: "Lista de estado da inscrición",
+                CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmisión",
                 STATISTICAL_REPORT: "Informe Estatístico",
                 OVCS_EVENTS: "Monitorización de Votación no Estranxeiro - Eventos OVCS",
                 AUDIT_LOGS: "Rexistros de Auditoría",
@@ -3363,7 +3523,7 @@ const galegoTranslation: TranslationType = {
                 hsmUnavailable:
                     "O HSM non puido abrir agora o teu ficheiro de custodia. Téntao de novo nuns minutos.",
                 wrongFile:
-                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves.",
+                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves. Sube {{filename}}.",
                 custodyMismatch:
                     "Este ficheiro non corresponde ao xeito en que o teu custodio garda as claves. Carga o ficheiro de custodia que descargaches na cerimonia de claves.",
                 sealedKeysPending:
@@ -3424,7 +3584,15 @@ const galegoTranslation: TranslationType = {
                 filterTrustees: "Filtrar Autoridades",
                 errorPermisionLabels:
                     "Non se pode crear a cerimonia de chaves: falta unha ou máis etiquetas de permisos.",
+                errorAllElectionsPermissionLabels:
+                    "Escolle unha elección: os usuarios con etiquetas de permisos non poden crear unha cerimonia de chaves para todas as eleccións.",
+                errorTrusteeRunnerNotRegistered:
+                    "Non se creou a cerimonia de chaves: o executor HSM dun ou máis dos custodios seleccionados aínda non rexistrou as súas chaves actuais (por exemplo, tras un reinicio do tenant). Os executores rexístranse de novo sós en poucos minutos: agarda e volve crear a cerimonia de chaves.",
+                errorTenantResetting:
+                    "Non se creou a cerimonia de chaves: este tenant estase a reiniciar. Agarda a que remate o reinicio e volve crear a cerimonia de chaves.",
                 automaticCeremonyToggle: "Ceremonia automática",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
@@ -3514,6 +3682,39 @@ const galegoTranslation: TranslationType = {
                     incomplete: "Faltan publicacións necesarias no taboleiro.",
                 },
                 download: "Descargar as evidencias",
+                actions: "Accións de verificación",
+                inclusion: {
+                    title: "Comprobar a inclusión dunha papeleta",
+                    close: "Pechar",
+                    description:
+                        "Introduce o ID de papeleta impreso no recibo dun votante, ou o hash completo da papeleta, para comprobar se a súa papeleta está entre as entradas que este reconto rexistrou ter contado. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
+                    ballotId: "ID de papeleta",
+                    check: "Comprobar a inclusión",
+                    checking: "Comprobando as entradas do reconto…",
+                    included:
+                        "Incluída: cada área de contenda deste reconto á que pertence a papeleta cóntaa, no selo da urna desde o que o reconto rexistrou contar, nas entradas asinadas dos seus taboleiros de reconto, ou en ambos. Un selo por si só mostra a pertenza ao manifesto conxelado do selo, non que a papeleta chegase aos taboleiros dos custodios.",
+                    absent: "Non incluída: ningunha área de contenda deste reconto á que pertence a papeleta a conta, segundo o selo da urna desde o que o reconto rexistrou contar, segundo as entradas asinadas completas dos seus taboleiros de reconto, ou segundo ambos. Un selo por si só mostra unicamente que o manifesto conxelado do selo non lista a papeleta como contada, non que se buscase nos taboleiros dos custodios nin que non estea neles.",
+                    malformed:
+                        "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",
+                    unavailable: {
+                        unresolved:
+                            "Non se pode comprobar a inclusión: esta referencia non identifica unha única papeleta das eleccións e áreas deste reconto, nin mediante un único recibo asinado auténtico nin, para un hash completo cos recibos desactivados, como unha única papeleta emitida directamente con ese hash.",
+                        not_cast:
+                            "Non se pode comprobar a inclusión: a papeleta con este ID recibiuse pero nunca se emitiu.",
+                        not_electoral:
+                            "Non se pode comprobar a inclusión: este reconto é un informe de inicialización, que non conta papeletas emitidas.",
+                        sealed: "Non se pode comprobar a inclusión: esta papeleta está selada coa clave HSM do evento electoral e este reconto non gardou un selo de urna co que comprobala.",
+                        inconsistent:
+                            "Non se pode comprobar a inclusión: os rexistros das entradas deste reconto non coinciden entre si. Comunícao aos auditores da elección.",
+                        partial:
+                            "Non se pode confirmar a inclusión: só algunhas das preguntas desta papeleta están entre as entradas deste reconto.",
+                        no_evidence:
+                            "Non se pode comprobar a inclusión: este reconto non gardou un rexistro das súas entradas co que comprobala.",
+                        incomplete:
+                            "Non se pode comprobar a inclusión: o rexistro das entradas deste reconto está incompleto, así que non se pode concluír a ausencia.",
+                        error: "Non se puido comprobar a inclusión. Téntao máis tarde.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar no sitio web de resultados",
@@ -3659,6 +3860,7 @@ const galegoTranslation: TranslationType = {
                 "Carga a túa Sinatura para asinar o Paquete de Transmisión. Esta é unha operación opcional.",
             exportElectionArea: "Enviar Paquete de Transmisión para a Área '{{name}}'",
             generateReport: "Generar {{name}}",
+            downloadVvpat: "Descargar VVPAT",
             templateTitle: "Modelo de Resultados",
             templateSubTitle: "Sobrescribir opcionalmente o modelo de resultados.",
             keysCeremonyTitle: "Cerimonia de Chaves",
@@ -3955,12 +4157,28 @@ const galegoTranslation: TranslationType = {
                     "Este borrador é só para revisar o deseño. Aínda non ten claves electorais oficiais: os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique despois da cerimonia de claves.",
                 notPublished:
                     "Este borrador non está publicado: os votantes non poden recibilo ata que se publique.",
+                designPublish: "Publicar o deseño (non apto para votar)",
+                designPublishedTitle: "Deseño publicado — non apto para votar",
+                designPublished:
+                    "O deseño aprobado queda rexistrado como publicado antes da cerimonia de claves. Os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
+                designPublishWaiting:
+                    "A publicación do deseño agarda {{count}} sinaturas (solicitude {{code}}).",
+                designPublishFailed: "Non se puido publicar o deseño.",
+                listColumn: "Deseño",
             },
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunhas eleccións seguen pechadas",
+                publicationTitle_one: "{{count}} elección non está nesta publicación",
+                publicationTitle_other: "{{count}} eleccións non están nesta publicación",
                 ballotBoxSealPolicy:
                     "{{name}} segue pechada: a súa votación pechouse e Selar ao pechar fai que o peche sexa definitivo.",
+                keysCeremonyMissing:
+                    "{{name}} aínda non ten cerimonia de chaves. Realice a súa cerimonia de chaves e despois volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
+                keysCeremonyUnfinished:
+                    "A cerimonia de chaves de {{name}} non rematou. Cando remate, volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
+                noPublishedBallots:
+                    "{{name}} non se abriu: non ten papeletas publicadas. Cando se publiquen as súas papeletas, iníciea desde a súa propia lapela Publicar.",
                 other: "{{name}} quedou como estaba ({{reason}}).",
             },
             dialog: {
@@ -4061,6 +4279,17 @@ const galegoTranslation: TranslationType = {
                 published: "Papeleta publicada",
                 change_status: "Estado da elección cambiado",
             },
+            startNeedsPublication: {
+                event: "Para iniciar a votación cómpre unha publicación do evento: publique primeiro o evento ou inicie cada elección desde a súa propia lapela Publicar.",
+                election:
+                    "Para iniciar a votación cómpre unha publicación desta elección: publíquea primeiro.",
+            },
+            initializeNeedsKeysCeremony: "Execute primeiro a cerimonia de chaves desta elección.",
+            postPaused: {
+                column: "Estado",
+                post: "En pausa",
+                event: "En pausa a nivel do evento",
+            },
             sealRefusals: {
                 startAgain:
                     "A votación non pode volver comezar: con Selar ao pechar, a votación que xa se pechou segue pechada e as súas urnas están seladas.",
@@ -4150,6 +4379,14 @@ const galegoTranslation: TranslationType = {
                     "O total de votos non válidos ({{totalInvalid}}) debe ser igual aos votos non válidos implícitos ({{implicitInvalid}}) máis os votos non válidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "O total de votos ({{totalVotes}}) debe ser igual ao total de votos válidos ({{totalValidVotes}}) máis o total de votos non válidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este reconto ({{count}}) é maior do que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Os votos das candidaturas suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Os votos non válidos implícitos máis os explícitos suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "O total de votos válidos máis o total de votos non válidos suma {{count}}, máis do que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "O algoritmo de reconto desta pregunta ({{countingAlgorithm}}) non se recoñece, polo que non se pode determinar o número permitido de votos de candidatos. Revise a configuración da pregunta.",
                 blankBallotsInconsistent:
@@ -4287,17 +4524,23 @@ const galegoTranslation: TranslationType = {
                 type: "Tipo",
                 communicationMethod: "Método",
                 reportOptions: "Opciones de Informe",
+                activityLogsReportOptionsHint:
+                    'Rexistros de actividade: "country" conserva só as entradas dun país (o seu nome ou id de área) e "account_kind" só as de "SBEI", "OFOV" ou "VOTER". "log_view": "TALLY_AUTHORIZATION" imprime cada escrutinio e peche da votación coas sinaturas da SBEI que o autorizaron. Omíteos para conservar todas as entradas do informe.',
             },
             type: {
                 CREDENTIALS: "Credenciales",
                 INITIALIZATION_REPORT: "Informe de Inicialización",
                 ELECTORAL_RESULTS: "Resultados Electorales",
                 BALLOT_IMAGES: "Imágenes de Boletas",
+                VVPAT: "VVPAT (rastro de auditoría en papel)",
                 BALLOT_RECEIPT: "Recibo de Voto",
                 ACTIVITY_LOGS: "Registros de Actividades",
                 MANUAL_VERIFICATION: "Verificación Manual",
                 PARTICIPATION_REPORT: "Informe de Participación",
                 OV_WHO_VOTED: "Lista de votantes que votaron",
+                ENROLLMENT_STATUS: "Lista de estado da inscrición",
+                CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmisión",
             },
             method: {
                 email: "Correo",
@@ -4452,6 +4695,7 @@ const galegoTranslation: TranslationType = {
                 review: "Revisar a inscrición",
                 openRecord: "Abrir a inscrición",
                 seeRule: "Ver a regra que decidiu",
+                middleFromRegistry: "Segundo nome do censo",
                 unnamed: "Solicitante sen nome",
                 waiting: "Leva {{time}} agardando",
                 applied: "Solicitada o {{date}}",
@@ -4501,6 +4745,37 @@ const galegoTranslation: TranslationType = {
                 },
             },
             review: {
+                policyTag: "Enviada a unha persoa pola política deste evento",
+                registryNow: "Rexistro agora",
+                alreadyEnrolledBy: "Xa inscrito · {{source}}",
+                middleNameOcr: "Lido do pasaporte (nivel {{tier}})",
+                postWithArea: "{{post}} (área {{area}})",
+                recorded: {
+                    title: "Ao inscribirse ({{date}})",
+                    help: "O que viron as regras de aprobación ao decidir. O rexistro pode ter cambiado desde entón.",
+                    decided: "As regras decidiron",
+                },
+                registryChanged: {
+                    title: "O rexistro cambiou despois de decidirse esta inscrición",
+                    NOW_MATCHES: "{{voter}} ten agora todos os datos comparados desta inscrición.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} xa non ten todos os datos comparados desta inscrición.",
+                    NO_LONGER_MATCHES_unknown:
+                        "A consulta actual do rexistro non devolveu ningún votante con todos os datos comparados desta inscrición.",
+                    ENROLLED_CHANGED:
+                        "Se {{voter}} xa está inscrito cambiou desde que decidiron as regras.",
+                    nowEnrolled: "Agora xa está inscrito.",
+                    editedBy: "Editado por última vez por {{user}} o {{date}}.",
+                    someone: "un administrador",
+                    openLog: "Ver edicións de votantes en Rexistros",
+                    recheck:
+                        "A decisión de enriba usou o rexistro tal como era entón; aprobar ou rexeitar agora usa o rexistro tal como é.",
+                },
+                enrolledBy: {
+                    attributes_one: "{{attributes}} establecido",
+                    attributes_other: "{{attributes}} establecidos",
+                    application: "inscrición aprobada o {{date}}",
+                },
                 loadError: "Non se puido cargar a inscrición.",
                 applied: "Solicitada o {{date}}",
                 waiting: "Leva {{time}} agardando",
@@ -4510,6 +4785,10 @@ const galegoTranslation: TranslationType = {
                 ruleLast: "Última regra da versión {{version}} da matriz",
                 seeRule: "Ver a regra",
                 why: {
+                    policyNoVoter:
+                        "As regras rexeitárona (ningún votante coincide). A política deste evento envía esas inscricións a unha persoa.",
+                    policyRejected:
+                        "As regras rexeitárona ({{reason}}). A política deste evento envíaa a unha persoa.",
                     typedByHand:
                         "O votante escribiu os seus datos á man en lugar de escanear un documento de identidade. Estas inscricións nunca se aproban automaticamente: antes, un funcionario confirma quen é.",
                     differs_one:
@@ -4523,7 +4802,7 @@ const galegoTranslation: TranslationType = {
                     difference:
                         "en {{field}}, a inscrición di “{{enrollment}}” e o rexistro di “{{registry}}”",
                     noVoter:
-                        "Ningún votante do rexistro ten estes datos. As regras de aprobación piden que unha persoa revise esta inscrición.",
+                        "Ningún votante do rexistro tiña estes datos cando se decidiu esta inscrición.",
                     severalVoters:
                         "Máis dun votante do rexistro encaixa con esta inscrición. Unha persoa escolle o correcto.",
                     pending:
@@ -4544,6 +4823,8 @@ const galegoTranslation: TranslationType = {
                     "Non está na lista? Busque no rexistro por nome ou correo electrónico",
                 registryLoading: "Buscando no rexistro",
                 registryError: "Non se puido buscar no rexistro.",
+                registryOutOfReach:
+                    "As súas etiquetas de permisos non alcanzan o Posto desta inscrición, así que non se poden buscar os seus votantes no rexistro.",
                 noCandidates:
                     "Ningún votante do rexistro coincide. Probe a buscar por nome ou correo electrónico.",
                 candidates: "Votantes do rexistro",
@@ -4560,8 +4841,6 @@ const galegoTranslation: TranslationType = {
                 same: "Igual",
                 differs: "Distinto",
                 compareNote: "Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
-                compareJoint:
-                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos. Un pasaporte que non indica o segundo nome coincide só co nome.",
                 applicationId: "ID da solicitude",
                 supportReference: "Referencia de soporte",
                 enrolledVoter: "Votante inscrito",
@@ -4634,6 +4913,15 @@ const galegoTranslation: TranslationType = {
                 error: "Erro ao exportar as solicitudes",
             },
             matrix: {
+                noVoterPolicy: {
+                    title: "Cando ningún votante do rexistro coincide",
+                    REJECT: "A inscrición rexéitase automaticamente.",
+                    PENDING_APPROVAL:
+                        "A inscrición agarda en Aprobacións a que unha persoa decida, aínda que as regras a rexeiten.",
+                    unknown:
+                        "Ningunha inscrición indicou aínda a política deste evento. Decídena os axustes do fluxo de inscrición.",
+                    source: "Segundo a última inscrición, {{date}}.",
+                },
                 button: "Matriz de aprobación",
                 title: "Matriz de aprobación",
                 back: "Aprobacións",
@@ -4650,7 +4938,7 @@ const galegoTranslation: TranslationType = {
                 loadError: "Non se puido cargar a matriz de aprobación.",
                 compared: "Que comparamos",
                 comparedHelp:
-                    "Cada inscrición compárase co votante atopado no rexistro. Nos nomes non se teñen en conta maiúsculas, acentos nin guións; para permisos de conducir e libretas de mariño, o nome e o segundo nome compáranse xuntos.",
+                    "Cada inscrición compárase co votante atopado no rexistro. Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
                 addCompared: "Comparar outro dato",
                 rules: "Regras",
                 rulesHelp:
@@ -4683,6 +4971,10 @@ const galegoTranslation: TranslationType = {
                 },
                 test: "Probar un exemplo",
                 example: {
+                    asRecorded: "segundo se rexistrou ao inscribirse",
+                    asEdited: "no teu exemplo",
+                    policyOverride:
+                        "As regras rexeitárona; a política deste evento envía a unha persoa as inscricións sen votante coincidente.",
                     stateSample: "Inscrición de mostra",
                     sampleText:
                         "Un votante verificado do rexistro, aínda sen inscribir, con todos os datos comparados iguais.",
@@ -4700,8 +4992,6 @@ const galegoTranslation: TranslationType = {
                         "Os seus cambios só contan ao aplicalos. Ata entón a simulación usa o exemplo aplicado coas regras en pantalla.",
                     apply: "Aplicar",
                     notRecorded: "Non rexistrado",
-                    withFirstName: "Comparado co nome",
-                    notComparedForId: "Non se compara para este documento",
                     noLongerOffered: "{{id}} (xa non se ofrece)",
                     simulation: "Simulación actual",
                     rulesOnScreen: "Regras en pantalla",
@@ -4934,6 +5224,7 @@ const galegoTranslation: TranslationType = {
                 notUpdated: "Aínda sen reconto",
                 refresh: "cada {{seconds}} s",
                 export: "Exportar",
+                helpdesk: "Incidencias de soporte",
                 editDashboard: "Editar o panel",
                 preset: "Axuste predefinido de paneis",
                 reload: "Buscar cifras novas",
@@ -4979,15 +5270,19 @@ const galegoTranslation: TranslationType = {
                 helpdesk: "Soporte",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "aínda non se poden marcar as eleccións de proba",
                 CREDENTIAL_ISSUED_EVENT: "aínda non se rexistra a emisión de credenciais",
-                FINAL_TESTING_LOCKDOWN_STATE: "aínda non se rexistran as probas finais e o bloqueo",
                 ATTACK_DETECTION_FEED: "non hai ningunha fonte de detección de ataques conectada",
                 HELPDESK_INTEGRATION: "non hai ningún sistema de soporte conectado",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Os intentos con nomes de usuario non rexistrados non pertencen a ningún posto, polo que só se contan para todo o evento.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Estas cifras non inclúen os intentos con nomes de usuario non rexistrados; cóntanse para todo o evento.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -4996,6 +5291,14 @@ const galegoTranslation: TranslationType = {
                     "Debuxado coa configuración máis recente; as cifras cóntanse con ela na próxima pasada.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Debuxado coa configuración actual: a configuración coa que se contaron as cifras xa non se conserva.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionais: as deteccións cóntanse a partir dos eventos de inicio de sesión coas regras propias de Step ata que se conecte unha fonte de detección de ataques.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Cifras provisionais: incidencias rexistradas en Step ata que se conecte un sistema de soporte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionais: as deteccións cóntanse a partir dos eventos de inicio de sesión coas regras propias de Step ata que se conecte a fonte de detección de ataques de {{owner}}.",
             },
             unavailable: {
                 notConnected: "Non conectado · {{reason}}",
@@ -5097,6 +5400,55 @@ const galegoTranslation: TranslationType = {
                         "{{widget}} xa non ten a opción «{{selector}}». Recargue o panel e volva exportar.",
                     unknownOption:
                         "O valor escollido para «{{selector}}» en {{widget}} xa non se ofrece. Escóllao de novo e exporte.",
+                },
+            },
+            helpdesk: {
+                title: "Incidencias de soporte",
+                close: "Pechar",
+                saved: "Gardado. As cifras do panel actualízanse no seguinte reconto, nun máximo de {{seconds}} segundos.",
+                timeZone: "As horas están en {{timeZone}}.",
+                invalid: "Algúns valores da incidencia non se aceptan.",
+                log: {
+                    title: "Rexistrar incidencia",
+                    post: "Posto",
+                    region: "Rexión",
+                    none: "Sen especificar",
+                    category: "Categoría",
+                    categoryHelp: "Obrigatoria, como máximo {{max}} caracteres.",
+                    reference: "Referencia",
+                    referenceHelp: "A referencia da incidencia nun sistema de soporte, se a ten.",
+                    status: "Estado",
+                    submit: "Rexistrar incidencia",
+                },
+                list: {
+                    title: "Incidencias",
+                    filter: "Amosar",
+                    ALL: "Todas",
+                    PENDING: "Pendentes",
+                    RESOLVED: "Resoltas",
+                    empty: "Non hai incidencias que amosar.",
+                    loading: "Cargando incidencias",
+                    failed: "Non se puideron cargar as incidencias.",
+                },
+                columns: {
+                    reference: "Referencia",
+                    post: "Posto",
+                    region: "Rexión",
+                    category: "Categoría",
+                    status: "Estado",
+                    reported: "Notificada",
+                    resolved: "Resolta",
+                    actions: "Accións",
+                },
+                status: {
+                    OPEN: "Aberta",
+                    IN_PROGRESS: "En curso",
+                    RESOLVED: "Resolta",
+                },
+                actions: {
+                    markInProgress: "Marcar en curso",
+                    markResolved: "Marcar como resolta",
+                    reopen: "Reabrir",
                 },
             },
             editor: {
@@ -5550,7 +5902,7 @@ const galegoTranslation: TranslationType = {
                     object: "apertura da votación",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post).",
+                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post); iniciada para todo o evento electoral, abre o evento e os $t(signing.terms.posts) que lista a súa solicitude.",
                 },
                 "close-voting": {
                     label: "Pechar a votación",
@@ -5581,6 +5933,15 @@ const galegoTranslation: TranslationType = {
                     description:
                         "Iníciao o escrutinio para o Informe de Inicialización e Informes para o informe de participación. Libera o informe asinado.",
                 },
+                "generate-vvpat": {
+                    label: "Xerar o VVPAT",
+                    short: "VVPAT",
+                    permissionName: "xerar o VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Cada evento electoral",
+                    description:
+                        "Iníciase en Resultados > Accións > Descargar VVPAT. Xera o VVPAT (un comprobante en papel por papeleta) para descargalo.",
+                },
                 "transmit-results": {
                     label: "Transmitir resultados",
                     short: "Transmisión",
@@ -5591,13 +5952,13 @@ const galegoTranslation: TranslationType = {
                         "Iníciase en Escrutinio, Transmisión. Xera o paquete de resultados asinado para os seus destinos; as sinaturas completan a súa lista de sinaturas.",
                 },
                 "approve-voter": {
-                    label: "Aprobar unha solicitude de inscrición",
+                    label: "Aprobar ou rexeitar unha solicitude de inscrición",
                     short: "Aprobación da inscrición",
                     permissionName: "aprobar unha solicitude de inscrición",
                     object: "aprobación da inscrición",
                     appliesTo: "O $t(signing.terms.post) do votante",
                     description:
-                        "Na lapela Aprobacións, aproba a solicitude e emite as credenciais do votante.",
+                        "Na lapela Aprobacións, aproba a solicitude e emite as credenciais do votante, ou rexéitaa e comunícallo ao solicitante.",
                 },
                 "authorize-manual-verification": {
                     label: "Autorizar a verificación manual da identidade",
@@ -5624,6 +5985,15 @@ const galegoTranslation: TranslationType = {
                     object: "versión de configuración",
                     appliesTo: "O evento electoral",
                     description: "Iníciase en Publicar. Publica a versión de configuración.",
+                },
+                "publish-design": {
+                    label: "Publicar o deseño aprobado (non apto para votar)",
+                    short: "Publicación do deseño",
+                    permissionName: "publicar o deseño aprobado",
+                    object: "publicación do deseño",
+                    appliesTo: "O evento electoral ou un Posto",
+                    description:
+                        "Iníciase en Publicar antes da cerimonia de claves. Rexistra o deseño aprobado; os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de chave (cerimonia de chaves)",
@@ -5900,6 +6270,23 @@ const galegoTranslation: TranslationType = {
                 openDocument: "Abrir o documento",
                 configurationVersion: "Versión de configuración {{version}}",
                 configurationChanges: "Cambios nesta versión",
+                ineligible: {
+                    "no-permission": "Podes ver esta solicitude, pero non asinas esta acción.",
+                    "outside-post":
+                        "Podes ver esta solicitude, pero é dun $t(signing.terms.post) para o que non asinas.",
+                    "requester":
+                        "Iniciaches esta solicitude e a súa regra non permite asinala a quen a iniciou.",
+                    "not-the-trustee":
+                        "Podes ver esta solicitude, pero só a asina o seu fideicomisario.",
+                    "no-trustee-link":
+                        "Podes ver esta solicitude, pero non podes asinala: a túa conta non está vinculada a ningún fideicomisario.",
+                    "key-disabled":
+                        "Podes ver esta solicitude, pero non podes asinala: a túa chave gardada no servidor está desactivada.",
+                },
+                cannotComplete_one:
+                    "Esta solicitude non se pode completar: aínda precisa {{count}} sinatura, pero só {{available}} persoas máis poden asinala.",
+                cannotComplete_other:
+                    "Esta solicitude non se pode completar: aínda precisa {{count}} sinaturas, pero só {{available}} persoas máis poden asinala.",
             },
             dialog: {
                 title: "Asinar {{object}}",
@@ -6040,6 +6427,7 @@ const galegoTranslation: TranslationType = {
                     expired:
                         "Esta solicitude caducou. As sinaturas dadas para ela xa non contan. Iníciea de novo para asinar.",
                     failed: "Están todas as sinaturas, pero a acción fallou. O rexistro ten os detalles.",
+                    refused: "Están todas as sinaturas, pero a acción rexeitouse:",
                     details: "Detalles",
                     close: "Pechar o panel da solicitude",
                 },
@@ -6077,6 +6465,7 @@ const galegoTranslation: TranslationType = {
                 voter_id: "Conta do votante",
                 initiation_id: "Solicitude de verificación",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Área do votante",
                 requester_id: "Conta do persoal solicitante",
                 secret_attributes: "Nomes dos atributos protexidos",
@@ -6085,6 +6474,8 @@ const galegoTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Por que require unha persoa",
                 registry_record: "Rexistro do censo",
+                rejection_reason: "Motivo do rexeitamento",
+                rejection_message: "Mensaxe ao solicitante",
                 status: "Estado da solicitude de inscrición",
                 from: "Estado anterior",
             },
@@ -6114,6 +6505,7 @@ const galegoTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":
@@ -6141,6 +6533,7 @@ const galegoTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprobar",
+                    reject: "Rexeitar",
                 },
             },
             results: {
@@ -6149,11 +6542,26 @@ const galegoTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Abrir a solicitude de sinatura",
                 downloadSigned: "Descargar o PDF asinado",
+                sign: "Asinar",
+                awaitingChip: "Pendente {{signatures}}/{{required}}",
+                signed: "Asinado",
+                copyCode: "Copiar o código",
                 downloadReportPdf: "Descargar o PDF do informe",
                 print: "Imprimir",
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",
                 awaiting: "{{item}}: agardando sinaturas",
+                awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
+                downloadSignedItem: "Download signed {{item}} PDF",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Area {{area}}",
+                    ELECTORAL_RESULTS: "Election Results (Election Return)",
+                    ELECTORAL_RESULTS_AREA: "Election Results",
+                    INITIALIZATION_REPORT: "Initialization Report",
+                    PARTICIPATION_REPORT: "Participation Report",
+                },
                 transmission: {
                     title: "Sinaturas",
                     description:
@@ -6173,6 +6581,12 @@ const galegoTranslation: TranslationType = {
                 empty: "Non hai nada pendente da súa sinatura.",
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
+                dismiss: "Descartar",
+                dismissHint:
+                    "Agochala da miña lista. A solicitude, as súas sinaturas e as listas dos demais asinantes non cambian.",
+                showDismissed: "Amosar as descartadas ({{count}})",
+                hideDismissed: "Agochar as descartadas",
+                restore: "Volver poñela na miña lista",
                 open: "Abrir",
                 postNotice:
                     "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
@@ -6182,6 +6596,8 @@ const galegoTranslation: TranslationType = {
             notes: {
                 afterApproval: "Despois da aprobación",
                 afterApprovalValue: "Emítense as credenciais do votante e envíanselle",
+                afterRejection: "Despois do rexeitamento",
+                afterRejectionValue: "Rexéitase a solicitude e avísase ao solicitante",
                 custodyProof: "O seu proba de custodia",
                 custodyProofChecked: "Comprobado: é o seu proba de custodia para esta cerimonia",
                 recordedIn: "Anótase en",
@@ -6202,18 +6618,20 @@ const galegoTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Prazo de peche asinado",
-                deadline: "{{election}}: {{time}} · autorizado pola configuración {{code}}.",
-                explanation:
-                    "Este prazo asinado segue sendo vinculante aínda que se cambie ou elimine o calendario editable. O planificador pecha as canles autorizadas que aínda estean abertas.",
+                title: "Peche automático en {{election}}",
+                notice: "A votación péchase automaticamente o {{time}} (peche asinado na configuración {{code}} por {{signers}}). Cambiar o calendario non o move: cómpre unha nova configuración asinada.",
+                noticeNoSigners:
+                    "A votación péchase automaticamente o {{time}} (configuración {{code}}). Cambiar o calendario non o move: cómpre unha nova configuración.",
+                channels: "Canles: {{channels}}.",
                 reached:
-                    "Este prazo asinado xa venceu. Comprobe o estado actual da votación e o rexistro de auditoría; aínda non se rexistrou o seu procesamento.",
-                processed: "Prazo de peche asinado procesado ás {{time}}.",
-                signedAt: "Prazo asinado: {{time}}.",
-                channels: "Canles que seguen cubertas por este prazo: {{channels}}.",
-                result: "Consulte o estado da votación e o rexistro de auditoría para coñecer os cambios reais e o resultado completo.",
+                    "Esta hora xa pasou, pero aínda non se rexistrou o peche. Comprobe o estado da votación e o rexistro de auditoría.",
+                processed: "O peche asinado executouse o {{time}}",
+                result: "Estaba previsto para o {{time}} (asinado na configuración {{code}} por {{signers}}). O estado da votación e o rexistro de auditoría mostran que cambiou.",
+                resultNoSigners:
+                    "Estaba previsto para o {{time}} (configuración {{code}}). O estado da votación e o rexistro de auditoría mostran que cambiou.",
+                signedAt: "Hora de peche asinada: {{time}}.",
                 unavailable:
-                    "Non se puideron cargar os prazos de peche asinados. Comprobe o calendario publicado e o rexistro de auditoría.",
+                    "Non se puideron cargar as horas de peche asinadas. Comprobe o calendario publicado e o rexistro de auditoría.",
             },
             picker: {
                 noMatch:
@@ -6226,6 +6644,8 @@ const galegoTranslation: TranslationType = {
                 cronZone: "A programación execútase no fuso horario principal do evento, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} non é un dos fusos horarios configurados do evento. Escolle un deles.",
+                pastVotingTime:
+                    "Esta hora xa pasou ou faltan menos de {{minutes}} minutos, e abrir ou pechar a votación precisa sinaturas, así que o planificador podería non executalo a tempo. Se non se executa, usa a acción asinada {{action}}.",
             },
             schedule: {
                 allElections: "Todas as eleccións",
@@ -6281,6 +6701,11 @@ const galegoTranslation: TranslationType = {
                 outcomeChangeElections_other: "Gardar cambia o resultado en {{count}} eleccións:",
             },
             authorizes: {
+                reportTemplates: "Modelos de informes",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "modelo modificado",
+                templatesComparedWith:
+                    "Os modelos compáranse coa configuración aprobada anterior, aprobación {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Un informe obrigatorio nesta configuración asinada segue sendo obrigatorio se a configuración actual do Posto cambia a non obrigatorio.",
@@ -7000,6 +7425,9 @@ const galegoTranslation: TranslationType = {
                 WORKER_STOPPED_BEFORE_SENDING: "O proceso detívose antes de enviar",
                 WORKER_STOPPED_AFTER_SENDING: "O proceso detívose antes de rexistrar o resultado",
                 CODE_EXPIRED_BEFORE_SENDING: "O código caducou antes de poder enviarse",
+                CODE_EXPIRED_UNCONFIRMED: "O código caducou antes de confirmarse a súa entrega",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Enviouse un código máis recente antes de confirmarse este",
                 CAPACITY_BUSY:
                     "Non enviado: a conta estivo no seu límite de envío durante demasiado tempo",
                 PROVIDER_ANSWER_LATE:

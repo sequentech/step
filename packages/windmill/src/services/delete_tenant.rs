@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::audit_log::{diff_values, stage, AdminAction, AuditActor, AuditObject};
 use super::delete_election_event::delete_keycloak_realm;
+use super::electoral_log_board::get_event_databases;
 use super::task_audit;
 use crate::postgres::tenant::get_tenant_by_id_if_exist;
 use anyhow::{anyhow, Result};
@@ -63,11 +64,14 @@ pub async fn delete_tenant_related_documents(tenant_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// What a deleted tenant has outside the database: its files, its realm and
+/// its own electoral-log database (its tenant log).
 #[instrument(err)]
 pub async fn delete_tenant_related_data(tenant_id: &str, realm: &str) -> Result<()> {
     let documents_future = delete_tenant_related_documents(tenant_id);
     let keycloak_future = delete_keycloak_realm(realm);
-    try_join!(documents_future, keycloak_future)?;
+    let log_future = async { get_event_databases().await?.drop_tenant(tenant_id).await };
+    try_join!(documents_future, keycloak_future, log_future)?;
 
     Ok(())
 }

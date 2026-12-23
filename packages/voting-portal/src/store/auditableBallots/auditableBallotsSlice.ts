@@ -3,12 +3,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createSlice, PayloadAction} from "@reduxjs/toolkit"
 import {RootState} from "../store"
-import {IAuditableBallot, IVoterCredential} from "@sequentech/ui-core"
+import {IAuditableBallot, IReceivedBallot, IVoterCredential} from "@sequentech/ui-core"
 
 export interface AuditableBallotEntry {
     auditableBallot?: IAuditableBallot
     isBlankBallot: boolean
     auditStatus?: EBallotAuditStatus
+    /**
+     * The ballot box's receipt for the audited ballot. The audit screen shows its short
+     * Ballot ID and adds it to the downloaded ballot, so the verifier can check that ID.
+     */
+    auditedReceivedBallot?: IReceivedBallot
 }
 
 export enum EBallotAuditStatus {
@@ -67,11 +72,19 @@ export const auditableBallotsSlice = createSlice({
         },
         markBallotAudited: (
             state,
-            action: PayloadAction<{electionId: string; ballotHash: string}>
+            action: PayloadAction<{
+                electionId: string
+                ballotHash: string
+                receivedBallot?: IReceivedBallot
+            }>
         ) => {
             const ballot = state[action.payload.electionId]
-            if (ballot?.auditableBallot?.ballot_hash === action.payload.ballotHash)
+            if (ballot?.auditableBallot?.ballot_hash === action.payload.ballotHash) {
                 ballot.auditStatus = EBallotAuditStatus.AUDITED
+                const receivedBallot = action.payload.receivedBallot
+                if (receivedBallot?.ballot_hash === action.payload.ballotHash)
+                    ballot.auditedReceivedBallot = receivedBallot
+            }
         },
         clearAuditableBallot: (state, action: PayloadAction<string>) => {
             const ballot = state[action.payload]
@@ -95,6 +108,9 @@ export const selectAuditableBallot = (electionId: string) => (state: RootState) 
 
 export const selectBallotForAudit = (electionId: string) => (state: RootState) =>
     state.auditableBallots[electionId]?.auditableBallot
+
+export const selectAuditedReceivedBallot = (electionId: string) => (state: RootState) =>
+    state.auditableBallots[electionId]?.auditedReceivedBallot
 
 export const selectBallotAuditStatus = (electionId: string) => (state: RootState) =>
     state.auditableBallots[electionId]?.auditStatus

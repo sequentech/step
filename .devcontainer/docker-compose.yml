@@ -72,6 +72,11 @@ services:
       ELECTORAL_LOG_PUBLISH_FAILURE_POLICY: ${ELECTORAL_LOG_PUBLISH_FAILURE_POLICY:-fail-request}
       KC_SPI_TRUSTSTORE_PROVIDER: ${KC_SPI_TRUSTSTORE_PROVIDER:-}
       KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS: ${KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS:-0}
+      # viz-ocr (docker-compose-base.yml, profile scanovate). Any failure,
+      # the service not running included, is tier C: today's flow.
+      VIZ_OCR_URL: ${VIZ_OCR_URL:-http://viz-ocr:5080}
+      VIZ_OCR_TIMEOUT_MS: ${VIZ_OCR_TIMEOUT_MS:-4000}
+      VIZ_OCR_ENABLED: ${VIZ_OCR_ENABLED:-true}
       # Trust X-Forwarded-* headers set by the local nginx mTLS proxy
       # (.devcontainer/keycloak-nginx/keycloak-mtls.conf).
       KC_PROXY_HEADERS: xforwarded

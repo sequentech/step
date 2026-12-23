@@ -173,8 +173,8 @@ export const test = base.extend<
             },
         }))
         // Default empty signing reads; signing journeys replace these with their own state.
-        graphql.on("GetWaitingSigningRequests", () => ({
-            data: {sequent_backend_signing_request: []},
+        graphql.on("SigningWaitingRequests", () => ({
+            data: {signingWaitingRequests: {requests: []}},
         }))
         graphql.on("SigningEventInfo", () => ({
             data: {signingEventInfo: {time_zone: null, titles: {}}},

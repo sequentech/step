@@ -29,6 +29,7 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification

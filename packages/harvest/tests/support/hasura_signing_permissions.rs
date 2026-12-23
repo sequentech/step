@@ -197,7 +197,12 @@ fn each_signer_reads_the_requests_of_their_action() {
     let reader = grants(&tables["signing_request"], "select_permissions")
         ["signing-requests-read"]
         .clone();
-    for action in SigningAction::iter() {
+    // Once per role: Design Publish is signed under Publish's permission.
+    for action in SigningAction::iter().filter(|action| {
+        SigningAction::iter()
+            .find(|first| first.sign_permission() == action.sign_permission())
+            == Some(*action)
+    }) {
         let role = action.sign_permission().to_string();
         let mut readable = selectable(&tables, &role);
         // Their own registrations: see the next test.
@@ -206,7 +211,16 @@ fn each_signer_reads_the_requests_of_their_action() {
             assert!(readable.is_empty(), "{role} reads {readable:?}");
             continue;
         }
-        let of_the_action = json!({"action": {"_eq": action.to_string()}});
+        // Every action the role signs, and no other.
+        let signed: Vec<String> = SigningAction::iter()
+            .filter(|other| other.sign_permission() == action.sign_permission())
+            .map(|other| other.to_string())
+            .collect();
+        let of_the_action = if signed.len() == 1 {
+            json!({"action": {"_eq": signed[0]}})
+        } else {
+            json!({"action": {"_in": signed}})
+        };
         assert_eq!(
             readable,
             serde_json::from_value::<BTreeMap<String, Value>>(json!({
@@ -529,6 +543,64 @@ fn election_event_read_navigates_and_writes_nothing() {
                 columns.as_array().unwrap().contains(&json!(column)),
                 "{role} can't read {table}.{column}"
             );
+        }
+    }
+}
+
+/// Design Publish's record (sequentech/meta#15524) is admin data: only the
+/// Publish readers (and the service account) see it, scoped like the
+/// publication itself. A voter reads only the active publication's id and
+/// dates, never who design published it or which signing request authorized
+/// it; and no Hasura role writes it (only the Design Publish execution does,
+/// in a trusted write).
+#[test]
+fn design_publication_columns_are_admin_only_and_read_only() {
+    const DESIGN: [&str; 3] = [
+        "design_published_at",
+        "design_published_by",
+        "design_signing_request_id",
+    ];
+    let tables = tracked_tables();
+    let publication = &tables["ballot_publication"];
+    let readers: BTreeSet<String> = grants(publication, "select_permissions")
+        .into_iter()
+        .filter(|(_, permission)| {
+            let columns = columns(permission);
+            DESIGN.iter().any(|column| columns.contains(*column))
+        })
+        .map(|(role, _)| role)
+        .collect();
+    assert_eq!(
+        readers,
+        [
+            "admin-user",
+            "election-dashboard-tab",
+            "publish-read",
+            "publish-write",
+            "service-account",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<BTreeSet<_>>()
+    );
+    let voter = &grants(publication, "select_permissions")["user"];
+    assert_eq!(
+        columns(voter),
+        ["deleted_at", "id", "published_at"]
+            .into_iter()
+            .map(String::from)
+            .collect::<BTreeSet<_>>(),
+        "a voter reads only the active publication's id and dates"
+    );
+    for kind in ["insert_permissions", "update_permissions"] {
+        for (role, permission) in grants(publication, kind) {
+            let columns = columns(&permission);
+            for column in DESIGN {
+                assert!(
+                    !columns.contains(column),
+                    "{role} can write ballot_publication.{column} through Hasura"
+                );
+            }
         }
     }
 }

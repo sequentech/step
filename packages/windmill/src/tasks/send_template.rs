@@ -8,6 +8,7 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_statistics::update_election_event_statistics;
 use crate::services::election_statistics::update_election_statistics;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::participation_authorization::ParticipationAuthorization;
 use crate::services::reports::template_time::{
     insert_template_time_variables, NotificationTimeContext,
 };
@@ -15,6 +16,7 @@ use crate::services::users::{list_users, list_users_with_vote_info, ListUsersFil
 use crate::services::voter_secret_attributes::{
     decrypt_user_attributes, get_secret_attribute_config, strip_undeclared_secret_attributes,
 };
+use crate::services::voter_template_variables::user_template_variables;
 use crate::types::error::Result;
 
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
@@ -71,22 +73,7 @@ pub(crate) fn get_variables(
     auth_action: AuthAction,
 ) -> Result<Map<String, Value>> {
     let mut variables: Map<String, Value> = Default::default();
-    let mut user_variables = Map::new();
-    user_variables.insert("first_name".to_string(), json!(user.first_name));
-    user_variables.insert("last_name".to_string(), json!(user.last_name));
-    user_variables.insert("username".to_string(), json!(user.username));
-    user_variables.insert("email".to_string(), json!(user.email));
-
-    let attributes = user.attributes.clone().unwrap_or_default();
-    for (attribute_name, values) in &attributes {
-        if let Some(first_value) = values.first() {
-            user_variables
-                .entry(attribute_name.clone())
-                .or_insert_with(|| json!(first_value));
-        }
-    }
-    user_variables.insert("attributes".to_string(), json!(attributes));
-    variables.insert("user".to_string(), Value::Object(user_variables));
+    variables.insert("user".to_string(), user_template_variables(user));
     variables.insert("tenant_id".to_string(), json!(tenant_id.clone()));
     if let Some(ref election_event) = election_event {
         let default_language = election_event.get_default_language();
@@ -587,6 +574,29 @@ pub trait RetryDirectory: Send + Sync {
     ) -> anyhow::Result<HashSet<String>>;
 }
 
+/// The voters a bulk send lists, a batch at a time: the event's (or the
+/// tenant's), only `user_ids` when the audience names them, and kept to the
+/// voters the send's grant lets its sender reach.
+pub fn bulk_send_filter(
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+    realm: &str,
+    user_ids: Option<Vec<String>>,
+    participation: Option<&ParticipationAuthorization>,
+    limit: i32,
+    offset: i32,
+) -> ListUsersFilter {
+    ListUsersFilter {
+        election_event_id: election_event_id.map(str::to_string),
+        limit: Some(limit),
+        offset: Some(offset),
+        user_ids,
+        permitted_election_ids: participation.map(|grant| grant.election_ids.clone()),
+        election_areas: participation.and_then(|grant| grant.election_areas.clone()),
+        ..ListUsersFilter::new(tenant_id, realm)
+    }
+}
+
 /// A voter's current record, from Keycloak's database.
 pub async fn find_voter(
     hasura_transaction: &Transaction<'_>,
@@ -623,6 +633,7 @@ pub async fn find_voter(
             has_voted: None,
             permitted_election_ids: None,
             authorized_to_election_alias: None,
+            election_areas: None,
         },
     )
     .await?;
@@ -895,7 +906,7 @@ pub async fn send_template(
         .await
         .map_err(|err| format!("Error starting hasura transaction: {err}"))?;
 
-    let mut permitted_election_ids = None;
+    let mut participation = None;
     if let Some(recorded_id) = body.send_id.as_deref() {
         let recorded_id = Uuid::parse_str(recorded_id).map_err(anyhow::Error::from)?;
         if let Some(command) = crate::services::participation_authorization::authorized_bulk_send(
@@ -912,7 +923,7 @@ pub async fn send_template(
                     "Stored send scope does not match the queued command".into(),
                 ));
             }
-            permitted_election_ids = command.participation.map(|grant| grant.election_ids);
+            participation = command.participation;
             body = command.body;
         } else if crate::services::participation_authorization::needs_participation(&body) {
             return Err(Error::String(
@@ -921,7 +932,7 @@ pub async fn send_template(
         }
     }
     if crate::services::participation_authorization::needs_participation(&body)
-        && permitted_election_ids.is_none()
+        && participation.is_none()
     {
         return Err(Error::String(
             crate::services::participation_authorization::REAUTHORIZE_PARTICIPATION.into(),
@@ -1029,28 +1040,15 @@ pub async fn send_template(
             .await
             .with_context(|| "Error creating a transaction")?;
 
-        let filter = ListUsersFilter {
-            tenant_id: tenant_id.clone(),
-            election_event_id: election_event_id.clone(),
-            election_id: None,
-            area_id: None,
-            realm: realm.clone(),
-            search: None,
-            first_name: None,
-            last_name: None,
-            username: None,
-            email: None,
-            limit: Some(batch_size),
-            offset: Some(processed),
-            user_ids: user_ids.clone(),
-            attributes: None,
-            enabled: None,
-            email_verified: None,
-            sort: None,
-            has_voted: None,
-            permitted_election_ids: permitted_election_ids.clone(),
-            authorized_to_election_alias: None,
-        };
+        let filter = bulk_send_filter(
+            &tenant_id,
+            election_event_id.as_deref(),
+            &realm,
+            user_ids.clone(),
+            participation.as_ref(),
+            batch_size,
+            processed,
+        );
 
         let (users, total_count) = match audience_selection {
             AudienceSelection::NOT_VOTED | AudienceSelection::VOTED => {

@@ -66,6 +66,13 @@ A credential is valid for 30 minutes from its issue, and an issue time up to 60 
 
 The ballot verifier checks the credential of an audited ballot against the issuer that the **published** ballot style names, never against one in the uploaded file. It checks the election event and the key. It does not check the validity period, since an audited ballot is checked after it was made.
 
+When the published ballot style names a credential issuer, the verifier requires every audited ballot to carry the voter signature, the voter's public key and the credential, and refuses a ballot that lacks any of them. Demo ballots, which the Voting Portal does not sign, are exempt. Once the signature and the credential verify, the result screen shows:
+
+- Voter signature: valid
+- Voter credential: valid, issued by the event's published credential issuer
+
+The credential names the voter only by an event-scoped hash, so these lines do not show who the voter is. In an election event whose ballot style names no issuer, a ballot without a voter signature is accepted, and a valid signature shows only the first line.
+
 A credential has a `statement` and a `signature`. The ballot style publishes the issuer as `voter_credential_issuer`:
 
 - `key_id`: `voter-credential/issuer`;

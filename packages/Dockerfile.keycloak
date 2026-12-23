@@ -192,6 +192,39 @@ RUN case "${KEYCLOAK_AUGMENTATION}" in \
     esac
 
 FROM quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85
+# Distrust the roots behind the compromised eMudhra intermediates
+# (https://github.com/sequentech/meta/issues/14445). Keycloak 26.7.5 still
+# trusts emSign ECC Root CA - G3 in both the PEM bundle and the JVM cacerts,
+# which back SES/SNS, reCAPTCHA and IdP calls and the url-truststore fallback.
+# update-ca-trust cannot run here (the image ships p11-kit's `trust` without
+# libp11-kit), so remove each root from the extracted stores directly: the PEM
+# and OpenSSL bundles, the hashed directory and the Java cacerts. The final
+# check fails the build if either root is still trusted.
+USER root
+RUN <<'EOF'
+set -eu
+pem=/etc/pki/ca-trust/extracted/pem
+for name in 'emSign ECC Root CA - G3' 'Comodo AAA Services root'; do
+    file="$(printf '%s' "$name" | tr ' ' '_').pem"
+    for b in "$pem/tls-ca-bundle.pem" /etc/pki/ca-trust/extracted/openssl/ca-bundle.trust.crt; do
+        sed -i "/^# ${name}\$/,/^-----END .*CERTIFICATE-----\$/d" "$b"
+    done
+    for l in "$pem"/directory-hash/*; do
+        if [ "$(basename "$l")" = "$file" ] || { [ -L "$l" ] && [ "$(readlink "$l")" = "$file" ]; }; then rm -f "$l"; fi
+    done
+    alias="$(printf '%s' "$name" | tr -d ' ' | tr 'A-Z' 'a-z')"
+    if keytool -list -cacerts -storepass changeit -alias "$alias" >/dev/null 2>&1; then
+        keytool -delete -cacerts -storepass changeit -alias "$alias"
+    fi
+done
+if grep -qE '^# (emSign ECC Root CA - G3|Comodo AAA Services root)$' \
+        "$pem/tls-ca-bundle.pem" /etc/pki/ca-trust/extracted/openssl/ca-bundle.trust.crt \
+    || ls "$pem/directory-hash" | grep -qE '^(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.pem$' \
+    || keytool -list -cacerts -storepass changeit | grep -qE '^(emsigneccrootca-g3|comodoaaaservicesroot),'; then
+    echo 'eMudhra-compromised root still trusted' >&2; exit 1
+fi
+EOF
+USER 1000
 COPY --from=builder /opt/keycloak/ /opt/keycloak/
 COPY --from=spis-build /build/keycloak-provider-conf/quarkus.properties /opt/keycloak/conf/quarkus.properties
 

@@ -307,7 +307,8 @@ pub(crate) fn cast_vote_error_response(
             ErrorCode::InternalServerError.to_string().as_str(),
             ErrorCode::InternalServerError,
         ),
-        CastVoteError::PokValidationFailed(_) => ErrorResponse::new(
+        CastVoteError::PokValidationFailed(_)
+        | CastVoteError::CiphertextAlreadyCast => ErrorResponse::new(
             Status::BadRequest,
             ErrorCode::PokValidationFailed.to_string().as_str(),
             ErrorCode::PokValidationFailed,
@@ -344,6 +345,11 @@ pub(crate) fn cast_vote_error_response(
             Status::BadRequest,
             &msg,
             ErrorCode::BallotIdMismatch,
+        ),
+        CastVoteError::DemoPublication => ErrorResponse::new(
+            Status::Conflict,
+            ErrorCode::DemoPublication.to_string().as_str(),
+            ErrorCode::DemoPublication,
         ),
         CastVoteError::GetBallotStyleFailed(_) => ErrorResponse::new(
             Status::InternalServerError,

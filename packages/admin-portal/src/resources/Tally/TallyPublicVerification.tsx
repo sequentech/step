@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useEffect, useRef, useState} from "react"
+import React, {useEffect, useId, useRef, useState} from "react"
 import {useApolloClient} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {
@@ -9,11 +9,14 @@ import {
     Box,
     Button,
     Chip,
+    IconButton,
     LinearProgress,
     List,
     ListItem,
     ListItemIcon,
     ListItemText,
+    Menu,
+    MenuItem,
     Stack,
     Table,
     TableBody,
@@ -23,9 +26,16 @@ import {
     Typography,
 } from "@mui/material"
 import CheckCircleIcon from "@mui/icons-material/CheckCircle"
+import MoreVertIcon from "@mui/icons-material/MoreVert"
 import {IPermissions} from "@/types/keycloak"
 import {verifierThreads, workerVerifier, type Verifier} from "@/services/VerifierWorker"
 import {usePresentationName} from "@/hooks/usePresentationName"
+import {
+    GET_TALLY_BALLOT_INCLUSION,
+    type GetTallyBallotInclusionQuery,
+} from "@/queries/GetTallyBallotInclusion"
+import type {InclusionLookup} from "@/services/TallyBallotInclusion"
+import {TallyBallotInclusionDrawer} from "./TallyBallotInclusion"
 import {
     GET_TALLY_PUBLIC_VERIFICATION_BOARDS,
     type GetTallyPublicVerificationBoardsQuery,
@@ -89,6 +99,14 @@ const CHIP: Record<BatchStatus, "success" | "default" | "error"> = {
 
 const CHECKS = ["ballots", "mixing", "decryption"] as const
 
+/**
+ * What the section offers beside verifying the run:
+ * - `menu`: a top-right actions menu, which opens the ballot inclusion check
+ *   in a right-side drawer;
+ * - `none`: nothing more, for a page that offers the check elsewhere.
+ */
+export type VerificationActions = "menu" | "none"
+
 export interface TallyPublicVerificationProps {
     electionEventId: string
     tallySessionId: string
@@ -96,6 +114,10 @@ export interface TallyPublicVerificationProps {
     finished: boolean
     /** Starts a verifier for a run; the worker unless a story or test supplies one. */
     verifier?: () => Verifier
+    /** Asks whether a Ballot ID's ballot is among the tally's inputs. */
+    inclusionLookup?: InclusionLookup
+    /** The section's actions menu; shown unless `none`. */
+    actions?: VerificationActions
 }
 
 /**
@@ -109,11 +131,30 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
     tallySessionId,
     finished,
     verifier = startVerifier,
+    inclusionLookup,
+    actions = "menu",
 }) => {
     const {t} = useTranslation()
     const client = useApolloClient()
     const [state, setState] = useState<State>({kind: "idle"})
     const active = useRef<Run | null>(null)
+    const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
+    const [inclusionOpen, setInclusionOpen] = useState(false)
+    const actionsButton = useRef<HTMLButtonElement>(null)
+    const shown = useRef({menu: false, inclusion: false})
+    const menuId = useId()
+    const actionsId = useId()
+    const menuOpen = menuAnchor !== null
+
+    // Dismissing the menu, or closing the drawer it opened, returns focus to
+    // the menu button; choosing the check leaves it in the drawer.
+    useEffect(() => {
+        const was = shown.current
+        const dismissed = was.menu && !menuOpen && !inclusionOpen
+        const closed = was.inclusion && !inclusionOpen
+        if (dismissed || closed) actionsButton.current?.focus()
+        shown.current = {menu: menuOpen, inclusion: inclusionOpen}
+    }, [menuOpen, inclusionOpen])
 
     // Leaving the section stops the run and its worker.
     useEffect(
@@ -136,6 +177,17 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
             context: role,
         })
         return data.get_tally_public_verification_transcript
+    }
+
+    // Only the status and reason are asked for; the answer is never cached.
+    const askInclusion: InclusionLookup = async (query) => {
+        const {data} = await client.query<GetTallyBallotInclusionQuery>({
+            query: GET_TALLY_BALLOT_INCLUSION,
+            variables: query,
+            fetchPolicy: "no-cache",
+            context: role,
+        })
+        return data.get_tally_ballot_inclusion
     }
 
     const verify = async () => {
@@ -200,7 +252,25 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
               : t("tally.publicVerification.loading")
     return (
         <Stack spacing={2} className="seq-admin-tally-public-verification">
-            <Typography variant="body2">{t("tally.publicVerification.description")}</Typography>
+            <Stack direction="row" spacing={1} alignItems="flex-start">
+                <Typography variant="body2" sx={{flex: 1, minWidth: 0}}>
+                    {t("tally.publicVerification.description")}
+                </Typography>
+                {actions === "menu" ? (
+                    <IconButton
+                        id={actionsId}
+                        ref={actionsButton}
+                        size="small"
+                        aria-label={t("tally.publicVerification.actions")}
+                        aria-haspopup="menu"
+                        aria-controls={menuOpen ? menuId : undefined}
+                        aria-expanded={menuOpen ? "true" : undefined}
+                        onClick={(event) => setMenuAnchor(event.currentTarget)}
+                    >
+                        <MoreVertIcon />
+                    </IconButton>
+                ) : null}
+            </Stack>
             <Stack direction="row" spacing={2} alignItems="center">
                 <Button variant="contained" onClick={verify} disabled={!finished || running}>
                     {t(
@@ -245,6 +315,36 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
                     batches={state.batches}
                     onDownload={() => download(state.batches)}
                 />
+            ) : null}
+            {actions === "menu" ? (
+                <>
+                    <Menu
+                        anchorEl={menuAnchor}
+                        open={menuOpen}
+                        onClose={() => setMenuAnchor(null)}
+                        disableRestoreFocus
+                        anchorOrigin={{vertical: "bottom", horizontal: "right"}}
+                        transformOrigin={{vertical: "top", horizontal: "right"}}
+                        slotProps={{list: {"id": menuId, "aria-labelledby": actionsId}}}
+                    >
+                        <MenuItem
+                            onClick={() => {
+                                setMenuAnchor(null)
+                                setInclusionOpen(true)
+                            }}
+                        >
+                            {t("tally.publicVerification.inclusion.title")}
+                        </MenuItem>
+                    </Menu>
+                    <TallyBallotInclusionDrawer
+                        open={inclusionOpen}
+                        onClose={() => setInclusionOpen(false)}
+                        electionEventId={electionEventId}
+                        tallySessionId={tallySessionId}
+                        finished={finished}
+                        lookup={inclusionLookup ?? askInclusion}
+                    />
+                </>
             ) : null}
         </Stack>
     )

@@ -109,8 +109,14 @@ pub enum NumberComparison {
 pub enum Filter {
     Text(TextColumn, SqlCompOperators, String),
     Number(NumberColumn, NumberComparison, i64),
+    /// Entries whose column is one of these values; none when empty.
+    TextIn(TextColumn, Vec<String>),
     /// Entries of no election or of one of these elections.
     ElectionScope(Vec<String>),
+    /// Entries whose stored message holds this text (UTF-8 bytes), such as
+    /// the reference code a voter's error page shows. Sent as a parameter;
+    /// callers bound it by length and charset.
+    MessageContains(String),
 }
 
 #[derive(Debug, Clone, Copy, Display, EnumString, PartialEq, Eq)]

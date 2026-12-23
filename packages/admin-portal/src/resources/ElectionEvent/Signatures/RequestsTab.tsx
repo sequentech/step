@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {useHeldReportTitles} from "@/resources/Reports/heldReportRequests"
 import React, {useState} from "react"
 import {useTranslation} from "react-i18next"
 import {useEventZonedFormat} from "@/hooks/useZonedFormat"
@@ -65,6 +66,8 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     const panel = useSigningRequest()
     const {requests, loading, error} = useSigningRequests(electionEventId)
     const {postName, countryName} = useScopeNames(electionEventId, true)
+    // A held report's request says which report it holds.
+    const heldTitle = useHeldReportTitles(electionEventId)
     const [status, setStatus] = useState<SigningRequestStatus | null>(null)
     const [view, setView] = useState<RequestsView>(RequestsView.Active)
     const [exported, setExported] = useState<string | null>(null)
@@ -100,6 +103,7 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     const now = new Date()
     const shown = filterRequests(requests, status, now, view)
     const title = (request: ISigningRequestListRow) =>
+        heldTitle(request.id) ??
         [
             t(`signing.actions.${request.action}.short`),
             request.election_id ? postName(request.election_id) : null,

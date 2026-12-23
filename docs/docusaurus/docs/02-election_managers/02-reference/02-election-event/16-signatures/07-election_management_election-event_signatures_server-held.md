@@ -81,6 +81,33 @@ still waiting that it signed are cancelled with the reason "A certificate or key
 signed it was revoked": start them again so that other signers sign. The change is in
 the audit log under the administrator's name.
 
+## Who can sign a request
+
+A request waits only for the people who can sign it, and the server decides who they are
+with the same rule it applies when someone signs. Besides the action's sign permission,
+the request's Post and the request's own signing rule, a server-held key adds two
+conditions:
+
+- the key isn't disabled;
+- for a document (the election returns, a report or the transmission of results), the key
+  already has its certificate, or the signer's account is linked to one of the tenant's
+  trustees, so that the certification authority can issue it one.
+
+Someone who doesn't meet them, such as an administrator who carries a Post's label but
+isn't linked to a trustee:
+
+- doesn't get the request in **Waiting for my signature**, in its count or in
+  **Waiting for this Post**;
+- isn't listed among its signers who haven't signed;
+- can still open it if they started it or can read the requests, but only to view it:
+  instead of **Sign**, one line says why they can't sign it.
+
+The number of signatures a request needs never goes down: it is the one its rule fixed when
+the request started. Leaving someone out only changes who counts towards it. When fewer
+people who can sign remain than the signatures it still needs, the request says it can't
+be completed: link the missing signers to a trustee, or cancel the request and start it
+again once enough people can sign it.
+
 ## In the Requests tab
 
 In the **Requests** tab, the last signature of a request made with a server-held key shows

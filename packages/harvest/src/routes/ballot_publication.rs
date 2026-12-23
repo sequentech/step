@@ -15,7 +15,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
-use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::hasura::core::{BallotPublication, TasksExecution};
 use sequent_core::types::permissions::Permissions;
 use sequent_core::{
     ballot::{ElectionEventPresentation, LockedDown},
@@ -31,15 +31,20 @@ use windmill::{
     },
     services::ballot_styles::ballot_publication::{
         get_ballot_publication_diff, prepare_ballot_publication,
-        update_publish_ballot, BallotPublicationValidationError,
-        PublicationDiff,
+        publication_skipped_elections, update_publish_ballot,
+        BallotPublicationValidationError, PublicationDiff,
     },
     services::ballot_styles::design_check::{
         review_publication_designs, DesignReview,
     },
+    services::election_event_status::SkippedElection,
     services::signing::actions::configuration::{
         cancel_for_new_publication, gate_publication,
     },
+    services::signing::actions::design::{
+        design_publish, gate_design_publication,
+    },
+    services::signing::actions::EffectRefused,
     services::signing::guard::SigningRequestSummary,
     tasks::audit_log_outbox::kick_audit_log_outbox,
     tasks::signing_log_outbox::kick_signing_log_outbox,
@@ -77,6 +82,8 @@ pub struct GenerateBallotPublicationInput {
 pub struct GenerateBallotPublicationOutput {
     ballot_publication_id: String,
     task_execution: TasksExecution,
+    /// The elections an event-level publication leaves out, with the reason.
+    skipped_elections: Vec<SkippedElection>,
 }
 
 #[instrument(skip(claims, services))]
@@ -204,6 +211,8 @@ async fn generate_ballot_publication_response(
     )
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    let skipped_elections = publication_skipped_elections(&ballot_publication)
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
     let task_execution = services
         .ledger
@@ -251,7 +260,22 @@ async fn generate_ballot_publication_response(
     Ok(Json(GenerateBallotPublicationOutput {
         ballot_publication_id: ballot_publication.id,
         task_execution,
+        skipped_elections,
     }))
+}
+
+/// The elections whose permission labels a caller needs for `publication`:
+/// its own election's, or every election of the event for an event-level
+/// publication, which retires the event's other publications when published,
+/// also those of the elections it leaves out.
+fn publication_label_scope(
+    publication: &BallotPublication,
+) -> Option<&[String]> {
+    publication
+        .election_id
+        .is_some()
+        .then(|| publication.election_ids.as_deref())
+        .flatten()
 }
 
 async fn authorize_publication_permission_labels(
@@ -274,7 +298,7 @@ async fn authorize_publication_permission_labels(
                 hasura_transaction,
                 claims,
                 election_event_id,
-                publication.election_ids.as_deref(),
+                publication_label_scope(&publication),
             )
             .await
         }
@@ -339,7 +363,7 @@ async fn authorize_publication_target(
         hasura_transaction,
         claims,
         election_event_id,
-        publication.election_ids.as_deref(),
+        publication_label_scope(&publication),
     )
     .await
 }
@@ -706,6 +730,157 @@ pub async fn get_ballot_publication_changes(
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+pub struct DesignPublishBallotInput {
+    election_event_id: String,
+    ballot_publication_id: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DesignPublishBallotOutput {
+    ballot_publication_id: String,
+    /// Recorded now; `false` while it waits for signatures.
+    design_published: bool,
+    /// Never: a design publication is not for voting.
+    for_voting: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signing_request: Option<SigningRequestSummary>,
+}
+
+/// Design Publish's answer when the database or an unexpected error stops
+/// it: logged here, never sent to the caller.
+fn design_publish_failed(error: impl std::fmt::Debug) -> JsonError {
+    tracing::error!("Design Publish could not be completed: {error:?}");
+    ErrorResponse::new(
+        Status::InternalServerError,
+        "Design Publish could not be completed.",
+        ErrorCode::InternalServerError,
+    )
+}
+
+/// Design Publish: records a generated publication as the event's signed
+/// design before the keys ceremony, **not for voting**.
+///
+/// The same authorization as Publish (its write permission and Post), and
+/// the same signers and rule, but its own protected action over its own
+/// subject: its signatures never authorize a Publish. It sets only the
+/// design_published_* columns. It never publishes, never sets published_at,
+/// emits no ElectionPublished and starts no lifecycle or enrollment sync, so
+/// a later Publish with verified keys stays possible.
+#[instrument(skip(claims, services))]
+#[post("/design-publish-ballot", format = "json", data = "<body>")]
+pub async fn design_publish_ballot(
+    body: Json<DesignPublishBallotInput>,
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+) -> Result<Json<DesignPublishBallotOutput>, Guarded<JsonError>> {
+    let json_error = |status: Status, message: &str, code: ErrorCode| {
+        ErrorResponse::new(status, message, code)
+    };
+    authorize_publication_write(&claims, true).map_err(
+        |(status, message)| {
+            json_error(status, &message, ErrorCode::Unauthorized)
+        },
+    )?;
+    let input = body.into_inner();
+    let tenant_id = claims.hasura_claims.tenant_id.clone();
+    let user_id = claims.hasura_claims.user_id.clone();
+
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(design_publish_failed)?;
+    let hasura_transaction = hasura_db_client
+        .transaction()
+        .await
+        .map_err(design_publish_failed)?;
+    audit::act_for(&hasura_transaction, &claims)
+        .await
+        .map_err(audit::json_error)?;
+    authorize_publication_target(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InternalServerError
+        };
+        json_error(status, &message, code)
+    })?;
+    let outcome = gate_design_publication(
+        &hasura_transaction,
+        &caller(&claims),
+        &tenant_id,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await?;
+    if let Some(signing_request) = waiting(outcome) {
+        hasura_transaction
+            .commit()
+            .await
+            .map_err(design_publish_failed)?;
+        kick_signing_log_outbox();
+        kick_audit_log_outbox();
+        return Ok(Json(DesignPublishBallotOutput {
+            ballot_publication_id: input.ballot_publication_id,
+            design_published: false,
+            for_voting: false,
+            signing_request: Some(signing_request),
+        }));
+    }
+
+    // Publish's rule needs no signatures: recorded now, by the caller.
+    let (Ok(tenant), Ok(event)) = (
+        uuid::Uuid::parse_str(&tenant_id),
+        uuid::Uuid::parse_str(&input.election_event_id),
+    ) else {
+        return Err(json_error(
+            Status::BadRequest,
+            "The tenant and event must be UUIDs.",
+            ErrorCode::BallotPublicationValidation,
+        )
+        .into());
+    };
+    design_publish(
+        &hasura_transaction,
+        tenant,
+        event,
+        &input.ballot_publication_id,
+        None,
+        &user_id,
+        None,
+    )
+    .await
+    .map_err(|error| match error.downcast_ref::<EffectRefused>() {
+        Some(refused) => json_error(
+            Status::BadRequest,
+            &refused.message,
+            ErrorCode::BallotPublicationValidation,
+        ),
+        None => design_publish_failed(error),
+    })?;
+    hasura_transaction
+        .commit()
+        .await
+        .map_err(design_publish_failed)?;
+    kick_audit_log_outbox();
+    Ok(Json(DesignPublishBallotOutput {
+        ballot_publication_id: input.ballot_publication_id,
+        design_published: true,
+        for_voting: false,
+        signing_request: None,
+    }))
+}
+
+#[derive(Serialize, Deserialize, Debug)]
 pub struct CheckBallotPublicationDesignInput {
     election_event_id: String,
     ballot_publication_id: String,
@@ -814,6 +989,33 @@ mod publication_write_tests {
         assert_eq!(
             authorize_publication_write(&claims, false).unwrap_err().0,
             Status::Unauthorized
+        );
+    }
+
+    fn publication(
+        election_id: Option<&str>,
+        election_ids: &[&str],
+    ) -> BallotPublication {
+        serde_json::from_value(serde_json::json!({
+            "id": "publication", "tenant_id": "tenant",
+            "election_event_id": "event", "labels": null,
+            "annotations": null, "created_at": null, "deleted_at": null,
+            "created_by_user_id": null, "is_generated": true,
+            "election_ids": election_ids, "published_at": null,
+            "election_id": election_id
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_event_publication_needs_every_elections_labels() {
+        // It may leave out elections whose keys aren't ready, but
+        // publishing it retires their publications too.
+        assert_eq!(publication_label_scope(&publication(None, &["a"])), None);
+        assert_eq!(publication_label_scope(&publication(None, &[])), None);
+        assert_eq!(
+            publication_label_scope(&publication(Some("b"), &["b"])),
+            Some(&["b".to_string()][..])
         );
     }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext} from "react"
+import React, {useContext, useRef} from "react"
 
 import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
@@ -20,6 +20,7 @@ import {
     serverHeldSigningStorage,
     spentServerHeldSigningStepUp,
 } from "@/services/serverHeldSigningStepUp"
+import {forceTokenRefresh} from "@/services/tokenRefresh"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -27,6 +28,7 @@ import SelectTenant from "@/screens/SelectTenant"
 import {Dialog, IconButton, adminTheme} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {useNavigate, useLocation} from "react-router-dom"
+import {cleanAddressBarBeforeInit, getCleanHref} from "@/utils/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -78,7 +80,11 @@ export interface AuthContextValues {
      */
     getAccessToken: () => string | undefined
 
-    updateTokenAndPermissionLabels: () => void
+    /**
+     * Fetch a new token now, whatever the current one's expiry, so claims
+     * changed server side (roles, permission labels) reach this session.
+     */
+    updateTokenAndPermissionLabels: () => Promise<void>
 
     initKeycloak: (tenantId: string) => Promise<boolean>
 
@@ -148,7 +154,7 @@ const defaultAuthContextValues: AuthContextValues = {
     isAuthorized: () => false,
     openProfileLink: () => new Promise(() => undefined),
     permissionLabels: [],
-    updateTokenAndPermissionLabels: () => {},
+    updateTokenAndPermissionLabels: async () => {},
     isGoldUser: () => false,
     reauthWithGold: async () => {},
     hasFreshTrusteeKeysStepUp: () => false,
@@ -316,6 +322,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
 
             try {
+                cleanAddressBarBeforeInit()
                 // Initialize and get authentication status
                 const isAuthenticatedResponse = await newKeycloak.init(keycloakInitOptions)
 
@@ -395,14 +402,14 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
             await keycloak.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                redirectUri,
+                redirectUri: getCleanHref(redirectUri),
             })
             return
         }
         try {
             await keycloak?.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                redirectUri: redirectUri || window.location.href, // Use the passed URL or fallback to current URL
+                redirectUri: getCleanHref(redirectUri || window.location.href),
             })
         } catch (error) {
             console.error("Re-authentication failed:", error)
@@ -428,7 +435,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
             scope: TRUSTEE_KEYS_CLIENT_SCOPE,
-            redirectUri,
+            redirectUri: getCleanHref(redirectUri),
         })
     }
 
@@ -454,7 +461,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
             scope: TRUSTEE_KEYS_CLIENT_SCOPE,
-            redirectUri,
+            redirectUri: getCleanHref(redirectUri),
         })
     }
 
@@ -508,6 +515,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 flow: "standard", // Use standard flow instead of implicit
                 responseMode: "fragment", // Use fragment response mode
             }
+            cleanAddressBarBeforeInit()
             const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
             // If the authentication was not successful, we'll let the App component handle it
@@ -643,7 +651,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         localStorage.removeItem("token")
         sessionStorage.removeItem("selected-election-event-tally-id")
 
-        let redirect = redirectUri ? redirectUri : window.location.origin
+        let redirect = redirectUri ? getCleanHref(redirectUri) : window.location.origin
 
         // Redirect to the main route after logout
         keycloak.logout({
@@ -685,27 +693,27 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         if (!keycloak) {
             return
         }
-        await keycloak.accountManagement()
+        window.location.assign(keycloak.createAccountUrl({redirectUri: getCleanHref()}))
     }
 
-    const updateTokenAndPermissionLabels = () => {
-        if (keycloak) {
-            const refresh = keycloak.updateToken(keycloak.tokenParsed?.exp || 30)
-            refresh
-                .then(() => {
-                    const tokenPermissionLabels =
-                        keycloak.tokenParsed?.["https://hasura.io/jwt/claims"]?.[
-                            "x-hasura-permission-labels"
-                        ]
-                    if (tokenPermissionLabels) {
-                        const permissionLabelsArray = extractPermissionLabels(tokenPermissionLabels)
-                        setPermissionLabels(permissionLabelsArray)
-                    }
-                })
-                .catch((error) => {
-                    console.log("error updating token", error)
-                })
+    const tokenUpdate = useRef<Promise<void> | null>(null)
+    const updateTokenAndPermissionLabels = (): Promise<void> => {
+        if (!keycloak) {
+            return Promise.resolve()
         }
+        // Concurrent callers share one refresh.
+        if (tokenUpdate.current) {
+            return tokenUpdate.current
+        }
+        tokenUpdate.current = forceTokenRefresh(keycloak)
+            .then((labels) => setPermissionLabels(labels))
+            .catch((error) => {
+                console.log("error updating token", error)
+            })
+            .finally(() => {
+                tokenUpdate.current = null
+            })
+        return tokenUpdate.current
     }
 
     // Setup the context provider

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {eventRecord} from "@/__stories__/fixtures"
+import {STORY_IDS, eventRecord} from "@/__stories__/fixtures"
 import React, {useContext} from "react"
 import type {StoryObj} from "@storybook/react"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
@@ -73,6 +73,7 @@ const electionRecord = (votingStatus: Scenario["votingStatus"]) => ({
     ...record(votingStatus),
     id: ELECTION_ID,
     election_event_id: EVENT_ID,
+    keys_ceremony_id: STORY_IDS.keysCeremony,
     // The Post's policy asks for its initialization report, which Publish starts.
     presentation: {initialization_report_policy: "required"},
 })

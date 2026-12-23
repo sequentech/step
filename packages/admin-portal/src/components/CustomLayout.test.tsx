@@ -16,6 +16,9 @@ jest.mock("react-admin", () => {
         Layout: ({children}: {children: React.ReactNode}) => <>{children}</>,
     }
 })
+jest.mock("./TenantStyleGate", () => ({
+    TenantStyleGate: ({children}: {children: React.ReactNode}) => <>{children}</>,
+}))
 jest.mock("./CustomAppBar", () => ({CustomAppBar: () => null}))
 jest.mock("./CustomMenu", () => ({CustomMenu: () => null}))
 jest.mock("./menu/CustomSidebar", () => ({CustomSidebar: () => null}))

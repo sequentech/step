@@ -45,7 +45,10 @@ export default function ScanovateConfirmation(
 ) {
     const {kcContext, i18n, Template, doUseDefaultCss, classes} = props
     const {url, storedAttributes, documentType} = kcContext
+    const review = new Set(kcContext.reviewAttributes ?? [])
+    const none = new Set(kcContext.noneAttributes ?? [])
     const [submitting, setSubmitting] = useState(false)
+    const [reviewed, setReviewed] = useState(false)
     const action = useRef<HTMLInputElement>(null)
     // Disabling the buttons can reach some browsers before they collect the form, which then
     // leaves out the clicked one: its action goes in a field of its own first.
@@ -61,16 +64,34 @@ export default function ScanovateConfirmation(
     const confirm = text("scanovateConfirmSubmit")
     const retry = text("scanovateConfirmRetry")
     const languageTag = i18n.currentLanguage.languageTag
-    const rows = storedAttributes.map((attribute) => ({
-        key: attribute.key,
-        label: dynamicText(kcContext, i18n, attribute.key),
-        value: displayValue(attribute, languageTag),
-    }))
+    const noneText = text("scanovateConfirmNone")
+    const emptyText = text("empty")
+    const reviewHint = text("scanovateConfirmReviewHint")
+    const reviewedText = text("scanovateConfirmReviewed")
+    const rows = storedAttributes.map((attribute) => {
+        // The document shows there is none, however the voter wrote it ("_", "N/A").
+        const printedNone = none.has(attribute.key)
+        const empty = !printedNone && attribute.value.trim() === ""
+        return {
+            key: attribute.key,
+            label: dynamicText(kcContext, i18n, attribute.key),
+            value: printedNone
+                ? noneText.text
+                : empty
+                  ? emptyText.text
+                  : displayValue(attribute, languageTag),
+            review: review.has(attribute.key),
+            none: printedNone || empty,
+        }
+    })
+    const needsReview = rows.some((row) => row.review)
     if (documentType !== undefined && documentType !== DEFAULT_DOCUMENT_TYPE) {
         rows.push({
             key: "documentType",
             label: text("scanovateConfirmDocument"),
             value: capitalized(document).text,
+            review: false,
+            none: false,
         })
     }
 
@@ -95,9 +116,12 @@ export default function ScanovateConfirmation(
             </p>
             <dl className="auth-summary">
                 {rows.map((row) => (
-                    <div key={row.key}>
+                    <div key={row.key} className={row.review ? "review" : undefined}>
                         <dt lang={row.label.lang}>{row.label.text}</dt>
-                        <dd>{row.value}</dd>
+                        <dd className={row.none ? "empty" : undefined}>
+                            {row.value}
+                            {row.review && <small lang={reviewHint.lang}>{reviewHint.text}</small>}
+                        </dd>
                     </div>
                 ))}
             </dl>
@@ -109,6 +133,17 @@ export default function ScanovateConfirmation(
                 onSubmit={onSubmit}
             >
                 <input ref={action} type="hidden" name="action" />
+                {needsReview && (
+                    <label className="auth-review-check" lang={reviewedText.lang}>
+                        <input
+                            type="checkbox"
+                            required
+                            checked={reviewed}
+                            onChange={(event) => setReviewed(event.target.checked)}
+                        />
+                        {reviewedText.text}
+                    </label>
+                )}
                 <Button
                     type="submit"
                     name="action"
@@ -117,7 +152,7 @@ export default function ScanovateConfirmation(
                     fullWidth
                     className="auth-submit"
                     endIcon={<ArrowIcon />}
-                    disabled={submitting}
+                    disabled={submitting || (needsReview && !reviewed)}
                     lang={confirm.lang}
                 >
                     {confirm.text}
@@ -126,6 +161,7 @@ export default function ScanovateConfirmation(
                     type="submit"
                     name="action"
                     value={ConfirmationAction.Retry}
+                    formNoValidate
                     variant="outlined"
                     fullWidth
                     disabled={submitting}

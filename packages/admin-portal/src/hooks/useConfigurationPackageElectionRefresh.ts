@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {useCallback, useContext, useLayoutEffect} from "react"
+import {useCallback, useContext, useLayoutEffect, useRef} from "react"
 import {useApolloClient} from "@apollo/client"
 import {useQueryClient, type Query} from "@tanstack/react-query"
 import {AuthContext} from "@/providers/AuthContextProvider"
@@ -23,18 +23,29 @@ export function notifyConfigurationPackageElectionImported(scope: ImportScope): 
     window.dispatchEvent(new CustomEvent<ImportScope>(eventName, {detail: scope}))
 }
 
-/** Calls `onImported` for the current operator's own imports in the current tenant. */
+/**
+ * Calls `onImported` for the current operator's own imports in the current
+ * tenant, after a forced token refresh: the import may have written the
+ * operator's `permission_labels` attribute, and Hasura filters elections by
+ * the token's labels claim, so reads with the old token would miss them.
+ */
 function useConfigurationPackageImport(
     onImported: (scope: ImportScope) => Promise<unknown> | void
 ): void {
     const [tenantId] = useTenantStore()
-    const {userId} = useContext(AuthContext)
+    const {userId, updateTokenAndPermissionLabels} = useContext(AuthContext)
+    // The provider recreates this function on every render; read the latest.
+    const refreshToken = useRef(updateTokenAndPermissionLabels)
+    refreshToken.current = updateTokenAndPermissionLabels
     useLayoutEffect(() => {
         if (!tenantId || !userId) return
         const listener = (event: Event) => {
             const scope = (event as CustomEvent<ImportScope>).detail
             if (scope?.tenantId === tenantId && scope.actor === userId) {
-                void onImported(scope)?.catch(() => undefined)
+                void Promise.resolve(refreshToken.current?.())
+                    .catch(() => undefined)
+                    .then(() => onImported(scope))
+                    .catch(() => undefined)
             }
         }
         window.addEventListener(eventName, listener)

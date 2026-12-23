@@ -309,6 +309,13 @@ pub fn ballot_design_digest_with_algorithm(
         // The receiver provisions and verifies this public receipt key when
         // publishing, after the design was signed. It is not ballot design.
         map.remove("ballot_box_key");
+        // Windmill adds the HSM's voter credential issuer (key id, version
+        // and public key) when it generates styles on a stack with an HSM;
+        // the Architect and the signed package never carry it. It is
+        // deployment key material, not what voters see. Removed at the root
+        // only, for every algorithm: an absent issuer is not serialized, so
+        // digests already signed without one stay the same.
+        map.remove("voter_credential_issuer");
         if algorithm == DesignDigestAlgorithm::V2 {
             // These two root event annotations mirror messaging configuration.
             // Never remove the same keys from any other annotation object.

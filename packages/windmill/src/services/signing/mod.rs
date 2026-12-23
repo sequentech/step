@@ -21,6 +21,7 @@ pub(crate) mod direct_multi_event;
 #[cfg(feature = "comelec-demo-direct-hsm")]
 pub mod direct_protocol;
 pub mod directory;
+pub mod eligibility;
 pub mod executors;
 pub mod guard;
 pub mod issuers;

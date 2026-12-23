@@ -121,10 +121,10 @@ it("downloads the export from its link, without the document routes", async () =
         expect(screen.getByText("signing.requests.exportCsv").closest("button")).toBeEnabled()
     )
     // Beside the event's zone, which the times are shown in.
-    expect(operations.filter((name) => name !== "SigningEventInfo")).toEqual([
-        "GetSigningRequests",
-        "SigningExportRequests",
-    ])
+    // Beside the held reports' names, which title the report requests.
+    expect(
+        operations.filter((name) => !["SigningEventInfo", "GetHeldReportRequests"].includes(name))
+    ).toEqual(["GetSigningRequests", "SigningExportRequests"])
 })
 
 it("downloads through the document routes when the export has no link", async () => {
@@ -257,7 +257,9 @@ describe("refreshing the list", () => {
         expect(screen.getByText(LABEL)).toBeInTheDocument()
         expect(screen.getAllByText("signing.requests.lastSignatureBy")).toHaveLength(1)
         expect(
-            operations.every((name) => ["GetSigningRequests", "SigningEventInfo"].includes(name))
+            operations.every((name) =>
+                ["GetSigningRequests", "SigningEventInfo", "GetHeldReportRequests"].includes(name)
+            )
         ).toBe(true)
     })
 

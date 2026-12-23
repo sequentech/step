@@ -172,6 +172,7 @@ const dutchTranslation: TranslationType = {
             printBlocked: "Het afdrukken van het stembiljet is niet toegestaan.",
         },
         a11y: {
+            loading: "Laden…",
             skipToContent: "Ga naar hoofdinhoud",
             helpAbout: "Hulp over {{topic}}",
             previewMaterial: "Voorbeeld van {{title}}",
@@ -567,7 +568,7 @@ const dutchTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Er zijn geen verkiezingen waarvoor u kunt stemmen. Dit kan zijn omdat het gebied geen bijbehorende stemmingen heeft. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
+                    "Er zijn nog geen verkiezingen waarvoor u kunt stemmen. Uw verkiezingen hebben nog geen gepubliceerd stembiljet. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
                 electionEventNotPublished:
                     "De kiesgebeurtenis is nog niet gepubliceerd. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
             },
@@ -577,6 +578,7 @@ const dutchTranslation: TranslationType = {
             },
             votingClosedAt: "De stemming is gesloten op {{close}} ({{localClose}}).",
             votingClosedOn: "De stemming is gesloten op {{close}}.",
+            votingNotOpen: "Stemmen is op dit moment niet geopend voor dit stembiljet.",
         },
         errors: {
             encoding: {
@@ -586,6 +588,9 @@ const dutchTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Fout bij het converteren van de ingevulde tekst van bytes naar UTF-8-tekenreeks: {{errorMessage}}",
                 ballotTooLarge: "Stembiljet groter dan verwacht",
+                duplicatedSelection: "Dezelfde keuze is meer dan eens geselecteerd",
+                blankBallotWithSelections:
+                    "Stembiljet als blanco gemarkeerd maar vraag heeft selecties",
             },
             explicit: {
                 notAllowed:

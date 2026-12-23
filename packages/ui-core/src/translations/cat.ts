@@ -144,6 +144,8 @@ const catalanTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convertint bytes d'opció de vot escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Vot més gran de l'esperat",
+                duplicatedSelection: "La mateixa opció s'ha seleccionat més d'una vegada",
+                blankBallotWithSelections: "Vot marcat com en blanc però la pregunta té seleccions",
             },
             implicit: {
                 selectedMax_one: "Desmarqueu {{count}} candidat.",
@@ -168,6 +170,8 @@ const catalanTranslation: TranslationType = {
                 preferenceOrderWithGaps: "Vot invàlid! L'ordre de preferència té un o més buits.",
                 duplicatedPosition:
                     "Vot invàlid! La mateixa posició va ser seleccionada per a dos o més candidats.",
+                selectedDisabledCandidate:
+                    "Vot invàlid! S'ha seleccionat un candidat deshabilitat.",
             },
             explicit: {
                 notAllowed: "Vot marcat explícitament com a invàlid però la pregunta no ho permet",
@@ -188,6 +192,10 @@ const catalanTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copia el hash",
+            copied: "Hash copiat",
+            copyUnavailable:
+                "No es pot copiar aquí. El hash està seleccionat: copieu-lo amb el teclat.",
         },
         logout: {
             buttonText: "Tanqueu la sessió",
@@ -214,6 +222,8 @@ const catalanTranslation: TranslationType = {
                 "L’elecció comença en {{years}} anys, {{months}} mesos, {{weeks}} setmanes, {{days}} dies, {{hours}} hores, {{minutes}} minuts, {{seconds}} segons",
             openElection: "Oberta",
             closedElection: "Tancada",
+            pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votat",
             notVoted: "No votat",
             resultsButton: "Resultats de la Votació",
@@ -1060,6 +1070,40 @@ const catalanTranslation: TranslationType = {
                         text: "Pla il·legible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipus de tasca desconegut",
+                        text: "Tipus de tasca desconegut — el tipus és task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fitxer de tasques del projecte rebutjat",
+                        text: "Fitxer de tasques del projecte rebutjat — les tasques del projecte del paquet no han superat les comprovacions: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tasques absent o repetida",
+                        text: "Columna de tasques absent o repetida — la pestanya ProjectTasks necessita cadascuna de id, kind, title, start, end exactament una vegada.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tasca que no és text",
+                        text: "Valor de tasca que no és text — les cel·les de ProjectTasks han de ser text. Escriu les dates com a marques de temps ISO 8601 amb desplaçament, com ara 2027-03-01T09:00:00+01:00, perquè el full de càlcul no les converteixi en dates.",
+                    },
+                    "too-many": {
+                        lead: "Massa tasques del projecte",
+                        text: "Massa tasques del projecte — {{message}}. Reparteix la feina en menys tasques.",
+                    },
+                    "unheaded-data": {
+                        lead: "Dades de tasques sense capçalera",
+                        text: "Dades de tasques sense capçalera — {{message}}. Posa una capçalera a aquesta columna o buida-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconeguda",
+                        text: "Columna de ProjectTasks desconeguda — la pestanya ProjectTasks només té les columnes id, kind, title, start, end. Canvia-li el nom o elimina-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tasques del projecte il·legibles",
+                        text: "Tasques del projecte il·legibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurat dues vegades",
@@ -1069,9 +1113,17 @@ const catalanTranslation: TranslationType = {
                         lead: "Sense còpies",
                         text: "Sense còpies — l'informe {{report}} està configurat per no imprimir cap còpia. Indiqueu-ne almenys una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla d'un altre tipus",
+                        text: "Plantilla d'un altre tipus — l'informe {{report}} fa servir la plantilla «{{template}}», que és una plantilla de tipus {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elecció desconeguda",
                         text: "Elecció desconeguda — l'informe {{report}} tracta de l'elecció «{{election}}», que aquest pla no té.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconeguda",
+                        text: "Plantilla desconeguda — l'informe {{report}} fa servir la plantilla «{{template}}», que el full Templates del llibre no té.",
                     },
                     "unsupported-format": {
                         lead: "Format no disponible",
@@ -1158,10 +1210,6 @@ const catalanTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Cal un receptor compatible",
                         text: "Cal un receptor compatible — aquest receptor no pot aplicar «{{action}}». La regla es conserva al llibre i al pla. Per generar un lliurament, fes servir un Architect i un receptor que admetin la signatura de la verificació manual.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "El llibre necessita un Architect actual",
-                        text: "El llibre necessita un Architect actual — el llibre desa aquesta política de signatura en fulls que un Architect anterior ignora. Torneu-lo a obrir des de blueprint.json o el zip de lliurament per conservar-la.",
                     },
                 },
                 "threshold": {

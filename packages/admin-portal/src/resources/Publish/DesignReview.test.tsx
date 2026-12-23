@@ -93,3 +93,76 @@ describe("DesignReview", () => {
         expect(screen.getByText("publish.designReview.unsigned")).toBeInTheDocument()
     })
 })
+
+describe("DesignReview: Design Publish (never for voting)", () => {
+    const published = {
+        ballot_publication_id: "publication",
+        design_published: true,
+        for_voting: false,
+        signing_request: null,
+    }
+
+    it("offers Design Publish only for an approved design, and calls it once", () => {
+        const onDesignPublish = jest.fn()
+        show({review: review({}), onDesignPublish})
+        fireEvent.click(screen.getByRole("button", {name: "publish.designReview.designPublish"}))
+        expect(onDesignPublish).toHaveBeenCalledTimes(1)
+    })
+
+    it("never offers it for a design that isn't approved, or without permission", () => {
+        show({
+            review: review({signed: signed(false, ["North differs"])}),
+            onDesignPublish: jest.fn(),
+        })
+        expect(
+            screen.queryByRole("button", {name: "publish.designReview.designPublish"})
+        ).toBeNull()
+        cleanup()
+        show({review: review({})})
+        expect(
+            screen.queryByRole("button", {name: "publish.designReview.designPublish"})
+        ).toBeNull()
+    })
+
+    it("can't be pressed twice while publishing the design", () => {
+        show({review: review({}), onDesignPublish: jest.fn(), designPublishing: true})
+        expect(
+            screen.getByRole("button", {name: "publish.designReview.designPublish"})
+        ).toBeDisabled()
+    })
+
+    it("says the design is published, not for voting, and offers it no more", () => {
+        show({review: review({}), onDesignPublish: jest.fn(), designPublishResult: published})
+        expect(screen.getByText("publish.designReview.designPublishedTitle")).toBeInTheDocument()
+        expect(
+            screen.queryByRole("button", {name: "publish.designReview.designPublish"})
+        ).toBeNull()
+        // Still not for voting: no keys yet.
+        expect(screen.getByRole("status")).toHaveTextContent("publish.designReview.keysPending")
+    })
+
+    it("waits for the signatures Publish's rule requires", () => {
+        show({
+            review: review({}),
+            onDesignPublish: jest.fn(),
+            designPublishResult: {
+                ...published,
+                design_published: false,
+                signing_request: {id: "request", code: "ABCD-1234", required: 2},
+            },
+        })
+        expect(
+            screen.getByText(/publish\.designReview\.designPublishWaiting .*"code":"ABCD-1234"/)
+        ).toBeInTheDocument()
+        expect(screen.queryByText("publish.designReview.designPublishedTitle")).toBeNull()
+    })
+
+    it("shows why Design Publish was refused", () => {
+        show({
+            review: review({}),
+            onDesignPublish: jest.fn(),
+            designPublishFailed: "refused: design-not-approved",
+        })
+        expect(screen.getByText("refused: design-not-approved")).toBeInTheDocument()
+    })
+})

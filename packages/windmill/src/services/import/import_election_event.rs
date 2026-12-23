@@ -1799,6 +1799,15 @@ pub async fn process_election_event_file(
     // In the task's log with the import's other notes, where the operator who
     // started it reads what it did not do.
     notes.extend(warnings.iter().map(ToString::to_string));
+    // A TEST election carries its Post's label (meta#15602): the package
+    // preview reports the same check as a blocker, and the importer refuses
+    // a package that never went through it.
+    let label_problems = super::configuration_package_checks::test_election_label_problems(
+        &serde_json::to_value(&data).context("reading the event's elections")?,
+    );
+    if !label_problems.is_empty() {
+        return Err(anyhow!(label_problems.join("; ")));
+    }
 
     let election_ids: Vec<String> = data
         .elections
@@ -2311,6 +2320,71 @@ pub fn package_census_receipt(
     }
 }
 
+/// A census the event import read from a verified package's event zip.
+pub struct PackageCensus<'a> {
+    pub member: configuration_package::PackageMember,
+    pub manifest: &'a sequent_core::election_config::manifest::Manifest,
+    pub manifest_sha256: &'a str,
+    pub document_id: &'a str,
+    pub file_name: &'a str,
+    /// The SHA-256 of the census bytes read.
+    pub sha256: String,
+    pub counts_by_area: BTreeMap<String, u64>,
+}
+
+/// Certifies the census an event import loaded from a verified package,
+/// with the signed package's declared SHA-256 of that census. Called only
+/// after the Keycloak transaction committed, as `record_voter_import`.
+///
+/// The official event, its final test and a package imported on its own get
+/// the receipt a voter import task writes, which readiness reads as the
+/// event's certified census. The ERT companion's is rehearsal-only, bound in
+/// the signed statement to the event, its class, the exact package and the
+/// roster read: only the read-only Official vs ERT rehearsal reads it.
+pub async fn certify_package_census(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    actor: Option<&crate::services::audit_log::AuditActor>,
+    census: PackageCensus<'_>,
+) -> Result<sequent_core::types::voter_import::VotersImportedEvidence> {
+    use configuration_package::PackageMember;
+    use sequent_core::election_config::companion::CompanionRole;
+    let declared_sha256 = configuration_package::declared_census_sha256(
+        census.member,
+        census.manifest,
+        census.file_name,
+    );
+    let rehearsal = match census.member {
+        PackageMember::Companion(CompanionRole::Rehearsal) => {
+            Some(crate::services::readiness::rehearsal_receipt_scope(
+                election_event_id,
+                census.manifest_sha256,
+                census.file_name,
+                declared_sha256.as_deref().unwrap_or_default(),
+            ))
+        }
+        PackageMember::Standalone
+        | PackageMember::Official
+        | PackageMember::Companion(CompanionRole::FinalTest) => None,
+    };
+    crate::postgres::voter_import::stage_voter_import_receipt(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        actor,
+        rehearsal.as_ref(),
+        package_census_receipt(
+            census.document_id,
+            census.file_name,
+            census.sha256,
+            declared_sha256,
+            census.counts_by_area,
+        ),
+    )
+    .await
+}
+
 #[instrument(err, skip_all)]
 pub async fn process_reports_file(
     hasura_transaction: &Transaction<'_>,
@@ -2782,6 +2856,7 @@ pub async fn process_document(
     member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
+    let importer_actor = importer.as_ref().map(ElectoralLogAdminContext::audit_actor);
     let package_document_id = object.document_id.clone();
     let verified_cast_key =
         crate::services::cast_vote_seal::verified_publication::selected(&tenant_id)?;
@@ -2843,6 +2918,15 @@ pub async fn process_document(
     let (zip_entries, spooled_entries, file_election_event_schema) =
         get_zip_entries(temp_file_path, &document_type).await?;
 
+    let file_election_event_schema = configuration_package::project_parameters(
+        file_election_event_schema,
+        &zip_entries,
+        package
+            .as_ref()
+            .map(|verified| verified.manifest.content.companion_events.as_slice()),
+        member,
+    )?;
+
     let is_importing_keys = zip_entries.iter().any(|(file_name, _)| {
         file_name.contains(&format!(
             "{}",
@@ -2850,17 +2934,39 @@ pub async fn process_document(
         ))
     });
 
-    if !is_importing_keys {
+    // Regular exports with protocol-manager keys keep their old parsing path.
+    // A scoped archive needs its inline dates checked before any event is created.
+    let has_inline_schedule = if !is_importing_keys
+        || zip_entries.iter().any(|(name, _)| {
+            sequent_core::election_config::schedule_scope::ScheduleTarget::from_member_name(name)
+                .is_some()
+        }) {
         let schema: ImportElectionEventSchema = deserialize_str(&file_election_event_schema)?;
-        ensure!(
-            schema
-                .protocol_boards
-                .as_deref()
-                .unwrap_or_default()
-                .is_empty(),
-            "Native protocol board import requires protocol manager keys"
-        );
-    }
+        if !is_importing_keys {
+            ensure!(
+                schema
+                    .protocol_boards
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty(),
+                "Native protocol board import requires protocol manager keys"
+            );
+        }
+        !schema
+            .scheduled_events
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+    } else {
+        false
+    };
+    let schedule_member = member
+        .schedule_member(
+            zip_entries.iter().map(|(name, _)| name.as_str()),
+            package.is_some(),
+            has_inline_schedule,
+        )
+        .map_err(configuration_package::schedule_rejection)?;
 
     let election_event_id_clone = election_event_id.clone();
 
@@ -2989,47 +3095,24 @@ pub async fn process_document(
                 .await
                 .context("Failed to import voters")?;
 
-                // The ERT event's rehearsal-only census receipt: what the
-                // read-only Official vs ERT rehearsal may read as its own
-                // census, bound in the signed statement to this event, its
-                // class, the exact package and the roster read. Strict
-                // production readiness never reads it, so the official event
-                // and its final test still need their independent certified
-                // import; no package receipt is written for them.
-                if member
-                    == configuration_package::PackageMember::Companion(
-                        sequent_core::election_config::companion::CompanionRole::Rehearsal,
-                    )
-                {
-                    if let Some(verified) = package.as_deref() {
-                        let declared_sha256 = configuration_package::declared_census_sha256(
+                if let Some(verified) = package.as_deref() {
+                    certify_package_census(
+                        hasura_transaction,
+                        &election_event_schema.tenant_id.to_string(),
+                        &election_event_schema.election_event.id,
+                        importer_actor.as_ref(),
+                        PackageCensus {
                             member,
-                            &verified.manifest,
+                            manifest: &verified.manifest,
+                            manifest_sha256: &verified.manifest_sha256,
+                            document_id: &package_document_id,
                             file_name,
-                        );
-                        let scope = crate::services::readiness::rehearsal_receipt_scope(
-                            &election_event_schema.election_event.id,
-                            &verified.manifest_sha256,
-                            file_name,
-                            declared_sha256.as_deref().unwrap_or_default(),
-                        );
-                        crate::postgres::voter_import::stage_voter_import_receipt(
-                            hasura_transaction,
-                            &election_event_schema.tenant_id.to_string(),
-                            &election_event_schema.election_event.id,
-                            None,
-                            Some(&scope),
-                            package_census_receipt(
-                                &package_document_id,
-                                file_name,
-                                computed_sha256,
-                                declared_sha256,
-                                summary.counts_by_area,
-                            ),
-                        )
-                        .await
-                        .context("Failed to record the ERT census receipt")?;
-                    }
+                            sha256: computed_sha256,
+                            counts_by_area: summary.counts_by_area,
+                        },
+                    )
+                    .await
+                    .context("Failed to record the census receipt")?;
                 }
             }
 
@@ -3106,7 +3189,7 @@ pub async fn process_document(
                 .context("Failed to import bulletin boards")?;
             }
 
-            if file_name.contains(&format!("{}", EDocuments::SCHEDULED_EVENTS.to_file_name())) {
+            if schedule_member == Some(file_name.as_str()) {
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create scheduled events temporary file")?;
 
@@ -4201,6 +4284,78 @@ mod tests {
         assert_eq!(event, "{}");
         assert_eq!(entries, vec![("notes.txt".to_string(), b"hello".to_vec())]);
         assert!(spooled.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_importer_routes_only_its_signed_events_schedule() {
+        use configuration_package::PackageMember::{Companion, Official, Standalone};
+        use sequent_core::election_config::companion::CompanionRole::{FinalTest, Rehearsal};
+        const ID: &str = "01010101-0101-4101-8101-010101010101";
+        let names = ["live", "ert", "ftl"].map(|role| format!("scoped_dates_{role}-{ID}.csv"));
+        let entries_for = |legacy: bool| {
+            if legacy {
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    ("export_scheduled_events-e1.csv", b"shared"),
+                ])
+            } else {
+                // Archive order is deliberately not target order.
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    (&names[1], b"rehearsal only"),
+                    (&names[2], b"final test only"),
+                    (&names[0], b"live only"),
+                ])
+            }
+        };
+        let (entries, _, _) = get_zip_entries(entries_for(false), "application/zip")
+            .await
+            .unwrap();
+        for (member, expected) in [
+            (Official, &b"live only"[..]),
+            (Standalone, b"live only"),
+            (Companion(Rehearsal), b"rehearsal only"),
+            (Companion(FinalTest), b"final test only"),
+        ] {
+            let name = member
+                .schedule_member(entries.iter().map(|(s, _)| s.as_str()), true, false)
+                .unwrap()
+                .expect("selected scoped member");
+            assert_eq!(
+                entries
+                    .iter()
+                    .find(|(s, _)| s == name)
+                    .unwrap()
+                    .1
+                    .as_slice(),
+                expected
+            );
+        }
+        assert!(Standalone
+            .schedule_member(entries.iter().map(|(s, _)| s.as_str()), false, false)
+            .is_err());
+        let (legacy, _, _) = get_zip_entries(entries_for(true), "application/zip")
+            .await
+            .unwrap();
+        for member in [
+            Standalone,
+            Official,
+            Companion(Rehearsal),
+            Companion(FinalTest),
+        ] {
+            assert_eq!(
+                member
+                    .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), true, false)
+                    .unwrap(),
+                Some("export_scheduled_events-e1.csv")
+            );
+        }
+        assert_eq!(
+            Standalone
+                .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), false, false)
+                .unwrap(),
+            Some("export_scheduled_events-e1.csv")
+        );
     }
 
     #[test]

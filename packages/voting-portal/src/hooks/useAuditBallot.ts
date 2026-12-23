@@ -59,7 +59,13 @@ export const useAuditBallot = (electionId: string, serverReceiptRequired: boolea
             ) {
                 provideBallotService().forgetVoterSigningKey(electionId)
                 forgetBrowserVoterKey(electionId)
-                dispatch(markBallotAudited({electionId, ballotHash: ballot.ballot_hash}))
+                dispatch(
+                    markBallotAudited({
+                        electionId,
+                        ballotHash: ballot.ballot_hash,
+                        receivedBallot: serverReceiptRequired ? received : undefined,
+                    })
+                )
                 dispatch(clearReceivedBallot(electionId))
                 clearSessionStorageBallotData()
             }

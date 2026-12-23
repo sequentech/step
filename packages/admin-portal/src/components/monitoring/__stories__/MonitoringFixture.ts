@@ -13,17 +13,25 @@ import {
     EColumnKind,
     EDataSource,
     EDynamicOptions,
+    EHelpdeskIssueFilter,
+    EHelpdeskIssueStatus,
     EMonitoringMode,
+    EMonitoringNotice,
     EProducerState,
     ESelectorControl,
     EScopeSelector,
     EWidgetRenderState,
+    HELPDESK_PAGE_SIZE,
     type MonitoringDashboard,
     type MonitoringGetDashboardResponse,
+    type MonitoringHelpdeskIssue,
     type MonitoringListDashboardsResponse,
+    type MonitoringListHelpdeskIssuesVariables,
     type MonitoringQueryTable,
+    type MonitoringRecordHelpdeskIssuesVariables,
     type MonitoringRenderWidgetResponse,
     type MonitoringRenderWidgetVariables,
+    type MonitoringSetHelpdeskIssueStatusVariables,
     type MonitoringSourceInfo,
     type MonitoringTable,
     type MonitoringWidget,
@@ -127,6 +135,30 @@ export const attackDetections: MonitoringWidget = {
     height: 160,
 }
 
+/** Not on a dashboard of the fixture: the card stories show it on its own. */
+export const helpdeskIssues: MonitoringWidget = {
+    id: "helpdesk-issues",
+    title: "Helpdesk issues",
+    source: EDataSource.HELPDESK,
+    requirements: ["SW-F-0269"],
+    query: {template: "summary", measures: ["issues", "pending_issues"]},
+    chart: {charts: {kpi: {type: "kpi", query: "data", value: "issues"}}, rows: ["kpi"]},
+    height: 160,
+}
+
+/** A producer no event has, for the stories of a source that is not connected. */
+export const STORY_FEED_SOURCE = "story_feed"
+
+/** Not on a dashboard of the fixture: the card stories show it on its own. */
+export const storyFeed: MonitoringWidget = {
+    id: "story-feed",
+    title: "Story feed",
+    source: STORY_FEED_SOURCE,
+    query: {template: "summary", measures: ["events"]},
+    chart: {charts: {kpi: {type: "kpi", query: "data"}}, rows: ["kpi"]},
+    height: 160,
+}
+
 export const pollStatus: MonitoringWidget = {
     id: "poll-status",
     title: "Poll status",
@@ -191,6 +223,9 @@ export function listDashboardsResponse(
     }
 }
 
+/** What the sources counted by Step's interim rules offer. */
+const INTERIM_TEMPLATES = ["summary", "by_group", "timeseries", "by_measure"]
+
 const connected = (dimensions: string[]): MonitoringSourceInfo => ({
     counting_unit: "DISTINCT_VOTERS",
     measures: ["registered", "pre_enrolled", "voted"],
@@ -207,6 +242,8 @@ export interface DashboardOptions {
     snapshot?: typeof MONITORING_SNAPSHOT | null
     /** Replaces the widget definitions, e.g. with one that is not valid. */
     widgets?: Record<string, unknown>
+    /** Who the event's settings say delivers the attack detection feed. */
+    detectionsOwner?: string | null
 }
 
 export function getDashboardResponse({
@@ -215,6 +252,7 @@ export function getDashboardResponse({
     pinnedPost = null,
     snapshot = MONITORING_SNAPSHOT,
     widgets,
+    detectionsOwner = null,
 }: DashboardOptions = {}): MonitoringGetDashboardResponse {
     const definitions = widgets ?? Object.fromEntries(WIDGETS.map((widget) => [widget.id, widget]))
     return {
@@ -224,7 +262,11 @@ export function getDashboardResponse({
             Object.entries(definitions).map(([id, definition]) => [id, {definition, revision: 2}])
         ),
         theme: {id: "comelec", revision: 1},
-        settings: {unknown_label: "Unknown", selectors: {}},
+        settings: {
+            unknown_label: "Unknown",
+            selectors: {},
+            detections_owner: detectionsOwner,
+        },
         settings_revision: 1,
         time_zone: "Asia/Manila",
         scope_options: {
@@ -259,10 +301,23 @@ export function getDashboardResponse({
                 counting_unit: "POSTS_IN_SCOPE",
             },
             [EDataSource.ATTACK_DETECTIONS]: {
-                ...connected([]),
+                ...connected(["category"]),
                 counting_unit: "DETECTIONS",
+                measures: ["detections"],
+                templates: INTERIM_TEMPLATES,
+            },
+            [EDataSource.HELPDESK]: {
+                ...connected(["region", "post", "category"]),
+                counting_unit: "REPORTED_ISSUES",
+                measures: ["issues", "pending_issues"],
+                templates: INTERIM_TEMPLATES,
+            },
+            [STORY_FEED_SOURCE]: {
+                ...connected([]),
+                counting_unit: "EVENTS",
+                measures: ["events"],
                 producer: EProducerState.NOT_CONNECTED,
-                reason: "ATTACK_DETECTION_FEED",
+                reason: "STORY_FEED",
             },
         },
         snapshot,
@@ -364,6 +419,12 @@ export interface MonitoringHandlerOptions extends DashboardOptions {
     renders?: Record<string, Partial<MonitoringRenderWidgetResponse>>
 }
 
+/** What the renders of the sources counted by Step's interim rules say about their figures. */
+const RENDER_NOTICES: Record<string, string[]> = {
+    [attackDetections.id]: [EMonitoringNotice.DETECTIONS_BY_SIGN_IN_RULES],
+    [helpdeskIssues.id]: [EMonitoringNotice.ISSUES_RECORDED_IN_STEP],
+}
+
 /** GraphQL boundary handlers for the monitoring operations a dashboard makes. */
 export function monitoringHandlers(options: MonitoringHandlerOptions = {}) {
     const {list = EMonitoringListScenario.CONFIGURED, renders = {}} = options
@@ -399,6 +460,7 @@ export function monitoringHandlers(options: MonitoringHandlerOptions = {}) {
                         ...(variables.widgetId === turnoutSummary.id
                             ? {table: turnoutSummaryTables[0].table, tables: turnoutSummaryTables}
                             : {table: turnoutTable}),
+                        notices: RENDER_NOTICES[variables.widgetId] ?? [],
                         ...override,
                     }),
                 },
@@ -416,6 +478,159 @@ export function monitoringHandlers(options: MonitoringHandlerOptions = {}) {
                 },
             },
         }),
+    }
+}
+
+/** The helpdesk actions, which the generated schema has no types for. */
+export const HELPDESK_OPERATIONS = [
+    "MonitoringListHelpdeskIssues",
+    "MonitoringRecordHelpdeskIssues",
+    "MonitoringSetHelpdeskIssueStatus",
+]
+
+const POST_LABELS: Record<string, string> = {[POSTS.madrid]: "Madrid", [POSTS.paris]: "Paris"}
+
+const helpdeskIssueId = (index: number) =>
+    `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`
+
+/** An event's issues as list-issues returns them: newest first. */
+export const HELPDESK_ISSUES: MonitoringHelpdeskIssue[] = [
+    {
+        id: helpdeskIssueId(3),
+        post_id: POSTS.madrid,
+        post: "Madrid",
+        region: "north",
+        category: "One-time code not received",
+        status: EHelpdeskIssueStatus.OPEN,
+        reported_at: "2026-01-15T11:40:00Z",
+        resolved_at: null,
+        external_id: "HD-1042",
+    },
+    {
+        id: helpdeskIssueId(2),
+        post_id: POSTS.paris,
+        post: "Paris",
+        region: "south",
+        category: "Password reset link expired",
+        status: EHelpdeskIssueStatus.IN_PROGRESS,
+        reported_at: "2026-01-15T09:15:00Z",
+        resolved_at: null,
+        external_id: null,
+    },
+    {
+        id: helpdeskIssueId(1),
+        post_id: null,
+        post: null,
+        region: null,
+        category: "Question about the voting period",
+        status: EHelpdeskIssueStatus.RESOLVED,
+        reported_at: "2026-01-14T16:05:00Z",
+        resolved_at: "2026-01-14T17:30:00Z",
+        external_id: "HD-1001",
+    },
+]
+
+/** More issues than a page of the list holds, newest first. */
+export function manyHelpdeskIssues(count = HELPDESK_PAGE_SIZE + 5): MonitoringHelpdeskIssue[] {
+    return Array.from({length: count}, (_, index) => ({
+        id: helpdeskIssueId(count - index),
+        post_id: POSTS.madrid,
+        post: "Madrid",
+        region: "north",
+        category: `Issue ${count - index}`,
+        status: EHelpdeskIssueStatus.OPEN,
+        reported_at: new Date(Date.parse(FIXED_TIME) - (index + 1) * 60_000).toISOString(),
+        resolved_at: null,
+        external_id: null,
+    }))
+}
+
+export interface HelpdeskHandlerOptions {
+    /** list-issues fails. */
+    failing?: boolean
+    /** Harvest's refusal of record-issues, as `extensions.code`. */
+    recordRefusal?: string
+}
+
+/**
+ * Handlers for the helpdesk actions over issues they keep, so that a logged
+ * issue or a changed status shows in the list that follows.
+ */
+export function helpdeskHandlers(
+    initial: MonitoringHelpdeskIssue[] = HELPDESK_ISSUES,
+    {failing = false, recordRefusal}: HelpdeskHandlerOptions = {}
+) {
+    let issues = [...initial]
+    let logged = issues.length
+    return {
+        MonitoringListHelpdeskIssues: (operation: Operation): FetchResult => {
+            if (failing) throw new Error("Synthetic helpdesk outage")
+            const {status, limit, offset} =
+                operation.variables as MonitoringListHelpdeskIssuesVariables
+            const shown = issues.filter((issue) => {
+                if (!status) return true
+                if (status === EHelpdeskIssueFilter.PENDING) {
+                    return issue.status !== EHelpdeskIssueStatus.RESOLVED
+                }
+                return issue.status === status
+            })
+            const start = offset ?? 0
+            return {
+                data: {
+                    monitoringListHelpdeskIssues: {
+                        issues: shown.slice(start, start + (limit ?? HELPDESK_PAGE_SIZE)),
+                        total: shown.length,
+                    },
+                },
+            }
+        },
+        MonitoringRecordHelpdeskIssues: (operation: Operation): FetchResult => {
+            if (recordRefusal) {
+                return refusal(recordRefusal, {
+                    problems: [
+                        {
+                            severity: "ERROR",
+                            code: "UNKNOWN_POST",
+                            path: "issues[0].post_id",
+                            message: "The Post is not one of the event's.",
+                        },
+                    ],
+                })
+            }
+            const {issues: inputs} = operation.variables as MonitoringRecordHelpdeskIssuesVariables
+            const added = inputs.map((input): MonitoringHelpdeskIssue => {
+                logged += 1
+                const status = input.status ?? EHelpdeskIssueStatus.OPEN
+                return {
+                    id: helpdeskIssueId(logged),
+                    post_id: input.post_id ?? null,
+                    post: input.post_id ? (POST_LABELS[input.post_id] ?? null) : null,
+                    region: input.region ?? null,
+                    category: input.category,
+                    status,
+                    reported_at: input.reported_at ?? FIXED_TIME,
+                    resolved_at: status === EHelpdeskIssueStatus.RESOLVED ? FIXED_TIME : null,
+                    external_id: input.external_id ?? null,
+                }
+            })
+            issues = [...[...added].reverse(), ...issues]
+            return {
+                data: {monitoringRecordHelpdeskIssues: {issue_ids: added.map(({id}) => id)}},
+            }
+        },
+        MonitoringSetHelpdeskIssueStatus: (operation: Operation): FetchResult => {
+            const {issueId, status} =
+                operation.variables as MonitoringSetHelpdeskIssueStatusVariables
+            const issue = issues.find(({id}) => id === issueId)
+            if (!issue) return refusal("MONITORING_NOT_FOUND")
+            const moved = {
+                ...issue,
+                status,
+                resolved_at: status === EHelpdeskIssueStatus.RESOLVED ? FIXED_TIME : null,
+            }
+            issues = issues.map((candidate) => (candidate.id === issueId ? moved : candidate))
+            return {data: {monitoringSetHelpdeskIssueStatus: {issue: moved}}}
+        },
     }
 }
 

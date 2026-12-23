@@ -637,13 +637,32 @@ const applyButton = (panel: ReturnType<typeof within>) =>
 /** The settings-change request ids the saves sent, in order (none: a new request). */
 const sentRequests = () => savedRule().map(({variables}) => variables.signing_request_id ?? null)
 
+/**
+ * A save the gate answers with a request opens that request's signing panel
+ * over the drawer, which hides the drawer from assistive technology until the
+ * panel closes. The panel's request never loads here; the user closes it to
+ * come back to the drawer.
+ */
+async function closeSigningPanel() {
+    const signing = within(
+        await within(document.body).findByRole("dialog", {name: label("widget.loading")})
+    )
+    await userEvent.click(signing.getByRole("button", {name: label("widget.panel.close")}))
+}
+
+/** Saves the change the gate answers with a request, and comes back to "Apply". */
+async function saveForSignature(panel: ReturnType<typeof within>) {
+    await userEvent.click(saveButton(panel))
+    await closeSigningPanel()
+    await expect(await panel.findByText(label("rule.signatureNeeded"))).toBeVisible()
+    await expect(await panel.findByRole("button", {name: label("rule.applySigned")})).toBeEnabled()
+}
+
 /** Changes the number of signatures and saves: the gate answers a request. */
 async function startSignedChange(panel: ReturnType<typeof within>) {
     await userEvent.clear(signaturesField(panel))
     await userEvent.type(signaturesField(panel), "2")
-    await userEvent.click(saveButton(panel))
-    await expect(await panel.findByText(label("rule.signatureNeeded"))).toBeVisible()
-    await expect(applyButton(panel)).toBeEnabled()
+    await saveForSignature(panel)
 }
 
 /**
@@ -681,8 +700,8 @@ export const EndedSignedChangeStartsAgain: Story = {
         await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
         await expect(saveButton(panel)).toBeEnabled()
         expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
-        await userEvent.click(saveButton(panel))
-        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
         await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
         expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
     },
@@ -700,11 +719,14 @@ export const StaleSignedChangeStartsAgain: Story = {
         changedMeanwhile: {signatures: 1},
     },
     play: async ({args}) => {
-        const panel = await drawer()
-        await startSignedChange(panel)
-        await userEvent.click(applyButton(panel))
-        // The rule as it is now, shown for review instead of the draft.
-        await expect(await panel.findByText(label("rule.refreshed"))).toBeVisible()
+        const first = await drawer()
+        await startSignedChange(first)
+        await userEvent.click(applyButton(first))
+        // The rule as it is now, shown for review instead of the draft, in the
+        // drawer the tab opens again.
+        const notice = await within(document.body).findByText(label("rule.refreshed"))
+        await expect(notice).toBeVisible()
+        const panel = within(notice.closest("section") as HTMLElement)
         await expect(signaturesField(panel)).toHaveValue(1)
         expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
         expect(args.onSaved).not.toHaveBeenCalled()
@@ -712,8 +734,8 @@ export const StaleSignedChangeStartsAgain: Story = {
 
         await userEvent.clear(signaturesField(panel))
         await userEvent.type(signaturesField(panel), "2")
-        await userEvent.click(saveButton(panel))
-        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
         await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
         expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
         // The first attempt bound revision 3; the second binds the reloaded 4.
@@ -753,8 +775,8 @@ export const EditedSignedChangeStartsAgain: Story = {
         await userEvent.clear(signaturesField(panel))
         await userEvent.type(signaturesField(panel), "1")
         expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
-        await userEvent.click(saveButton(panel))
-        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await saveForSignature(panel)
+        await userEvent.click(applyButton(panel))
         await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
         expect(sentRequests()).toEqual([null, null, GATE_REQUESTS[1]])
         expect(savedRule()[2].variables).toMatchObject({signatures: 1})
