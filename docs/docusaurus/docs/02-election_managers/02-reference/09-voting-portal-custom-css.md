@@ -29,6 +29,7 @@ Library-generated internals still use the library's public classes, such as
 | Review               | `.review-screen` (unavailable-ballot fallback: `.review-error-screen`) |
 | Confirmation         | `.confirmation-screen`                                                 |
 | Ballot Locator       | `.ballot-locator-screen`                                               |
+| Public ballot lookup | `.public-ballot-locator-screen`                                        |
 | Audit                | `.audit-screen`                                                        |
 | Support materials    | `.support-materials-screen`                                            |
 | Error                | `.error-screen`                                                        |
@@ -135,6 +136,16 @@ configuration field is required.
 | Review tracker               | `.hash-container`, `.hash-text`, `.hash-actions`, `.hash-copy-button`, `.hash-help-button`, `.hash-copy-status`                                                                                                                                                                                                                                                                                                                                                                              |
 | Locator search/result        | `.ballot-locator-content`, `.ballot-locator-search`, `.ballot-locator-result`, `.ballot-id-field` (whole field), `.ballot-id-input`, `.ballot-id-error`, `.ballot-lookup-status`, `.ballot-content-description`, `.ballot-content`, `.locate-ballot-button`, `.locate-again-button`, `.back-button`                                                                                                                                                                                          |
 | Locator tabs/logs            | `.ballot-locator-tabs`, `.ballot-lookup-tab`, `.ballot-lookup-panel`, `.cast-vote-logs-tab`, `.cast-vote-logs-panel`, `.cast-vote-logs-title`, `.cast-vote-logs-table`, `.cast-vote-logs-pagination`, `.cast-vote-log-copy-button`                                                                                                                                                                                                                                                           |
+
+The public ballot lookup page uses `.public-ballot-locator-content`,
+`.public-ballot-locator-note`, `.public-ballot-locator-status`,
+`.public-ballot-locator-checking`, `.public-ballot-locator-success`,
+`.public-ballot-locator-failure` (with `.public-ballot-locator-failure-text` and
+`.public-ballot-locator-failure-reasons`), `.public-ballot-locator-error`,
+`.public-ballot-locator-unavailable`, `.public-ballot-locator-form`,
+`.public-ballot-locator-input`, `.public-ballot-locator-input-error` and
+`.public-ballot-locator-button`. Its field also has `.ballot-id-field` and
+`.ballot-id-input`, and its button `.locate-ballot-button`.
 
 Validation messages also retain their [message-specific CSS hooks](./08-ballot-errors-custom-css.md).
 

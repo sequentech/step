@@ -16,6 +16,8 @@ export interface GlobalSettings {
     KIOSK_KEYCLOAK_URL?: string
     KIOSK_VOTING_PORTAL_URL?: string
     HASURA_URL: string
+    // Optional: without it, ballots can only be looked up after logging in.
+    HARVEST_URL?: string
     APP_VERSION: string
     APP_HASH: string
     PUBLIC_BUCKET_URL: string

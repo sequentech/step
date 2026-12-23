@@ -27,7 +27,11 @@ jest.mock(
     "@sequentech/ui-essentials",
     () => ({
         Footer: () => <footer>Default footer</footer>,
-        Header: () => <header>Default header</header>,
+        Header: ({userProfile, logoutFn}: {userProfile?: unknown; logoutFn?: unknown}) => (
+            <header data-profile={!!userProfile} data-logout={!!logoutFn}>
+                Default header
+            </header>
+        ),
         PageBanner: ({children}: React.PropsWithChildren) => <main>{children}</main>,
     }),
     {virtual: true}
@@ -48,7 +52,9 @@ jest.mock("./providers/SettingsContextProvider", () => {
     return {SettingsContext: require("react").createContext(settings), mockSettings: settings}
 })
 jest.mock("./providers/ApolloContextProvider", () => ({
-    ApolloWrapper: ({children}: React.PropsWithChildren) => <>{children}</>,
+    ApolloWrapper: ({children}: React.PropsWithChildren) => (
+        <div data-testid="apollo-wrapper">{children}</div>
+    ),
 }))
 jest.mock("./components/WaterMark/Watermark", () => ({__esModule: true, default: () => null}))
 jest.mock("./hooks/useElectionClassName", () => ({useElectionClassName: () => []}))
@@ -76,17 +82,28 @@ const RouteErrorProbe = () => {
     return <div>{error instanceof VotingPortalError ? `Route error ${error.type}` : "Other"}</div>
 }
 
-const renderApp = () => {
+const PUBLIC_LOCATOR_PATH = "/tenant/tenant/event/event/election/election/public-ballot-locator"
+
+const renderApp = (initialEntry = "/tenant/tenant/event/event/login") => {
     const router = createMemoryRouter(
         [
             {
-                path: "/tenant/:tenantId/event/:eventId",
+                path: "/",
                 element: <App />,
                 errorElement: <RouteErrorProbe />,
-                children: [{path: "login", element: <div>Route content</div>}],
+                children: [
+                    {
+                        path: "/tenant/:tenantId/event/:eventId/election/:electionId/public-ballot-locator",
+                        element: <div>Public content</div>,
+                    },
+                    {
+                        path: "/tenant/:tenantId/event/:eventId",
+                        children: [{path: "login", element: <div>Route content</div>}],
+                    },
+                ],
             },
         ],
-        {initialEntries: ["/tenant/tenant/event/event/login"]}
+        {initialEntries: [initialEntry]}
     )
     const view = render(
         <ThemeProvider theme={theme}>
@@ -282,6 +299,74 @@ describe("event routes once the page can be shown", () => {
         try {
             expect(view.queryByText("Route content")).not.toBeNull()
             expect(view.container.querySelector(".neutral-loader")).toBeNull()
+        } finally {
+            dispose()
+        }
+    })
+})
+
+describe("the public ballot locator", () => {
+    test("never starts a login and shows the page once the event is known", async () => {
+        mockLoadConfig.mockResolvedValue(eventConfig)
+        const {view, dispose} = renderApp(PUBLIC_LOCATOR_PATH)
+        try {
+            await view.findByText("Public content")
+            expect(mockAuth.setTenantEvent).not.toHaveBeenCalled()
+            expect(view.queryByTestId("apollo-wrapper")).toBeNull()
+            const header = view.getByText("Default header")
+            expect(header).toHaveAttribute("data-profile", "false")
+            expect(header).toHaveAttribute("data-logout", "false")
+            expect(mockDispatch).toHaveBeenCalledWith(
+                seedElectionEvent({
+                    id: "event",
+                    tenant_id: "tenant",
+                    presentation: eventConfig.election_event_presentation,
+                })
+            )
+        } finally {
+            dispose()
+        }
+    })
+
+    test("stays neutral, styled by the event, until the event configuration is looked up", () => {
+        const {view, dispose} = renderApp(PUBLIC_LOCATOR_PATH)
+        try {
+            expect(view.container.querySelector(".neutral-loader")).not.toBeNull()
+            expect(view.queryByText("Public content")).toBeNull()
+            const wrapper = view.container.querySelector(".voting-portal-wrapper")!
+            expect(getComputedStyle(wrapper).color).toBe("rgb(1, 2, 3)")
+        } finally {
+            dispose()
+        }
+    })
+
+    test("shows the page when the event configuration cannot be loaded", async () => {
+        mockLoadConfig.mockRejectedValue(new Error("HTTP 404"))
+        const {view, dispose} = renderApp(PUBLIC_LOCATOR_PATH)
+        try {
+            await view.findByText("Public content")
+            expect(mockAuth.setTenantEvent).not.toHaveBeenCalled()
+        } finally {
+            dispose()
+        }
+    })
+
+    test("is not blocked by a failed Keycloak start", async () => {
+        mockAuth.authInitFailed = true
+        mockLoadConfig.mockResolvedValue(eventConfig)
+        const {view, dispose} = renderApp(PUBLIC_LOCATOR_PATH)
+        try {
+            await view.findByText("Public content")
+        } finally {
+            dispose()
+        }
+    })
+
+    test("still starts the login on the logged-in pages", async () => {
+        mockLoadConfig.mockResolvedValue(eventConfig)
+        const {dispose} = renderApp()
+        try {
+            await waitFor(() => expect(mockAuth.setTenantEvent).toHaveBeenCalled())
         } finally {
             dispose()
         }

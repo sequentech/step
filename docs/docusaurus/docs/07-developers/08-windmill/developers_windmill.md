@@ -224,10 +224,61 @@ beat task reads them in batches of `DEFAULT_SQL_BATCH_SIZE`, writes them to the
 election event's board and acknowledges each event only after its board's
 immudb transaction is committed.
 
+One dispatcher run writes at a time per environment: a run holds a PostgreSQL
+advisory lock for its duration, and runs started meanwhile, for example by the
+next beat ticks or by another worker replica, return at once. The lock lives on
+a connection of its own, so it is released when the run ends, fails or its
+process dies. A run takes no new batch once `WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS`
+have passed and is abandoned 60 seconds later, so no delivery stays
+unacknowledged long enough for RabbitMQ's `consumer_timeout` to close its
+channel. The next run continues where it stopped. While events arrive faster
+than they are written, the log lags behind and catches up afterwards. Batches
+queued by an earlier version get at most half of a run, so a backlog of them
+cannot keep new events from being read. Each holds up to
+`DEFAULT_SQL_BATCH_SIZE` events, so they are written one at a time, with 10
+sent ahead.
+
+A batch that is not written within 30 seconds, for example because immudb
+accepts connections but does not answer, is abandoned and ends the run. Its
+deliveries are handled like those of a board that could not be written, so
+none reaches the delivery limit. A write that still commits after it was
+abandoned is found by its receipts, and its events are not written twice.
+
+The dispatcher consumes the queue with a prefetch window of one batch.
+Deliveries RabbitMQ sent ahead that a run did not take go back to the queue
+when the run ends. Deliveries whose board could not be written stay
+unacknowledged until then; once they fill the window, the run subscribes again
+to read the events behind them. A delivery that has gone back to the queue 10
+times is published again as a new message, before the quorum queue's delivery
+limit drops it. Each board transaction writes up to
+`WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES` entries; every audit row and every
+receipt is one entry, and immudb accepts at most 1,024 per transaction.
+
+| Variable | Default | Meaning |
+|-|-|-|
+| `WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS` | 120 | Time after which a run takes no new batch; at most 600 |
+| `WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES` | 1000 | Most entries per board transaction; at least 3, the entries of the largest delivery, and at most 1,024 |
+
+Each run logs one `Electoral log dispatcher run` line per queue with the
+deliveries read, acknowledged, dead-lettered and retained, its duration and
+its rate.
+
+Windmill queues its own entries ("internal" events) already signed. One is
+stored only if both of its signatures verify, the system one with the election
+event's protocol-manager key, it was sent by that key, its statement belongs to
+the election event the queue entry names, and its `user_id` matches the voter
+pseudonym in the statement. Its `election_id` and `ballot_id` are taken from the
+statement.
+
+Known limit: the signatures cover the statement only, so an internal entry's
+`username` and `area_id` are stored as queued, unverified. Its `user_id` is
+checked against the signed pseudonym, so a changed username or area shows up
+against the voter's account.
+
 An event that can never be written is copied to the durable
 `<ENV_SLUG>_electoral_log_dead_letter_queue` and removed from the event queue.
-This covers messages that cannot be decoded, invalid tenant or election event
-IDs, election events that no longer exist or have no board, entries that
+This covers messages that cannot be decoded, internal entries that do not
+verify, invalid tenant or election event IDs, election events that no longer exist or have no board, entries that
 cannot be built, and entries with a value longer than its board column
 (`statement_kind`, `user_id`, `election_id`, `area_id` or `ballot_id`). Windmill logs the reason as
 `Moving electoral log event to the dead-letter queue`. Nothing consumes the
@@ -251,6 +302,53 @@ delivered again with other events, or another number of them, is also moved
 there. Receipts are kept by each board, which is all a redelivery needs: it
 carries the same message and resolves to the same board. Receipts are added to
 existing boards on their next write; no migration is needed.
+
+### Cast vote events
+
+An accepted vote's signed `CastVote` is stored in
+`sequent_backend.electoral_log_outbox` in the vote's own transaction. After the
+commit, Harvest publishes it in the background on one confirmed channel per
+process, and the vote's response does not wait for RabbitMQ. Once RabbitMQ
+confirms an event, its row is deleted in a batch with the others confirmed
+around the same time. The outbox row's ID is the message's correlation ID, so
+an event published twice is written to the board once. Windmill delivers the
+event naming the ballots discarded when a Datafix voter is disabled the same
+way, and reads the same variables.
+
+An event that is not confirmed is left in the outbox. That happens when
+RabbitMQ is down, rejects it or does not confirm it in time, when the process
+already has as many deliveries in flight as allowed, or when it stops before
+the event is confirmed. The `relay_electoral_log_outbox` beat task publishes
+such events, oldest first, in transactions of up to
+`WINDMILL_ELECTORAL_LOG_RELAY_BATCH` rows, and deletes those RabbitMQ confirms.
+A run stops at a batch of which none is confirmed, and the next run tries it
+again.
+While RabbitMQ is down, votes are still accepted and the outbox grows. The relay
+logs `oldest_age_secs`, and warns when events wait longer than a relay run. It
+does not run while RabbitMQ is down, so that warning cannot report an outage:
+alert on Harvest's "some left for the relay" warning, or on the age of the
+oldest row in `sequent_backend.electoral_log_outbox`.
+
+Harvest logs its delivery counters every 10 seconds, when they changed.
+`permits_exhausted`, `publish_failed` and `delete_dropped` count the events
+left to the relay.
+
+| Variable | Default | Read by | Meaning |
+|-|-|-|-|
+| `HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS` | 512 | Harvest, Windmill | Most deliveries in flight per process (at most 65,536) |
+| `HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS` | 5000 | Harvest, Windmill | Longest a delivery waits for RabbitMQ |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS` | 100 | Harvest, Windmill | Longest a confirmed row waits for its batch delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX` | 512 | Harvest, Windmill | Most rows per delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_QUEUE` | 4096 | Harvest, Windmill | Most confirmed rows waiting to be deleted (at most 1,048,576) |
+| `WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS` | 15 | Windmill | Age before the relay publishes an event (at most 3,600) |
+| `WINDMILL_ELECTORAL_LOG_RELAY_BATCH` | 1024 | Windmill | Most rows per relay transaction |
+| `WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW` | 512 | Windmill | Most relayed events waiting for their confirmation (at most 65,536) |
+| `WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS` | 30 | Windmill | Longest a relay run publishes (at most 600) |
+
+Values must be positive integers within the limits shown, and Harvest and
+Windmill refuse to start otherwise. The delivery timeout plus the delete flush interval must not exceed
+7.5 seconds, and the relay delay must be at least 15 seconds, so the relay
+rarely publishes an event that is still being delivered.
 
 Batches queued by earlier versions in `<ENV_SLUG>_electoral_log_batch_queue`
 are drained by the same dispatcher and acknowledged once all of their events

@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::ballot_tracker_url::{build_ballot_tracker_url, BallotTrackerPath};
+use super::ballot_tracker_url::{
+    build_ballot_tracker_url, build_public_ballot_tracker_url, is_public_check_published,
+    BallotTrackerPath,
+};
 use super::template_renderer::*;
+use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::ReportType;
 use crate::postgres::{self};
 use crate::services::cast_votes::CastVoteStatus;
@@ -17,6 +21,7 @@ use sequent_core::services::pdf;
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::date_time::{DateFormat, TimeZone};
+use sequent_core::types::public_ballot_lookup::is_public_ballot_lookup_enabled;
 use sequent_core::util::date_time::get_date_and_time;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -163,19 +168,41 @@ impl TemplateRenderer for BallotTemplate {
             kiosk_base => Some(kiosk_base.context("Invalid KIOSK_VOTING_PORTAL_URL env var")?),
         };
 
+        let portal_base =
+            std::env::var("VOTING_PORTAL_URL").context("VOTING_PORTAL_URL env var missing")?;
+        let tracker_path = BallotTrackerPath {
+            tenant_id: &self.ids.tenant_id,
+            election_event_id: &self.ids.election_event_id,
+            election_id,
+            ballot_id,
+        };
+        let election_event = get_election_event_by_id(
+            hasura_transaction,
+            &self.ids.tenant_id,
+            &self.ids.election_event_id,
+        )
+        .await
+        .context("Error reading the election event of the receipt")?;
+        // The voting portal offers the public check only where harvest's
+        // public routes are published, so the receipt follows the same setting.
+        let harvest_public_url = std::env::var("HARVEST_PUBLIC_URL").ok();
+        let ballot_tracker_url =
+            if is_public_ballot_lookup_enabled(election_event.presentation.as_ref())
+                && is_public_check_published(harvest_public_url.as_deref())
+            {
+                build_public_ballot_tracker_url(&portal_base, tracker_path)?
+            } else {
+                build_ballot_tracker_url(
+                    &portal_base,
+                    kiosk_base.as_deref(),
+                    is_kiosk,
+                    tracker_path,
+                )?
+            };
+
         Ok(UserData {
             ballot_id: ballot_id.to_string(),
-            ballot_tracker_url: build_ballot_tracker_url(
-                &std::env::var("VOTING_PORTAL_URL").context("VOTING_PORTAL_URL env var missing")?,
-                kiosk_base.as_deref(),
-                is_kiosk,
-                BallotTrackerPath {
-                    tenant_id: &self.ids.tenant_id,
-                    election_event_id: &self.ids.election_event_id,
-                    election_id,
-                    ballot_id,
-                },
-            )?,
+            ballot_tracker_url,
             qrcode: QR_CODE_TEMPLATE.to_string(),
             logo: LOGO_TEMPLATE.to_string(),
             timestamp: get_date_and_time(),
