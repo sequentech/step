@@ -18,7 +18,9 @@ const mockController = jest.fn(() => ({
     refetch: mockRefetch,
 }))
 const mockIsAuthorized = jest.fn()
+const mockSetValue = jest.fn()
 
+jest.mock("react-hook-form", () => ({useFormContext: () => ({setValue: mockSetValue})}))
 jest.mock("@apollo/client", () => ({gql: jest.fn(() => ({})), useMutation: () => [mockSetKey]}))
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({t: (key: string) => key, i18n: {language: "en"}}),
@@ -51,16 +53,29 @@ jest.mock("react-admin", () => ({
     TextInput: ({
         label,
         onChange,
+        readOnly,
     }: {
         label: string
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => void
-    }) => <input aria-label={label} onChange={onChange} />,
+        readOnly?: boolean
+    }) => <input aria-label={label} onChange={onChange} readOnly={readOnly} />,
 }))
 
 const KEY = {type: "service_account", client_email: "meet@project.iam.gserviceaccount.com"}
 
 const type = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), {target: {value}})
+
+type SaveCallbacks = {onSuccess?: () => void; onError?: () => void}
+// react-admin's save() swallows errors and reports the outcome through its callbacks.
+const saveSucceeds = (_data: unknown, callbacks?: SaveCallbacks) => {
+    callbacks?.onSuccess?.()
+    return Promise.resolve()
+}
+const saveFails = (_data: unknown, callbacks?: SaveCallbacks) => {
+    callbacks?.onError?.()
+    return Promise.resolve()
+}
 
 describe("SettingsIntegrations", () => {
     beforeEach(() => {
@@ -73,6 +88,7 @@ describe("SettingsIntegrations", () => {
             refetch: mockRefetch,
         })
         mockSetKey.mockResolvedValue({data: {}})
+        mockSave.mockImplementation(saveSucceeds)
     })
 
     it("renders nothing while the tenant loads", () => {
@@ -110,6 +126,8 @@ describe("SettingsIntegrations", () => {
             type: "success",
         })
         expect(mockSave).not.toHaveBeenCalled()
+        // Only the key input is cleared, without remounting the form.
+        expect(mockSetValue).toHaveBeenCalledWith("gapi_key_input", "")
         await waitFor(() => expect(screen.getByRole("button", {name: "save"})).toBeDisabled())
     })
 
@@ -120,9 +138,10 @@ describe("SettingsIntegrations", () => {
         fireEvent.click(screen.getByRole("button", {name: "save"}))
 
         await waitFor(() => expect(mockSave).toHaveBeenCalled())
-        expect(mockSave).toHaveBeenCalledWith({
-            settings: {gapi_email: "new@example.org", other: 1},
-        })
+        expect(mockSave).toHaveBeenCalledWith(
+            {settings: {gapi_email: "new@example.org", other: 1}},
+            expect.anything()
+        )
         expect(mockRefetch).not.toHaveBeenCalled()
     })
 
@@ -133,9 +152,10 @@ describe("SettingsIntegrations", () => {
 
         await waitFor(() => expect(mockSave).toHaveBeenCalled())
         expect(mockSetKey).not.toHaveBeenCalled()
-        expect(mockSave).toHaveBeenCalledWith({
-            settings: {gapi_key: KEY, gapi_email: "new@example.org", other: 1},
-        })
+        expect(mockSave).toHaveBeenCalledWith(
+            {settings: {gapi_key: KEY, gapi_email: "new@example.org", other: 1}},
+            expect.anything()
+        )
     })
 
     it("clears the email when it is emptied", async () => {
@@ -163,6 +183,82 @@ describe("SettingsIntegrations", () => {
         expect(mockRefetch).not.toHaveBeenCalled()
     })
 
+    it("keeps the email draft when its save fails, for a retry", async () => {
+        mockSave.mockImplementation(saveFails)
+        render(<SettingsIntegrations />)
+        type("integrationsScreen.common.gapiEmail", "new@example.org")
+        fireEvent.click(screen.getByRole("button", {name: "save"}))
+
+        await waitFor(() =>
+            expect(mockNotify).toHaveBeenCalledWith("integrationsScreen.errors.saveGapiEmail", {
+                type: "error",
+            })
+        )
+        await waitFor(() => expect(screen.getByRole("button", {name: "save"})).toBeEnabled())
+
+        mockSave.mockImplementation(saveSucceeds)
+        fireEvent.click(screen.getByRole("button", {name: "save"}))
+        await waitFor(() =>
+            expect(mockNotify).toHaveBeenCalledWith("integrationsScreen.common.gapiEmailSaved", {
+                type: "success",
+            })
+        )
+        expect(mockSave).toHaveBeenLastCalledWith(
+            {settings: {gapi_key: KEY, gapi_email: "new@example.org", other: 1}},
+            expect.anything()
+        )
+        await waitFor(() => expect(screen.getByRole("button", {name: "save"})).toBeDisabled())
+    })
+
+    it("does not write the legacy key back when the email save is retried", async () => {
+        // The cached record still holds the legacy key after the vault stored the new one.
+        mockSave.mockImplementation(saveFails)
+        render(<SettingsIntegrations />)
+        type("integrationsScreen.common.gapiKey", JSON.stringify(KEY))
+        type("integrationsScreen.common.gapiEmail", "new@example.org")
+        fireEvent.click(screen.getByRole("button", {name: "save"}))
+        await waitFor(() =>
+            expect(mockNotify).toHaveBeenCalledWith("integrationsScreen.errors.saveGapiEmail", {
+                type: "error",
+            })
+        )
+        await waitFor(() => expect(screen.getByRole("button", {name: "save"})).toBeEnabled())
+
+        mockSave.mockImplementation(saveSucceeds)
+        fireEvent.click(screen.getByRole("button", {name: "save"}))
+        await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(2))
+        expect(mockSave).toHaveBeenLastCalledWith(
+            {settings: {gapi_email: "new@example.org", other: 1}},
+            expect.anything()
+        )
+        expect(mockSetKey).toHaveBeenCalledTimes(1)
+    })
+
+    it("locks the inputs and save until the save finishes", async () => {
+        let storeKey: (value: unknown) => void = () => undefined
+        mockSetKey.mockReturnValue(new Promise((resolve) => (storeKey = resolve)))
+        render(<SettingsIntegrations />)
+        type("integrationsScreen.common.gapiKey", JSON.stringify(KEY))
+        fireEvent.click(screen.getByRole("button", {name: "save"}))
+
+        await waitFor(() =>
+            expect(screen.getByLabelText("integrationsScreen.common.gapiEmail")).toHaveAttribute(
+                "readonly"
+            )
+        )
+        expect(screen.getByLabelText("integrationsScreen.common.gapiKey")).toHaveAttribute(
+            "readonly"
+        )
+        expect(screen.getByRole("button", {name: "save"})).toBeDisabled()
+
+        storeKey({data: {}})
+        await waitFor(() =>
+            expect(
+                screen.getByLabelText("integrationsScreen.common.gapiEmail")
+            ).not.toHaveAttribute("readonly")
+        )
+    })
+
     it("rejects a key that is not a JSON object", () => {
         render(<SettingsIntegrations />)
         for (const value of ["{not json", "5"]) {
@@ -184,8 +280,9 @@ describe("SettingsIntegrations", () => {
 
         await waitFor(() => expect(mockSave).toHaveBeenCalled())
         expect(mockSetKey).not.toHaveBeenCalled()
-        expect(mockSave).toHaveBeenCalledWith({
-            settings: {gapi_key: KEY, gapi_email: "new@example.org", other: 1},
-        })
+        expect(mockSave).toHaveBeenCalledWith(
+            {settings: {gapi_key: KEY, gapi_email: "new@example.org", other: 1}},
+            expect.anything()
+        )
     })
 })
