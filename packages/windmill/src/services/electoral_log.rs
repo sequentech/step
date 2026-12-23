@@ -490,13 +490,16 @@ impl VoterChanges {
                 new: Some(new),
             });
         }
+        // Keycloak stores usernames in lower case, as it does e-mail
+        // addresses.
         if let Some(new) = edit
             .username
-            .filter(|new| current.username.as_deref() != Some(*new))
+            .map(str::to_lowercase)
+            .filter(|new| current.username.as_deref() != Some(new.as_str()))
         {
             changes.username = Some(ValueChange {
                 previous: current.username.clone(),
-                new: Some(new.to_string()),
+                new: Some(new),
             });
         }
         let current_attributes = current.attributes.clone().unwrap_or_default();
@@ -2892,7 +2895,7 @@ mod voter_change_log_tests {
                 email: Some("new@example.com"),
                 first_name: Some("Ada"),
                 last_name: Some("Byron"),
-                username: Some("voter-2"),
+                username: Some("Voter-2"),
             },
         );
 
@@ -2945,7 +2948,7 @@ mod voter_change_log_tests {
                 email: Some("Voter@Example.com"),
                 first_name: Some("Ada"),
                 last_name: None,
-                username: Some("voter"),
+                username: Some("Voter"),
             },
         );
 
