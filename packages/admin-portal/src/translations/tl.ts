@@ -331,9 +331,15 @@ const tagalogTranslation: TranslationType = {
             common: {
                 gapiKey: "Google Calendar Service Account Key",
                 gapiEmail: "Google Calendar Authentication Email",
+                gapiKeyHelper:
+                    "Hindi ipinapakita ang naka-save na key. Mag-paste ng bagong key para palitan ito.",
+                gapiKeySaved: "Na-save ang Google Calendar Service Account Key",
+                gapiEmailSaved: "Na-save ang Email ng authentication sa Google Calendar",
             },
             errors: {
                 invalidGapiKey: "Hindi wastong format ng Google Calendar Service Account Key",
+                saveGapiKey: "Hindi ma-save ang Google Calendar Service Account Key",
+                saveGapiEmail: "Hindi ma-save ang Email ng authentication sa Google Calendar",
             },
         },
         lookAndFeelScreen: {
