@@ -183,7 +183,7 @@ pub async fn find_keys_ceremony(
     Ok(keys_ceremony)
 }
 
-#[instrument]
+#[instrument(skip_all)]
 fn generate_initial_tally_status(
     election_ids: &Vec<String>,
     keys_ceremony_status: &KeysCeremonyStatus,
@@ -1005,18 +1005,14 @@ pub async fn set_tally_session_completed(
 ) -> Result<()> {
     let execution_status = TallyExecutionStatus::SUCCESS;
 
-    let is_updated = match set_tally_session_completed_in_db(
+    let is_updated = set_tally_session_completed_in_db(
         hasura_transaction,
         &tenant_id,
         &election_event_id,
         &tally_session_id,
         execution_status,
     )
-    .await
-    {
-        Ok(_) => true,
-        Err(_) => false,
-    };
+    .await?;
 
     if is_updated {
         let election_event =

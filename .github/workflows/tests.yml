@@ -145,6 +145,14 @@ jobs:
           -- --ignored --exact
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed row conversion and report scheduling regressions
+        run: >-
+          cargo test --lib --
+          postgres::row_conversion_tests
+          tasks::scheduled_reports::tests::postgres_tests
+          --ignored
+        working-directory: packages/windmill
+
   # ===========================================================================
   # JOB: run-frontend-tests
   # ===========================================================================

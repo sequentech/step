@@ -37,6 +37,63 @@ pub enum DeliveryReceipt {
     Conflicting,
 }
 
+/// One delivery to record: its stable identity and its audit rows.
+#[derive(Debug, Clone, Copy)]
+pub struct DeliveryRows<'a> {
+    pub delivery_id: &'a str,
+    pub payload_hash: &'a str,
+    pub messages: &'a [ElectoralLogMessage],
+}
+
+/// The columns of an audit row, in the order `message_params` binds them.
+const MESSAGE_COLUMNS: [&str; 11] = [
+    "created",
+    "sender_pk",
+    "statement_kind",
+    "statement_timestamp",
+    "message",
+    "version",
+    "user_id",
+    "username",
+    "election_id",
+    "area_id",
+    "ballot_id",
+];
+
+fn param(name: &str, value: Option<Value>) -> NamedParam {
+    NamedParam {
+        name: name.to_string(),
+        value: Some(SqlValue { value }),
+    }
+}
+
+fn string_param(name: &str, value: &str) -> NamedParam {
+    param(name, Some(Value::S(value.to_string())))
+}
+
+/// The parameters of one audit row, named after `MESSAGE_COLUMNS` with
+/// `suffix` appended.
+fn message_params(message: &ElectoralLogMessage, suffix: &str) -> Vec<NamedParam> {
+    let values = [
+        Some(Value::Ts(message.created)),
+        Some(Value::S(message.sender_pk.clone())),
+        Some(Value::S(message.statement_kind.clone())),
+        Some(Value::Ts(message.statement_timestamp)),
+        Some(Value::Bs(message.message.clone())),
+        Some(Value::S(message.version.clone())),
+        message.user_id.clone().map(Value::S),
+        message.username.clone().map(Value::S),
+        message.election_id.clone().map(Value::S),
+        message.area_id.clone().map(Value::S),
+        message.ballot_id.clone().map(Value::S),
+    ];
+    MESSAGE_COLUMNS
+        .iter()
+        .zip(values)
+        .map(|(column, value)| param(&format!("{column}{suffix}"), value))
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct BoardClient {
     client: Client,
@@ -707,76 +764,156 @@ impl BoardClient {
         payload_hash: &str,
         messages: &[ElectoralLogMessage],
     ) -> Result<DeliveryReceipt> {
-        anyhow::ensure!(
-            [delivery_id, payload_hash].iter().all(
-                |value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-            ),
-            "electoral log delivery identity must be a SHA-256 digest"
-        );
-        anyhow::ensure!(
-            !messages.is_empty(),
-            "electoral log delivery has no messages"
-        );
-        let id_param = NamedParam {
-            name: "delivery_id".into(),
-            value: Some(SqlValue {
-                value: Some(Value::S(delivery_id.into())),
-            }),
-        };
-        let mut response = self
-            .client
-            .tx_sql_query(
-                &format!(
-                    "SELECT payload_hash FROM {ELECTORAL_LOG_RECEIPTS_TABLE} WHERE delivery_id = @delivery_id"
-                ),
-                transaction_id,
-                vec![id_param.clone()],
-            )
-            .await?
-            .into_inner();
-        let mut existing = None;
-        while let Some(result) = response.next().await {
-            for row in result?.rows {
-                anyhow::ensure!(
-                    existing.is_none(),
-                    "duplicate electoral log delivery receipts"
-                );
-                existing = Some(
-                    row.values
-                        .into_iter()
-                        .next()
-                        .and_then(|value| value.value)
-                        .ok_or_else(|| anyhow!("invalid electoral log delivery receipt"))?,
-                );
+        self.insert_electoral_log_deliveries(
+            transaction_id,
+            &[DeliveryRows {
+                delivery_id,
+                payload_hash,
+                messages,
+            }],
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| anyhow!("electoral log delivery has no receipt"))
+    }
+
+    /// Records several deliveries in a transaction with a receipt lookup per
+    /// delivery, one insert of their audit rows and one insert of their receipts, and
+    /// returns one receipt per delivery, in order. Each audit row and receipt
+    /// is one immudb entry, so the caller keeps a transaction's rows within
+    /// the server's entry limit.
+    pub async fn insert_electoral_log_deliveries(
+        &mut self,
+        transaction_id: &String,
+        deliveries: &[DeliveryRows<'_>],
+    ) -> Result<Vec<DeliveryReceipt>> {
+        let mut seen = std::collections::HashSet::with_capacity(deliveries.len());
+        for delivery in deliveries {
+            anyhow::ensure!(
+                [delivery.delivery_id, delivery.payload_hash]
+                    .iter()
+                    .all(|value| {
+                        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }),
+                "electoral log delivery identity must be a SHA-256 digest"
+            );
+            anyhow::ensure!(
+                !delivery.messages.is_empty(),
+                "electoral log delivery has no messages"
+            );
+            anyhow::ensure!(
+                seen.insert(delivery.delivery_id),
+                "electoral log delivery {} is written twice in one transaction",
+                delivery.delivery_id
+            );
+        }
+        if deliveries.is_empty() {
+            return Ok(vec![]);
+        }
+
+        // One point lookup per delivery: immudb answers `IN (...)` with a scan
+        // of the whole table, whose rows all join the transaction's read set.
+        let mut existing: HashMap<&str, Value> = HashMap::new();
+        for delivery in deliveries {
+            let mut response = self
+                .client
+                .tx_sql_query(
+                    &format!(
+                        "SELECT payload_hash FROM {ELECTORAL_LOG_RECEIPTS_TABLE} WHERE delivery_id = @delivery_id"
+                    ),
+                    transaction_id,
+                    vec![string_param("delivery_id", delivery.delivery_id)],
+                )
+                .await?
+                .into_inner();
+            while let Some(result) = response.next().await {
+                for row in result?.rows {
+                    let Some(Some(payload_hash)) =
+                        row.values.into_iter().next().map(|value| value.value)
+                    else {
+                        return Err(anyhow!("invalid electoral log delivery receipt"));
+                    };
+                    anyhow::ensure!(
+                        existing
+                            .insert(delivery.delivery_id, payload_hash)
+                            .is_none(),
+                        "duplicate electoral log delivery receipts"
+                    );
+                }
             }
         }
-        if let Some(existing) = existing {
-            return Ok(if existing == Value::S(payload_hash.into()) {
-                DeliveryReceipt::AlreadyStored
-            } else {
-                DeliveryReceipt::Conflicting
+
+        let mut receipts = Vec::with_capacity(deliveries.len());
+        let mut new = Vec::new();
+        for delivery in deliveries {
+            receipts.push(match existing.get(delivery.delivery_id) {
+                Some(stored) if *stored == Value::S(delivery.payload_hash.into()) => {
+                    DeliveryReceipt::AlreadyStored
+                }
+                Some(_) => DeliveryReceipt::Conflicting,
+                None => {
+                    new.push(delivery);
+                    DeliveryReceipt::Stored
+                }
             });
         }
-        self.insert_electoral_log_messages_batch(transaction_id, messages)
-            .await?;
+        if new.is_empty() {
+            return Ok(receipts);
+        }
+
+        let mut rows = Vec::new();
+        let mut params = Vec::new();
+        for (index, message) in new
+            .iter()
+            .flat_map(|delivery| delivery.messages)
+            .enumerate()
+        {
+            rows.push(format!(
+                "({})",
+                MESSAGE_COLUMNS
+                    .iter()
+                    .map(|column| format!("@{column}_{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            params.extend(message_params(message, &format!("_{index}")));
+        }
         self.client
             .tx_sql_exec(
                 &format!(
-                    "INSERT INTO {ELECTORAL_LOG_RECEIPTS_TABLE} (delivery_id, payload_hash) VALUES (@delivery_id, @payload_hash)"
+                    "INSERT INTO {ELECTORAL_LOG_TABLE} ({}) VALUES {}",
+                    MESSAGE_COLUMNS.join(", "),
+                    rows.join(", ")
                 ),
                 transaction_id,
-                vec![
-                    id_param,
-                    NamedParam {
-                        name: "payload_hash".into(),
-                        value: Some(SqlValue {
-                            value: Some(Value::S(payload_hash.into())),
-                        }),
-                    },
-                ],
+                params,
             )
             .await?;
-        Ok(DeliveryReceipt::Stored)
+
+        let mut rows = Vec::with_capacity(new.len());
+        let mut params = Vec::with_capacity(2 * new.len());
+        for (index, delivery) in new.iter().enumerate() {
+            rows.push(format!("(@delivery_id_{index}, @payload_hash_{index})"));
+            params.push(string_param(
+                &format!("delivery_id_{index}"),
+                delivery.delivery_id,
+            ));
+            params.push(string_param(
+                &format!("payload_hash_{index}"),
+                delivery.payload_hash,
+            ));
+        }
+        self.client
+            .tx_sql_exec(
+                &format!(
+                    "INSERT INTO {ELECTORAL_LOG_RECEIPTS_TABLE} (delivery_id, payload_hash) VALUES {}",
+                    rows.join(", ")
+                ),
+                transaction_id,
+                params,
+            )
+            .await?;
+        Ok(receipts)
     }
 
     // Insert messages in batch using an existing session/transaction
