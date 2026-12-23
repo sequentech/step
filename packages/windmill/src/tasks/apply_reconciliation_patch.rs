@@ -569,14 +569,19 @@ async fn process_voter_group<W: Write>(
             // Queued right after the voter's Keycloak edit, which the run's
             // transaction cannot roll back: a run that fails later keeps the
             // entries of the voters it already changed, as it keeps the
-            // changes.
-            let change = voter_reconciled(body, &voter_username, &voter_items).map_err(|err| {
-                format!("Error building the audit entry of {voter_username}: {err:#}")
-            })?;
-            if let Some(change) = change {
-                task_audit::commit(change).await.map_err(|err| {
-                    format!("Voter {voter_username} edited, but its audit entry could not be queued: {err:#}")
-                })?;
+            // changes. A failed entry is a row failure, as a failed edit is:
+            // the run goes on with the next voters and reports it with the
+            // others.
+            let queued = match voter_reconciled(body, &voter_username, &voter_items) {
+                Ok(Some(change)) => task_audit::commit(change).await,
+                Ok(None) => Ok(()),
+                Err(err) => Err(err),
+            };
+            if let Err(err) = queued {
+                row_failures.record(
+                    voter_username,
+                    format!("Edited, but its audit entry could not be queued: {err:#}"),
+                );
             }
         }
         Ok(VoterApplyOutcome::Failed { reason }) => {
