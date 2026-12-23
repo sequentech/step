@@ -125,6 +125,20 @@ export const Widget: React.FC<WidgetProps> = ({
             : globalSettings.QUERY_POLL_INTERVAL_MS,
     })
 
+    // A request refused before it returns a task can only report through `status`.
+    // Once there is a task, the polled task status is authoritative.
+    useEffect(() => {
+        if (!taskId) {
+            setTaskDataStatus(status)
+        }
+    }, [status, taskId])
+
+    useEffect(() => {
+        if (!taskId) {
+            setTaskDataStatus(status)
+        }
+    }, [status, taskId])
+
     useEffect(() => {
         if (taskData && taskData.sequent_backend_tasks_execution.length > 0) {
             const task = taskData.sequent_backend_tasks_execution[0]
