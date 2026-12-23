@@ -183,4 +183,16 @@ class LookupAndUpdateUserServiceTokenTest {
     verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
     assertFalse(capturedLogs().contains(SECRET));
   }
+
+  @Test
+  void enrollmentShowsTheErrorPageWhenHarvestCannotBeReached() throws Exception {
+    String host = serve(200, "{\"access_token\":\"" + TOKEN + "\"}");
+    AuthenticationFlowContext context = enrollmentContext();
+    ServiceAccountTokenClient tokenClient =
+        new ServiceAccountTokenClient("http://" + host, "service-account", SECRET);
+
+    new LookupAndUpdateUser(tokenClient, "127.0.0.1:1").authenticate(context);
+
+    verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
+  }
 }
