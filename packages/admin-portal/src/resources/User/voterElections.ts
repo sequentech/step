@@ -8,8 +8,9 @@
  * A voter's `authorized-election-ids` attribute holds Election keys: the
  * Election's external ID, or its ID when it has none. This is the key the
  * Keycloak mapper, the tally census and election-scoped voter queries use
- * (`authorization_alias` in windmill). A voter without the attribute, or with
- * a null value in it, is authorized for every Election of their Area.
+ * (`authorization_alias` in windmill). Null values are skipped. A voter left
+ * with no value (no attribute, an empty one or only nulls) is authorized for
+ * every Election of their Area.
  */
 
 export const AUTHORIZED_ELECTION_IDS = "authorized-election-ids"
@@ -51,11 +52,11 @@ const attributeValues = (value: unknown): unknown[] =>
 
 /**
  * The Election keys listed in the attribute, or `null` when the voter isn't
- * restricted: the attribute is missing or empty, or one of its values is null.
+ * restricted: the attribute is missing or empty, or holds only nulls.
  */
 export const listedElectionKeys = (value: unknown): string[] | null => {
-    const values = attributeValues(value)
-    if (values.length === 0 || values.some((item) => item === null)) {
+    const values = attributeValues(value).filter((item) => item !== null)
+    if (values.length === 0) {
         return null
     }
     const keys = values.map((item) => String(item)).filter((key) => key.length > 0)
