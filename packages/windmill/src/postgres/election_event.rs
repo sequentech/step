@@ -40,6 +40,7 @@ impl TryFrom<Row> for ElectionEventWrapper {
             public_key: item.get("public_key"),
             statistics: item.try_get("statistics")?,
             external_id: item.try_get("external_id")?,
+            permission_label: item.try_get("permission_label")?,
         }))
     }
 }
@@ -55,9 +56,9 @@ pub async fn insert_election_event(
         .prepare(
             r#"
                 INSERT INTO sequent_backend.election_event
-                (id, created_at, updated_at, labels, annotations, tenant_id, description, presentation, bulletin_board_reference, is_archived, voting_channels, status, user_boards, encryption_protocol, is_audit, audit_election_event_id, public_key, statistics, external_id)
+                (id, created_at, updated_at, labels, annotations, tenant_id, description, presentation, bulletin_board_reference, is_archived, voting_channels, status, user_boards, encryption_protocol, is_audit, audit_election_event_id, public_key, statistics, external_id, permission_label)
                 VALUES
-                ($1, NOW(), NOW(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);
+                ($1, NOW(), NOW(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18);
             "#,
         )
         .await?;
@@ -86,12 +87,49 @@ pub async fn insert_election_event(
                 &election_event.public_key,
                 &election_event.statistics,
                 &election_event.external_id,
+                // An empty label is no label: it would hide the event from
+                // every admin user, since none can hold it.
+                &election_event
+                    .permission_label
+                    .as_deref()
+                    .filter(|label| !label.is_empty()),
             ],
         )
         .await
         .map_err(|err| anyhow!("Error running the document query: {err}"))?;
 
     Ok(())
+}
+
+/// The permission label of an election event: `None` when the tenant has no
+/// such event, `Some(None)` when the event has no label.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_election_event_permission_label(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Option<Option<String>>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT permission_label
+                FROM sequent_backend.election_event
+                WHERE tenant_id = $1 AND id = $2
+            "#,
+        )
+        .await?;
+    let row = hasura_transaction
+        .query_opt(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the election event permission label: {err}"))?;
+    row.map(|row| row.try_get("permission_label").map_err(Into::into))
+        .transpose()
 }
 
 #[instrument(err, skip_all)]
@@ -490,46 +528,50 @@ pub async fn get_election_event_by_election_area(
         .ok_or(anyhow!("Election event not found"))
 }
 
+/// Tables cleared before the election event row, ordered so that each row is
+/// deleted before the rows its ON DELETE RESTRICT foreign keys reference.
+const ELECTION_EVENT_RELATED_TABLES: &[&str] = &[
+    "tally_results_publication",
+    "secret",
+    "area_contest",
+    "results_election_area",
+    "results_area_contest_candidate",
+    "results_area_contest",
+    "election_result",
+    "results_contest_candidate",
+    "results_contest",
+    "results_election",
+    "ballot_style",
+    "ballot_publication",
+    "candidate",
+    "tally_session_contest",
+    "tally_sheet_import_item",
+    "tally_sheet",
+    "tally_sheet_import",
+    "tally_session_execution",
+    "contest",
+    "cast_vote",
+    "election",
+    "document",
+    "event_execution",
+    "tally_session",
+    "keys_ceremony",
+    "scheduled_event",
+    "support_material",
+    "results_event",
+    "area",
+    "tasks_execution",
+    "report",
+    "applications",
+];
+
 #[instrument(err, skip_all)]
 pub async fn delete_election_event(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
 ) -> Result<()> {
-    let related_tables = vec![
-        "tally_results_publication",
-        "secret",
-        "area_contest",
-        "results_election_area",
-        "results_area_contest_candidate",
-        "results_area_contest",
-        "election_result",
-        "results_contest_candidate",
-        "results_contest",
-        "results_election",
-        "ballot_style",
-        "ballot_publication",
-        "candidate",
-        "tally_session_contest",
-        "tally_sheet",
-        "tally_session_execution",
-        "contest",
-        "cast_vote",
-        "election",
-        "document",
-        "event_execution",
-        "tally_session",
-        "keys_ceremony",
-        "scheduled_event",
-        "support_material",
-        "results_event",
-        "area",
-        "tasks_execution",
-        "report",
-        "applications",
-    ];
-
-    for table in related_tables {
+    for table in ELECTION_EVENT_RELATED_TABLES {
         let query: String = format!(
             r#"
             DELETE FROM sequent_backend.{}
@@ -642,4 +684,27 @@ pub async fn get_batch_election_events(
         .collect::<Result<Vec<ElectionEventData>>>()?;
 
     Ok(election_events)
+}
+
+#[cfg(test)]
+mod delete_election_event_tests {
+    use super::ELECTION_EVENT_RELATED_TABLES;
+
+    fn position(table: &str) -> usize {
+        ELECTION_EVENT_RELATED_TABLES
+            .iter()
+            .position(|related_table| *related_table == table)
+            .unwrap_or_else(|| panic!("{table} is not deleted with its election event"))
+    }
+
+    #[test]
+    fn tally_sheet_imports_are_deleted_before_the_rows_they_reference() {
+        let import_item = position("tally_sheet_import_item");
+        for referenced in ["tally_sheet", "election", "area", "contest"] {
+            assert!(import_item < position(referenced), "{referenced}");
+        }
+        let import = position("tally_sheet_import");
+        assert!(position("tally_sheet") < import);
+        assert!(import < position("document"));
+    }
 }

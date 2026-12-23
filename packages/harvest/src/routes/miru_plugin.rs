@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::services::authorization::{authorize, ensure_election_in_event};
+use crate::services::authorization::{
+    authorize, authorize_election_event_access, ensure_election_in_event,
+};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
@@ -62,6 +64,8 @@ pub async fn create_transmission_package(
         .unwrap_or_else(|| claims.hasura_claims.user_id.clone());
 
     ensure_election_in_event(&tenant_id, &election_event_id, &body.election_id)
+        .await?;
+    authorize_election_event_access(&claims, &tenant_id, &election_event_id)
         .await?;
 
     // Insert the task execution record

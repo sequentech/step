@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {normalizeAreaContestResults} from "./validation"
+import {normalizeAreaContestResults, outOfRangeCountErrors} from "./validation"
 
 describe("normalizeAreaContestResults", () => {
     it("converts numeric strings before values cross the Rust/WASM boundary", () => {
@@ -60,5 +60,42 @@ describe("normalizeAreaContestResults", () => {
         expect(normalized.total_votes).toBe(0)
         expect(normalized.total_valid_votes).toBeUndefined()
         expect(normalized.total_blank_votes).toBeUndefined()
+    })
+})
+
+describe("outOfRangeCountErrors", () => {
+    it("reports the counts the form cannot hold instead of dropping them", () => {
+        const errors = outOfRangeCountErrors({
+            area_id: "area-1",
+            contest_id: "contest-1",
+            total_votes: 1,
+            census: "9007199254740993",
+            candidate_results: {
+                "candidate-1": {
+                    candidate_id: "candidate-1",
+                    total_votes: 2 ** 53,
+                },
+            },
+        } as unknown as Parameters<typeof outOfRangeCountErrors>[0])
+
+        expect(errors.map((error) => error.code)).toEqual([
+            "tally_count_out_of_range",
+            "tally_count_out_of_range",
+        ])
+        expect(errors.map((error) => error.params?.count)).toEqual([
+            "9007199254740993",
+            "9007199254740992",
+        ])
+    })
+
+    it("accepts the largest count the form holds", () => {
+        expect(
+            outOfRangeCountErrors({
+                area_id: "area-1",
+                contest_id: "contest-1",
+                total_votes: Number.MAX_SAFE_INTEGER,
+                candidate_results: {},
+            } as unknown as Parameters<typeof outOfRangeCountErrors>[0])
+        ).toEqual([])
     })
 })

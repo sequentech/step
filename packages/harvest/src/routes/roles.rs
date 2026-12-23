@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::services::authorization::{authorize, require_ordinary_permission};
+use crate::services::authorization::{
+    authorize, authorize_election_event_access, require_ordinary_permission,
+};
 
 use crate::types::optional::OptionalId;
 use crate::types::resources::{Aggregate, DataList, TotalAggregate};
@@ -9,6 +11,7 @@ use anyhow::Result;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::jwt;
+use sequent_core::services::keycloak::validate_keycloak_scope;
 use sequent_core::services::keycloak::KeycloakAdminClient;
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm};
 use sequent_core::types::keycloak::Role;
@@ -29,6 +32,8 @@ pub async fn create_role(
     body: Json<CreateRoleBody>,
 ) -> Result<Json<Role>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -90,6 +95,8 @@ pub async fn get_roles(
     body: Json<GetRolesBody>,
 ) -> Result<Json<DataList<Role>>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -128,6 +135,11 @@ pub async fn list_user_roles(
     body: Json<ListUserRolesBody>,
 ) -> Result<Json<Vec<Role>>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_READ
     } else {
@@ -139,6 +151,14 @@ pub async fn list_user_roles(
         Some(input.tenant_id.clone()),
         vec![required_perm, Permissions::ROLE_READ],
     )?;
+    if let Some(election_event_id) = &input.election_event_id {
+        authorize_election_event_access(
+            &claims,
+            &input.tenant_id,
+            election_event_id,
+        )
+        .await?;
+    }
     let realm = match input.election_event_id {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, &election_event_id)
@@ -169,6 +189,8 @@ pub async fn set_user_role(
     body: Json<SetOrDeleteUserRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -193,6 +215,8 @@ pub async fn delete_user_role(
     body: Json<SetOrDeleteUserRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -223,6 +247,8 @@ pub async fn delete_role(
     body: Json<DeleteRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -244,7 +270,7 @@ pub async fn delete_role(
 mod tests {
     use super::*;
 
-    const TENANT_ID: &str = "tenant";
+    const TENANT_ID: &str = "00000000-0000-4000-8000-000000000001";
 
     fn tenant_admin() -> jwt::JwtClaims {
         serde_json::from_value(serde_json::json!({

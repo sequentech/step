@@ -65,6 +65,7 @@ import {
     selectConfirmationScreenData,
 } from "../store/castVotes/confirmationScreenDataSlice"
 import {GET_DOCUMENT} from "../queries/GetDocument"
+import {buildBallotTrackerUrl} from "../utils/ballotTrackerUrl"
 
 const StyledTitle = styled(Typography)<{component?: React.ElementType}>`
     margin-top: 25.5px;
@@ -449,7 +450,28 @@ const ConfirmationScreen: React.FC = () => {
     const navigate = useNavigate()
     const [demoBallotIdHelp, setDemoBallotIdHelp] = useState<boolean>(false)
     const [isDemo, setIsDemo] = useState<boolean>(false)
-    const [ballotTrackerUrl, setBallotTrackerUrl] = useState<string | undefined>(undefined)
+    const [storedBallotId, setStoredBallotId] = useState<string | undefined>(undefined)
+    const {globalSettings} = useContext(SettingsContext)
+    const electionEvent = useAppSelector(selectElectionEventById(eventId))
+    // The published ballot carries the same presentation as the public page.
+    const eventPresentation =
+        electionBallotStyle?.ballot_eml.election_event_presentation ?? electionEvent?.presentation
+    const ballotTrackerUrl = useMemo(
+        () =>
+            storedBallotId && tenantId && eventId && electionId
+                ? buildBallotTrackerUrl({
+                      origin: `${window.location.protocol}//${window.location.host}`,
+                      tenantId,
+                      eventId,
+                      electionId,
+                      ballotId: storedBallotId,
+                      isKiosk: isKiosk(),
+                      presentation: eventPresentation,
+                      harvestUrl: globalSettings.HARVEST_URL,
+                  })
+                : undefined,
+        [storedBallotId, tenantId, eventId, electionId, isKiosk, eventPresentation, globalSettings]
+    )
 
     if (
         gotData.current &&
@@ -475,9 +497,7 @@ const ConfirmationScreen: React.FC = () => {
             }
             ballotId.current = ballotIdStored
             setIsDemo(isDemoStored ?? false)
-            setBallotTrackerUrl(
-                `${window.location.protocol}//${window.location.host}/tenant/${tenantId}/event/${eventId}/election/${electionId}/ballot-locator/${ballotIdStored}${isKiosk() ? "?kiosk" : ""}`
-            )
+            setStoredBallotId(ballotIdStored)
         }
     }, [])
 
@@ -485,11 +505,12 @@ const ConfirmationScreen: React.FC = () => {
         if (isDemo) {
             event.preventDefault()
             setDemoBallotUrlHelp(true)
-        } else if (isKiosk() && ballotTrackerUrl) {
+        } else if (isKiosk() && storedBallotId) {
             // Keep the in-memory kiosk session; a new tab starts a fresh login.
             event.preventDefault()
-            const {pathname, search} = new URL(ballotTrackerUrl)
-            navigate({pathname, search})
+            navigate(
+                `/tenant/${tenantId}/event/${eventId}/election/${electionId}/ballot-locator/${storedBallotId}?kiosk`
+            )
         }
     }
 
