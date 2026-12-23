@@ -6,10 +6,12 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
 use crate::services::insert_cast_vote::hash_voter_id;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
 use crate::services::protocol_manager::{create_named_param, get_board_client, get_immudb_client};
+use crate::services::users::DELEGATE_TO_ATTR_NAME;
 use crate::services::vault;
 use crate::tasks::electoral_log::{
     enqueue_electoral_log_event, LogEventBody, LogEventInput, LogMessageType,
@@ -33,6 +35,9 @@ use sequent_core::serialization::deserialize_with_path::{deserialize_str, deseri
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::keycloak::{
+    User, AREA_ID_ATTR_NAME, AUTHORIZED_ELECTION_IDS_NAME, VOTE_WEIGHT_ATTR_NAME,
+};
 use sequent_core::util::retry::retry_with_exponential_backoff;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -391,6 +396,323 @@ pub fn voter_ballots_discard_event(
             cast_vote_ids,
         )?),
     })
+}
+
+const VOTER_DELETE_EVENT_TYPE: &str = "VOTER_DELETE: ADMIN_PORTAL";
+
+/// Where a voter edit came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoterChangeSource {
+    /// An admin edited the voter in the Admin Portal.
+    AdminPortal,
+    /// An admin applied a reconciliation file that changed the voter.
+    Reconciliation,
+}
+
+impl VoterChangeSource {
+    fn edit_event_type(self) -> &'static str {
+        match self {
+            Self::AdminPortal => "VOTER_EDIT: ADMIN_PORTAL",
+            Self::Reconciliation => "VOTER_EDIT: RECONCILIATION",
+        }
+    }
+}
+
+/// The voter attributes whose previous and new values a voter-edit entry
+/// records: those the tally reads when it runs. Any other attribute is
+/// recorded by name only, as its value can be personal data and the
+/// electoral log cannot be erased.
+const VALUE_RECORDED_ATTRIBUTES: [&str; 4] = [
+    AREA_ID_ATTR_NAME,
+    AUTHORIZED_ELECTION_IDS_NAME,
+    VOTE_WEIGHT_ATTR_NAME,
+    DELEGATE_TO_ATTR_NAME,
+];
+
+/// A field's value before and after a change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ValueChange<T> {
+    pub previous: T,
+    pub new: T,
+}
+
+/// What a voter edit changed, as a voter-edit entry records it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct VoterChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<ValueChange<Option<bool>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<ValueChange<Option<String>>>,
+    /// A reconciliation file names the area, not its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_name: Option<ValueChange<String>>,
+    /// The changed attributes of `VALUE_RECORDED_ATTRIBUTES`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, ValueChange<Vec<String>>>,
+    /// Every other changed field, by name only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed_fields: Vec<String>,
+}
+
+/// The fields a voter edit writes. A field it leaves out keeps its value;
+/// attributes are merged into the voter's, as `KeycloakAdminClient::edit_user`
+/// does.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VoterEdit<'a> {
+    pub enabled: Option<bool>,
+    pub attributes: Option<&'a HashMap<String, Vec<String>>>,
+    pub email: Option<&'a str>,
+    pub first_name: Option<&'a str>,
+    pub last_name: Option<&'a str>,
+    pub username: Option<&'a str>,
+}
+
+fn sorted_values(values: Option<&Vec<String>>) -> Vec<String> {
+    let mut values: Vec<String> = values.cloned().unwrap_or_default();
+    values.sort_unstable();
+    values
+}
+
+impl VoterChanges {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// What `edit` changes in `current`, the voter as it was before the
+    /// edit. A value written again unchanged, or attribute values in another
+    /// order, are no change.
+    pub fn from_edit(current: &User, edit: &VoterEdit<'_>) -> Self {
+        let mut changes = Self::default();
+        if let Some(new) = edit.enabled.filter(|new| current.enabled != Some(*new)) {
+            changes.enabled = Some(ValueChange {
+                previous: current.enabled,
+                new: Some(new),
+            });
+        }
+        if let Some(new) = edit
+            .username
+            .filter(|new| current.username.as_deref() != Some(*new))
+        {
+            changes.username = Some(ValueChange {
+                previous: current.username.clone(),
+                new: Some(new.to_string()),
+            });
+        }
+        let current_attributes = current.attributes.clone().unwrap_or_default();
+        for (name, values) in edit.attributes.into_iter().flatten() {
+            let previous = sorted_values(current_attributes.get(name));
+            let new = sorted_values(Some(values));
+            if previous == new {
+                continue;
+            }
+            if VALUE_RECORDED_ATTRIBUTES.contains(&name.as_str()) {
+                changes
+                    .attributes
+                    .insert(name.clone(), ValueChange { previous, new });
+            } else {
+                changes.changed_fields.push(name.clone());
+            }
+        }
+        // Keycloak stores e-mail addresses in lower case.
+        if edit.email.is_some_and(|new| {
+            !current
+                .email
+                .as_deref()
+                .is_some_and(|email| email.eq_ignore_ascii_case(new))
+        }) {
+            changes.changed_fields.push("email".to_string());
+        }
+        if edit
+            .first_name
+            .is_some_and(|new| current.first_name.as_deref() != Some(new))
+        {
+            changes.changed_fields.push("first_name".to_string());
+        }
+        if edit
+            .last_name
+            .is_some_and(|new| current.last_name.as_deref() != Some(new))
+        {
+            changes.changed_fields.push("last_name".to_string());
+        }
+        changes.changed_fields.sort_unstable();
+        changes
+    }
+
+    /// Records a reconciliation change of the voter's area.
+    pub fn record_area_name(&mut self, previous: &str, new: &str) {
+        if previous != new {
+            self.area_name = Some(ValueChange {
+                previous: previous.to_string(),
+                new: new.to_string(),
+            });
+        }
+    }
+
+    /// Records a reconciliation change of the voter's enabled state.
+    pub fn record_enabled(&mut self, previous: bool, new: bool) {
+        if previous != new {
+            self.enabled = Some(ValueChange {
+                previous: Some(previous),
+                new: Some(new),
+            });
+        }
+    }
+
+    /// Records a reconciliation change of single-valued attributes.
+    pub fn record_attributes(
+        &mut self,
+        previous: &HashMap<String, String>,
+        new: &HashMap<String, String>,
+    ) {
+        for (name, new_value) in new {
+            let previous_value = previous.get(name);
+            if previous_value == Some(new_value) {
+                continue;
+            }
+            if VALUE_RECORDED_ATTRIBUTES.contains(&name.as_str()) {
+                self.attributes.insert(
+                    name.clone(),
+                    ValueChange {
+                        previous: previous_value.cloned().into_iter().collect(),
+                        new: vec![new_value.clone()],
+                    },
+                );
+            } else if !self.changed_fields.contains(name) {
+                self.changed_fields.push(name.clone());
+            }
+        }
+        self.changed_fields.sort_unstable();
+    }
+}
+
+#[derive(Serialize)]
+struct VoterEditBody<'a> {
+    action: &'static str,
+    source: VoterChangeSource,
+    voter: ElectoralLogUser<'a>,
+    initiated_by: ElectoralLogUser<'a>,
+    changes: &'a VoterChanges,
+}
+
+/// The queued event whose entry records a voter edit: the voter, the admin
+/// who made it and what it changed. Like the ballot-discard event, the log
+/// worker builds the entry and signs it with the board's system key; the
+/// caller stores the event in the electoral-log outbox.
+#[instrument(skip_all, err)]
+pub fn voter_edit_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    source: VoterChangeSource,
+    changes: &VoterChanges,
+) -> Result<LogEventInput> {
+    let body = serde_json::to_string(&VoterEditBody {
+        action: "voter_edited",
+        source,
+        voter: ElectoralLogUser {
+            user_id: voter_id,
+            username: voter_username,
+        },
+        initiated_by: ElectoralLogUser {
+            user_id: &admin.user_id,
+            username: admin.username.as_deref(),
+        },
+        changes,
+    })
+    .context("Failed to serialize voter-edit electoral-log details")?;
+    Ok(LogEventInput {
+        election_event_id: election_event_id.to_string(),
+        message_type: LogMessageType::KeycloakEvent(source.edit_event_type().to_string()),
+        user_id: Some(voter_id.to_string()),
+        username: voter_username.map(str::to_string),
+        tenant_id: tenant_id.to_string(),
+        body: LogEventBody::Plain(body),
+    })
+}
+
+#[derive(Serialize)]
+struct VoterDeleteBody<'a> {
+    action: &'static str,
+    voter: ElectoralLogUser<'a>,
+    initiated_by: ElectoralLogUser<'a>,
+}
+
+/// The queued event whose entry records that an admin deleted a voter in
+/// the Admin Portal.
+#[instrument(skip_all, err)]
+pub fn voter_delete_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+) -> Result<LogEventInput> {
+    let body = serde_json::to_string(&VoterDeleteBody {
+        action: "voter_deleted",
+        voter: ElectoralLogUser {
+            user_id: voter_id,
+            username: voter_username,
+        },
+        initiated_by: ElectoralLogUser {
+            user_id: &admin.user_id,
+            username: admin.username.as_deref(),
+        },
+    })
+    .context("Failed to serialize voter-delete electoral-log details")?;
+    Ok(LogEventInput {
+        election_event_id: election_event_id.to_string(),
+        message_type: LogMessageType::KeycloakEvent(VOTER_DELETE_EVENT_TYPE.to_string()),
+        user_id: Some(voter_id.to_string()),
+        username: voter_username.map(str::to_string),
+        tenant_id: tenant_id.to_string(),
+        body: LogEventBody::Plain(body),
+    })
+}
+
+/// Stores `events` in the electoral-log outbox in one Hasura transaction and
+/// publishes them after it commits. An event that cannot be published then
+/// stays in the outbox for the relay.
+#[instrument(skip(events), err)]
+pub async fn record_log_events(
+    tenant_id: &str,
+    election_event_id: &str,
+    events: Vec<LogEventInput>,
+) -> Result<()> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let tenant_uuid = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
+    let election_event_uuid =
+        Uuid::parse_str(election_event_id).context("Invalid election event id")?;
+    let mut client = get_hasura_pool()
+        .await
+        .get()
+        .await
+        .context("Failed to get a Hasura client for the electoral-log outbox")?;
+    let transaction = client
+        .transaction()
+        .await
+        .context("Failed to start the electoral-log outbox transaction")?;
+    let mut pending = Vec::with_capacity(events.len());
+    for event in events {
+        pending
+            .push(store_log_event(&transaction, &tenant_uuid, &election_event_uuid, event).await?);
+    }
+    transaction
+        .commit()
+        .await
+        .context("Failed to commit the electoral-log outbox transaction")?;
+    drop(client);
+    for event in pending {
+        let outbox_id = event.id;
+        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
+            info!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+        }
+    }
+    Ok(())
 }
 
 /// What an administrator did with one or more secret voter attributes.
@@ -2468,6 +2790,224 @@ mod voter_secret_attribute_audit_tests {
         assert_eq!(body["voter"]["user_id"], "voter-id");
         assert_eq!(body["initiated_by"]["username"], "admin");
         assert!(body.get("document_id").is_none());
+    }
+}
+
+#[cfg(test)]
+mod voter_change_log_tests {
+    use super::*;
+    use crate::tasks::electoral_log::build_keycloak_event_messages;
+    use serde_json::json;
+
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: Some("admin".to_string()),
+            authorized_election_ids: None,
+            area_id: None,
+        }
+    }
+
+    fn attributes(values: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        values
+            .iter()
+            .map(|(name, values)| {
+                (
+                    name.to_string(),
+                    values.iter().map(|value| value.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn voter() -> User {
+        User {
+            id: Some("voter-id".to_string()),
+            username: Some("voter".to_string()),
+            email: Some("voter@example.com".to_string()),
+            first_name: Some("Ada".to_string()),
+            last_name: Some("Lovelace".to_string()),
+            enabled: Some(true),
+            attributes: Some(attributes(&[
+                (AREA_ID_ATTR_NAME, &["area-a"]),
+                (AUTHORIZED_ELECTION_IDS_NAME, &["mayor", "council"]),
+                (VOTE_WEIGHT_ATTR_NAME, &["1"]),
+                ("date-of-birth", &["1990-01-01"]),
+            ])),
+            ..User::default()
+        }
+    }
+
+    /// The entry the log worker builds from a queued event, as JSON.
+    fn signed_entry_details(queued: &LogEventInput) -> (String, serde_json::Value) {
+        let input: LogEventInput =
+            serde_json::from_value(serde_json::to_value(queued).unwrap()).unwrap();
+        let LogMessageType::KeycloakEvent(event_type) = &input.message_type else {
+            panic!("not a Keycloak event: {:?}", input.message_type);
+        };
+        let system_sk = StrandSignatureSk::r#gen().unwrap();
+        let log = ElectoralLog {
+            sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
+            elog_database: "board".to_string(),
+        };
+        let entries = build_keycloak_event_messages(
+            &log,
+            &input,
+            event_type,
+            input.user_id.clone().unwrap(),
+            None,
+        )
+        .unwrap();
+        let [entry] = entries.as_slice() else {
+            panic!("{} entries instead of one", entries.len());
+        };
+        entry.check_column_limits().unwrap();
+        assert_eq!(entry.user_id.as_deref(), Some("voter-id"));
+        let message = Message::strand_deserialize(&entry.message).unwrap();
+        message
+            .verify(&StrandSignaturePk::from_sk(&system_sk).unwrap())
+            .unwrap();
+        let StatementBody::KeycloakUserEvent(details, event_type) = &message.statement.body else {
+            panic!("not a Keycloak user event: {:?}", message.statement.body);
+        };
+        (
+            event_type.0.clone(),
+            serde_json::from_str(&details.0).unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_edit_records_tally_fields_by_value_and_other_fields_by_name() {
+        let edit_attributes = attributes(&[
+            (AREA_ID_ATTR_NAME, &["area-b"]),
+            (VOTE_WEIGHT_ATTR_NAME, &["5"]),
+            (DELEGATE_TO_ATTR_NAME, &["alice"]),
+            ("date-of-birth", &["1991-01-01"]),
+        ]);
+        let changes = VoterChanges::from_edit(
+            &voter(),
+            &VoterEdit {
+                enabled: Some(false),
+                attributes: Some(&edit_attributes),
+                email: Some("new@example.com"),
+                first_name: Some("Ada"),
+                last_name: Some("Byron"),
+                username: Some("voter-2"),
+            },
+        );
+
+        let queued = voter_edit_event(
+            "tenant-id",
+            "event-id",
+            "voter-id",
+            Some("voter-2"),
+            &admin(),
+            VoterChangeSource::AdminPortal,
+            &changes,
+        )
+        .unwrap();
+        let (event_type, details) = signed_entry_details(&queued);
+
+        assert_eq!(event_type, "VOTER_EDIT: ADMIN_PORTAL");
+        assert_eq!(
+            details,
+            json!({
+                "action": "voter_edited",
+                "source": "admin_portal",
+                "voter": {"user_id": "voter-id", "username": "voter-2"},
+                "initiated_by": {"user_id": "admin-id", "username": "admin"},
+                "changes": {
+                    "enabled": {"previous": true, "new": false},
+                    "username": {"previous": "voter", "new": "voter-2"},
+                    "attributes": {
+                        "area-id": {"previous": ["area-a"], "new": ["area-b"]},
+                        "delegate-vote-to": {"previous": [], "new": ["alice"]},
+                        "vote-weight": {"previous": ["1"], "new": ["5"]},
+                    },
+                    "changed_fields": ["date-of-birth", "email", "last_name"],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn values_written_again_unchanged_are_no_change() {
+        let edit_attributes = attributes(&[
+            (AREA_ID_ATTR_NAME, &["area-a"]),
+            (AUTHORIZED_ELECTION_IDS_NAME, &["council", "mayor"]),
+            ("first-language", &[]),
+        ]);
+        let changes = VoterChanges::from_edit(
+            &voter(),
+            &VoterEdit {
+                enabled: Some(true),
+                attributes: Some(&edit_attributes),
+                email: Some("Voter@Example.com"),
+                first_name: Some("Ada"),
+                last_name: None,
+                username: Some("voter"),
+            },
+        );
+
+        assert!(changes.is_empty(), "{changes:?}");
+        assert!(VoterChanges::from_edit(&voter(), &VoterEdit::default()).is_empty());
+    }
+
+    #[test]
+    fn a_reconciliation_edit_records_area_enabled_and_attribute_names() {
+        let mut changes = VoterChanges::default();
+        changes.record_area_name("WARD1-SB1-000", "WARD2-SB1-000");
+        changes.record_enabled(false, true);
+        changes.record_attributes(
+            &HashMap::from([
+                ("date-of-birth".to_string(), "1990-01-01".to_string()),
+                ("disable-comment".to_string(), "DELETE_CALL".to_string()),
+            ]),
+            &HashMap::from([
+                ("date-of-birth".to_string(), "1991-01-01".to_string()),
+                ("disable-comment".to_string(), "DELETE_CALL".to_string()),
+            ]),
+        );
+
+        let queued = voter_edit_event(
+            "tenant-id",
+            "event-id",
+            "voter-id",
+            Some("voter"),
+            &admin(),
+            VoterChangeSource::Reconciliation,
+            &changes,
+        )
+        .unwrap();
+        let (event_type, details) = signed_entry_details(&queued);
+
+        assert_eq!(event_type, "VOTER_EDIT: RECONCILIATION");
+        assert_eq!(
+            details["changes"],
+            json!({
+                "enabled": {"previous": false, "new": true},
+                "area_name": {"previous": "WARD1-SB1-000", "new": "WARD2-SB1-000"},
+                "changed_fields": ["date-of-birth"],
+            })
+        );
+        assert_eq!(details["source"], "reconciliation");
+    }
+
+    #[test]
+    fn a_delete_names_the_voter_and_the_admin() {
+        let queued =
+            voter_delete_event("tenant-id", "event-id", "voter-id", None, &admin()).unwrap();
+        let (event_type, details) = signed_entry_details(&queued);
+
+        assert_eq!(event_type, "VOTER_DELETE: ADMIN_PORTAL");
+        assert_eq!(
+            details,
+            json!({
+                "action": "voter_deleted",
+                "voter": {"user_id": "voter-id", "username": null},
+                "initiated_by": {"user_id": "admin-id", "username": "admin"},
+            })
+        );
     }
 }
 
