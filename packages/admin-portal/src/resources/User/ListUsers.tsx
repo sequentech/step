@@ -179,7 +179,7 @@ export interface ListUsersProps {
 
 export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, electionId}) => {
     const {t, i18n} = useTranslation()
-    const translate = useTranslate()
+    const adminTranslate = useTranslate()
     const [tenantId] = useTenantStore()
     // The Voted Channel attribute can only ever be written by the Datafix
     // integration, so the column and filter are gated on the event being
@@ -1418,7 +1418,9 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                                     }
                                     if (status === "error") {
                                         return (
-                                            <div role="alert">{translate("ra.message.error")}</div>
+                                            <div role="alert">
+                                                {adminTranslate("ra.message.error")}
+                                            </div>
                                         )
                                     }
                                     return (
