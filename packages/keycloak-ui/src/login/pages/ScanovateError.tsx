@@ -11,6 +11,8 @@ import {EnrollmentStep, dynamicText, enrollmentFrame, textFor, type Text} from "
 import {ACTION_PARAM, CaptureAction} from "../scanovate/form"
 import {AttemptsLeft, CheckList} from "../scanovate/parts"
 import {stepBack} from "../stepBack"
+import {enrollmentStartUrl, isIPad} from "../scanovate/device"
+import {IPadHint} from "../scanovate/IPadHint"
 
 const CAPTURE_TIPS: MessageKey[] = [
     "scanovateTipLight",
@@ -125,6 +127,10 @@ export default function ScanovateError(props: ScanovatePageProps<"scanovate-erro
             <p className="auth-lead" lang={reason.lang}>
                 {reason.text}
             </p>
+            {/* By the device: the voter already reads that the face check failed. */}
+            {error === "scanovateLivenessError" && isIPad() && (
+                <IPadHint text={text} startUrl={enrollmentStartUrl(kcContext)} />
+            )}
             {canRetry && (
                 <>
                     <section className="auth-panel" aria-labelledby="scanovate-tips">

@@ -44,9 +44,12 @@
 /delete-user
 /delete-user-role
 /delete-users
+/design-publish-ballot
 /edit-user
+/election-event/dashboard-scope
 /election-event/stats
 /election-event/top-votes-by-ip
+/election-event/voter-list-scope
 /election/stats
 /electoral-log
 /electoral-log-console/page
@@ -150,6 +153,9 @@
 /monitoring/export
 /monitoring/get-config
 /monitoring/get-dashboard
+/monitoring/helpdesk/list-issues
+/monitoring/helpdesk/record-issues
+/monitoring/helpdesk/set-issue-status
 /monitoring/list-config
 /monitoring/list-dashboards
 /monitoring/list-presets
@@ -196,6 +202,7 @@
 /staff-certificates
 /staff-certificates/<id>/revoke
 /submit-tally-resolution
+/tally-ballot-inclusion
 /tally-public-verification-boards
 /tally-public-verification-transcript
 /trustee/action-result
@@ -225,6 +232,7 @@
 /signing-requests/cancel
 /signing-requests/archive
 /signing-requests/export
+/signing-requests/waiting
 /signing-rules/put
 /signing-rules/capacity
 /signing-event-info

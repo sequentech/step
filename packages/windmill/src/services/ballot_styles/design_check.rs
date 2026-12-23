@@ -39,8 +39,8 @@ pub struct DesignCheck {
     pub manifest_sha256: String,
     pub digests: Vec<DesignDigest>,
     pub mismatches: Vec<DesignMismatch>,
-    /// The scheduled enrollment and lockdown values the designs were signed
-    /// with, when changes since then had to be put back to match them.
+    /// The scheduled enrollment, lockdown and voting-period-end values the
+    /// designs were signed with, when changes since then had to be put back to match them.
     pub restored: Option<RuntimeBaseline>,
     /// The approved designs this publication must hold exactly: those of its
     /// Posts (all of them for an event-wide publication).
@@ -310,8 +310,9 @@ async fn check_designs(
         }
         None => manifest.content.ballot_designs.clone(),
     };
-    // Only the event's enrollment and lockdown flags, which scheduled events
-    // set after signing, may differ from the signed designs.
+    // Only the event's enrollment and lockdown flags and the election's
+    // voting_period_end, which scheduled events set after signing, may differ
+    // from the signed designs.
     let check = check_approved_designs(
         &styles,
         &keys,

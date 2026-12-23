@@ -11,10 +11,17 @@ import {LogRangeDateTimeInput} from "./LogRangeDateTimeInput"
 jest.mock("react-admin", () => {
     const {TextEncoder, TextDecoder} = jest.requireActual("node:util")
     Object.assign(globalThis, {TextEncoder, TextDecoder})
+    // Load the very DateTimeInput react-admin re-exports, without the full
+    // react-admin barrel. Resolve ra-ui-materialui from react-admin itself so
+    // this works whether Yarn hoists it or nests it under react-admin; its
+    // exports map only exposes the root, so derive the input module from it.
+    const path = jest.requireActual("node:path")
+    const reactAdminDir = path.dirname(require.resolve("react-admin/package.json"))
+    const materialUiEntry = require.resolve("ra-ui-materialui", {paths: [reactAdminDir]})
     return {
         ...jest.requireActual("ra-core"),
         DateTimeInput: jest.requireActual(
-            "../../../../node_modules/react-admin/node_modules/ra-ui-materialui/dist/input/DateTimeInput.cjs"
+            path.join(path.dirname(materialUiEntry), "input", "DateTimeInput.cjs")
         ).DateTimeInput,
     }
 })

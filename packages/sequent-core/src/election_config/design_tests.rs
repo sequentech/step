@@ -465,3 +465,44 @@ fn v2_excludes_only_root_event_messaging_and_preserves_v1() {
         serde_json::from_value(same_key_elsewhere).unwrap();
     assert_ne!(digest(&changed, DesignDigestAlgorithm::V2), v2);
 }
+
+#[test]
+fn the_hsm_voter_credential_issuer_is_not_ballot_design() {
+    // meta#15524: windmill sets the issuer at generation on a stack with an
+    // HSM; the signed package was digested without one.
+    let keys = event_keys();
+    let base = style("s1", "a1", "e1");
+    let mut issued = base.clone();
+    issued.voter_credential_issuer =
+        Some(crate::voter_credential::VoterCredentialIssuer {
+            key_id: "voter-credential/issuer".to_string(),
+            key_version: 1,
+            public_key: "cHVibGljLWtleQ==".to_string(),
+        });
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        let digest = |style: &BallotStyle| {
+            ballot_design_digest_with_algorithm(style, &keys, algorithm)
+                .unwrap()
+        };
+        assert_eq!(digest(&issued), digest(&base), "{algorithm:?}");
+
+        // A real design change still changes the digest, issuer or not.
+        let mut redesigned = issued.clone();
+        redesigned.election_annotations = Some(
+            [("voter-facing-annotation".to_string(), "new".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_ne!(digest(&redesigned), digest(&base), "{algorithm:?}");
+    }
+
+    // A field of the same name below the root is still hashed.
+    let mut nested = serde_json::to_value(&base).unwrap();
+    nested["election_annotations"] =
+        json!({"voter_credential_issuer": "voter-facing text"});
+    let nested: BallotStyle = serde_json::from_value(nested).unwrap();
+    assert_ne!(
+        ballot_design_digest(&nested, &keys).unwrap(),
+        ballot_design_digest(&base, &keys).unwrap()
+    );
+}

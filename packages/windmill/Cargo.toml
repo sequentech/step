@@ -29,6 +29,9 @@ operational-signing-demo-fixture = ["operational-signing-candidate"]
 # The normal application's single operator-approved local Initialize installation.
 felix3-local-initialize = ["operational-signing-candidate", "dep:rustix"]
 comelec-demo-direct-hsm = ["dep:rustix"]
+# Builds the ignored test that contacts the signing service SIGNING_HSM_*
+# names (PKCS#11 via SoftHSM or a device). Opt-in only; no CI profile uses it.
+signing-service-integration-tests = []
 default = ["fips_full"]
 fips_core = ["dep:postgres-openssl", "dep:ecies"]
 fips_full = ["dep:postgres-openssl", "dep:ecies"]
@@ -100,6 +103,11 @@ aws-smithy-types = { version = "1.3" }
 aws-sdk-secretsmanager = "1.66"
 
 wrap-map-err = { path = "../wrap-map-err" }
+# A configuration package application imports its schedule into Projects
+# through the same host boundary the authenticated gateway uses.
+sequent-plugin-api = { path = "../plugins/api" }
+sequent-plugin-host = { path = "../plugins/host" }
+sequent-plugin-projects = { path = "../plugins/projects" }
 electoral-log = { path = "../electoral-log" }
 messaging = { path = "../messaging" }
 sequent-core = { path = "../sequent-core", features = ["reports", "s3", "keycloak", "log", "probe", "areas", "default_features", "plugins_wit", "sqlite", "monitoring", "election_config_signing"] }

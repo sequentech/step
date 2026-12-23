@@ -6,9 +6,11 @@ import {
     EServerCustodyPhase,
     ETrusteeKeysUploadOrigin,
     isSilentFailure,
+    serverCustodyFailureMessage,
     offersStepUp,
     ServerCustodyError,
 } from "@/services/serverCustody"
+import {sealedTrusteeKeysFilename} from "@/services/trusteeFilename"
 import {useServerCustodyProof} from "@/components/keys-ceremony/useServerCustodyProof"
 import {IPermissions} from "@/types/keycloak"
 import React, {useCallback, useContext, useEffect, useMemo, useState} from "react"
@@ -260,7 +262,11 @@ export const TallyCeremonyTrustees: React.FC = () => {
         setFailure(exception instanceof ServerCustodyError ? exception.reason : null)
         setErrors(
             exception instanceof ServerCustodyError
-                ? exception.message
+                ? serverCustodyFailureMessage(
+                      exception,
+                      t,
+                      sealedTrusteeKeysFilename(trustee ?? "", data?.keys_ceremony_id ?? "")
+                  )
                 : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
         )
     }

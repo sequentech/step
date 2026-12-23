@@ -330,6 +330,16 @@ async fn extended_initialize(
     Ok(latch)
 }
 
+/// Design Publish has no direct HSM shape (`direct_protocol`): where a
+/// direct path governs the event, refuse it here, before the guard creates a
+/// request that no one could approve, and never fall back to another mode.
+fn direct_shape(action: SigningAction) -> Result<()> {
+    if action == SigningAction::PublishDesign {
+        return Err(Blocked::ScopeUnavailable);
+    }
+    Ok(())
+}
+
 pub(in crate::services::signing) async fn for_target(
     tx: &Transaction<'_>,
     tenant: Uuid,
@@ -342,6 +352,7 @@ pub(in crate::services::signing) async fn for_target(
     let baseline = signing_mode(tx, tenant).await?;
     let action_latch = action_latch(tx, tenant, event).await?;
     if let Some(latch) = action_latch {
+        direct_shape(action)?;
         if baseline != Mode::LegacyP12 {
             return Err(Blocked::ScopeUnavailable);
         }
@@ -367,6 +378,7 @@ pub(in crate::services::signing) async fn for_target(
         }
     }
     if direct_hsm_approval_build() {
+        direct_shape(action)?;
         #[cfg(feature = "comelec-demo-direct-hsm")]
         if baseline == Mode::LegacyP12 {
             if let Some(latch) = crate::services::signing::direct_multi_event::for_target(
@@ -465,6 +477,44 @@ pub(in crate::services::signing) async fn request_mode_and_latch(
     Ok((mode, latch))
 }
 
+/// The mode each of one event's requests signs in, the event's policy and
+/// latches read once for all of them rather than once per request. A
+/// request whose latch can't be told apart signs in the device's mode.
+pub(in crate::services::signing) async fn event_requests_modes(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    event: Uuid,
+    rows: &[SigningRequestRow],
+) -> Result<Vec<Mode>> {
+    if event_action_mode(tx, tenant, event).await? == Mode::HsmRequired {
+        return Ok(vec![Mode::HsmRequired; rows.len()]);
+    }
+    let initializes = rows
+        .iter()
+        .any(|row| row.action == SigningAction::InitializeVoting);
+    let latch = if initializes {
+        read_latch(tx, tenant, event).await?
+    } else {
+        None
+    };
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let latched = match latch {
+                Some(latch) if row.action == SigningAction::InitializeVoting => latch
+                    .applies(Target::Intent(row.election_id, row.area_id, &row.subject))
+                    .unwrap_or(true),
+                _ => false,
+            };
+            if latched {
+                Mode::HsmRequired
+            } else {
+                Mode::LegacyP12
+            }
+        })
+        .collect())
+}
+
 #[cfg(feature = "comelec-demo-direct-hsm")]
 pub(in crate::services::signing) async fn request_latch(
     tx: &Transaction<'_>,
@@ -492,6 +542,19 @@ pub async fn require_legacy_request(tx: &Transaction<'_>, row: &SigningRequestRo
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_direct_path_refuses_design_publish_before_any_request_exists() {
+        use strum::IntoEnumIterator;
+        for action in SigningAction::iter() {
+            let expected = if action == SigningAction::PublishDesign {
+                Err(Blocked::ScopeUnavailable)
+            } else {
+                Ok(())
+            };
+            assert_eq!(direct_shape(action), expected, "{action}");
+        }
+    }
 
     #[test]
     fn only_one_exact_post_and_publication_match_and_ambiguous_scopes_never_become_legacy() {

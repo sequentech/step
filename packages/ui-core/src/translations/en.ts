@@ -146,6 +146,8 @@ const englishTranslation = {
                 bytesToUtf8Conversion:
                     "Error converting write-in from bytes to UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ballot larger than expected",
+                duplicatedSelection: "The same choice was selected more than once",
+                blankBallotWithSelections: "Ballot marked as blank but the contest has selections",
             },
             implicit: {
                 selectedMax_one: "Deselect {{count}} candidate.",
@@ -171,6 +173,7 @@ const englishTranslation = {
                     "Invalid vote! The order of preference has one or more gaps.",
                 duplicatedPosition:
                     "Invalid vote! The same position was selected for two or more candidates.",
+                selectedDisabledCandidate: "Invalid vote! A disabled candidate was selected.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but the contest doesn't allow it",
@@ -191,6 +194,10 @@ const englishTranslation = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copy hash",
+            copied: "Hash copied",
+            copyUnavailable:
+                "Copying is not available here. The hash is selected: copy it with your keyboard.",
         },
         logout: {
             buttonText: "Logout",
@@ -216,6 +223,8 @@ const englishTranslation = {
                 "Election Begins in {{years}} years, {{months}} months, {{weeks}} weeks, {{days}} days, {{hours}} hours, {{minutes}} minutes, {{seconds}} seconds",
             openElection: "Open",
             closedElection: "Closed",
+            pausedElection: "Paused",
+            notStartedElection: "Not started",
             voted: "Voted",
             notVoted: "Not voted",
             resultsButton: "Ballot Results",
@@ -1062,6 +1071,40 @@ const englishTranslation = {
                         text: "Plan unreadable — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Unknown task kind",
+                        text: "Unknown task kind — the kind is either task or milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Project tasks file refused",
+                        text: "Project tasks file refused — the package's project tasks did not pass their checks: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Task column missing or repeated",
+                        text: "Task column missing or repeated — the ProjectTasks tab needs each of id, kind, title, start, end exactly once.",
+                    },
+                    "text-required": {
+                        lead: "Task value not text",
+                        text: "Task value not text — ProjectTasks cells must be text. Write dates as ISO 8601 timestamps with an offset, such as 2027-03-01T09:00:00+01:00, so the spreadsheet does not turn them into dates.",
+                    },
+                    "too-many": {
+                        lead: "Too many project tasks",
+                        text: "Too many project tasks — {{message}}. Split the work into fewer tasks.",
+                    },
+                    "unheaded-data": {
+                        lead: "Task data without a header",
+                        text: "Task data without a header — {{message}}. Give that column a header or clear it.",
+                    },
+                    "unknown-column": {
+                        lead: "Unknown ProjectTasks column",
+                        text: "Unknown ProjectTasks column — the ProjectTasks tab only has the columns id, kind, title, start, end. Rename or delete this one.",
+                    },
+                    "unreadable": {
+                        lead: "Project tasks unreadable",
+                        text: "Project tasks unreadable — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Report set twice",
@@ -1071,9 +1114,17 @@ const englishTranslation = {
                         lead: "No copies",
                         text: "No copies — the {{report}} report is set to print no copies. Set at least one.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template of another type",
+                        text: "Template of another type — the {{report}} report uses template '{{template}}', which is a {{template_type}} template.",
+                    },
                     "unknown-election": {
                         lead: "Unknown election",
                         text: "Unknown election — the {{report}} report is about election '{{election}}', which this plan doesn't have.",
+                    },
+                    "unknown-template": {
+                        lead: "Unknown template",
+                        text: "Unknown template — the {{report}} report uses template '{{template}}', which the workbook's Templates sheet doesn't have.",
                     },
                     "unsupported-format": {
                         lead: "Format not available",
@@ -1160,10 +1211,6 @@ const englishTranslation = {
                     "manual-verification-receiver-required": {
                         lead: "Compatible receiver required",
                         text: "Compatible receiver required — this receiver cannot enforce '{{action}}'. The rule stays in the workbook and plan. Use an Architect and receiver with manual-verification signing to build a delivery.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Workbook needs current Architect",
-                        text: "Workbook needs current Architect — the workbook keeps this signing policy in sheets an older Architect ignores. Reopen it from blueprint.json or the delivery zip to keep it.",
                     },
                 },
                 "threshold": {

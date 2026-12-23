@@ -256,6 +256,7 @@ fn setting(
         copies,
         template: Some("design".to_string()),
         template_sha256: Some(sha256_hex(template.as_bytes())),
+        election: None,
     }
 }
 
@@ -777,6 +778,7 @@ async fn the_tally_refuses_a_template_the_configuration_did_not_approve() {
             &tally_session,
             tally_type,
             HashMap::new(),
+            None,
         )
         .await
         .err()

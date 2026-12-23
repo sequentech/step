@@ -59,7 +59,9 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
                     || key == "readiness-check"
                     || key == "forensic-read"
                     || key == "voter-pseudonym-resolve"
-                    || key == "tenant-reset");
+                    || key == "tenant-reset"
+                    || key == "publish-election-write"
+                    || key == "monitoring-helpdesk-write");
             let value = value.trim_end_matches(',');
             (migrated && value.starts_with('"'))
                 .then(|| (key.to_string(), value.trim_matches('"').to_string()))
@@ -70,7 +72,7 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
 #[test]
 fn the_migration_adds_release_permissions_with_their_labels() {
     let expected = migrated_labels_in_the_portal();
-    assert_eq!(expected.len(), 31, "{expected:?}");
+    assert_eq!(expected.len(), 34, "{expected:?}");
     let roles: BTreeMap<String, String> = migrated_roles()
         .into_iter()
         .map(|role| (role.name.unwrap(), role.description.unwrap()))
@@ -104,6 +106,10 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
         "readiness-check",
         "tenant-reset",
         "sign-change-signing-rules",
+        "publish-election-write",
+        "sign-generate-vvpat",
+        "publish-write",
+        "monitoring-helpdesk-write",
     ];
     vec![
         Exchange::json(
@@ -272,6 +278,10 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
         role("readiness-check"),
         role("tenant-reset"),
         role("sign-change-signing-rules"),
+        role("publish-election-write"),
+        role("sign-generate-vvpat"),
+        role("publish-write"),
+        role("monitoring-helpdesk-write"),
         Exchange::json(
             "POST",
             &format!("/admin/realms/{realm}/groups/admin-id/role-mappings/realm"),
@@ -308,6 +318,10 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "readiness-check".to_string(),
                     "tenant-reset".to_string(),
                     "sign-change-signing-rules".to_string(),
+                    "publish-election-write".to_string(),
+                    "sign-generate-vvpat".to_string(),
+                    "publish-write".to_string(),
+                    "monitoring-helpdesk-write".to_string(),
                 ],
             },
             GroupGrant {
@@ -341,7 +355,11 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "messaging-config-read",
                     "readiness-check",
                     "tenant-reset",
-                    "sign-change-signing-rules"
+                    "sign-change-signing-rules",
+                    "publish-election-write",
+                    "sign-generate-vvpat",
+                    "publish-write",
+                    "monitoring-helpdesk-write"
                 ]),
             ),
             (
@@ -370,7 +388,12 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
     );
 }
 
-/// The groups and roles the migration grants are the realm templates' own.
+/// The groups and roles the migration grants are the realm templates' own,
+/// apart from `publish-election-write`: the signed packages give it to
+/// `admin`, and the tenant realm template doesn't (sequentech/meta#15768).
+/// Both templates give `admin` `publish-write`; only the tenant realm template
+/// gives it to `admin-light`, which the COMELEC one keeps to one election's
+/// publications (sequentech/meta#15449).
 #[test]
 fn the_granted_roles_are_the_realm_templates() {
     for (name, text) in [
@@ -402,10 +425,17 @@ fn the_granted_roles_are_the_realm_templates() {
                         || *role == "readiness-check"
                         || *role == "tenant-reset"
                         || *role == "sign-change-signing-rules"
+                        || *role == "sign-generate-vvpat"
+                        || *role == "monitoring-helpdesk-write"
+                        || (group == "admin" && *role == "publish-write")
                 })
                 .map(str::to_string)
                 .collect();
-            let mut granted: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+            let mut granted: Vec<String> = roles
+                .iter()
+                .filter(|r| **r != Permissions::PUBLISH_ELECTION_WRITE)
+                .map(|r| r.to_string())
+                .collect();
             let mut held = held;
             granted.sort();
             held.sort();

@@ -1,19 +1,24 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::audit_log_outbox::AuditLogTarget;
 use crate::postgres::ballot_publication::{
-    get_ballot_publication_by_id, get_previous_publication, get_previous_publication_election,
-    insert_ballot_publication, lock_publication_event, soft_delete_other_ballot_publications,
-    update_ballot_publication,
+    get_ballot_publication, get_ballot_publication_by_id, get_previous_publication,
+    get_previous_publication_election, insert_ballot_publication, lock_publication_event,
+    soft_delete_other_ballot_publications, update_ballot_publication,
 };
 use crate::postgres::ballot_style::get_publication_ballot_styles;
 use crate::postgres::contest::export_contests;
-use crate::postgres::election::{get_election_by_id, get_elections_ids, update_election_status};
+use crate::postgres::election::{get_election_by_id, update_election_status};
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
+use crate::services::audit_log::{
+    self, AdminAction, AdminChange, AuditActor, AuditObject, AuditOrigin,
+};
 use crate::services::celery_app::get_celery_app;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::election_event_status::{get_election_event_status, get_election_status};
+use crate::services::election_event_status::{get_election_event_status, SkippedElection};
 use crate::services::electoral_log::*;
+use crate::services::initialization_scope::post_display_name;
 use crate::services::tasks_execution::{
     post as post_task_execution, update_fail as update_task_execution_fail,
 };
@@ -32,12 +37,16 @@ use sequent_core::ballot::{
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::connection;
 use sequent_core::services::date::ISO8601;
+use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::ceremonies::KeysCeremonyExecutionStatus;
-use sequent_core::types::hasura::core::{BallotPublication, KeysCeremony, TasksExecution};
+use sequent_core::types::hasura::core::{
+    BallotPublication, Election, KeysCeremony, TasksExecution,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use strum_macros::{Display, EnumString};
 use thiserror::Error;
 use tracing::{error, event, instrument, Level};
 
@@ -58,7 +67,7 @@ pub struct BallotPublicationValidationError {
 }
 
 impl BallotPublicationValidationError {
-    pub(super) fn new(reasons: Vec<String>) -> Self {
+    pub(crate) fn new(reasons: Vec<String>) -> Self {
         let message = format!(
             "Ballot publication validation failed:\n- {}",
             reasons.join("\n- ")
@@ -175,6 +184,26 @@ fn election_has_started(status: &ElectionStatus) -> bool {
     .any(|started_at| started_at.is_some())
 }
 
+/// Whether an election's voting has started, from its stored status. A
+/// status that can't be read counts as started, so a publication never
+/// withdraws ballots that may be in use.
+fn election_status_has_started(status: Option<&Value>) -> bool {
+    match status {
+        None | Some(Value::Null) => false,
+        Some(value) => match deserialize_value::<ElectionStatus>(value.clone()) {
+            Ok(status) => election_has_started(&status),
+            Err(error) => {
+                event!(
+                    Level::WARN,
+                    %error,
+                    "An election status can't be read, so it counts as started"
+                );
+                true
+            }
+        },
+    }
+}
+
 /// The live ballot styles of each election in `ballot_publication` whose
 /// voting has started, one publication per election.
 async fn started_elections_published_styles(
@@ -201,8 +230,7 @@ async fn started_elections_published_styles(
         )
         .await?
         .with_context(|| format!("Can't find election {election_id}"))?;
-        let election_status = get_election_status(election.status).unwrap_or_default();
-        if !election_has_started(&election_status) {
+        if !election_status_has_started(election.status.as_ref()) {
             continue;
         }
 
@@ -491,7 +519,110 @@ fn validate_started_elections_publication(
     for publication in previous_publications {
         previous_styles.extend(parse_ballot_styles(publication)?);
     }
-    validate_ballot_style_decoding(&previous_styles, &parse_ballot_styles(current_publication)?)
+    let current_styles = parse_ballot_styles(current_publication)?;
+    validate_started_election_keys(&previous_styles, &current_styles)?;
+    validate_ballot_style_decoding(&previous_styles, &current_styles)
+}
+
+/// Whether `current` may replace the key `previous` that voting started
+/// under. A demo key (or none) puts the portal in demo mode, where no votes
+/// are cast, so it may be replaced. A real key must stay: same public key
+/// and, where both name one, the same keys ceremony.
+fn keeps_started_election_key(
+    previous: Option<&PublicKeyConfig>,
+    current: Option<&PublicKeyConfig>,
+) -> bool {
+    match (previous, current) {
+        (None, _) => true,
+        (Some(previous), _) if previous.is_demo => true,
+        (Some(previous), Some(current)) => {
+            previous.public_key == current.public_key
+                && match (&previous.keys_ceremony_id, &current.keys_ceremony_id) {
+                    (Some(previous_id), Some(current_id)) => previous_id == current_id,
+                    _ => true,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// Ballots already cast in a started election are encrypted to the real key
+/// of the publication voting started under (`previous`, the latest published
+/// styles of each started election). A new publication must keep that key:
+/// otherwise the ballot box mixes two keys and the tally can't decrypt it.
+/// Replacing a demo key with the ceremony key is allowed.
+fn validate_started_election_keys(previous: &[BallotStyle], current: &[BallotStyle]) -> Result<()> {
+    let mut started_keys: BTreeMap<&str, Option<&PublicKeyConfig>> = BTreeMap::new();
+    for style in previous {
+        started_keys
+            .entry(style.election_id.as_str())
+            .or_insert(style.public_key.as_ref());
+    }
+    let mut changed = BTreeSet::new();
+    for style in current {
+        if let Some(started_key) = started_keys.get(style.election_id.as_str()) {
+            if !keeps_started_election_key(*started_key, style.public_key.as_ref()) {
+                changed.insert(style.election_id.as_str());
+            }
+        }
+    }
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(BallotPublicationValidationError::new(
+            changed
+                .into_iter()
+                .map(|election_id| {
+                    format!(
+                        "Election {election_id} has already started voting with a different public key; publish to a new election instead of changing its key"
+                    )
+                })
+                .collect(),
+        )
+        .into())
+    }
+}
+
+/// Generation-time guard: refuses a draft that would change the public key
+/// of an election whose voting has started. Publishing checks it again.
+pub(super) async fn validate_generated_started_election_keys(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication: &BallotPublication,
+) -> Result<()> {
+    // Generation never required election ids; publishing still does.
+    if ballot_publication
+        .election_ids
+        .as_ref()
+        .map_or(true, |ids| ids.is_empty())
+    {
+        return Ok(());
+    }
+    let previous_publications = started_elections_published_styles(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication,
+    )
+    .await?;
+    if previous_publications.is_empty() {
+        return Ok(());
+    }
+    let current = get_publication_json(
+        hasura_transaction,
+        tenant_id.to_owned(),
+        election_event_id.to_owned(),
+        ballot_publication.id.clone(),
+        None,
+        None,
+    )
+    .await?;
+    let mut previous_styles = Vec::new();
+    for publication in &previous_publications {
+        previous_styles.extend(parse_ballot_styles(publication)?);
+    }
+    validate_started_election_keys(&previous_styles, &parse_ballot_styles(&current)?)
 }
 
 /// Publishing a native key requires completed custody, even through the API.
@@ -506,15 +637,8 @@ fn validate_publication_ceremonies(
             .and_then(|id| ceremonies.iter().find(|ceremony| ceremony.id == id));
         let complete = ceremony
             .map(|ceremony| -> Result<bool> {
-                let status = ceremony.status()?;
-                Ok(
-                    ceremony.execution_status()? == KeysCeremonyExecutionStatus::SUCCESS
-                        && status.public_key.as_deref() == Some(key.public_key.as_str())
-                        && status
-                            .public_key_hash
-                            .as_deref()
-                            .is_some_and(|hash| !hash.is_empty()),
-                )
+                Ok(ceremony_completed(ceremony)?
+                    && ceremony.status()?.public_key.as_deref() == Some(key.public_key.as_str()))
             })
             .transpose()?
             .unwrap_or(false);
@@ -528,20 +652,242 @@ fn validate_publication_ceremonies(
     Ok(())
 }
 
+/// A ceremony that succeeded with a verified joint public key.
+fn ceremony_completed(ceremony: &KeysCeremony) -> Result<bool> {
+    let status = ceremony.status()?;
+    Ok(
+        ceremony.execution_status()? == KeysCeremonyExecutionStatus::SUCCESS
+            && status.public_key.is_some()
+            && status
+                .public_key_hash
+                .as_deref()
+                .is_some_and(|hash| !hash.is_empty()),
+    )
+}
+
+/// An election bound to a keys ceremony publishes only styles carrying that
+/// ceremony's key. Once the ceremony has completed, a publication whose
+/// ballots don't carry its verified key (a demo key, no key or another
+/// ceremony's key) is refused the same way, but the reason says so, so it
+/// isn't mistaken for an incomplete ceremony. It says nothing about when the
+/// publication was generated.
 fn validate_election_ceremony_binding(
     key: Option<&PublicKeyConfig>,
     ceremony_id: Option<&str>,
+    ceremonies: &[KeysCeremony],
 ) -> Result<()> {
     if let Some(ceremony_id) = ceremony_id {
         if !key
             .is_some_and(|key| !key.is_demo && key.keys_ceremony_id.as_deref() == Some(ceremony_id))
         {
-            return Err(BallotPublicationValidationError::new(vec![format!(
-                "Keys ceremony {ceremony_id} must complete before ballot publication; regenerate ballots with its verified joint public key."
-            )]).into());
+            let completed = ceremonies
+                .iter()
+                .find(|ceremony| ceremony.id == ceremony_id)
+                .map(ceremony_completed)
+                .transpose()?
+                .unwrap_or(false);
+            let reason = if completed {
+                let carried = match key {
+                    None => "no key",
+                    Some(key) if key.is_demo => "a demo key",
+                    Some(_) => "another ceremony's key",
+                };
+                format!(
+                    "Keys ceremony {ceremony_id} has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
+                )
+            } else {
+                format!(
+                    "Keys ceremony {ceremony_id} must complete before ballot publication; regenerate ballots with its verified joint public key."
+                )
+            };
+            return Err(BallotPublicationValidationError::new(vec![reason]).into());
         }
     }
     Ok(())
+}
+
+/// On an event whose ceremonies policy is explicitly manual, every election
+/// runs its own keys ceremony, so a demo key on an election without one is a
+/// publication that skipped custody. Events without a manual policy (demo
+/// events, automated ceremonies) keep publishing demo keys as before.
+fn validate_manual_ceremony_demo_key(
+    policy: Option<&CeremoniesPolicy>,
+    election_label: &str,
+    key: Option<&PublicKeyConfig>,
+    ceremony_id: Option<&str>,
+) -> Result<()> {
+    if policy == Some(&CeremoniesPolicy::MANUAL_CEREMONIES)
+        && ceremony_id.is_none()
+        && key.is_some_and(|key| key.is_demo)
+    {
+        return Err(BallotPublicationValidationError::new(vec![format!(
+            "Election {election_label} has no keys ceremony; run its keys ceremony before publishing"
+        )])
+        .into());
+    }
+    Ok(())
+}
+
+/// The event's ceremonies policy as set in its presentation; `None` if unset.
+fn event_ceremonies_policy(presentation: Option<&Value>) -> Option<CeremoniesPolicy> {
+    presentation
+        .and_then(|presentation| presentation.get("ceremonies_policy"))
+        .and_then(Value::as_str)
+        .and_then(|policy| policy.parse().ok())
+}
+
+/// The annotation of an event-level publication that lists the elections it
+/// leaves out, each with the reason.
+pub const SKIPPED_ELECTIONS_ANNOTATION: &str = "skipped_elections";
+
+/// Whether an election's keys let an event-level publication carry it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub enum ElectionKeysReadiness {
+    /// Its keys ceremony completed with a verified joint public key, or it
+    /// needs none: it has no keys ceremony on an event without manual ones.
+    Ready,
+    /// The event's keys ceremonies are manual and the election has none.
+    KeysCeremonyMissing,
+    /// Its keys ceremony hasn't completed with a verified joint public key.
+    KeysCeremonyUnfinished,
+}
+
+/// An election of the event, as an event-level publication weighs it.
+#[derive(Debug, Clone)]
+struct PublicationCandidate {
+    election_id: String,
+    election_name: String,
+    readiness: ElectionKeysReadiness,
+    /// Its voting has started on ballots that are published now, which an
+    /// event-level publish would withdraw if it left the election out.
+    voting_on_live_ballots: bool,
+}
+
+/// The readiness of an election bound to the keys ceremony `ceremony_id`, or
+/// to none, on an event with the ceremonies `policy`. A ceremony whose status
+/// can't be read counts as unfinished, so it never holds back the others.
+fn election_keys_readiness(
+    policy: Option<&CeremoniesPolicy>,
+    ceremony_id: Option<&str>,
+    ceremonies: &[KeysCeremony],
+) -> ElectionKeysReadiness {
+    let Some(ceremony_id) = ceremony_id else {
+        return if policy == Some(&CeremoniesPolicy::MANUAL_CEREMONIES) {
+            ElectionKeysReadiness::KeysCeremonyMissing
+        } else {
+            ElectionKeysReadiness::Ready
+        };
+    };
+    let completed = ceremonies
+        .iter()
+        .find(|ceremony| ceremony.id == ceremony_id)
+        .map(|ceremony| {
+            ceremony_completed(ceremony).unwrap_or_else(|error| {
+                event!(
+                    Level::WARN,
+                    ceremony_id,
+                    "Keys ceremony status can't be read, so it counts as unfinished: {error:?}"
+                );
+                false
+            })
+        })
+        .unwrap_or(false);
+    if completed {
+        ElectionKeysReadiness::Ready
+    } else {
+        ElectionKeysReadiness::KeysCeremonyUnfinished
+    }
+}
+
+/// The elections an event-level publication carries, in order, and those it
+/// leaves out with the reason. When at least one election's keys are ready,
+/// it carries the ready ones and every election whose voting has started on
+/// ballots published now (the publish checks still apply to those).
+/// Otherwise it carries every election, as a draft for the design review
+/// before keys, which Publish refuses with its reasons.
+fn event_publication_elections(
+    candidates: Vec<PublicationCandidate>,
+) -> (Vec<String>, Vec<SkippedElection>) {
+    let any_ready = candidates
+        .iter()
+        .any(|candidate| candidate.readiness == ElectionKeysReadiness::Ready);
+    let mut carried = Vec::new();
+    let mut skipped = Vec::new();
+    for candidate in candidates {
+        if !any_ready
+            || candidate.voting_on_live_ballots
+            || candidate.readiness == ElectionKeysReadiness::Ready
+        {
+            carried.push(candidate.election_id);
+        } else {
+            skipped.push(SkippedElection {
+                election_id: candidate.election_id,
+                election_name: candidate.election_name,
+                reason: candidate.readiness.to_string(),
+            });
+        }
+    }
+    (carried, skipped)
+}
+
+/// The annotations of a new publication that leaves out `skipped`; none when
+/// it leaves out no election.
+fn skipped_elections_annotation(skipped: &[SkippedElection]) -> Result<Option<Value>> {
+    if skipped.is_empty() {
+        return Ok(None);
+    }
+    let mut annotations = serde_json::Map::new();
+    annotations.insert(
+        SKIPPED_ELECTIONS_ANNOTATION.to_string(),
+        serde_json::to_value(skipped)?,
+    );
+    Ok(Some(Value::Object(annotations)))
+}
+
+/// The elections `publication` leaves out, with the reason; empty when it
+/// carries every election it was generated for.
+pub fn publication_skipped_elections(
+    publication: &BallotPublication,
+) -> Result<Vec<SkippedElection>> {
+    let Some(skipped) = publication
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(SKIPPED_ELECTIONS_ANNOTATION))
+        .filter(|skipped| !skipped.is_null())
+    else {
+        return Ok(vec![]);
+    };
+    serde_json::from_value(skipped.clone()).with_context(|| {
+        format!(
+            "Publication {} has unreadable {SKIPPED_ELECTIONS_ANNOTATION}",
+            publication.id
+        )
+    })
+}
+
+/// An event-level publish retires every other publication of the event, so
+/// it must carry each election whose voting has started on ballots published
+/// now, also one that started after the publication was generated. `started`
+/// holds each such election's id and name.
+fn validate_event_publication_keeps_started_elections(
+    carried: &[String],
+    started: &[(String, String)],
+) -> Result<()> {
+    let reasons = started
+        .iter()
+        .filter(|(election_id, _)| !carried.contains(election_id))
+        .map(|(_, name)| {
+            format!(
+                "Election {name} started voting after this publication was generated; generate a new publication so its ballots stay published."
+            )
+        })
+        .collect::<Vec<_>>();
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(BallotPublicationValidationError::new(reasons).into())
+    }
 }
 
 async fn validate_published_ballot_styles(
@@ -570,15 +916,48 @@ async fn validate_published_ballot_styles(
     let elections =
         crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
             .await?;
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    // `update_publish_ballot` holds the event row's lock, which every voting
+    // status change takes first, so no Start can commit between this check
+    // and the publish.
+    if ballot_publication.election_id.is_none() {
+        let carried = ballot_publication
+            .election_ids
+            .as_deref()
+            .unwrap_or_default();
+        let language = election_event.get_default_language();
+        let mut started = Vec::new();
+        for election in elections
+            .iter()
+            .filter(|election| !carried.contains(&election.id))
+        {
+            if voting_on_live_ballots(hasura_transaction, tenant_id, election_event_id, election)
+                .await?
+            {
+                started.push((election.id.clone(), post_display_name(election, &language)));
+            }
+        }
+        validate_event_publication_keeps_started_elections(carried, &started)?;
+    }
+    let ceremonies_policy = event_ceremonies_policy(election_event.presentation.as_ref());
     let styles = parse_ballot_styles(&current)?;
     for style in &styles {
         let election = elections
             .iter()
             .find(|election| election.id == style.election_id)
             .context("Published ballot election no longer exists")?;
+        // The loaded election row carries no name, so the id identifies it.
+        validate_manual_ceremony_demo_key(
+            ceremonies_policy.as_ref(),
+            &election.id,
+            style.public_key.as_ref(),
+            election.keys_ceremony_id.as_deref(),
+        )?;
         validate_election_ceremony_binding(
             style.public_key.as_ref(),
             election.keys_ceremony_id.as_deref(),
+            &ceremonies,
         )?;
     }
     let keys = styles
@@ -597,20 +976,156 @@ async fn validate_published_ballot_styles(
     validate_started_elections_publication(&previous_publications, &current)
 }
 
+/// The elections an event-level publication carries, and those it leaves out
+/// with the reason; see [`event_publication_elections`].
 #[instrument(skip(hasura_transaction), err)]
-async fn get_election_ids_for_publication(
+async fn event_publication_election_ids(
     hasura_transaction: &Transaction<'_>,
-    tenant_id: String,
-    election_event_id: String,
-    election_id_opt: Option<String>,
-) -> Result<Vec<String>> {
-    if let Some(election_id) = election_id_opt {
-        return Ok(vec![election_id]);
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<(Vec<String>, Vec<SkippedElection>)> {
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    let elections =
+        crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
+            .await?;
+    let ceremonies = crate::postgres::keys_ceremony::get_keys_ceremonies(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+    )
+    .await?;
+    let policy = event_ceremonies_policy(election_event.presentation.as_ref());
+    let language = election_event.get_default_language();
+    let mut candidates = Vec::with_capacity(elections.len());
+    for election in &elections {
+        candidates.push(PublicationCandidate {
+            election_id: election.id.clone(),
+            election_name: post_display_name(election, &language),
+            readiness: election_keys_readiness(
+                policy.as_ref(),
+                election.keys_ceremony_id.as_deref(),
+                &ceremonies,
+            ),
+            voting_on_live_ballots: voting_on_live_ballots(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                election,
+            )
+            .await?,
+        });
     }
-    let elections_ids =
-        get_elections_ids(hasura_transaction, &tenant_id, &election_event_id).await?;
+    Ok(event_publication_elections(candidates))
+}
 
-    Ok(elections_ids)
+/// Whether `election`'s voting has started on ballots that are published now:
+/// the latest publication that published them hasn't been retired.
+async fn voting_on_live_ballots(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election: &Election,
+) -> Result<bool> {
+    if !election_status_has_started(election.status.as_ref()) {
+        return Ok(false);
+    }
+    Ok(get_previous_publication_election(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        Some(Utc::now().with_timezone(&Local)),
+        &election.id,
+    )
+    .await?
+    .is_some_and(|publication| publication.deleted_at.is_none()))
+}
+
+/// The live publications that publishing `publishing`, an event-level
+/// publication, retires along with the ballots of elections it leaves out:
+/// each one's id and those elections. An election-level publication leaves
+/// none out.
+fn retired_left_out_ballots(
+    publishing: &BallotPublication,
+    publications: &[BallotPublication],
+) -> Vec<(String, Vec<String>)> {
+    if publishing.election_id.is_some() {
+        return vec![];
+    }
+    let carried = publishing.election_ids.as_deref().unwrap_or_default();
+    publications
+        .iter()
+        .filter(|publication| {
+            publication.id != publishing.id
+                && publication.published_at.is_some()
+                && publication.deleted_at.is_none()
+        })
+        .filter_map(|publication| {
+            let left_out: Vec<String> = publication
+                .election_ids
+                .iter()
+                .flatten()
+                .filter(|election_id| !carried.contains(election_id))
+                .cloned()
+                .collect();
+            (!left_out.is_empty()).then(|| (publication.id.clone(), left_out))
+        })
+        .collect()
+}
+
+/// Queues an entry on the event's electoral log for each election whose
+/// published ballots publishing `publishing` retires because it leaves the
+/// election out. Runs before the other publications are retired.
+#[instrument(skip(hasura_transaction, publishing), err)]
+pub async fn log_retired_left_out_ballots(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    publishing: &BallotPublication,
+    actor: &AuditActor,
+) -> Result<()> {
+    if publishing.election_id.is_some() {
+        return Ok(());
+    }
+    let publications =
+        get_ballot_publication(hasura_transaction, tenant_id, election_event_id).await?;
+    let retired = retired_left_out_ballots(publishing, &publications);
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    let language = election_event.get_default_language();
+    let elections =
+        crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
+            .await?;
+    let target = AuditLogTarget {
+        tenant_id: uuid::Uuid::parse_str(tenant_id)?,
+        election_event_id: Some(uuid::Uuid::parse_str(election_event_id)?),
+    };
+    for (publication_id, election_ids) in retired {
+        for election_id in election_ids {
+            let name = elections
+                .iter()
+                .find(|election| election.id == election_id)
+                .map(|election| post_display_name(election, &language))
+                .unwrap_or_else(|| election_id.clone());
+            let mut change = AdminChange::new(
+                target,
+                AuditObject::new("ballot_publication", &publication_id, None),
+                AdminAction::Delete,
+                actor.clone(),
+                AuditOrigin::Windmill,
+            )
+            .with_description(format!(
+                "Retired ballot publication {publication_id} of election \"{name}\": event publication {} leaves it out",
+                publishing.id
+            ));
+            change.election_id = Some(uuid::Uuid::parse_str(&election_id)?);
+            audit_log::stage(hasura_transaction, &change).await?;
+        }
+    }
+    Ok(())
 }
 
 #[instrument(err)]
@@ -625,21 +1140,29 @@ pub async fn prepare_ballot_publication(
     // Hold it until commit while allowing the task ledger's foreign-key insert.
     lock_publication_event(hasura_transaction, &tenant_id, &election_event_id).await?;
 
-    let election_ids = get_election_ids_for_publication(
-        hasura_transaction,
-        tenant_id.clone(),
-        election_event_id.clone(),
-        election_id.clone(),
-    )
-    .await?;
+    let (election_ids, skipped) = match election_id.as_ref() {
+        Some(election_id) => (vec![election_id.clone()], vec![]),
+        None => {
+            event_publication_election_ids(hasura_transaction, &tenant_id, &election_event_id)
+                .await?
+        }
+    };
+    if !skipped.is_empty() {
+        event!(
+            Level::INFO,
+            ?skipped,
+            "The event publication leaves out the elections whose keys aren't ready"
+        );
+    }
 
     insert_ballot_publication(
         hasura_transaction,
         &tenant_id.clone(),
         &election_event_id.clone(),
-        election_ids.clone(),
+        election_ids,
         user_id.clone(),
         election_id.clone(),
+        skipped_elections_annotation(&skipped)?,
     )
     .await?
     .with_context(|| "can't find inserted ballot publication")
@@ -773,6 +1296,19 @@ pub async fn update_publish_ballot(
         hasura_transaction,
         &tenant_id,
         &election_event_id,
+    )
+    .await?;
+
+    log_retired_left_out_ballots(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &ballot_publication,
+        &AuditActor {
+            user_id: Some(user_id.clone()),
+            username: Some(username.clone()),
+            role: None,
+        },
     )
     .await?;
 
@@ -1132,6 +1668,54 @@ mod tests {
     }
 
     #[test]
+    fn manual_policy_refuses_a_demo_key_for_an_election_without_a_ceremony() {
+        let demo = PublicKeyConfig {
+            public_key: "demo".into(),
+            is_demo: true,
+            keys_ceremony_id: None,
+            configuration_id: None,
+        };
+        let manual = CeremoniesPolicy::MANUAL_CEREMONIES;
+        let automated = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        let error = validate_manual_ceremony_demo_key(Some(&manual), "Senate", Some(&demo), None)
+            .unwrap_err();
+        assert!(error.to_string().contains(
+            "Election Senate has no keys ceremony; run its keys ceremony before publishing"
+        ));
+        assert!(
+            validate_manual_ceremony_demo_key(Some(&automated), "Senate", Some(&demo), None)
+                .is_ok()
+        );
+        assert!(validate_manual_ceremony_demo_key(None, "Senate", Some(&demo), None).is_ok());
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&demo),
+            Some("ceremony")
+        )
+        .is_ok());
+        let native = PublicKeyConfig {
+            is_demo: false,
+            keys_ceremony_id: Some("ceremony".into()),
+            ..demo
+        };
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&native),
+            Some("ceremony")
+        )
+        .is_ok());
+        assert_eq!(
+            event_ceremonies_policy(Some(
+                &serde_json::json!({"ceremonies_policy": "manual-ceremonies"})
+            )),
+            Some(CeremoniesPolicy::MANUAL_CEREMONIES)
+        );
+        assert_eq!(event_ceremonies_policy(Some(&serde_json::json!({}))), None);
+    }
+
+    #[test]
     fn stale_demo_publication_cannot_bypass_an_assigned_keys_ceremony() {
         let demo = PublicKeyConfig {
             public_key: "demo".into(),
@@ -1139,16 +1723,360 @@ mod tests {
             keys_ceremony_id: None,
             configuration_id: None,
         };
-        assert!(validate_election_ceremony_binding(Some(&demo), Some("ceremony")).is_err());
-        assert!(validate_election_ceremony_binding(None, Some("ceremony")).is_err());
-        assert!(validate_election_ceremony_binding(Some(&demo), None).is_ok());
+        assert!(validate_election_ceremony_binding(Some(&demo), Some("ceremony"), &[]).is_err());
+        assert!(validate_election_ceremony_binding(None, Some("ceremony"), &[]).is_err());
+        assert!(validate_election_ceremony_binding(Some(&demo), None, &[]).is_ok());
         let native = PublicKeyConfig {
             is_demo: false,
             keys_ceremony_id: Some("ceremony".into()),
             ..demo
         };
-        assert!(validate_election_ceremony_binding(Some(&native), Some("ceremony")).is_ok());
-        assert!(validate_election_ceremony_binding(Some(&native), Some("other")).is_err());
+        assert!(validate_election_ceremony_binding(Some(&native), Some("ceremony"), &[]).is_ok());
+        assert!(validate_election_ceremony_binding(Some(&native), Some("other"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_publication_without_a_completed_ceremonys_key_is_refused_as_such() {
+        let ceremony = |execution_status: KeysCeremonyExecutionStatus| -> KeysCeremony {
+            serde_json::from_value(serde_json::json!({
+                "id": "ceremony", "tenant_id": "tenant", "election_event_id": "event",
+                "trustee_ids": [], "threshold": 2, "execution_status": execution_status.to_string(),
+                "status": {"public_key": "joint-key", "public_key_hash": "verified-hash", "logs": [], "trustees": []}
+            })).unwrap()
+        };
+        let demo = PublicKeyConfig {
+            public_key: "demo".into(),
+            is_demo: true,
+            keys_ceremony_id: None,
+            configuration_id: None,
+        };
+        let other = PublicKeyConfig {
+            public_key: "old-key".into(),
+            is_demo: false,
+            keys_ceremony_id: Some("old-ceremony".into()),
+            configuration_id: None,
+        };
+        let reasons = |key: Option<&PublicKeyConfig>, ceremonies: &[KeysCeremony]| {
+            validate_election_ceremony_binding(key, Some("ceremony"), ceremonies)
+                .unwrap_err()
+                .downcast::<BallotPublicationValidationError>()
+                .unwrap()
+                .reasons
+        };
+        // After the ceremony completed, a publication without its verified
+        // key is still refused. The reason states only which key the ballots
+        // carry, not when the publication was generated.
+        let completed = [ceremony(KeysCeremonyExecutionStatus::SUCCESS)];
+        for (key, carried) in [
+            (Some(&demo), "a demo key"),
+            (None, "no key"),
+            (Some(&other), "another ceremony's key"),
+        ] {
+            let reasons = reasons(key, &completed);
+            assert_eq!(
+                reasons,
+                vec![format!(
+                    "Keys ceremony ceremony has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
+                )]
+            );
+            assert!(!reasons[0].contains("before"), "{reasons:?}");
+            assert!(!reasons[0].contains("must complete"), "{reasons:?}");
+        }
+        // While the ceremony is not complete, the refusal is unchanged.
+        for status in [
+            KeysCeremonyExecutionStatus::IN_PROGRESS,
+            KeysCeremonyExecutionStatus::FAILED,
+        ] {
+            let reasons = reasons(Some(&demo), &[ceremony(status)]);
+            assert!(
+                reasons[0].contains("must complete before ballot publication"),
+                "{reasons:?}"
+            );
+        }
+        assert!(reasons(Some(&demo), &[])[0].contains("must complete before ballot publication"));
+    }
+
+    fn keys_ceremony(id: &str, execution_status: &str, status: Value) -> KeysCeremony {
+        serde_json::from_value(json!({
+            "id": id, "tenant_id": "tenant", "election_event_id": "event",
+            "trustee_ids": [], "threshold": 2, "execution_status": execution_status,
+            "status": status
+        }))
+        .unwrap()
+    }
+
+    fn verified_status() -> Value {
+        json!({"public_key": "joint-key", "public_key_hash": "verified-hash", "logs": [], "trustees": []})
+    }
+
+    #[test]
+    fn an_elections_keys_are_ready_only_with_a_completed_ceremony_or_none_needed() {
+        use ElectionKeysReadiness::*;
+        let manual = CeremoniesPolicy::MANUAL_CEREMONIES;
+        let automated = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        let completed = [keys_ceremony("done", "SUCCESS", verified_status())];
+
+        assert_eq!(
+            election_keys_readiness(Some(&manual), None, &completed),
+            KeysCeremonyMissing
+        );
+        assert_eq!(
+            election_keys_readiness(Some(&automated), None, &completed),
+            Ready
+        );
+        assert_eq!(election_keys_readiness(None, None, &completed), Ready);
+        for policy in [Some(&manual), Some(&automated), None] {
+            assert_eq!(
+                election_keys_readiness(policy, Some("done"), &completed),
+                Ready
+            );
+        }
+
+        for status in [
+            "USER_CONFIGURATION",
+            "STARTED",
+            "IN_PROGRESS",
+            "FAILED",
+            "CANCELLED",
+        ] {
+            let ceremonies = [keys_ceremony("ceremony", status, verified_status())];
+            assert_eq!(
+                election_keys_readiness(Some(&manual), Some("ceremony"), &ceremonies),
+                KeysCeremonyUnfinished,
+                "{status}"
+            );
+        }
+        for field in ["public_key", "public_key_hash"] {
+            let mut status = verified_status();
+            status[field] = Value::Null;
+            let ceremonies = [keys_ceremony("ceremony", "SUCCESS", status)];
+            assert_eq!(
+                election_keys_readiness(Some(&automated), Some("ceremony"), &ceremonies),
+                KeysCeremonyUnfinished,
+                "{field}"
+            );
+        }
+        let mut empty_hash = verified_status();
+        empty_hash["public_key_hash"] = json!("");
+        assert_eq!(
+            election_keys_readiness(
+                None,
+                Some("ceremony"),
+                &[keys_ceremony("ceremony", "SUCCESS", empty_hash)]
+            ),
+            KeysCeremonyUnfinished
+        );
+        assert_eq!(
+            election_keys_readiness(Some(&manual), Some("gone"), &completed),
+            KeysCeremonyUnfinished
+        );
+        let unreadable = [
+            keys_ceremony("ceremony", "SUCCESS", json!("not a status")),
+            keys_ceremony("other", "NOT_A_STATUS", verified_status()),
+        ];
+        for id in ["ceremony", "other"] {
+            assert_eq!(
+                election_keys_readiness(None, Some(id), &unreadable),
+                KeysCeremonyUnfinished,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn skip_reasons_are_stable_codes() {
+        assert_eq!(
+            ElectionKeysReadiness::KeysCeremonyMissing.to_string(),
+            "keys-ceremony-missing"
+        );
+        assert_eq!(
+            ElectionKeysReadiness::KeysCeremonyUnfinished.to_string(),
+            "keys-ceremony-unfinished"
+        );
+        assert_eq!(
+            "keys-ceremony-unfinished"
+                .parse::<ElectionKeysReadiness>()
+                .unwrap(),
+            ElectionKeysReadiness::KeysCeremonyUnfinished
+        );
+        assert!("keys_ceremony_missing"
+            .parse::<ElectionKeysReadiness>()
+            .is_err());
+    }
+
+    fn publication_candidate(
+        id: &str,
+        readiness: ElectionKeysReadiness,
+        voting_on_live_ballots: bool,
+    ) -> PublicationCandidate {
+        PublicationCandidate {
+            election_id: id.into(),
+            election_name: format!("Post {id}"),
+            readiness,
+            voting_on_live_ballots,
+        }
+    }
+
+    fn skipped(id: &str, reason: &str) -> SkippedElection {
+        SkippedElection {
+            election_id: id.into(),
+            election_name: format!("Post {id}"),
+            reason: reason.into(),
+        }
+    }
+
+    #[test]
+    fn an_event_publication_carries_the_ready_elections_and_lists_the_rest() {
+        use ElectionKeysReadiness::*;
+        let (carried, left_out) = event_publication_elections(vec![
+            publication_candidate("a", Ready, false),
+            publication_candidate("b", KeysCeremonyMissing, false),
+            publication_candidate("c", Ready, false),
+            publication_candidate("d", KeysCeremonyUnfinished, false),
+        ]);
+        assert_eq!(carried, vec!["a", "c"]);
+        assert_eq!(
+            left_out,
+            vec![
+                skipped("b", "keys-ceremony-missing"),
+                skipped("d", "keys-ceremony-unfinished"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_event_publication_never_leaves_out_an_election_whose_voting_started() {
+        use ElectionKeysReadiness::*;
+        let (carried, left_out) = event_publication_elections(vec![
+            publication_candidate("a", Ready, false),
+            publication_candidate("started", KeysCeremonyUnfinished, true),
+            publication_candidate("b", KeysCeremonyMissing, false),
+        ]);
+        assert_eq!(carried, vec!["a", "started"]);
+        assert_eq!(left_out, vec![skipped("b", "keys-ceremony-missing")]);
+    }
+
+    #[test]
+    fn an_event_publication_carries_every_election_when_all_or_none_are_ready() {
+        use ElectionKeysReadiness::*;
+        let (carried, left_out) = event_publication_elections(vec![
+            publication_candidate("a", Ready, false),
+            publication_candidate("b", Ready, true),
+        ]);
+        assert_eq!(carried, vec!["a", "b"]);
+        assert!(left_out.is_empty());
+
+        // Before any keys ceremony the draft serves the design review, and
+        // Publish still refuses it with its reasons.
+        let (carried, left_out) = event_publication_elections(vec![
+            publication_candidate("a", KeysCeremonyMissing, false),
+            publication_candidate("b", KeysCeremonyUnfinished, false),
+            publication_candidate("c", KeysCeremonyUnfinished, true),
+        ]);
+        assert_eq!(carried, vec!["a", "b", "c"]);
+        assert!(left_out.is_empty());
+
+        let (carried, left_out) = event_publication_elections(vec![]);
+        assert!(carried.is_empty());
+        assert!(left_out.is_empty());
+    }
+
+    fn publication_with(annotations: Option<Value>) -> BallotPublication {
+        BallotPublication {
+            id: "publication".into(),
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            labels: None,
+            annotations,
+            created_at: None,
+            deleted_at: None,
+            created_by_user_id: None,
+            is_generated: None,
+            election_ids: None,
+            published_at: None,
+            election_id: None,
+        }
+    }
+
+    #[test]
+    fn the_left_out_elections_are_kept_on_the_publication() {
+        let left_out = vec![
+            skipped("b", "keys-ceremony-missing"),
+            skipped("d", "keys-ceremony-unfinished"),
+        ];
+        assert_eq!(skipped_elections_annotation(&[]).unwrap(), None);
+        let annotations = skipped_elections_annotation(&left_out).unwrap();
+        assert_eq!(
+            annotations,
+            Some(json!({"skipped_elections": [
+                {"election_id": "b", "election_name": "Post b", "reason": "keys-ceremony-missing"},
+                {"election_id": "d", "election_name": "Post d", "reason": "keys-ceremony-unfinished"}
+            ]}))
+        );
+        let mut generated = annotations.unwrap();
+        generated["ballot_files_v1"] = json!("tenant-t/event-e/publication-p");
+        assert_eq!(
+            publication_skipped_elections(&publication_with(Some(generated))).unwrap(),
+            left_out
+        );
+    }
+
+    #[test]
+    fn a_publication_without_left_out_elections_reads_as_none() {
+        assert!(publication_skipped_elections(&publication_with(None))
+            .unwrap()
+            .is_empty());
+        assert!(publication_skipped_elections(&publication_with(Some(
+            json!({"ballot_files_v1": "root"})
+        )))
+        .unwrap()
+        .is_empty());
+        assert!(publication_skipped_elections(&publication_with(Some(
+            json!({"skipped_elections": null})
+        )))
+        .unwrap()
+        .is_empty());
+        for malformed in [
+            json!({"skipped_elections": "b"}),
+            json!({"skipped_elections": [{"election_id": "b"}]}),
+        ] {
+            assert!(
+                publication_skipped_elections(&publication_with(Some(malformed.clone()))).is_err(),
+                "{malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_publish_never_withdraws_an_election_whose_voting_started() {
+        let carried = vec!["a".to_string(), "started".to_string()];
+        let started = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| (id.to_string(), format!("Post {id}")))
+                .collect::<Vec<_>>()
+        };
+        assert!(validate_event_publication_keeps_started_elections(&carried, &[]).is_ok());
+        assert!(validate_event_publication_keeps_started_elections(
+            &carried,
+            &started(&["started"])
+        )
+        .is_ok());
+        let reasons = validate_event_publication_keeps_started_elections(
+            &carried,
+            &started(&["late", "started", "later"]),
+        )
+        .unwrap_err()
+        .downcast::<BallotPublicationValidationError>()
+        .unwrap()
+        .reasons;
+        assert_eq!(
+            reasons,
+            vec![
+                "Election Post late started voting after this publication was generated; generate a new publication so its ballots stay published.",
+                "Election Post later started voting after this publication was generated; generate a new publication so its ballots stay published.",
+            ]
+        );
+        assert!(validate_event_publication_keeps_started_elections(&[], &started(&["a"])).is_err());
     }
 
     #[test]
@@ -1449,6 +2377,90 @@ mod tests {
         assert!(validate_started_elections_publication(&[], &current).is_ok());
     }
 
+    fn keyed_style(election_id: &str, key: &str, is_demo: bool, ceremony: Option<&str>) -> Value {
+        let mut style = area_style("area-1", vec![published_mayor_contest()]);
+        style["election_id"] = json!(election_id);
+        style["public_key"] = json!({
+            "public_key": key,
+            "is_demo": is_demo,
+            "keys_ceremony_id": ceremony,
+        });
+        style
+    }
+
+    const KEY_CHANGE: &str = "Election election-1 has already started voting with a different public key; publish to a new election instead of changing its key";
+
+    #[test]
+    fn started_election_keeping_its_key_is_allowed() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_changing_its_real_key_is_refused() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-b", false, Some("c-1"))]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
+    }
+
+    #[test]
+    fn started_election_changing_its_ceremony_is_refused() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-a", false, Some("c-2"))]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
+    }
+
+    #[test]
+    fn other_started_election_does_not_block_a_not_started_elections_key_change() {
+        // election-2 (Y) started; election-1 (X) has not, so only Y is checked.
+        let previous = json!([keyed_style("election-2", "key-a", false, Some("c-2"))]);
+        let current = json!([
+            keyed_style("election-2", "key-a", false, Some("c-2")),
+            keyed_style("election-1", "key-b", false, Some("c-1")),
+        ]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+        assert!(validate_started_elections_publication(&[], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_demo_to_ceremony_key_is_allowed() {
+        // A demo key keeps the portal in demo mode, which casts no votes.
+        let previous = json!([keyed_style("election-1", "demo-key", true, None)]);
+        let current = json!([keyed_style("election-1", "joint-key", false, Some("c-1"))]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_demo_to_another_demo_key_is_allowed() {
+        let previous = json!([keyed_style("election-1", "demo-key", true, None)]);
+        let current = json!([keyed_style("election-1", "demo-key-2", true, None)]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_ceremony_to_demo_key_is_refused() {
+        let previous = json!([keyed_style("election-1", "joint-key", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "demo-key", true, None)]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
+    }
+
     #[test]
     fn rejects_inconsistent_values_within_one_publication() {
         let result = collect_acclamation_states(&json!([
@@ -1457,5 +2469,105 @@ mod tests {
         ]));
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_missing_or_null_election_status_has_not_started() {
+        assert!(!election_status_has_started(None));
+        assert!(!election_status_has_started(Some(&Value::Null)));
+        assert!(!election_status_has_started(Some(&json!({}))));
+    }
+
+    #[test]
+    fn a_readable_election_status_has_started_once_a_channel_opened() {
+        assert!(!election_status_has_started(Some(&json!({
+            "voting_status": "NOT_STARTED"
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_status": "OPEN",
+            "voting_period_dates": {"first_started_at": "2026-12-07T08:00:00Z"}
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "kiosk_voting_period_dates": {"first_started_at": "2026-12-07T08:00:00Z"}
+        }))));
+    }
+
+    #[test]
+    fn an_unreadable_election_status_counts_as_started() {
+        assert!(election_status_has_started(Some(&json!("open"))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_status": "SOMETIMES"
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_period_dates": {"first_started_at": 42}
+        }))));
+    }
+
+    fn ballot_publication(
+        id: &str,
+        election_id: Option<&str>,
+        election_ids: &[&str],
+        published: bool,
+        retired: bool,
+    ) -> BallotPublication {
+        BallotPublication {
+            id: id.into(),
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            labels: None,
+            annotations: None,
+            created_at: None,
+            deleted_at: retired.then(Local::now),
+            created_by_user_id: None,
+            is_generated: Some(true),
+            election_ids: Some(election_ids.iter().map(|id| id.to_string()).collect()),
+            published_at: published.then(Local::now),
+            election_id: election_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn an_event_publish_retires_the_ballots_of_the_elections_it_leaves_out() {
+        let publishing = ballot_publication("new", None, &["a"], false, false);
+        let publications = [
+            ballot_publication("event", None, &["a", "b"], true, false),
+            ballot_publication("post", Some("c"), &["c"], true, false),
+            publishing.clone(),
+        ];
+        assert_eq!(
+            retired_left_out_ballots(&publishing, &publications),
+            vec![
+                ("event".to_string(), vec!["b".to_string()]),
+                ("post".to_string(), vec!["c".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_event_publish_carrying_every_published_election_retires_none() {
+        let publishing = ballot_publication("new", None, &["a", "b"], false, false);
+        let publications = [
+            ballot_publication("event", None, &["a", "b"], true, false),
+            ballot_publication("post", Some("b"), &["b"], true, false),
+        ];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
+    }
+
+    #[test]
+    fn drafts_and_retired_publications_publish_no_ballots_to_retire() {
+        let publishing = ballot_publication("new", None, &["a"], false, false);
+        let publications = [
+            ballot_publication("draft", None, &["a", "b"], false, false),
+            ballot_publication("retired", None, &["a", "b"], true, true),
+            ballot_publication("none", None, &[], true, false),
+        ];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
+    }
+
+    #[test]
+    fn an_election_publish_retires_no_left_out_ballots() {
+        let publishing = ballot_publication("new", Some("a"), &["a"], false, false);
+        let publications = [ballot_publication("post", Some("b"), &["b"], true, false)];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
     }
 }

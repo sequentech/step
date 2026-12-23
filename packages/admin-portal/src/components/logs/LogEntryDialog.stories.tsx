@@ -426,6 +426,82 @@ export const EventEntryWithItsExplanation: Story = {
     },
 }
 
+const SIGNER_SPKI_SHA256 = "9d".repeat(32)
+const SIGNER_CERTIFICATE_SHA256 = "c4".repeat(32)
+
+/** A standard HSM/SoftHSM approval, with the details approve.rs records for a server-held key. */
+const SERVER_HELD_APPROVAL: ILogRow = {
+    id: 18460,
+    created: 1833186301,
+    statement_timestamp: 1833186300,
+    statement_kind: "SigningRequestSigned",
+    user_id: "",
+    message: JSON.stringify({
+        sender: {name: "", pk: ADMIN_KEY},
+        system_signature: SYSTEM_SIGNATURE,
+        user_id: null,
+        username: "rosa.marin",
+        statement: {
+            head: {
+                kind: "SigningRequestSigned",
+                event_type: "USER",
+                log_type: "INFO",
+                description: "Signature by a server-held key on 7F3A-91C2: 1 of 2",
+            },
+            body: {
+                Signing: {
+                    kind: "SigningRequestSigned",
+                    details_json: JSON.stringify({
+                        algorithm: "ECDSA_P256_SHA256",
+                        count: 1,
+                        document_signature: null,
+                        required: 2,
+                        server_held_key: {
+                            certificate_fingerprint_sha256: SIGNER_CERTIFICATE_SHA256,
+                            spki_sha256: SIGNER_SPKI_SHA256,
+                        },
+                        signature: "MEUCIQDsignature",
+                    }),
+                },
+            },
+        },
+    }),
+}
+
+/** The signer key a server-held approval recorded, apart from its certificate and the log keys. */
+export const ServerHeldApprovalSignerKey: Story = {
+    args: {
+        entry: SERVER_HELD_APPROVAL,
+        log: {kind: ELogScope.EVENT, electionEventId: EVENT_ID},
+        zone: "UTC",
+        myZone: "UTC",
+    },
+    play: async () => {
+        const view = await dialog()
+        expect(view.getByText("Approver's public key fingerprint (SHA-256)")).toBeVisible()
+        expect(view.getByText(SIGNER_SPKI_SHA256, {exact: true})).toBeVisible()
+        expect(
+            view.getByText(
+                "As this approval recorded it. Not the certificate fingerprint, the signature, a key in use today or the log's system signature."
+            )
+        ).toBeVisible()
+        expect(view.queryByText(SIGNER_CERTIFICATE_SHA256)).toBeNull()
+        expect(view.getByText("System signature")).toBeVisible()
+        expect(view.getByTitle(SYSTEM_SIGNATURE)).toBeVisible()
+    },
+}
+
+/** The tenant log shows no approver key, even for an entry that records one. */
+export const ServerHeldApprovalInTheTenantLog: Story = {
+    args: {entry: SERVER_HELD_APPROVAL},
+    play: async () => {
+        const view = await dialog()
+        expect(view.getByText("System signature")).toBeVisible()
+        expect(view.queryByText("Approver's public key fingerprint (SHA-256)")).toBeNull()
+        expect(view.queryByText(SIGNER_SPKI_SHA256)).toBeNull()
+    },
+}
+
 /** A message that isn't the JSON the popup knows is shown as it is. */
 export const UnreadableMessage: Story = {
     args: {

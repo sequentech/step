@@ -186,9 +186,10 @@ pub fn root_disposition(path: &str) -> Disposition {
         | "points_of_contact.json"
         | "trustees_list.json"
         | "voter_messaging.json"
-        | "admin_portal/communication_templates.json" => {
-            Disposition::RecordOnly
-        }
+        | "admin_portal/communication_templates.json"
+        // The delivery project plan. Record-only until a Projects consumer
+        // exists; never an election-event or scheduled section.
+        | super::project_tasks::MEMBER => Disposition::RecordOnly,
         _ => Disposition::Unknown,
     }
 }
@@ -228,7 +229,10 @@ const EVENT_DIRECTORIES: [&str; 3] =
     ["export_S3_files/", "images/", "export_tally_data/"];
 
 fn event_disposition(path: &str) -> Disposition {
-    if EVENT_FAMILIES.iter().any(|family| path.contains(family))
+    if path == super::parameter_scope::MEMBER
+        || super::schedule_scope::ScheduleTarget::from_member_name(path)
+            .is_some()
+        || EVENT_FAMILIES.iter().any(|family| path.contains(family))
         || EVENT_DIRECTORIES.iter().any(|dir| path.contains(dir))
     {
         Disposition::Applied(Section::ElectionEvent)

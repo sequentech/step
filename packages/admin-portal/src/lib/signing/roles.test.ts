@@ -247,7 +247,9 @@ describe("configuration approval comparisons", () => {
         expect(permission.filter._and).toEqual(
             expect.arrayContaining([
                 {tenant_id: {_eq: "X-Hasura-Tenant-Id"}},
-                {action: {_eq: "approve-configuration"}},
+                // The configuration signer signs Publish and Design Publish
+                // (meta#15524), and reads the requests of those two only.
+                {action: {_in: ["approve-configuration", "publish-design"]}},
             ])
         )
         expect(permission.filter._and[2]._or).toContainEqual({

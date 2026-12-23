@@ -31,4 +31,25 @@ describe("election event storage", () => {
 
         expect(seededState["event-a"]).toEqual(fullEvent)
     })
+
+    it("keeps the stored presentation when a record arrives without one", () => {
+        const seeded: IElectionEvent = {
+            id: "event-b",
+            presentation: {
+                delegated_voting_policy: EElectionEventDelegatedVotingPolicy.DISABLED,
+                language_conf: {enabled_language_codes: ["en", "tl"], default_language_code: "en"},
+            },
+        }
+        const initialState = reducer(undefined, seedElectionEvent(seeded))
+        const nextState = reducer(
+            initialState,
+            setElectionEvent({id: "event-b", name: "Event B", presentation: null})
+        )
+
+        expect(nextState["event-b"]?.name).toBe("Event B")
+        expect(nextState["event-b"]?.presentation?.language_conf).toEqual({
+            enabled_language_codes: ["en", "tl"],
+            default_language_code: "en",
+        })
+    })
 })

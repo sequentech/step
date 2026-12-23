@@ -4,12 +4,17 @@
 package sequent.keycloak.scanovate_authenticator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static sequent.keycloak.scanovate_authenticator.OcrResultsTest.SUCCESSFUL_RESULTS;
 import static sequent.keycloak.scanovate_authenticator.TestJson.json;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -276,6 +281,42 @@ class AttributeRulesTest {
         json(
             "[{\"UserAttribute\": \"x\", \"process\": \"ocr\", \"attributePath\": \"/first_name_english\", \"type\": \"blob\"}]");
     assertThrows(ScanovateException.class, () -> AttributeRules.extract(RESULTS, rules));
+  }
+
+  /**
+   * The dev event realm, which is also the template of event realms made in the app. The Keycloak
+   * image builds this module without the repository root, so the test is skipped there.
+   */
+  private static final Path EVENT_REALM_TEMPLATE =
+      Path.of(
+          "..",
+          "..",
+          "..",
+          ".devcontainer",
+          "keycloak",
+          "import",
+          "tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559"
+              + ".json");
+
+  @Test
+  void theEventRealmTemplateReadsTheMiddleNameWithVizOcr() throws IOException, ScanovateException {
+    assumeTrue(Files.exists(EVENT_REALM_TEMPLATE), "no repository root around this module");
+    JsonNode registration = null;
+    for (JsonNode config :
+        json(Files.readString(EVENT_REALM_TEMPLATE)).path("authenticatorConfig")) {
+      if ("scanovate-registration".equals(config.path("alias").asText())) {
+        registration = config.path("config");
+      }
+    }
+    assertNotNull(registration, "no scanovate-registration authenticator config");
+    String store = registration.path(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE).asText();
+
+    for (String docType : List.of("default", "philippinePassport")) {
+      assertEquals(
+          Optional.of("middleName"),
+          AttributeRules.vizAttribute(AttributeRules.rulesFor(store, docType).orElseThrow()),
+          docType);
+    }
   }
 
   @Test

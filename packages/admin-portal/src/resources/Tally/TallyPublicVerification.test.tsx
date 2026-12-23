@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import {fireEvent, render, screen, waitFor, within} from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import {TallyPublicVerification} from "./TallyPublicVerification"
 import type {PublicVerificationReport, VerificationAnchors} from "@/services/BrowserTrustee"
 import type {TallyVerificationBoard} from "@/services/TallyPublicVerification"
 import {workerVerifier, type Verifier} from "@/services/VerifierWorker"
 import {GET_TALLY_PUBLIC_VERIFICATION_BOARDS} from "@/queries/GetTallyPublicVerificationBoards"
 import {GET_TALLY_PUBLIC_VERIFICATION_TRANSCRIPT} from "@/queries/GetTallyPublicVerificationTranscript"
+import {GET_TALLY_BALLOT_INCLUSION} from "@/queries/GetTallyBallotInclusion"
 
 const mockQuery = jest.fn()
 jest.mock("@apollo/client", () => ({
@@ -313,4 +315,138 @@ it("downloads the run's evidence", async () => {
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:evidence"))
     click.mockRestore()
+})
+
+it("asks the platform about a Ballot ID with the tally results role, and shows only its status", async () => {
+    mockQuery.mockImplementation(async (options: {query: unknown}) =>
+        options.query === GET_TALLY_BALLOT_INCLUSION
+            ? {
+                  data: {
+                      get_tally_ballot_inclusion: {
+                          status: "included",
+                          reason: null,
+                          voter_id: "synthetic-voter-17",
+                      },
+                  },
+              }
+            : answerBoards()
+    )
+    renderWidget()
+    openInclusion()
+    fireEvent.change(screen.getByLabelText(`${KEY}.inclusion.ballotId`), {
+        target: {value: "ftbe-mhrx"},
+    })
+    fireEvent.click(screen.getByRole("button", {name: `${KEY}.inclusion.check`}))
+    expect(await screen.findByText(`${KEY}.inclusion.included`)).toBeTruthy()
+    expect(screen.queryByText(/synthetic-voter-17/)).toBeNull()
+    expect(mockQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+            query: GET_TALLY_BALLOT_INCLUSION,
+            variables: {electionEventId: EVENT, tallySessionId: SESSION, ballotId: "FTBE-MHRX"},
+            fetchPolicy: "no-cache",
+            context: {headers: {"x-hasura-role": "tally-results-read"}},
+        })
+    )
+})
+
+const actionsButton = () => screen.getByRole("button", {name: `${KEY}.actions`})
+const ballotField = () => screen.getByLabelText(`${KEY}.inclusion.ballotId`) as HTMLInputElement
+
+/** Opens the inclusion check from the section's actions menu. */
+const openInclusion = () => {
+    fireEvent.click(actionsButton())
+    fireEvent.click(screen.getByRole("menuitem", {name: `${KEY}.inclusion.title`}))
+    return screen.getByRole("dialog", {name: `${KEY}.inclusion.title`})
+}
+
+it("offers the inclusion check from a top-right actions menu, not inline", () => {
+    renderWidget()
+    expect(screen.queryByLabelText(`${KEY}.inclusion.ballotId`)).toBeNull()
+    const button = actionsButton()
+    expect(button.getAttribute("aria-haspopup")).toBe("menu")
+    expect(button.getAttribute("aria-expanded")).toBeNull()
+    fireEvent.click(button)
+    expect(button.getAttribute("aria-expanded")).toBe("true")
+    const menu = screen.getByRole("menu")
+    expect(button.getAttribute("aria-controls")).toBe(menu.id)
+    fireEvent.click(within(menu).getByRole("menuitem", {name: `${KEY}.inclusion.title`}))
+    expect(screen.getByRole("dialog", {name: `${KEY}.inclusion.title`})).toBeTruthy()
+    expect(ballotField()).toBeTruthy()
+})
+
+it("opens the check in a right-side drawer, focused, and returns focus on Escape", async () => {
+    renderWidget()
+    const drawer = openInclusion()
+    expect(drawer.className).toContain("MuiDrawer-paperAnchorRight")
+    expect(document.activeElement).toBe(ballotField())
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(document.activeElement).toBe(actionsButton())
+})
+
+it("returns focus to the actions button when the menu is dismissed", async () => {
+    renderWidget()
+    fireEvent.click(actionsButton())
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    expect(document.activeElement).toBe(actionsButton())
+    expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("forgets a verdict when the drawer closes", async () => {
+    mockQuery.mockImplementation(async (options: {query: unknown}) =>
+        options.query === GET_TALLY_BALLOT_INCLUSION
+            ? {data: {get_tally_ballot_inclusion: {status: "absent", reason: null}}}
+            : answerBoards()
+    )
+    renderWidget()
+    openInclusion()
+    fireEvent.change(screen.getByLabelText(`${KEY}.inclusion.ballotId`), {
+        target: {value: "FTBE-MHRX"},
+    })
+    fireEvent.click(screen.getByRole("button", {name: `${KEY}.inclusion.check`}))
+    await screen.findByText(`${KEY}.inclusion.absent`)
+    fireEvent.click(screen.getByRole("button", {name: `${KEY}.inclusion.close`}))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(screen.queryByText(`${KEY}.inclusion.absent`)).toBeNull()
+    openInclusion()
+    expect(screen.queryByText(`${KEY}.inclusion.absent`)).toBeNull()
+    expect(ballotField().value).toBe("")
+})
+
+it("forgets a verdict when the drawer is shown for another tally", async () => {
+    mockQuery.mockImplementation(async (options: {query: unknown}) =>
+        options.query === GET_TALLY_BALLOT_INCLUSION
+            ? {data: {get_tally_ballot_inclusion: {status: "included", reason: null}}}
+            : answerBoards()
+    )
+    const view = renderWidget()
+    openInclusion()
+    fireEvent.change(screen.getByLabelText(`${KEY}.inclusion.ballotId`), {
+        target: {value: "FTBE-MHRX"},
+    })
+    fireEvent.click(screen.getByRole("button", {name: `${KEY}.inclusion.check`}))
+    await screen.findByText(`${KEY}.inclusion.included`)
+    view.rerender(
+        <TallyPublicVerification
+            electionEventId={EVENT}
+            tallySessionId="3d2a9c41-7b6e-4f10-8c5d-2e9f1a0b6c70"
+            finished
+        />
+    )
+    expect(screen.queryByText(`${KEY}.inclusion.included`)).toBeNull()
+    expect(ballotField().value).toBe("")
+})
+
+it("offers no actions when the page asks for none", () => {
+    render(
+        <TallyPublicVerification
+            electionEventId={EVENT}
+            tallySessionId={SESSION}
+            finished
+            actions="none"
+        />
+    )
+    expect(screen.queryByRole("button", {name: `${KEY}.actions`})).toBeNull()
+    expect(screen.queryByLabelText(`${KEY}.inclusion.ballotId`)).toBeNull()
 })

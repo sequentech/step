@@ -9,6 +9,7 @@ import {
     FormControl,
     FormLabel,
     FormGroup,
+    Typography,
 } from "@mui/material"
 import {SelectInput, required, BooleanInput, FormDataConsumer, useEditContext} from "react-admin"
 import {Sequent_Backend_Template} from "@/gql/graphql"
@@ -388,6 +389,16 @@ export const TemplateFormContent: React.FC<TTemplateFormContent> = ({
                                         </ElectionHeaderStyles.AccordionTitle>
                                     </AccordionSummary>
                                     <AccordionDetails>
+                                        {(selectedTemplateType?.value ?? recordMemo?.type) ===
+                                            ETemplateType.ACTIVITY_LOGS && (
+                                            <Typography
+                                                variant="body2"
+                                                sx={{mb: 1}}
+                                                id="template-report-options-activity-logs-hint"
+                                            >
+                                                {t("template.form.activityLogsReportOptionsHint")}
+                                            </Typography>
+                                        )}
                                         <JsonEditor
                                             data={
                                                 templateExtraConfig?.report_options as unknown as IReportOptions

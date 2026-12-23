@@ -39,6 +39,8 @@ export const KNOWN_REASONS: Record<string, string> = {
     "The worker stopped before sending": "WORKER_STOPPED_BEFORE_SENDING",
     "The worker stopped before recording the outcome": "WORKER_STOPPED_AFTER_SENDING",
     "The code expired before it could be sent": "CODE_EXPIRED_BEFORE_SENDING",
+    "The code expired before its delivery was confirmed": "CODE_EXPIRED_UNCONFIRMED",
+    "A newer code was sent before this one was confirmed": "CODE_REPLACED_UNCONFIRMED",
     "Not sent: the voter is connected to another Messenger Page": "MESSENGER_PAGE_CHANGED",
     // The account's shared sending capacity (windmill::postgres::rate_bucket)
     "Not sent: the account stayed at its sending limit for too long": "CAPACITY_BUSY",

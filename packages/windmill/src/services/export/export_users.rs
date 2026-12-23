@@ -5,8 +5,8 @@
 use crate::postgres::area::get_areas_by_id;
 use crate::services::database::{get_keycloak_pool, PgConfig};
 use crate::services::election::{get_election_event_elections, ElectionHead};
-use crate::services::users::ListUsersFilter;
 use crate::services::users::{list_users, list_users_with_vote_info};
+use crate::services::users::{ElectionArea, ListUsersFilter};
 use crate::services::voter_secret_attributes::{
     get_secret_attribute_config, VoterSecretAttributeDecryptor,
 };
@@ -320,11 +320,43 @@ async fn admin_export_groups(
         .collect()
 }
 
-#[instrument(err, skip(hasura_transaction))]
+/// The voters of an export, a batch at a time: those of the event (or the
+/// tenant), of the export's election when it names one, kept to
+/// `election_areas` when the exporter is limited to Posts.
+pub fn export_users_filter(
+    body: &ExportBody,
+    realm: &str,
+    permitted_election_ids: Option<&[String]>,
+    election_areas: Option<&[ElectionArea]>,
+    limit: i32,
+    offset: i32,
+) -> ListUsersFilter {
+    let (tenant_id, election_event_id, election_id) = match body {
+        ExportBody::Users {
+            tenant_id,
+            election_event_id,
+            election_id,
+            ..
+        } => (tenant_id, election_event_id.clone(), election_id.clone()),
+        ExportBody::TenantUsers { tenant_id } => (tenant_id, None, None),
+    };
+    ListUsersFilter {
+        election_event_id,
+        election_id,
+        limit: Some(limit),
+        offset: Some(offset),
+        permitted_election_ids: permitted_election_ids.map(<[String]>::to_vec),
+        election_areas: election_areas.map(<[ElectionArea]>::to_vec),
+        ..ListUsersFilter::new(tenant_id, realm)
+    }
+}
+
+#[instrument(err, skip(hasura_transaction, election_areas))]
 pub async fn export_users_file(
     hasura_transaction: &Transaction<'_>,
     body: ExportBody,
     permitted_election_ids: Option<&[String]>,
+    election_areas: Option<&[ElectionArea]>,
 ) -> Result<TempPath> {
     if matches!(
         &body,
@@ -460,39 +492,14 @@ pub async fn export_users_file(
     writer.write_record(&headers)?;
 
     loop {
-        let filter = ListUsersFilter {
-            tenant_id: match &body {
-                ExportBody::Users { tenant_id, .. } => tenant_id.to_string(),
-                ExportBody::TenantUsers { tenant_id } => tenant_id.to_string(),
-            },
-            election_event_id: match &body {
-                ExportBody::Users {
-                    election_event_id, ..
-                } => election_event_id.clone(),
-                ExportBody::TenantUsers { .. } => None,
-            },
-            election_id: match &body {
-                ExportBody::Users { election_id, .. } => election_id.clone(),
-                ExportBody::TenantUsers { .. } => None,
-            },
-            area_id: None,
-            realm: realm.clone(),
-            search: None,
-            first_name: None,
-            last_name: None,
-            username: None,
-            email: None,
-            limit: Some(batch_size),
-            offset: Some(offset),
-            user_ids: None,
-            attributes: None,
-            enabled: None,
-            email_verified: None,
-            sort: None,
-            has_voted: None,
-            permitted_election_ids: permitted_election_ids.map(<[String]>::to_vec),
-            authorized_to_election_alias: None,
-        };
+        let filter = export_users_filter(
+            &body,
+            &realm,
+            permitted_election_ids,
+            election_areas,
+            batch_size,
+            offset,
+        );
 
         let (users, count) = match &body {
             ExportBody::Users {

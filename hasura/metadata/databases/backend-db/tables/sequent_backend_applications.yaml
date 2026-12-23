@@ -1,6 +1,10 @@
 table:
     name: applications
     schema: sequent_backend
+configuration:
+    column_config:
+        credentials:
+            comment: "Credentials (password hash and salt, OTP setup) to set on the voter when a reviewer approves a pending or rejected application. Backend only: no Hasura role may select it (meta#15627)."
 insert_permissions:
     - comment: ""
       permission:

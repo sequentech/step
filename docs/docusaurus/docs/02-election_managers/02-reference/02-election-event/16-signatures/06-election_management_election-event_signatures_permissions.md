@@ -34,6 +34,7 @@ for these permissions, and how existing tenants get them, are in
 | `sign-close-voting` | Sign: close voting | Sign Close voting. |
 | `sign-generate-election-returns` | Sign: generate election returns | Sign the election returns. |
 | `sign-generate-reports` | Sign: generate other election reports | Sign the other election reports. |
+| `sign-generate-vvpat` | Sign: generate the VVPAT | Sign the VVPAT generation (Results > Actions > Download VVPAT). Inspectors (SBEI) hold it. |
 | `sign-transmit-results` | Sign: transmit results | Sign a results package. |
 | `sign-approve-voter` | Sign: approve an enrollment application | Sign an Approvals-tab enrollment decision. |
 | `sign-authorize-manual-verification` | Sign: authorize manual identity verification | Sign issuance of a Voters-list manual verification document, not an enrollment decision. |
@@ -44,6 +45,8 @@ for these permissions, and how existing tenants get them, are in
 A `sign-<action>` permission is what **Who can sign** shows for the action. Signing also
 needs access to the request's Post through the user's permission labels (an unlabelled
 Post is accessible without a label; a labelled Post requires a matching label), and, for the trustees' steps, being the request's trustee.
+Opening voting for the whole election event is one request with no Post, so it needs no
+label: any holder of `sign-open-voting` can sign it.
 Signers need no permission on the Signatures tab: the request panel gives them what they
 need.
 
@@ -100,10 +103,11 @@ own key steps. The `admin` group holds all 22. The four settings groups also get
 `election-event-read`, to reach an election event; the Security Officer also gets what
 opening **Users and Roles** and finding a person take.
 
-The template's `admin`, `admin-light`, `admin-lockdown` and `sbei` groups hold
+The template's `admin-light`, `admin-lockdown` and `sbei` groups hold
 `publish-election-write` instead of `publish-write`: they publish each election's own
 configuration, never the whole election event's, so every configuration version they publish
-is signed by the election's own signers.
+is signed by the election's own signers. The `admin` group holds both, so it can also publish
+the whole election event with **Generate Publication** on the election event's Publish tab.
 
 The sample template's rules and checks, imported with its election events:
 

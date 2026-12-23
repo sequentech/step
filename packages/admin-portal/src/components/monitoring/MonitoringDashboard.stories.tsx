@@ -11,7 +11,9 @@ import {EMonitoringCapability, type MonitoringRenderWidgetVariables} from "./typ
 import {MonitoringProvider} from "./MonitoringProvider"
 import {MonitoringDashboard} from "./MonitoringDashboard"
 import {
+    HELPDESK_OPERATIONS,
     MONITORING_SNAPSHOT,
+    helpdeskHandlers,
     listDashboardsResponse,
     monitoringHandlers,
     refusal,
@@ -21,6 +23,7 @@ import {
 
 interface Scenario {
     configure: EMonitoringCapability
+    helpdesk: EMonitoringCapability
     onEditDashboard: (dashboardId: string) => void
     options?: MonitoringHandlerOptions
     failing?: boolean
@@ -30,7 +33,7 @@ interface Scenario {
 
 let graphql: ReturnType<typeof graphqlBoundary>
 
-function Fixture({configure, onEditDashboard}: Scenario) {
+function Fixture({configure, helpdesk, onEditDashboard}: Scenario) {
     return (
         <AdminStoryProvider boundary={graphql}>
             <MonitoringProvider storageKey="monitoring:dashboard-story" actions={{onEditDashboard}}>
@@ -39,6 +42,7 @@ function Fixture({configure, onEditDashboard}: Scenario) {
                     dashboards={listDashboardsResponse().dashboards}
                     presetTitle={listDashboardsResponse().preset?.title}
                     configure={configure}
+                    helpdesk={helpdesk}
                 />
             </MonitoringProvider>
         </AdminStoryProvider>
@@ -48,10 +52,14 @@ function Fixture({configure, onEditDashboard}: Scenario) {
 const meta = {
     title: "Admin/Monitoring/MonitoringDashboard",
     component: MonitoringDashboard,
-    args: {configure: EMonitoringCapability.DENIED, onEditDashboard: fn()},
+    args: {
+        configure: EMonitoringCapability.DENIED,
+        helpdesk: EMonitoringCapability.DENIED,
+        onEditDashboard: fn(),
+    },
     beforeEach: async ({args}) => {
         window.sessionStorage.clear()
-        const handlers = monitoringHandlers(args.options)
+        const handlers = {...monitoringHandlers(args.options), ...helpdeskHandlers()}
         graphql = graphqlBoundary(
             args.failing || args.refusal
                 ? {
@@ -62,7 +70,7 @@ const meta = {
                       },
                   }
                 : handlers,
-            {schema: true}
+            {schema: true, unvalidated: HELPDESK_OPERATIONS}
         )
         await graphql.ready
     },
@@ -102,12 +110,17 @@ export const Overview: Story = {
             canvas.getByRole("heading", {level: 2, name: "Monitoring overview"})
         ).toBeVisible()
         await expect(canvas.getByRole("heading", {level: 3, name: "Poll status"})).toBeVisible()
+        // Counted by Step's own rules, and the card says so.
         await expect(
-            canvas.getByText("Not connected · no attack detection feed is connected")
+            await canvas.findByText(
+                "Interim figures: detections are counted from sign-in events by Step's own rules until an attack detection feed is connected."
+            )
         ).toBeVisible()
+        expect(canvas.queryByText(/^Not connected/)).toBeNull()
         expect(canvas.queryByRole("button", {name: "Edit dashboard"})).toBeNull()
-        // Four charts drawn from one snapshot; the unconnected source is not asked for.
-        await waitFor(() => expect(renders()).toHaveLength(4))
+        expect(canvas.queryByRole("button", {name: "Helpdesk issues"})).toBeNull()
+        // Five charts drawn from one snapshot.
+        await waitFor(() => expect(renders()).toHaveLength(5))
         expect(new Set(renders().map(({snapshotRevision}) => snapshotRevision))).toEqual(
             new Set([MONITORING_SNAPSHOT.revision])
         )
@@ -121,7 +134,7 @@ export const ScopeAppliesToWidgets: Story = {
         await userEvent.click(canvas.getByRole("combobox", {name: "Region"}))
         await userEvent.click(await within(document.body).findByRole("option", {name: "North"}))
         await waitFor(() =>
-            expect(renders().filter(({scope}) => scope.region === "north")).toHaveLength(4)
+            expect(renders().filter(({scope}) => scope.region === "north")).toHaveLength(5)
         )
     },
 }
@@ -152,6 +165,41 @@ export const RestrictedViewer: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByRole("combobox", {name: "Post"})).toHaveTextContent(
             "All authorized Posts"
+        )
+    },
+}
+
+/** The event's settings name who delivers the detection feed, and the notice says so. */
+export const DetectionsOwnerFromSettings: Story = {
+    args: {options: {detectionsOwner: "Story SOC"}},
+    play: async ({canvasElement}) => {
+        await expect(
+            await within(canvasElement).findByText(
+                "Interim figures: detections are counted from sign-in events by Step's own rules until Story SOC's attack detection feed is connected."
+            )
+        ).toBeVisible()
+    },
+}
+
+/** Someone who may log helpdesk issues opens them from the dashboard's actions. */
+export const HelpdeskIssues: Story = {
+    args: {helpdesk: EMonitoringCapability.GRANTED},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Helpdesk issues"}))
+        const element = await within(document.body).findByRole("dialog")
+        // Once its fade-in has finished.
+        await waitFor(() => expect(element).toBeVisible())
+        const dialog = within(element)
+        await expect(dialog.getByRole("heading", {level: 2, name: "Helpdesk issues"})).toBeVisible()
+        await expect(
+            await dialog.findByRole("rowheader", {name: "One-time code not received"})
+        ).toBeVisible()
+        // Asked as the role Hasura grants the helpdesk actions to, for the dashboard's event.
+        const listed = graphql.calls.find(({name}) => name === "MonitoringListHelpdeskIssues")
+        expect(listed?.headers).toEqual({"x-hasura-role": "monitoring-helpdesk-write"})
+        expect(listed?.variables).toEqual(
+            expect.objectContaining({electionEventId: STORY_IDS.event, offset: 0})
         )
     },
 }

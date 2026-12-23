@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from "node:fs"
 import {resolve} from "node:path"
-import {print, type DocumentNode, type OperationDefinitionNode} from "graphql"
+import {
+    buildClientSchema,
+    print,
+    validate,
+    type DocumentNode,
+    type OperationDefinitionNode,
+} from "graphql"
 import {introspectSchema} from "ra-data-graphql/dist/cjs/introspection"
 import {customBuildQuery} from "./customBuildQuery"
 import {electionSearchFilter} from "../services/ElectionSearch"
@@ -410,6 +416,36 @@ describe("action-backed lists", () => {
         expect(built.parseResponse({data: {[field]: page}})).toEqual({
             data: page.items,
             total: 7,
+        })
+    })
+
+    it("narrows a Post's voters to those eligible for it, like count_users", () => {
+        const schemaJson = JSON.parse(
+            readFileSync(resolve(__dirname, "../../graphql.schema.json"), "utf8")
+        )
+        const schema = buildClientSchema(schemaJson.__schema ? schemaJson : schemaJson.data)
+        const post = list("user", {
+            filter: {
+                tenant_id: EVENT,
+                election_event_id: EVENT,
+                election_id: ELECTION,
+                authorized_to_election_alias: "center:1:context:POST:test",
+                enabled: true,
+            },
+        })
+        expect(validate(schema, post.query)).toEqual([])
+        expect(print(post.query)).toContain(
+            "authorized_to_election_alias: $authorized_to_election_alias"
+        )
+        expect(post.variables).toMatchObject({
+            election_id: ELECTION,
+            authorized_to_election_alias: "center:1:context:POST:test",
+            enabled: true,
+        })
+        const event = list("user", {filter: {tenant_id: EVENT, election_event_id: EVENT}})
+        expect(event.variables).toMatchObject({
+            authorized_to_election_alias: null,
+            enabled: null,
         })
     })
 

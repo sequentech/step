@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useMemo, useRef, useState} from "react"
+import React, {useId, useMemo, useRef, useState} from "react"
 import {
     Alert,
     Autocomplete,
@@ -50,6 +50,7 @@ export const PackageScheduleImport: React.FC<Props> = ({
     onImported,
 }) => {
     const {t} = useTranslation()
+    const titleId = useId()
     const zones = useMemo(() => moment.tz.names(), [])
     const [name, setName] = useState("")
     const [timezone, setTimezone] = useState<string | null>(null)
@@ -150,9 +151,24 @@ export const PackageScheduleImport: React.FC<Props> = ({
     }
 
     return (
-        <Dialog open onClose={() => !busy && onClose()} maxWidth="md" fullWidth>
-            <DialogTitle>{t("projects.package.title")}</DialogTitle>
-            <DialogContent>
+        <Dialog
+            open
+            onClose={() => !busy && onClose()}
+            maxWidth="md"
+            fullWidth
+            aria-labelledby={titleId}
+        >
+            <DialogTitle id={titleId}>{t("projects.package.title")}</DialogTitle>
+            {/* A long preview scrolls, and while the import runs nothing in it
+                can take focus: the content itself must, to scroll by keyboard.
+                The fields are disabled while a request runs, but their help is
+                still read, so it keeps the readable colour. */}
+            <DialogContent
+                tabIndex={0}
+                role="region"
+                aria-labelledby={titleId}
+                sx={{"& .MuiFormHelperText-root.Mui-disabled": {color: "text.secondary"}}}
+            >
                 <Stack spacing={2.5} sx={{mt: 1}}>
                     <Alert severity="info">{t("projects.package.help")}</Alert>
                     {error && <Alert severity="error">{error}</Alert>}

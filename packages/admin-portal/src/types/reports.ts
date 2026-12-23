@@ -22,6 +22,9 @@ export enum EReportType {
     PARTICIPATION_REPORT = ETemplateType.PARTICIPATION_REPORT,
     CREDENTIALS = ETemplateType.CREDENTIALS,
     OV_WHO_VOTED = ETemplateType.OV_WHO_VOTED,
+    ENROLLMENT_STATUS = ETemplateType.ENROLLMENT_STATUS,
+    CONFIGURATION_REPORT = ETemplateType.CONFIGURATION_REPORT,
+    TRANSMISSION_REPORT = ETemplateType.TRANSMISSION_REPORT,
 }
 
 export enum EReportElectionPolicy {
@@ -50,16 +53,26 @@ export const reportTypeConfig: {
         electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
         associatedTemplateType: ETemplateType.ELECTORAL_RESULTS,
     },
+    // Generated from the tally: a Post's row, else the event-wide one,
+    // which All Posts uses.
     [EReportType.BALLOT_IMAGES]: {
         actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],
         templateRequired: false,
-        electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.BALLOT_IMAGES,
     },
+    // Generated after the tally for the Post it names, or every Post: the
+    // receipts of every counted ballot, in one PDF. The template's
+    // report_options.country keeps one country. Never scheduled.
     [EReportType.BALLOT_RECEIPT]: {
-        actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
         templateRequired: false,
-        electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.BALLOT_RECEIPT,
     },
     [EReportType.ACTIVITY_LOGS]: {
@@ -71,7 +84,7 @@ export const reportTypeConfig: {
             ReportActions.GENERATE_SCHEDULED,
         ],
         templateRequired: false,
-        electionPolicy: EReportElectionPolicy.ELECTION_NOT_ALLOWED,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.ACTIVITY_LOGS,
     },
     [EReportType.MANUAL_VERIFICATION]: {
@@ -110,6 +123,44 @@ export const reportTypeConfig: {
         templateRequired: false,
         electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.OV_WHO_VOTED,
+    },
+    // The enrollment status list: every application of the Post it names,
+    // or of every Post. Never scheduled: a list of named voters is not mailed.
+    [EReportType.ENROLLMENT_STATUS]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
+        associatedTemplateType: ETemplateType.ENROLLMENT_STATUS,
+    },
+    // The print of the EMS-OV configuration the event was imported from.
+    // The Transmission Report: one Post, or every Post when the report names
+    // none. The template's report_options.country keeps one country.
+    [EReportType.TRANSMISSION_REPORT]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
+        associatedTemplateType: ETemplateType.TRANSMISSION_REPORT,
+    },
+    [EReportType.CONFIGURATION_REPORT]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_NOT_ALLOWED,
+        associatedTemplateType: ETemplateType.CONFIGURATION_REPORT,
     },
     default: {
         actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],

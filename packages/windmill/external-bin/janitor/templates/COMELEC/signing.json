@@ -5,6 +5,7 @@
         {"action": "close-voting", "requirement": "required", "signatures": 2, "requester_signing": "allowed", "expires_minutes": 30},
         {"action": "generate-election-returns", "requirement": "required", "signatures": 3, "requester_signing": "allowed", "expires_minutes": 120},
         {"action": "generate-reports", "requirement": "required", "signatures": 2, "requester_signing": "allowed", "expires_minutes": 120},
+        {"action": "generate-vvpat", "requirement": "required", "signatures": 1, "requester_signing": "allowed", "expires_minutes": 120},
         {"action": "transmit-results", "requirement": "required", "signatures": 2, "requester_signing": "allowed", "expires_minutes": 120},
         {"action": "approve-voter", "requirement": "required", "signatures": 1, "requester_signing": "allowed", "expires_minutes": null},
         {"action": "authorize-manual-verification", "requirement": "required", "signatures": 1, "requester_signing": "allowed", "expires_minutes": null},

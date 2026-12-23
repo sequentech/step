@@ -61,6 +61,7 @@ class KeycloakThemeTests(unittest.TestCase):
                 "login.ftl",
                 "login-username.ftl",
                 "message-otp.login.ftl",
+                "login-otp.ftl",
                 "scanovate-capture.ftl",
                 "scanovate-confirmation.ftl",
                 "scanovate-error.ftl",
@@ -69,6 +70,7 @@ class KeycloakThemeTests(unittest.TestCase):
                 "registration-manual-finish.ftl",
                 "registration-rejected-finish.ftl",
                 "message-finish.ftl",
+                "enrollment-authenticator-app.ftl",
                 "info.ftl",
             ):
                 jar.writestr("theme/sequent-ui-admin/login/" + page, HTML)
@@ -202,6 +204,8 @@ class KeycloakThemeTests(unittest.TestCase):
             "registration-manual-finish.ftl",
             "registration-rejected-finish.ftl",
             "message-finish.ftl",
+            "enrollment-authenticator-app.ftl",
+            "login-otp.ftl",
         ):
             text = (login / page).read_text()
             self.assertIn("/assets/app.js", text, page)

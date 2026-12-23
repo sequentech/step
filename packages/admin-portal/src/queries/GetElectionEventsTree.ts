@@ -8,8 +8,10 @@ export const FETCH_ELECTION_EVENTS_TREE = gql`
     query election_events_tree($tenantId: uuid!, $isArchived: Boolean!) {
         sequent_backend_election_event(
             where: {is_archived: {_eq: $isArchived}, _and: {tenant_id: {_eq: $tenantId}}}
+            order_by: [{created_at: asc}, {id: asc}]
         ) {
             id
+            created_at
             presentation
             labels
             is_archived
@@ -21,8 +23,10 @@ export const FETCH_ELECTIONS_TREE = gql`
     query election_tree($tenantId: uuid!, $electionEventId: uuid!) {
         sequent_backend_election(
             where: {election_event_id: {_eq: $electionEventId}, _and: {tenant_id: {_eq: $tenantId}}}
+            order_by: [{created_at: asc}, {id: asc}]
         ) {
             id
+            created_at
             presentation
             election_event_id
             image_document_id

@@ -8,7 +8,7 @@ import {i18n} from "@sequentech/ui-core"
 import {EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import type {Operation} from "@apollo/client"
-import {SigningAction, SigningRequirement} from "@/lib/signing/types"
+import {SIGNING_ACTIONS, SigningAction, SigningRequirement} from "@/lib/signing/types"
 import {ProtectedActionsTab} from "./ProtectedActionsTab"
 import {expiryKey, ruleOf, signaturesAccess} from "./signingSettings"
 import {
@@ -113,6 +113,8 @@ const cells = (row: ReturnType<typeof within>) =>
 async function expectRules(canvasElement: HTMLElement, organization: Organization) {
     const {rules, capacities} = organizationOf(organization)
     for (const action of Object.values(SigningAction)) {
+        // Design Publish applies Publish's rule, so it has no row of its own.
+        if (SIGNING_ACTIONS[action].rulesFrom) continue
         const rule = ruleOf(action, rules)
         const row = await actionRow(canvasElement, label(`actions.${action}.label`))
         const [, appliesTo, whoCanSign, signatures, expires] = cells(row)
@@ -143,6 +145,10 @@ async function expectRules(canvasElement: HTMLElement, organization: Organizatio
             ])
         }
     }
+    // Every other row is shown by now: none is Design Publish's.
+    expect(
+        within(canvasElement).queryByText(label(`actions.${SigningAction.PublishDesign}.label`))
+    ).toBeNull()
 }
 
 export const ConfigurationManager: Story = {
@@ -410,6 +416,13 @@ export const StaleSignedChangeReopensOnBothReads: Story = {
             drawer.findByRole("button", {name: label("rule.applySigned")})
         const puts = () => graphql.calls.filter(({name}) => name === "SigningPutRule")
         const ruleReads = () => graphql.calls.filter(({name}) => name === "GetSigningRules")
+        // A save the gate answers with a request opens its signing panel over
+        // the drawer (its request never loads here); the user closes it to
+        // come back to "Apply signed change".
+        const closeSigningPanel = async () => {
+            const signing = within(await body.findByRole("dialog", {name: label("widget.loading")}))
+            await userEvent.click(signing.getByRole("button", {name: label("widget.panel.close")}))
+        }
 
         await userEvent.click(
             await within(canvasElement).findByRole("button", {
@@ -420,6 +433,7 @@ export const StaleSignedChangeReopensOnBothReads: Story = {
         await userEvent.clear(signatures(drawer))
         await userEvent.type(signatures(drawer), "2")
         await userEvent.click(drawer.getByRole("button", {name: label("rule.save")}))
+        await closeSigningPanel()
         const reads = ruleReads().length
         await userEvent.click(await apply(drawer))
 
@@ -439,6 +453,7 @@ export const StaleSignedChangeReopensOnBothReads: Story = {
         await userEvent.clear(signatures(drawer))
         await userEvent.type(signatures(drawer), "2")
         await userEvent.click(drawer.getByRole("button", {name: label("rule.save")}))
+        await closeSigningPanel()
         await userEvent.click(await apply(drawer))
         await waitFor(() => expect(puts()).toHaveLength(4))
         expect(

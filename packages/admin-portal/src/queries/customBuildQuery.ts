@@ -22,6 +22,7 @@ import {
 import {
     ELogScope,
     LOG_FILTER_EVENT_TYPE,
+    LOG_FILTER_REFERENCE,
     LOG_FILTER_LOG_TYPE,
     LOG_SCOPE_META,
 } from "@/components/logs/logScope"
@@ -177,6 +178,7 @@ export const customBuildQuery =
                 "statement_kind",
                 LOG_FILTER_EVENT_TYPE,
                 LOG_FILTER_LOG_TYPE,
+                LOG_FILTER_REFERENCE,
                 // Messages a SendCommunications entry records (the Messaging tab's Failed links).
                 LOG_FILTER_CHANNEL,
                 LOG_FILTER_OUTCOME,

@@ -1376,16 +1376,27 @@ async fn the_tables_accept_exactly_the_enum_texts() {
         .unwrap()
         .get(0);
 
+    // Design Publish applies Publish's rule: it has no rule row of its own.
     accepts_exactly(
         &mut tx,
         "signing_rule",
         "action",
         &rule.id,
-        SigningAction::iter(),
+        SigningAction::iter().filter(|action| action.rule_action() == *action),
         "signing_rule_action_known",
         "",
     )
     .await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            "UPDATE sequent_backend.signing_rule SET action = $2 WHERE id = $1",
+            &[&rule.id, &SigningAction::PublishDesign.to_string()],
+        )
+        .await,
+        Err("signing_rule_action_known".to_owned()),
+        "signing_rule accepts publish-design"
+    );
     accepts_exactly(
         &mut tx,
         "signing_rule",

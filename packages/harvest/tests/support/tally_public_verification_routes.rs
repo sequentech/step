@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/tally-public-verification-boards";
 const TRANSCRIPT: &str = "/tally-public-verification-transcript";
+const INCLUSION: &str = "/tally-ballot-inclusion";
 const UNREADABLE: &str = "the tally session's boards could not be read";
 
 fn admin(tenant_id: &str, permissions: &[Permissions]) -> Claims {
@@ -32,6 +33,18 @@ fn body(election_event_id: &str, tally_session_id: &str) -> Value {
     json!({
         "election_event_id": election_event_id,
         "tally_session_id": tally_session_id,
+    })
+}
+
+/// A synthetic, well-formed short Ballot ID: no ballot of any test session
+/// has it.
+const BALLOT_ID: &str = "FTBE-MHRX";
+
+fn inclusion_body(election_event_id: &str, tally_session_id: &str) -> Value {
+    json!({
+        "election_event_id": election_event_id,
+        "tally_session_id": tally_session_id,
+        "ballot_id": BALLOT_ID,
     })
 }
 
@@ -145,27 +158,30 @@ async fn callers_without_a_token_or_the_permission_are_refused() {
     let client = Services::without_database().client().await;
     let tenant_id = Uuid::new_v4().to_string();
     let id = Uuid::new_v4().to_string();
-    let request = body(&id, &id);
+    for (path, request) in [
+        (PATH, body(&id, &id)),
+        (INCLUSION, inclusion_body(&id, &id)),
+    ] {
+        let response = client
+            .post(path)
+            .header(ContentType::JSON)
+            .body(request.to_string())
+            .dispatch()
+            .await;
+        assert_eq!(response.status(), Status::Unauthorized, "{path}");
 
-    let response = client
-        .post(PATH)
-        .header(ContentType::JSON)
-        .body(request.to_string())
-        .dispatch()
-        .await;
-    assert_eq!(response.status(), Status::Unauthorized);
-
-    let (status, _) = text(
-        post(
-            &client,
-            PATH,
-            &admin(&tenant_id, &[Permissions::TALLY_READ]),
-            &request,
+        let (status, _) = text(
+            post(
+                &client,
+                path,
+                &admin(&tenant_id, &[Permissions::TALLY_READ]),
+                &request,
+            )
+            .await,
         )
-        .await,
-    )
-    .await;
-    assert_eq!(status, Status::Unauthorized);
+        .await;
+        assert_eq!(status, Status::Unauthorized, "{path}");
+    }
 }
 
 #[rocket::async_test]
@@ -380,6 +396,10 @@ async fn callers_whose_labels_exclude_an_election_of_the_session_are_forbidden()
     for (path, request) in [
         (PATH, body(&event.election_event_id, &session)),
         (TRANSCRIPT, transcript_body(&event, &session, &tally)),
+        (
+            INCLUSION,
+            inclusion_body(&event.election_event_id, &session),
+        ),
     ] {
         let response = post(&client, path, &south, &request).await;
         assert_eq!(response.status(), Status::Forbidden, "{path}");
@@ -398,4 +418,37 @@ async fn callers_whose_labels_exclude_an_election_of_the_session_are_forbidden()
     .await;
     assert_eq!(status, Status::Ok);
     assert_eq!(boards["boards"].as_array().map(Vec::len), Some(1));
+
+    // The allowed caller's inclusion request reaches the check: an
+    // initialization report answers before any ballot box is read.
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session
+         SET tally_type = 'INITIALIZATION_REPORT' WHERE id = $1",
+        &[&uuid(&session)],
+    )
+    .await;
+    let (status, inclusion) = json(
+        post(
+            &client,
+            INCLUSION,
+            &allowed,
+            &inclusion_body(&event.election_event_id, &session),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok);
+    assert_eq!(
+        inclusion,
+        json!({"status": "unavailable", "reason": "not_electoral"})
+    );
+    let response = post(
+        &client,
+        INCLUSION,
+        &south,
+        &inclusion_body(&event.election_event_id, &session),
+    )
+    .await;
+    assert_eq!(response.status(), Status::Forbidden);
 }

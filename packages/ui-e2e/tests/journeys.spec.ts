@@ -170,7 +170,8 @@ test("the verifier imports the actual audit download and displays its decoded se
     await expect(page.getByText("Alice", {exact: true})).toBeVisible()
     const ballotId = await readFile(resolve(output, "audit-ballot-id.txt"), "utf8")
     await expect(page.getByText(ballotId, {exact: true})).toHaveCount(2)
-    await expect(page.getByText("Does’t match the decoded ballot ID", {exact: true})).toHaveCount(0)
+    const mismatch = page.getByText("Doesn’t match the decoded Ballot ID", {exact: true})
+    await expect(mismatch).toHaveCount(0)
     await expect(page.getByRole("button", {name: "Print", exact: true})).toBeVisible()
 })
 

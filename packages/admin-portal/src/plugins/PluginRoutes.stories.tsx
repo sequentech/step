@@ -128,16 +128,24 @@ export const Timeline: Story = {
     },
 }
 
-/** Selecting a task opens its details and editor below the timeline. */
+/**
+ * Selecting a task opens its details and editor in the timeline, right below its row. (The story
+ * name predates the editor moving into the chart.)
+ */
 export const TaskDetailsBelow: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await openPlan(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: /^Test voting, /}))
         const panel = await canvas.findByRole("region", {name: "Edit task"})
+        expect(canvas.getAllByRole("region", {name: "Edit task"})).toHaveLength(1)
         const timeline = canvas.getByRole("region", {name: "Timeline"})
-        expect(panel.getBoundingClientRect().top).toBeGreaterThan(
-            timeline.getBoundingClientRect().bottom
+        expect(timeline).toContainElement(panel)
+        // Under the open row: inside its list item, below its bar.
+        const bar = canvas.getByRole("button", {name: /^Test voting, /})
+        expect(bar.closest('[role="listitem"]')).toContainElement(panel)
+        expect(panel.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+            bar.getBoundingClientRect().bottom
         )
         await expect(within(panel).getByRole("textbox", {name: "Title"})).toHaveValue("Test voting")
     },

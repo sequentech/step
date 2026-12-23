@@ -123,7 +123,9 @@ fn a_scope_and_a_range_become_the_filters_of_the_list() {
             .map(|filter| match filter {
                 Filter::Text(column, operator, value) => format!("{column} {operator} {value}"),
                 Filter::Number(column, operator, value) => format!("{column} {operator} {value}"),
+                Filter::TextIn(column, values) => format!("{column} in {values:?}"),
                 Filter::ElectionScope(_) => "scope".to_string(),
+                Filter::MessageContains(text) => format!("message contains {text}"),
             })
             .collect()
     };

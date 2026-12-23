@@ -49,6 +49,25 @@ pub const VOTER_LEADING_COLUMNS: &[&str] = &[
     "authorized-election-ids",
 ];
 
+/// The optional identity column an ERT census keeps, blank, once any of its
+/// voters carries an enrollment identity (meta#15635).
+const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
+/// Columns that only an ERT voter with an enrollment identity fills.
+const ERT_IDENTITY_SIGNALS: &[&str] =
+    &["first_name", "last_name", "dateOfBirth", "embassy"];
+
+/// Whether `key` is the ERT census sheet and one of its `rows` carries an
+/// enrollment identity.
+fn carries_ert_identity(key: &str, rows: &[Row]) -> bool {
+    key == crate::election_config::sheet::SHEET_ERT_VOTERS
+        && rows.iter().any(|row| {
+            ERT_IDENTITY_SIGNALS.iter().any(|column| {
+                let text = row.get(column).map(value_as_text);
+                !text.unwrap_or_default().trim().is_empty()
+            })
+        })
+}
+
 /// A CSV to be written: header plus already-stringified rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlainTable {
@@ -248,7 +267,17 @@ impl Builder<'_> {
             );
         }
 
-        let table = self.drop_empty_voter_columns(PlainTable { columns, rows });
+        // An ERT census whose voters carry an enrollment identity keeps the
+        // optional middle-name column even when every one leaves it blank:
+        // the lookup reads that column. Without any identity it goes as
+        // before, and the official census is never concerned.
+        let keep_blank: &[&str] = if carries_ert_identity(key, &sheet.rows) {
+            &[ERT_OPTIONAL_IDENTITY_COLUMN]
+        } else {
+            &[]
+        };
+        let table = PlainTable { columns, rows };
+        let table = self.drop_empty_voter_columns(table, keep_blank);
         self.check_voter_reachability(&table);
         table
     }
@@ -340,11 +369,17 @@ impl Builder<'_> {
     /// An all-blank column carries nothing, and one of them is actively harmful:
     /// `get_copy_from_query` treats the mere presence of a `password` header as
     /// "hash a password for each of these voters", so a blank password column
-    /// would give every voter an empty credential.
-    fn drop_empty_voter_columns(&mut self, table: PlainTable) -> PlainTable {
+    /// would give every voter an empty credential. `keep_blank` names
+    /// passthrough columns kept even so.
+    fn drop_empty_voter_columns(
+        &mut self,
+        table: PlainTable,
+        keep_blank: &[&str],
+    ) -> PlainTable {
         let keep: Vec<usize> = (0..table.columns.len())
             .filter(|index| {
                 VOTER_LEADING_COLUMNS.contains(&table.columns[*index].as_str())
+                    || keep_blank.contains(&table.columns[*index].as_str())
                     || table.rows.iter().any(|row| {
                         row.get(*index).is_some_and(|value| !value.is_empty())
                     })
@@ -442,9 +477,35 @@ impl Builder<'_> {
 
     // -- scheduled events -------------------------------------------------
 
-    pub(super) fn build_scheduled_events(&mut self) -> JsonTable {
-        let rows_in: Vec<Row> =
-            self.workbook.rows(SHEET_SCHEDULED_EVENTS).to_vec();
+    pub(super) fn build_scheduled_events(
+        &mut self,
+    ) -> (JsonTable, Option<super::CompanionSchedules>) {
+        use crate::election_config::schedule_scope::{
+            has_scope, resolve_rows, ScheduleTarget,
+        };
+        let rows = self.workbook.rows(SHEET_SCHEDULED_EVENTS);
+        if !rows.iter().any(has_scope) {
+            return (self.schedule_table(rows), None);
+        }
+        let mut table = |target| match resolve_rows(rows, target) {
+            Ok(rows) => self.schedule_table(&rows),
+            Err(problems) => {
+                for problem in problems {
+                    self.report.push(problem);
+                }
+                JsonTable::default()
+            }
+        };
+        (
+            table(ScheduleTarget::Live),
+            Some(super::CompanionSchedules {
+                ert: table(ScheduleTarget::Ert),
+                ftl: table(ScheduleTarget::Ftl),
+            }),
+        )
+    }
+
+    fn schedule_table(&mut self, rows_in: &[Row]) -> JsonTable {
         let mut rows: Vec<Vec<JsonField>> = Vec::new();
 
         // Kept alongside so the window check does not have to read the payload
@@ -454,7 +515,7 @@ impl Builder<'_> {
         let mut identities: Vec<(EventProcessors, Option<String>, usize)> =
             Vec::new();
 
-        for row in &rows_in {
+        for row in rows_in {
             let Some(processor) = self.event_processor(row) else {
                 continue;
             };
@@ -641,6 +702,13 @@ impl Builder<'_> {
             ]
             .into_iter()
             .filter(|processor| !covered.contains(processor))
+            // A period that is allowed to end is not left open by mistake
+            // (Meta #15588): ALLOW_VOTING_PERIOD_END stands for the close.
+            .filter(|processor| {
+                *processor != EventProcessors::END_VOTING_PERIOD
+                    || !covered
+                        .contains(&EventProcessors::ALLOW_VOTING_PERIOD_END)
+            })
             .collect();
 
             if missing.is_empty() {
@@ -1040,7 +1108,7 @@ impl Builder<'_> {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| alias.clone()),
                 alias,
-                document: unescape_document(&document),
+                document: document_text(&document),
                 communication_method: row
                     .get("communication_method")
                     .map(value_as_text),
@@ -1049,6 +1117,46 @@ impl Builder<'_> {
             });
         }
         templates
+    }
+
+    /// The MessageTemplates tab's templates, one platform template per
+    /// template and language, after the Templates sheet's. An alias the
+    /// Templates sheet already has is refused: two templates under one alias
+    /// is what applying a package refuses too.
+    pub(super) fn add_message_templates(
+        &mut self,
+        templates: &mut Vec<CommunicationTemplate>,
+    ) {
+        let (planned, problems) =
+            crate::election_config::message_templates::read(self.workbook);
+        for problem in problems {
+            self.report.push(problem);
+        }
+        for template in
+            crate::election_config::message_templates::communication_templates(
+                &planned,
+            )
+        {
+            if templates.iter().any(|each| each.alias == template.alias) {
+                let origin = crate::election_config::sheet::Origin {
+                    sheet:
+                        crate::election_config::message_templates::SHEET_TITLE
+                            .to_string(),
+                    row: 0,
+                    column: Some("alias".to_string()),
+                };
+                self.problem(
+                    origin,
+                    Code::DuplicateId,
+                    format!(
+                        "the Templates sheet already has a template '{}'",
+                        template.alias
+                    ),
+                );
+                continue;
+            }
+            templates.push(template);
+        }
     }
 
     // -- shared -----------------------------------------------------------
@@ -1210,6 +1318,21 @@ fn join_multi(value: Option<&Value>) -> String {
     }
 }
 
+/// The document as the package stores it.
+///
+/// A stored template — a JSON object such as the Election Architect's report
+/// design `{document, pdf_options}` — is already JSON, and its `\n` and `\"`
+/// are JSON's own escapes: un-escaping them would make it invalid and turn the
+/// whole object into one Handlebars document (Meta #15597). Anything else is
+/// a document pasted into a cell, un-escaped as before.
+fn document_text(document: &str) -> String {
+    if serde_json::from_str::<serde_json::Map<String, Value>>(document).is_ok()
+    {
+        return document.to_string();
+    }
+    unescape_document(document)
+}
+
 /// Un-escape a document pasted into a spreadsheet cell.
 ///
 /// The Templates sheet holds documents with literal `\n` and `\"`, because that
@@ -1313,6 +1436,16 @@ mod tests {
     fn an_escaped_backslash_before_an_n_is_not_a_newline() {
         // The bug a two-pass replace would have: "\\n" is a backslash and an n.
         assert_eq!(unescape_document(r"a\\nb"), r"a\nb");
+    }
+
+    #[test]
+    fn a_stored_template_keeps_its_json_escapes() {
+        let stored = r#"{"document":"<h1>{{t \"Title\"}}</h1>\n<p></p>","pdf_options":{"format":"A4"}}"#;
+        assert_eq!(document_text(stored), stored);
+        assert_eq!(
+            document_text(r#"Dear {{name}},\nhi"#),
+            "Dear {{name}},\nhi"
+        );
     }
 
     #[test]

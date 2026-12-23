@@ -840,6 +840,9 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                                 label={String(
                                     t("logsScreen.entry.signatures.approverKeyFingerprint")
                                 )}
+                                detail={t(
+                                    "logsScreen.entry.signatures.approverKeyFingerprintDetail"
+                                )}
                                 wide
                             >
                                 <Box component="code" sx={{...MONO, userSelect: "all"}}>

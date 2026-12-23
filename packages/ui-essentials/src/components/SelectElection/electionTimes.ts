@@ -61,8 +61,12 @@ export const getEndDateEntry = (
     closedAt?: Date
 ): {date: string; timeZone?: string} | null => {
     if (closedAt) {
+        // A closed ballot never shows the planned close: it shows when it
+        // actually closed (or its scheduled deadline).
         const scheduled = getEndDateEntry(
-            electionDates ? {...electionDates, last_stopped_at: undefined} : undefined
+            electionDates
+                ? {...electionDates, last_stopped_at: undefined, planned_close: undefined}
+                : undefined
         )
         if (hasDate(electionDates?.last_stopped_at)) {
             const stopped = Date.parse(electionDates.last_stopped_at)
@@ -90,7 +94,7 @@ export const getEndDateEntry = (
                   date: authoritative.scheduled_at,
                   timeZone: authoritative.timezone?.trim() || undefined,
               }
-            : null
+            : plannedCloseEntry(electionDates)
     }
     const scheduled = electionDates?.scheduled_event_dates
     for (const entry of [scheduled?.END_VOTING_PERIOD, scheduled?.ALLOW_VOTING_PERIOD_END]) {
@@ -98,7 +102,23 @@ export const getEndDateEntry = (
             return {date: entry.scheduled_at, timeZone: entry.timezone?.trim() || undefined}
         }
     }
-    return electionDates?.last_stopped_at ? {date: electionDates.last_stopped_at} : null
+    return electionDates?.last_stopped_at
+        ? {date: electionDates.last_stopped_at}
+        : plannedCloseEntry(electionDates)
+}
+
+/**
+ * The display-only planned close (meta#15607), shown only where no close is
+ * scheduled or recorded. Nothing closes voting at this date.
+ */
+const plannedCloseEntry = (
+    electionDates?: IElectionDates
+): {date: string; timeZone?: string} | null => {
+    const planned = electionDates?.planned_close
+    if (!planned?.scheduled_at || !Number.isFinite(Date.parse(planned.scheduled_at))) {
+        return null
+    }
+    return {date: planned.scheduled_at, timeZone: planned.timezone?.trim() || undefined}
 }
 
 /** A stored date that names an instant ("-" marks a date that isn't set). */

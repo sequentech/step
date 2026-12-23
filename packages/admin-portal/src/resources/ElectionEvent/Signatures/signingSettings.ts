@@ -122,8 +122,10 @@ export const isTrusteeAction = (action: SigningAction) =>
 export const actionGroups = (): Array<{group: SigningActionGroup; actions: SigningAction[]}> =>
     Object.values(SigningActionGroup).map((group) => ({
         group,
+        // An action that applies another's rule has no rule of its own to show.
         actions: Object.values(SigningAction).filter(
-            (action) => SIGNING_ACTIONS[action].group === group
+            (action) =>
+                SIGNING_ACTIONS[action].group === group && !SIGNING_ACTIONS[action].rulesFrom
         ),
     }))
 

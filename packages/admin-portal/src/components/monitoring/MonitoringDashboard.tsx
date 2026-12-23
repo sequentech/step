@@ -33,6 +33,7 @@ import {MonitoringHeader} from "./MonitoringHeader"
 import {MonitoringSelectors} from "./MonitoringSelectors"
 import {MonitoringWidgetGrid} from "./MonitoringWidgetGrid"
 import {MonitoringExportDialog} from "./MonitoringExportDialog"
+import {MonitoringHelpdeskDialog} from "./MonitoringHelpdeskDialog"
 import {MonitoringFooter} from "./MonitoringFooter"
 import type {MonitoringWidgetContext} from "./MonitoringWidgetCard"
 
@@ -44,6 +45,8 @@ export interface MonitoringDashboardProps {
     /** The preset the configuration came from, named above the sections. */
     presetTitle?: string | null
     configure: EMonitoringCapability
+    /** Logging helpdesk issues and changing their status. */
+    helpdesk?: EMonitoringCapability
     /** The snapshot interval list-dashboards reported, until this dashboard reports its own. */
     refreshSeconds?: number | null
 }
@@ -81,11 +84,13 @@ export function MonitoringDashboard({
     dashboards,
     presetTitle,
     configure,
+    helpdesk = EMonitoringCapability.DENIED,
     refreshSeconds,
 }: MonitoringDashboardProps) {
     const {t} = useTranslation()
     const {state, selectDashboard, setScope, actions, widgetValues} = useMonitoring()
     const [exporting, setExporting] = useState(false)
+    const [helpdeskOpen, setHelpdeskOpen] = useState(false)
     const dashboardId = dashboards.some((dashboard) => dashboard.id === state.dashboardId)
         ? (state.dashboardId as string)
         : dashboards[0].id
@@ -214,6 +219,7 @@ export function MonitoringDashboard({
         pollCount,
         onSnapshotPruned: reload,
         configure,
+        detectionsOwner: response.settings?.detections_owner ?? null,
     }
     const onEditDashboard =
         configure === EMonitoringCapability.GRANTED && actions.onEditDashboard
@@ -232,6 +238,11 @@ export function MonitoringDashboard({
                 refreshMs={refreshMs}
                 onRefresh={reload}
                 onExport={snapshot ? () => setExporting(true) : undefined}
+                onHelpdesk={
+                    helpdesk === EMonitoringCapability.GRANTED
+                        ? () => setHelpdeskOpen(true)
+                        : undefined
+                }
                 onEditDashboard={onEditDashboard}
             >
                 <MonitoringSelectors
@@ -289,6 +300,19 @@ export function MonitoringDashboard({
                         ),
                         snapshotRevision: snapshot.revision,
                     }}
+                />
+            ) : null}
+            {helpdesk === EMonitoringCapability.GRANTED ? (
+                <MonitoringHelpdeskDialog
+                    open={helpdeskOpen}
+                    onClose={() => setHelpdeskOpen(false)}
+                    electionEventId={electionEventId}
+                    electionId={electionId}
+                    posts={response.scope_options.posts}
+                    regions={response.scope_options.regions}
+                    pinnedPost={response.pinned_post}
+                    timeZone={context.timeZone}
+                    refreshMs={refreshMs}
                 />
             ) : null}
         </Stack>

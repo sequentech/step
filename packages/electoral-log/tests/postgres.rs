@@ -309,6 +309,57 @@ async fn election_scope_keeps_entries_of_no_election_and_of_its_elections() -> R
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn message_contains_finds_the_entries_whose_message_holds_the_text() -> Result<()> {
+    let (client, board) = setup().await?;
+    let reference = "f49664d6-28b0-47ef-a9b4-88f9899bb469";
+    let with_message = |delivery: &str, created: i64, message: &str| {
+        let mut entry = entry(delivery, created, None);
+        entry.message.statement_kind = "KeycloakUserEvent".into();
+        entry.message.message = message.as_bytes().to_vec();
+        entry
+    };
+    client
+        .append(
+            &board,
+            &[
+                with_message(
+                    "match",
+                    1,
+                    &format!("{{\"scanovate_attempt_id\":\"{reference}\"}}"),
+                ),
+                with_message(
+                    "other",
+                    2,
+                    "{\"scanovate_attempt_id\":\"00000000-0000-0000-0000-000000000000\"}",
+                ),
+                entry("binary", 3, None),
+            ],
+        )
+        .await?;
+    let contains = |text: &str| LogQuery {
+        filters: vec![Filter::MessageContains(text.into())],
+        ..LogQuery::default()
+    };
+    let rows = client.query(&board, &contains(reference)).await?;
+    assert_eq!(rows.iter().map(|row| row.created).collect::<Vec<_>>(), [1]);
+    assert_eq!(client.count(&board, &contains(reference)).await?, 1);
+    // A bounded search: also within the time range.
+    let mut later = contains(reference);
+    later.filters.push(Filter::Number(
+        NumberColumn::Created,
+        NumberComparison::GreaterThan,
+        1,
+    ));
+    assert_eq!(client.count(&board, &later).await?, 0);
+    // The text is a parameter, not SQL or a LIKE pattern.
+    assert_eq!(client.count(&board, &contains("%")).await?, 0);
+    assert_eq!(client.count(&board, &contains("' OR TRUE --")).await?, 0);
+    client.delete_board(&board).await?;
+    Ok(())
+}
+
 async fn trellis_store() -> Result<(PostgresStore, String, tokio_postgres::Client)> {
     use electoral_log::ports::ElectoralLogStore;
     let url = std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?;

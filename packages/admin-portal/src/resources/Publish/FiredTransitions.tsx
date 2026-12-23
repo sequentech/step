@@ -15,7 +15,10 @@ import type {IFiredOutcome, IFiredPost, IRetainedSignedClose} from "@/types/life
 import {useTimeZoneService} from "@/components/timezones/timeZoneService"
 import {useTimeZoneContext} from "@/components/timezones/useTimeZoneContext"
 import {GET_SCHEDULED_OUTCOMES, type GetScheduledOutcomesData} from "@/queries/Lifecycle"
-import {RetainedSignedCloses} from "@/components/timezones/RetainedSignedCloses"
+import {
+    RetainedSignedCloses,
+    shownRetainedCloses,
+} from "@/components/timezones/RetainedSignedCloses"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {ETransition, ScheduledTransitionCard} from "./ScheduledTransitionCard"
 
@@ -76,9 +79,11 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
     const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
     const aliasRenderer = useAliasRenderer()
-    const {data: election} = useGetOne<Sequent_Backend_Election>("sequent_backend_election", {
-        id: electionId,
-    })
+    const {data: election} = useGetOne<Sequent_Backend_Election>(
+        "sequent_backend_election",
+        {id: electionId},
+        {refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
+    )
     const {data: outcomeData, error: outcomesError} = useQuery<GetScheduledOutcomesData>(
         GET_SCHEDULED_OUTCOMES,
         {
@@ -109,12 +114,16 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
         (close) =>
             !close.fired_at || !fired.some((entry) => matchesRetainedClose(close, entry.post))
     )
-    if (!fired.length && !fallback.length && !outcomesError) return null
+    const electionOf = (id: string) => (id === electionId ? election : undefined)
+    if (!fired.length && !shownRetainedCloses(fallback, electionOf).length && !outcomesError) {
+        return null
+    }
     const zone = zones.zoneOf(electionId)
     return (
         <Stack spacing={1} sx={{mb: 2}} data-testid="fired-transitions">
             <RetainedSignedCloses
                 closes={fallback}
+                electionOf={electionOf}
                 zoneOf={zones.zoneOf}
                 nameOf={() =>
                     election ? aliasRenderer(election) : t("eventsScreen.fields.electionId")

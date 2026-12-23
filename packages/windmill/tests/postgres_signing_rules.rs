@@ -472,6 +472,24 @@ async fn hsm_capacity_can_read_all_actions_before_their_first_rule() {
                     [other_post]
                 );
             }
+            // Publish's rule, under its own action, signed by Publish's roles.
+            SigningAction::PublishDesign => {
+                let rule = strict.unwrap();
+                assert_eq!(rule.action, SigningAction::PublishDesign);
+                assert_eq!(rule.required(), 1);
+                let publish = capacity_of(
+                    &htx,
+                    &ktx,
+                    &w,
+                    SigningAction::ApproveConfiguration,
+                    None,
+                    None,
+                )
+                .await;
+                let design: Vec<_> = found.roles.iter().map(|r| r.id.as_str()).collect();
+                let publish: Vec<_> = publish.roles.iter().map(|r| r.id.as_str()).collect();
+                assert_eq!(design, publish);
+            }
             _ => {
                 assert!(
                     strict.is_err(),
@@ -856,7 +874,16 @@ async fn a_rule_save_is_checked_against_the_posts_and_cancels_waiting_requests()
             assert_eq!(details["allowed_by"], json!(["signing-rules-write"]));
         }
         let rules = list_rules(&htx, w.tenant, w.event).await.unwrap();
-        assert_eq!(rules.len(), SigningAction::iter().count());
+        // Design Publish applies Publish's rule: it lists no rule of its own.
+        assert_eq!(
+            rules.len(),
+            SigningAction::iter()
+                .filter(|action| action.rule_action() == *action)
+                .count()
+        );
+        assert!(rules
+            .iter()
+            .all(|r| r.rule.action != SigningAction::PublishDesign));
         let close = rules.iter().find(|r| r.rule.action == ACTION).unwrap();
         assert_eq!(
             (
@@ -1327,6 +1354,25 @@ async fn the_event_info_names_its_zone_and_titles_to_who_may_read_them() {
     }
 }
 
+/// The admin who signs settings changes, holding the settings gate's sign
+/// permission in the realm, as the gate's rule needs a signer to be required.
+async fn gate_signer(tx: &Transaction<'_>, id: &str) {
+    user(tx, id, "r1", true).await;
+    let sign = settings_gate::GATE.sign_permission().to_string();
+    run(
+        tx,
+        "INSERT INTO keycloak_role VALUES ('gate-role', $1, 'r1')",
+        &[&sign],
+    )
+    .await;
+    run(
+        tx,
+        "INSERT INTO user_role_mapping VALUES ('gate-role', $1)",
+        &[id],
+    )
+    .await;
+}
+
 /// Applies `input` with the settings-change request `request_id` in a
 /// transaction of its own, committed only when it saves.
 async fn apply_signed(
@@ -1342,6 +1388,7 @@ async fn apply_signed(
     let mut keycloak = w.pool.get().await.unwrap();
     let ktx = keycloak.transaction().await.unwrap();
     directory(&ktx, &realm(w.tenant), post, other).await;
+    gate_signer(&ktx, "admin").await;
     let saved = save_signed_rule(&htx, &ktx, who, w.tenant, w.event, input, request_id).await?;
     htx.commit().await.unwrap();
     Ok(saved.outcome.revision)
