@@ -1356,6 +1356,8 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
         const {data: areaElections} = useQuery<IAreaElections>(GET_AREA_ELECTIONS, {
             variables: {electionEventId, areaIds: pageAreaIds},
             skip: !showAuthorizedElections || pageAreaIds.length === 0,
+            // An Area's Contests can change while the portal is open.
+            fetchPolicy: "cache-and-network",
         })
         const areaElectionKeys = useMemo(() => electionKeysByArea(areaElections), [areaElections])
 
