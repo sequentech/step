@@ -7,7 +7,10 @@ import settingsFile from "../../../public/global-settings.json"
 import {
     COMELEC_VOTER_COLUMNS,
     ELECTIONS_SOURCE,
+    ID_VALIDATED_ATTRIBUTE,
     VOTER_COLUMNS_SETTING,
+    isDefaultVoterListColumn,
+    realmVoterColumns,
     attributeSource,
     carryVoterColumnSelection,
     gridKeys,
@@ -141,5 +144,129 @@ describe("an operator's stored Voters grid", () => {
                 gridKeys(voterGridKey("_user_roles_voters", COMELEC_VOTER_COLUMNS)).version
             )
         ).toBeUndefined()
+    })
+})
+
+describe("the Voters tab's default columns from realm annotations (meta#15619)", () => {
+    const tag = {voterListColumn: "default"}
+    /** COMELEC's voter profile as the admin portal receives it (first/last name mapped). */
+    const COMELEC_REALM = [
+        {name: "sequent.read-only.id-card-type", annotations: {inputType: "select"}},
+        {name: "first_name", annotations: {...tag, "html-attribute:autocomplete": "given-name"}},
+        {name: "last_name", annotations: tag},
+        {name: "middleName", annotations: {...tag, inputHelperTextAfter: "note"}},
+        {name: "username", annotations: {hidden: "true"}},
+        {name: "sequent.read-only.mobile-number", annotations: {}},
+        {name: "sequent.read-only.verified-channels", annotations: {}, multivalued: true},
+        {name: "email", annotations: {}},
+        {name: "dateOfBirth", annotations: {...tag, inputType: "html5-date"}},
+        {name: "embassy", annotations: {}},
+        {name: ID_VALIDATED_ATTRIBUTE, annotations: {}},
+        {name: "authorized-election-ids", annotations: {}, multivalued: true},
+        {name: "termsOfService", annotations: null, multivalued: true},
+    ]
+    /** The attribute columns ListUsers renders as `attributes[...]` (not basic info). */
+    const attributeColumns = COMELEC_REALM.map((a) => a.name).filter(
+        (name) => !["first_name", "last_name", "email", "username"].includes(name)
+    )
+
+    it("reads the annotation, case- and space-insensitively, and nothing else", () => {
+        expect(isDefaultVoterListColumn({annotations: tag})).toBe(true)
+        expect(isDefaultVoterListColumn({annotations: {voterListColumn: " Default "}})).toBe(true)
+        for (const annotations of [
+            undefined,
+            null,
+            {},
+            {voterListColumn: "no"},
+            {voterListColumn: true},
+        ]) {
+            expect(isDefaultVoterListColumn({annotations})).toBe(false)
+        }
+    })
+
+    it("without any annotation, there is no realm profile and the table keeps its defaults", () => {
+        const plain = COMELEC_REALM.map(({annotations, ...rest}) => ({...rest, annotations: {}}))
+        expect(realmVoterColumns(plain, true)).toBeUndefined()
+        expect(realmVoterColumns(undefined, true)).toBeUndefined()
+        expect(omittedColumns(BASE, attributeColumns, realmVoterColumns(plain, true))).toEqual([
+            ...BASE,
+            ...attributeColumns.map(attributeSource),
+        ])
+    })
+
+    it("only on an election event's Voters tab", () => {
+        expect(realmVoterColumns(COMELEC_REALM, false)).toBeUndefined()
+    })
+
+    it("shows exactly the annotated attributes plus the fixed columns", () => {
+        const profile = realmVoterColumns(COMELEC_REALM, true)!
+        expect(profile).toBeDefined()
+        const omit = omittedColumns(BASE, attributeColumns, profile)
+        // Shown: the annotated ones, ID validated?, and username.
+        for (const source of [
+            "first_name",
+            "last_name",
+            "username",
+            attributeSource("middleName"),
+            attributeSource("dateOfBirth"),
+            attributeSource(ID_VALIDATED_ATTRIBUTE),
+        ]) {
+            expect([source, omit.includes(source)]).toEqual([source, false])
+        }
+        // Hidden, still in Columns: every other attribute and voter-specific column.
+        expect(omit).toEqual(
+            expect.arrayContaining([
+                ...BASE,
+                attributeSource("sequent.read-only.id-card-type"),
+                attributeSource("sequent.read-only.mobile-number"),
+                attributeSource("sequent.read-only.verified-channels"),
+                attributeSource("embassy"),
+                attributeSource("termsOfService"),
+                ELECTIONS_SOURCE,
+                attributeSource("voted-channel"),
+                attributeSource("disable-comment"),
+                attributeSource("support-materials-acknowledged"),
+            ])
+        )
+        // Enabled, Area, Voted and Actions have no omittable source here.
+        for (const fixed of ["enabled", "has_voted", "actions"]) {
+            expect(omit).not.toContain(fixed)
+        }
+        expect(new Set(omit).size).toBe(omit.length)
+        // Multivalued columns get a source so they can be hidden by default.
+        expect(multivaluedSource("termsOfService", profile)).toBe(attributeSource("termsOfService"))
+    })
+
+    it("hides first and last name when the realm does not annotate them", () => {
+        const onlyMiddle = COMELEC_REALM.map((a) =>
+            a.name === "middleName" ? a : {...a, annotations: {}}
+        )
+        const omit = omittedColumns(BASE, attributeColumns, realmVoterColumns(onlyMiddle, true))
+        expect(omit).toEqual(expect.arrayContaining(["first_name", "last_name"]))
+        expect(omit).not.toContain(attributeSource("middleName"))
+        expect(omit).not.toContain("username")
+    })
+
+    it("keeps Elections when the realm annotates it", () => {
+        const withElections = COMELEC_REALM.map((a) =>
+            a.name === "authorized-election-ids" ? {...a, annotations: tag} : a
+        )
+        const omit = omittedColumns(BASE, attributeColumns, realmVoterColumns(withElections, true))
+        expect(omit).not.toContain(ELECTIONS_SOURCE)
+    })
+
+    it("uses a grid key per annotated set, and carries an operator's selection to it", () => {
+        const a = realmVoterColumns(COMELEC_REALM, true)!
+        const b = realmVoterColumns([...COMELEC_REALM].reverse(), true)!
+        const other = realmVoterColumns(
+            COMELEC_REALM.map((x) => (x.name === "embassy" ? {...x, annotations: tag} : x)),
+            true
+        )!
+        expect(voterGridKey(KEY, a)).toBe(voterGridKey(KEY, b))
+        expect(voterGridKey(KEY, a)).not.toBe(voterGridKey(KEY, other))
+        expect(voterGridKey(KEY, a)).not.toBe(KEY)
+        const store = ready({[gridKeys(KEY).columns]: ["2", "0"]})
+        expect(carryVoterColumnSelection(store, KEY, a)).toBe(true)
+        expect(store.getItem(gridKeys(voterGridKey(KEY, a)).columns)).toEqual(["2", "0"])
     })
 })

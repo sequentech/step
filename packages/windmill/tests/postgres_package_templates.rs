@@ -83,7 +83,7 @@ async fn package_templates_are_stored_by_alias_and_never_twice() {
         ("old-notice", reminder("Polls close soon")),
     ]))
     .unwrap();
-    let changes = apply(&tx, &tenant, &first).await.unwrap();
+    let changes = apply(&tx, &tenant, &first, &[], None).await.unwrap();
     assert_eq!(changes[0]["action"], "create");
     assert_eq!(changes[1]["action"], "replace");
     let rows = stored(&tx, &tenant).await;
@@ -104,7 +104,7 @@ async fn package_templates_are_stored_by_alias_and_never_twice() {
         .all(|(_, template)| template["viber"]["message"] == "Polls close soon"));
 
     // Applying the same package again changes nothing and adds nothing.
-    let again = apply(&tx, &tenant, &first).await.unwrap();
+    let again = apply(&tx, &tenant, &first, &[], None).await.unwrap();
     assert!(again
         .as_array()
         .unwrap()
@@ -115,7 +115,7 @@ async fn package_templates_are_stored_by_alias_and_never_twice() {
     // A revised package replaces its template in place.
     let revised = read(&package(&[("reminder", reminder("Vote today"))])).unwrap();
     assert_eq!(
-        apply(&tx, &tenant, &revised).await.unwrap()[0]["action"],
+        apply(&tx, &tenant, &revised, &[], None).await.unwrap()[0]["action"],
         "replace"
     );
     let rows = stored(&tx, &tenant).await;

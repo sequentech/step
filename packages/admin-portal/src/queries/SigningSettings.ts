@@ -289,29 +289,15 @@ export const GET_SIGNING_REQUESTS = gql`
 `
 
 /**
- * The waiting requests of one action a signer may sign, in their Posts:
- * queried as that action's `sign-<action>` role, whose select permission
- * keeps to its action and the user's Post labels.
+ * `POST /signing-requests/waiting`: the event's waiting requests the signer
+ * may sign, in their Posts, and those they signed. The server leaves out a
+ * request they may not sign, such as a document their key can't get a
+ * certificate for.
  */
-export const GET_WAITING_SIGNING_REQUESTS = gql`
-    query GetWaitingSigningRequests($electionEventId: uuid!) {
-        sequent_backend_signing_request(
-            where: {election_event_id: {_eq: $electionEventId}, status: {_eq: "waiting"}}
-            order_by: {created_at: asc}
-        ) {
-            id
-            action
-            election_id
-            area_id
-            code
-            required
-            created_at
-            expires_at
-            approvals(order_by: {signed_at: asc}) {
-                id
-                user_id
-                signed_at
-            }
+export const SIGNING_WAITING_REQUESTS = gql`
+    query SigningWaitingRequests($electionEventId: uuid!) {
+        signingWaitingRequests(election_event_id: $electionEventId) {
+            requests
         }
     }
 `

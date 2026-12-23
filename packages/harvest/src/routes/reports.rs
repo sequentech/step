@@ -9,6 +9,7 @@ use crate::services::authorization::{
     authorize_election_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
+use crate::services::signing_gate::{caller, waiting, Guarded};
 use crate::services::signing_http::SigningError as SigningFailure;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
@@ -29,6 +30,7 @@ use windmill::services::electoral_log::{
 use windmill::services::signing::actions::reports::{
     held_report_requests, reads_report_requests, HeldReportRequest,
 };
+use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::{SigningCaller, SigningError};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
@@ -247,7 +249,13 @@ pub async fn render_document_pdf(
 #[derive(Serialize, Deserialize, Debug)]
 pub struct GenerateTemplateResponse {
     pub document_id: String,
-    pub task_execution: TasksExecution,
+    /// Absent while a protected VVPAT waits for its signatures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_execution: Option<TasksExecution>,
+    /// The request VVPAT waits for (meta#15669); the slips are generated
+    /// when its last signature arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_request: Option<SigningRequestSummary>,
 }
 
 #[instrument(skip(claims, services))]
@@ -256,7 +264,7 @@ pub async fn generate_template(
     claims: JwtClaims,
     body: Json<EGenerateTemplate>,
     services: &State<HarvestServices>,
-) -> Result<Json<GenerateTemplateResponse>, (Status, String)> {
+) -> Result<Json<GenerateTemplateResponse>, Guarded<(Status, String)>> {
     let input = body.into_inner();
     info!("Generating report: {input:?}");
     authorize(
@@ -298,9 +306,29 @@ pub async fn generate_template(
             format!("The task queues are not available: {error:#}"),
         )
     })?;
-    let EGenerateTemplate::BallotImages {
-        election_event_id, ..
-    } = input.clone();
+    // VVPAT is the second type of ballot images (sequentech/meta#15669),
+    // and a protected action: it may wait for the inspectors' signatures.
+    let election_event_id = input.election_event_id().to_string();
+    let outcome = windmill::services::signing::actions::vvpat::start(
+        &hasura_transaction,
+        &caller(&claims),
+        &claims.hasura_claims.tenant_id,
+        &input,
+    )
+    .await?;
+    if let Some(summary) = waiting(outcome) {
+        hasura_transaction.commit().await.map_err(|e| {
+            (
+                Status::InternalServerError,
+                format!("Error committing the signing request: {e:?}"),
+            )
+        })?;
+        return Ok(Json(GenerateTemplateResponse {
+            document_id,
+            task_execution: None,
+            signing_request: Some(summary),
+        }));
+    }
 
     // Insert the task execution record
     let task_execution = services
@@ -337,7 +365,8 @@ pub async fn generate_template(
 
     Ok(Json(GenerateTemplateResponse {
         document_id: document_id,
-        task_execution: task_execution.clone(),
+        task_execution: Some(task_execution.clone()),
+        signing_request: None,
     }))
 }
 

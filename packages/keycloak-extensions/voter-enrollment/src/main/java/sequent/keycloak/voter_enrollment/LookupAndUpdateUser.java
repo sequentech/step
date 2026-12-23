@@ -36,8 +36,6 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.Config;
 import org.keycloak.authentication.AuthenticationFlowContext;
@@ -274,6 +272,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       return;
     }
 
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      // The voter chose an authenticator app: it is set up before the application is sent.
+      EnrollmentAuthenticatorApp.challenge(context);
+      return;
+    }
+
     RealmModel realm = context.getRealm();
     String realmId = realm.getId();
     String tenantId = getTenantId(context.getSession(), realmId);
@@ -300,7 +304,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.getAuthenticationSession().getAuthNote(RegistrationPage.FIELD_PASSWORD);
 
     CredentialModel passwordModel = Utils.buildPassword(context.getSession(), password);
-    CredentialModel otpCredential = MessageOTPCredentialModel.create(/* isSetup= */ true);
+    Optional<CredentialModel> appCredential =
+        EnrollmentAuthenticatorApp.confirmedCredential(realm, context.getAuthenticationSession());
+    CredentialModel otpCredential =
+        appCredential.orElseGet(() -> MessageOTPCredentialModel.create(/* isSetup= */ true));
     List<CredentialModel> credentials = Arrays.asList(passwordModel, otpCredential);
 
     Map<String, Object> annotationsMap = new HashMap<>();
@@ -674,7 +681,9 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.getEvent().detail(Details.AUTH_TYPE, authType);
     }
 
-    if (auto2FA) {
+    if (appCredential.isPresent()) {
+      user.credentialManager().createCredentialThroughProvider(appCredential.get());
+    } else if (auto2FA) {
       // Generate a MessageOTP credential for the user and remove the required
       // action
       MessageOTPCredentialProvider credentialProvider = getCredentialProvider(context.getSession());
@@ -828,14 +837,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.info("getMismatchedFields(): field=" + field.getKey() + "..");
       if (!field.getValue().asBoolean()) {
         String key = field.getKey();
-        String value = null;
-        // First and middle names compared together (driver's license, seaman's book, passport)
-        if (key.equals("firstName.middleName")) {
-          value = givenNames(applicantDataMap.get("firstName"), applicantDataMap.get("middleName"));
-          key = "First name, Middle name";
-        } else {
-          value = applicantDataMap.get(key);
-        }
+        String value = applicantDataMap.get(key);
         log.info("getMismatchedFields(): field=" + key + ", value = " + value);
 
         if (value == null) {
@@ -861,19 +863,6 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       }
     }
     return mismatchedFields;
-  }
-
-  /**
-   * The first and middle names, separated by a comma, leaving out the missing ones.
-   *
-   * @return null if both are missing
-   */
-  static String givenNames(String firstName, String middleName) {
-    String names =
-        Stream.of(firstName, middleName)
-            .filter(name -> name != null && !name.isBlank())
-            .collect(Collectors.joining(", "));
-    return names.isEmpty() ? null : names;
   }
 
   private String getAttributeDisplayName(
@@ -1155,6 +1144,14 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         continue;
       }
 
+      List<String> documentTypes = Utils.getAttributeValuesFromAuthNote(context, ID_CARD_TYPE);
+      if (keepsRegistryName(
+          attribute,
+          documentTypes == null || documentTypes.isEmpty() ? null : documentTypes.get(0))) {
+        log.infov("Keeping the registry voter's {0}: the passport doesn't give it", attribute);
+        continue;
+      }
+
       List<String> values = Utils.getAttributeValuesFromAuthNote(context, attribute);
       log.infov("Values for attribute {0}: {1}", attribute, values);
 
@@ -1174,6 +1171,21 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     }
   }
 
+  /** The identity document type the voter enrolled with. */
+  static final String ID_CARD_TYPE = "sequent.read-only.id-card-type";
+
+  /**
+   * Whether enrolling keeps the registry voter's value of an attribute, whatever the update
+   * attributes say: a passport's given names never replace the voter's first and middle names. The
+   * passport reader returns the given names of the machine-readable zone in the first name, and a
+   * Philippine passport prints the middle name only in the visual zone, so the voter keeps the
+   * registry's middle name and the first name it goes with.
+   */
+  static boolean keepsRegistryName(String attribute, String documentType) {
+    return "philippinePassport".equals(documentType)
+        && ("firstName".equals(attribute) || "middleName".equals(attribute));
+  }
+
   private List<String> parseAttributesList(String attributes) {
     if (attributes == null || attributes.trim().isEmpty()) {
       return Collections.emptyList();
@@ -1184,6 +1196,13 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   @Override
   public void action(AuthenticationFlowContext context) {
     log.info("action(): start");
+
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      if (EnrollmentAuthenticatorApp.confirm(context)) {
+        authenticate(context);
+      }
+      return;
+    }
 
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();
@@ -1289,8 +1308,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
             NO_MATCHING_VOTER_POLICY,
             "No matching voter",
             "What an enrollment whose identity matches no voter of the census becomes: REJECT"
-                + " rejects it, PENDING_APPROVAL leaves it pending in the election event's"
-                + " Approvals, for an election manager to review.",
+                + " (the default) rejects it, with notice; PENDING_APPROVAL leaves it pending in"
+                + " the election event's Approvals, for an election manager to review.",
             ProviderConfigProperty.LIST_TYPE,
             NoMatchingVoterPolicy.REJECT.name());
     noMatchingVoterPolicy.setOptions(

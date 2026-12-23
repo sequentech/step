@@ -145,6 +145,9 @@ const galegoTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Erro ao converter a opción escrita de bytes a unha cadea UTF-8: {{errorMessage}}",
                 ballotTooLarge: "A papeleta é máis grande do esperado",
+                duplicatedSelection: "A mesma opción foi seleccionada máis dunha vez",
+                blankBallotWithSelections:
+                    "A papeleta está marcada como en branco, pero a pregunta ten seleccións",
             },
             implicit: {
                 selectedMax_one: "Desmarca {{count}} candidato.",
@@ -170,6 +173,8 @@ const galegoTranslation: TranslationType = {
                     "Voto non válido! A orde de preferencia ten un ou máis ocos.",
                 duplicatedPosition:
                     "Voto non válido! A mesma posición foi seleccionada para dous ou máis candidatos.",
+                selectedDisabledCandidate:
+                    "Voto non válido! Seleccionouse un candidato deshabilitado.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const galegoTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar o hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "Non se pode copiar aquí. O hash está seleccionado: cópieo co teclado.",
         },
         logout: {
             buttonText: "Pechar sesión",
@@ -217,6 +226,8 @@ const galegoTranslation: TranslationType = {
                 "A elección comeza en {{years}} anos, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Aberta",
             closedElection: "Pechada",
+            pausedElection: "En pausa",
+            notStartedElection: "Non iniciada",
             voted: "Votado",
             notVoted: "Non votado",
             resultsButton: "Resultados da Papeleta",
@@ -1063,6 +1074,40 @@ const galegoTranslation: TranslationType = {
                         text: "Plan ilexible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarefa descoñecido",
+                        text: "Tipo de tarefa descoñecido — o tipo é task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Ficheiro de tarefas do proxecto rexeitado",
+                        text: "Ficheiro de tarefas do proxecto rexeitado — as tarefas do proxecto do paquete non superaron as súas comprobacións: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tarefas ausente ou repetida",
+                        text: "Columna de tarefas ausente ou repetida — a lapela ProjectTasks precisa cada unha de id, kind, title, start, end exactamente unha vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarefa que non é texto",
+                        text: "Valor de tarefa que non é texto — as celas de ProjectTasks deben ser texto. Escribe as datas como marcas de tempo ISO 8601 con desprazamento, como 2027-03-01T09:00:00+01:00, para que a folla de cálculo non as converta en datas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tarefas do proxecto",
+                        text: "Demasiadas tarefas do proxecto — {{message}}. Reparte o traballo en menos tarefas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tarefas sen cabeceira",
+                        text: "Datos de tarefas sen cabeceira — {{message}}. Pon unha cabeceira a esa columna ou baléiraa.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks descoñecida",
+                        text: "Columna de ProjectTasks descoñecida — a lapela ProjectTasks só ten as columnas id, kind, title, start, end. Renoméaa ou elimínaa.",
+                    },
+                    "unreadable": {
+                        lead: "Tarefas do proxecto ilexibles",
+                        text: "Tarefas do proxecto ilexibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dúas veces",
@@ -1072,9 +1117,17 @@ const galegoTranslation: TranslationType = {
                         lead: "Sen copias",
                         text: "Sen copias — o informe {{report}} está configurado para non imprimir ningunha copia. Indique polo menos unha.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modelo doutro tipo",
+                        text: "Modelo doutro tipo — o informe {{report}} usa o modelo «{{template}}», que é un modelo de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección descoñecida",
                         text: "Elección descoñecida — o informe {{report}} trata da elección «{{election}}», que este plan non ten.",
+                    },
+                    "unknown-template": {
+                        lead: "Modelo descoñecido",
+                        text: "Modelo descoñecido — o informe {{report}} usa o modelo «{{template}}», que a folla Templates do libro non ten.",
                     },
                     "unsupported-format": {
                         lead: "Formato non dispoñible",
@@ -1161,10 +1214,6 @@ const galegoTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Precísase un receptor compatible",
                         text: "Precísase un receptor compatible — este receptor non pode aplicar «{{action}}». A regra mantense no libro e no plan. Para xerar unha entrega, utiliza un Architect e un receptor que admitan a sinatura da verificación manual.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "O libro precisa un Architect actual",
-                        text: "O libro precisa un Architect actual — o libro garda esta política de sinatura en follas que un Architect anterior ignora. Reábreo desde blueprint.json ou o zip de entrega para conservala.",
                     },
                 },
                 "threshold": {

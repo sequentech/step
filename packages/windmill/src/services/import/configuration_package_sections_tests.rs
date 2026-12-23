@@ -238,30 +238,65 @@ fn the_kept_grant_is_the_one_the_realm_upgrade_gives() {
 }
 
 #[test]
-fn a_newer_workbook_naming_the_rules_signature_blocks_on_an_older_realm() {
-    // Why the shared rc.42 workbook must not gain the row before receivers
-    // upgrade: a realm without the role refuses the whole section.
+fn a_catalog_role_the_realm_lacks_is_created_not_refused() {
+    // A realm whose permission migration never ran lacks a role this release
+    // knows: the import creates it and grants it, instead of refusing.
     let wanted = read_group_roles(NEW_WORKBOOK).unwrap();
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
+    assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+    assert!(preview.needs_apply);
     assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: sign-change-signing-rules"]
+        preview.changes,
+        json!([
+            {"role": SIGNER, "action": format!("will create role {SIGNER}")},
+            {"group": "admin", "action": "create", "add": ["sign-change-signing-rules", "tally"], "remove": []},
+        ])
+    );
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn a_catalog_role_the_realm_has_is_not_created() {
+    let wanted = vec![GroupRoles {
+        group: "admin".into(),
+        roles: set(&["tally"]),
+    }];
+    let current = BTreeMap::from([("admin".to_string(), set(&["tally"]))]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert!(roles_to_create(&wanted, &realm_roles()).is_empty());
+    assert!(!preview.needs_apply);
+    assert!(preview.blockers.is_empty());
+    assert_eq!(
+        preview.changes,
+        json!([{"group": "admin", "action": "unchanged", "add": [], "remove": []}])
     );
 }
 
 #[test]
 fn an_unknown_role_blocks_before_any_group_changes() {
     // The importer would fail on this row after changing earlier groups; the
-    // preview stops the whole section first.
+    // preview stops the whole section first. A name the release does not
+    // know is never created.
     let wanted = vec![GroupRoles {
         group: "admin".into(),
-        roles: set(&["tally", "not-a-role"]),
+        roles: set(&["tally", "not-a-role", SIGNER]),
     }];
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
-    assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: not-a-role"]
-    );
+    assert_eq!(preview.blockers.len(), 1);
+    assert!(preview.blockers[0].starts_with(
+        "group 'admin' requests roles neither the realm nor this release defines: not-a-role ("
+    ));
+    assert!(preview.blockers[0].contains("step-cli step migrate-realm-permissions"));
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn reserved_names_are_never_catalog_roles() {
+    assert!(catalog_role(SIGNER));
+    assert!(catalog_role("election-event-read"));
+    assert!(!catalog_role("not-a-role"));
+    assert!(!catalog_role("admin"));
+    assert!(!catalog_role("super-admin-user"));
 }
 
 #[test]
@@ -379,7 +414,7 @@ fn structurally_valid_but_non_native_keys_block() {
 }
 
 #[test]
-fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
+fn an_imported_event_is_confirmed_with_its_census_and_a_differing_one_blocks() {
     let census = set(&["a", "b", "c"]);
     let absent = event_changes("e1", &EventState::Absent, &census, vec![]);
     assert!(absent.needs_apply);
@@ -407,9 +442,12 @@ fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
     assert!(!swapped.needs_apply, "never imported twice");
     assert_eq!(swapped.changes[0]["action"], "census-differs");
     assert!(swapped.blockers[0].contains("1 of the census are not in the event and 1 people"));
+    // sequentech/meta#15549: a realm left by a run that stopped part-way is
+    // recreated by the Apply, not a blocker.
     let partial = event_changes("e1", &EventState::RealmOnly, &census, vec![]);
-    assert!(!partial.needs_apply);
-    assert_eq!(partial.blockers.len(), 1);
+    assert!(partial.needs_apply);
+    assert!(partial.blockers.is_empty(), "{:?}", partial.blockers);
+    assert_eq!(partial.changes[0]["action"], "recreate-realm");
     // The event's own preflight problems block an import that is otherwise due.
     let invalid = event_changes("e1", &EventState::Absent, &census, vec!["bad".into()]);
     assert_eq!(invalid.blockers, vec!["bad"]);
@@ -827,13 +865,14 @@ fn admin_roster_supported_attributes_survive_and_secrets_are_rejected() {
 #[test]
 fn admin_roster_existing_attributes_and_privileges_are_checked() {
     use super::super::import_users::{
-        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
     };
     let rows = read_admin_rows(b"username,group_name,permission_labels,trustee,title\none,admin,label-a,native-trustee,Officer\n").unwrap();
     let denied = ImportUsersPrivileges::default();
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
     };
     assert!(
         !admin_detail_problems(&rows, &BTreeMap::new(), &BTreeSet::new(), &denied, false)
@@ -874,6 +913,39 @@ fn admin_roster_existing_attributes_and_privileges_are_checked() {
 }
 
 #[test]
+fn a_new_administrators_trustee_needs_trustee_write() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
+    };
+    let rows =
+        read_admin_rows(b"username,group_name,trustee\nOne,trustee,native-trustee\n").unwrap();
+    let registered = set(&["native-trustee"]);
+    let all_but_trustee = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Forbidden,
+    };
+    assert_eq!(
+        admin_detail_problems(&rows, &BTreeMap::new(), &registered, &all_but_trustee, true),
+        ["administrator 'One' trustee requires trustee-write"]
+    );
+    let allowed = ImportUsersPrivileges {
+        trustee: TrusteePolicy::Allowed,
+        ..all_but_trustee
+    };
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &registered, &allowed, true).is_empty());
+    // The package leaves an existing administrator's trustee as it is.
+    let current = BTreeMap::from([(
+        "one".to_string(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["native-trustee"]))]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &registered, &all_but_trustee, true).is_empty());
+}
+
+#[test]
 fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     use super::super::import_users::{
         GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
@@ -885,6 +957,7 @@ fn admin_roster_account_flags_are_typed_and_existing_values_must_match() {
     let privileges = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let mut current = BTreeMap::from([(
         "one".into(),
@@ -926,6 +999,7 @@ fn admin_roster_permission_labels_are_reconciled_not_blocked() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, false).is_empty());
 }
@@ -938,6 +1012,7 @@ fn admin_label_reconciliation_is_exact_idempotent_and_privileged() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let denied = ImportUsersPrivileges {
         permission_labels: PermissionLabelPolicy::Forbidden,
@@ -1003,6 +1078,7 @@ fn verified_existing_admin_email_is_advisory_and_other_conflicts_still_block() {
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let rows = read_admin_rows(b"username,group_name,email,email_verified,enabled\nAdmin,admin,new@example.test,true,true\n").unwrap();
     let members = BTreeMap::from([("admin".into(), set(&["admin"]))]);
@@ -1134,6 +1210,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let denied = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(!profile_write_stamped(&denied));
     assert_eq!(
@@ -1143,6 +1220,7 @@ fn signature_does_not_authorize_existing_user_email_by_itself_even_for_default_g
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(admin_detail_problems(&rows, &current, &BTreeSet::new(), &allowed, true).is_empty());
@@ -1156,10 +1234,12 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
         permission_labels: PermissionLabelPolicy::Allowed,
+        ..Default::default()
     };
     let restricted = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::DefaultGroupOnly,
         permission_labels: PermissionLabelPolicy::Forbidden,
+        ..Default::default()
     };
     assert!(profile_write_stamped(&allowed));
     assert!(!profile_write_stamped(&restricted));
@@ -1248,7 +1328,7 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
 
 #[test]
 fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let rows = [AdminRow {
         username: "trustee1".into(),
         group: "trustee".into(),
@@ -1256,6 +1336,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
     }];
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let trustees = set(&["trustee1"]);
@@ -1297,7 +1378,7 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
 
 #[test]
 fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
-    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy};
     let members = ["sbei-bangkok-3", "sbei-tokyo-3"];
     let rows = members.map(|username| AdminRow {
         username: username.into(),
@@ -1306,6 +1387,7 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     });
     let allowed = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: TrusteePolicy::Allowed,
         ..Default::default()
     };
     let registered = set(&["trustee1", "trustee3"]);
@@ -1333,6 +1415,103 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     assert!(
         problems[0].contains(members[0]) && problems[0].contains("without an assigned trustee")
     );
+}
+
+/// Trustees deselected (the Settings default): the live registry is the only
+/// authority for an administrator's trustee link, and the deselected
+/// member's names never satisfy one. Every other roster check is unchanged.
+#[test]
+fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy, TrusteePolicy,
+    };
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+        trustee: TrusteePolicy::Allowed,
+    };
+    let restricted = ImportUsersPrivileges::default();
+    // The deselected member proposes the genuine trustee and a new one.
+    let proposed = set(&["trustee3", "trustee9"]);
+    let live = || vec![Some("trustee3".to_owned()), None];
+    let skipped = admin_trustee_authority(live(), &proposed, false);
+    assert_eq!(skipped, set(&["trustee3"]));
+    // Control: imported in the same run, the package's names are planned.
+    assert_eq!(
+        admin_trustee_authority(live(), &proposed, true),
+        set(&["trustee3", "trustee9"])
+    );
+
+    // An existing SBEI member with the same genuine link: an unrelated,
+    // permitted profile update previews without a blocker.
+    let rows = read_admin_rows(
+        b"username,group_name,trustee,email\nsbei-tokyo-3,sbei,trustee3,new@example.invalid\n",
+    )
+    .unwrap();
+    let current = BTreeMap::from([(
+        "sbei-tokyo-3".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([
+                ("trustee".into(), set(&["trustee3"])),
+                ("email".into(), set(&["old@example.invalid"])),
+            ]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &skipped, &allowed, true).is_empty());
+    let updates = admin_profile_updates(&rows, &current, true);
+    assert_eq!(
+        updates["sbei-tokyo-3"].email.as_deref(),
+        Some("new@example.invalid")
+    );
+    // The link itself is still immutable: a different live link blocks.
+    let mut relinked = current.clone();
+    relinked
+        .get_mut("sbei-tokyo-3")
+        .unwrap()
+        .fields
+        .insert("trustee".into(), set(&["trustee1"]));
+    let problems = admin_detail_problems(&rows, &relinked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("will not replace it"));
+    // And the unrelated update still needs its own authorization.
+    assert!(!admin_detail_problems(&rows, &current, &skipped, &allowed, false).is_empty());
+
+    // A new administrator bound to the live trustee goes through the
+    // original safeguards: allowed with the scoped grant, refused without.
+    let new = read_admin_rows(b"username,group_name,trustee\nsbei-lima-3,sbei,trustee3\n").unwrap();
+    assert!(admin_detail_problems(&new, &BTreeMap::new(), &skipped, &allowed, true).is_empty());
+    let problems = admin_detail_problems(&new, &BTreeMap::new(), &skipped, &restricted, true);
+    assert_eq!(problems.len(), 2);
+    assert!(problems[0].contains("requires user-write and role-write"));
+    assert!(problems[1].contains("requires trustee-write"));
+
+    // A trustee only the deselected member proposes is not registered: the
+    // genuine-key blocker, for a new and for an existing administrator.
+    let ghost =
+        read_admin_rows(b"username,group_name,trustee\nsbei-oslo-9,sbei,trustee9\n").unwrap();
+    let problems = admin_detail_problems(&ghost, &BTreeMap::new(), &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee; register its genuine public keys first"));
+    let linked = BTreeMap::from([(
+        "sbei-oslo-9".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["trustee9"]))]),
+            ..Default::default()
+        },
+    )]);
+    let problems = admin_detail_problems(&ghost, &linked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee"));
+    // Control: the same row is fine only when Trustees is imported too.
+    assert!(admin_detail_problems(
+        &ghost,
+        &BTreeMap::new(),
+        &admin_trustee_authority(live(), &proposed, true),
+        &allowed,
+        true
+    )
+    .is_empty());
 }
 
 #[test]
@@ -1419,20 +1598,43 @@ fn a_paired_package_previews_both_events_and_applies_them_only_together() {
         );
     }
 
-    let stopped = paired_event_changes(
+    // sequentech/meta#15549: an event whose realm alone exists is not an
+    // existing event. A pair with no event rows is applied, the realms
+    // recreated; the event's own problems still block it.
+    for stopped in [
+        paired(EventState::Absent, EventState::RealmOnly),
+        paired(EventState::RealmOnly, EventState::Absent),
+        paired(EventState::RealmOnly, EventState::RealmOnly),
+    ] {
+        let preview = paired_event_changes(&stopped, &census, vec![]);
+        assert!(preview.needs_apply);
+        assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+        let refused =
+            paired_event_changes(&stopped, &census, vec!["the event would be refused".into()]);
+        assert_eq!(refused.blockers, vec!["the event would be refused"]);
+    }
+    let recreated = paired_event_changes(
         &paired(EventState::Absent, EventState::RealmOnly),
         &census,
-        vec!["the event would be refused".into()],
+        vec![],
     );
-    assert!(!stopped.needs_apply);
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b == "the event would be refused"));
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b.contains("realm of event final-test-id exists without the event")));
+    assert_eq!(recreated.changes[0]["action"], "import");
+    assert_eq!(recreated.changes[1]["action"], "recreate-realm");
+
+    // A realm-only event next to an existing one is still half a pair.
+    for half in [
+        paired(present(), EventState::RealmOnly),
+        paired(EventState::RealmOnly, present()),
+    ] {
+        let preview = paired_event_changes(&half, &census, vec![]);
+        assert!(!preview.needs_apply);
+        assert_eq!(preview.blockers.len(), 1, "{:?}", preview.blockers);
+        assert!(
+            preview.blockers[0].contains("only some of them exist"),
+            "{}",
+            preview.blockers[0]
+        );
+    }
 }
 
 const ERT: &str = "ert_census-e1.csv";
@@ -1490,11 +1692,11 @@ fn an_ert_roster_overlapping_the_official_census_is_refused_as_the_import_compar
     assert!(!problems[0].to_lowercase().contains("ada"));
     // The normalization is the import's own.
     assert_eq!(
-        crate::services::import::import_users::normalize_username("Ada"),
+        sequent_core::types::keycloak::normalize_username("Ada"),
         "ada"
     );
     assert_eq!(
-        crate::services::import::import_users::normalize_username(" ada"),
+        sequent_core::types::keycloak::normalize_username(" ada"),
         " ada"
     );
 }
@@ -1546,4 +1748,80 @@ fn a_paired_preview_counts_the_ert_event_by_its_own_roster() {
     assert_eq!(preview.changes[0]["censusSize"], json!(3));
     assert_eq!(preview.changes[1]["censusSize"], json!(1));
     assert_eq!(preview.changes[1]["role"], json!("ert"));
+}
+
+type Election = sequent_core::types::hasura::core::Election;
+
+fn labelled_election(id: &str, annotations: Value, label: Option<&str>) -> Election {
+    serde_json::from_value(json!({
+        "id": id, "tenant_id": "tenant", "election_event_id": "event",
+        "annotations": annotations, "permission_label": label,
+    }))
+    .unwrap()
+}
+
+fn twin_of(original: &str, label: Option<&str>) -> Election {
+    labelled_election(
+        &format!("{original}:test"),
+        json!({"test_copy_of": original}),
+        label,
+    )
+}
+
+#[test]
+fn only_the_test_twins_labels_are_read_as_twin_labels() {
+    // Named like a twin, but not one: never classified by its name.
+    let not_a_twin = json!({"test_copy_of": ""});
+    let elections = [
+        labelled_election("e1", json!({}), Some("BANGKOK")),
+        twin_of("e1", Some("BANGKOK-TEST")),
+        twin_of("e2", Some("BANGKOK-TEST")),
+        twin_of("e3", Some("  ")),
+        twin_of("e4", None),
+        labelled_election("PARIS TEST", not_a_twin, Some("PARIS-TEST")),
+    ];
+    assert_eq!(
+        test_twin_labels(&elections),
+        vec!["BANGKOK-TEST".to_string()]
+    );
+    assert!(test_twin_labels(&[]).is_empty());
+}
+
+#[test]
+fn a_twin_label_is_held_to_one_atomic_label() {
+    let elections = [
+        labelled_election("e1", json!({}), Some("BANGKOK")),
+        twin_of("e1", Some("BANGKOK")),
+    ];
+    assert_eq!(test_twin_labels(&elections), vec!["BANGKOK".to_string()]);
+    assert!(test_twin_label_problems(&elections).is_empty());
+    let list = [twin_of("e1", Some("BANGKOK|PARIS"))];
+    assert_eq!(test_twin_label_problems(&list).len(), 1);
+}
+
+#[test]
+fn an_administrators_labels_are_each_one_atomic_label() {
+    let header = "username,group_name,permission_labels\n";
+    let read = |labels: &str| read_admin_rows(format!("{header}one,admin,{labels}\n").as_bytes());
+    let rows = read("BANGKOK|BANGKOK-TEST").unwrap();
+    assert_eq!(rows[0].fields["permission_labels"], "BANGKOK|BANGKOK-TEST");
+    // A quote or backslash would let one label be read back as several.
+    for labels in ["\"BANGKOK\"\"\"", "BANGKOK\\", "BANG\u{7}KOK", "BANGKOK|"] {
+        assert!(read(labels).is_err(), "{labels:?}");
+    }
+}
+
+#[test]
+fn a_test_twin_label_that_is_not_one_canonical_label_is_a_blocker() {
+    let elections = [
+        twin_of("e1", Some("BANGKOK-TEST")),
+        twin_of("e2", Some("ROME|PARIS-TEST")),
+        twin_of("e3", Some(" LIMA-TEST")),
+        twin_of("e4", Some("QUITO\"-TEST")),
+        // An official label is not a twin's: checked where it is built.
+        labelled_election("e5", json!({}), Some("A|B")),
+    ];
+    let problems = test_twin_label_problems(&elections);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(!problems.join(" ").contains("BANGKOK-TEST"));
 }

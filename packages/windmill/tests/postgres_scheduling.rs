@@ -210,6 +210,19 @@ async fn active_lockdown_end_can_be_replaced_cancelled_and_run_once_with_audit()
         .unwrap_err();
         assert!(err.is::<InvalidSchedule>(), "{err:#}");
     }
+    // Lockdown freezes the setup only: an admin can still extend voting.
+    save_schedule(
+        &tx,
+        &e.t(),
+        &e.e(),
+        Some(&post.to_string()),
+        &EventProcessors::END_VOTING_PERIOD,
+        &future,
+        None,
+        &admin(),
+    )
+    .await
+    .unwrap();
     save_end(&tx, e, &future).await.unwrap();
     let pending_end = "SELECT id FROM sequent_backend.scheduled_event
         WHERE election_event_id=$1 AND event_processor='END_LOCKDOWN_PERIOD'
@@ -548,6 +561,38 @@ async fn direct_schedule_writes_check_both_events_and_allow_ordinary_unlocked_ro
         assert_eq!(error.code(), Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE));
         tx.batch_execute("ROLLBACK TO denied").await.unwrap();
     }
+    // The voting window stays editable during lockdown (meta#15671).
+    let voting = schedule(
+        &tx,
+        locked,
+        None,
+        EventProcessors::END_VOTING_PERIOD,
+        json!({}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        tx.execute(
+            "UPDATE sequent_backend.scheduled_event SET cron_config='{}' WHERE id=$1",
+            &[&voting]
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    tx.batch_execute("SAVEPOINT denied").await.unwrap();
+    let error = tx
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET event_processor='ALLOW_TALLY' WHERE id=$1",
+            &[&voting],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+    );
+    tx.batch_execute("ROLLBACK TO denied").await.unwrap();
     assert_eq!(
         tx.execute(
             "UPDATE sequent_backend.scheduled_event SET archived_at=now() WHERE id=$1",
@@ -1106,10 +1151,31 @@ async fn windows(tx: &Transaction<'_>, post: Uuid) -> Value {
     election["status"]["lifecycle_windows"].clone()
 }
 
+/// Seeds a Post's `status` as a preexisting state (even one the server would
+/// never write). The database refuses an untrusted change of the voting
+/// status, so only this write is trusted: the transaction's previous setting
+/// comes back after it, and the code under test runs as it would in production.
 async fn set_status(tx: &Transaction<'_>, post: Uuid, status: Value) {
+    let previous: Option<String> = tx
+        .query_one(
+            "SELECT current_setting('sequent.trusted_write', true) AS previous",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    windmill::postgres::trusted_write::trusted_write(tx)
+        .await
+        .unwrap();
     tx.execute(
         "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
         &[&post, &status],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "SELECT set_config('sequent.trusted_write', $1, true)",
+        &[&previous.unwrap_or_default()],
     )
     .await
     .unwrap();

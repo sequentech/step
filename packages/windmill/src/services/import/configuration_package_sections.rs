@@ -7,6 +7,7 @@
 //! calls these, so preview and convergence checks are the same code.
 
 use super::configuration_package_apply::SectionPreview;
+use crate::services::post_scope::is_atomic_label;
 use anyhow::{anyhow, Context, Result};
 use sequent_core::election_config::tenant_package::{TenantConfiguration, TrusteePublic};
 use sequent_core::types::hasura::core::{Tenant, Trustee};
@@ -83,11 +84,32 @@ pub fn removed_on_import<'a>(
         .collect()
 }
 
+/// Whether `role` is one of the realm roles this release knows
+/// ([`Permissions`]): an import creates such a role when the tenant realm
+/// lacks it, instead of refusing the package (a realm made before the
+/// release, or one whose `migrate-realm-permissions` run never finished).
+pub fn catalog_role(role: &str) -> bool {
+    role.parse::<Permissions>().is_ok() && RealmRolePolicy::require_ordinary(role).is_ok()
+}
+
+/// The roles the package's groups request that the realm lacks but the
+/// release knows: the import creates them before granting. Preview and apply
+/// both decide with this.
+pub fn roles_to_create(wanted: &[GroupRoles], realm_roles: &BTreeSet<String>) -> BTreeSet<String> {
+    wanted
+        .iter()
+        .flat_map(|row| row.roles.iter())
+        .filter(|role| !realm_roles.contains(*role) && catalog_role(role))
+        .cloned()
+        .collect()
+}
+
 /// The role section's changes. `current` maps each existing group to the
 /// realm roles assigned to it; `realm_roles` are the roles the realm defines.
 /// Like the importer, a listed group gets exactly its roles (additions and
 /// removals, except roles [`kept_on_import`]) and groups not listed are left
-/// alone.
+/// alone. A missing role the release knows ([`roles_to_create`]) is listed
+/// as a role to create; any other missing role blocks the section.
 pub fn role_changes(
     wanted: &[GroupRoles],
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -95,16 +117,26 @@ pub fn role_changes(
 ) -> SectionPreview {
     let mut blockers = Vec::new();
     let mut changes = Vec::new();
-    let mut needs_apply = false;
+    let to_create = roles_to_create(wanted, realm_roles);
+    let mut needs_apply = !to_create.is_empty();
+    for role in &to_create {
+        changes.push(json!({
+            "role": role,
+            "action": format!("will create role {role}"),
+        }));
+    }
     for row in wanted {
         let unknown: Vec<&String> = row
             .roles
             .iter()
-            .filter(|role| !realm_roles.contains(*role))
+            .filter(|role| !realm_roles.contains(*role) && !to_create.contains(*role))
             .collect();
         if !unknown.is_empty() {
             blockers.push(format!(
-                "group '{}' requests roles the realm does not define: {}",
+                "group '{}' requests roles neither the realm nor this release defines: {} \
+                 (if a newer release defines them, upgrade and run \
+                 `step-cli step migrate-realm-permissions`; otherwise fix the package's \
+                 Permissions tab)",
                 row.group,
                 unknown
                     .iter()
@@ -439,10 +471,11 @@ pub fn read_admin_rows(csv_bytes: &[u8]) -> Result<Vec<AdminRow>> {
                 && !value.is_empty()
                 && value
                     .split('|')
-                    .any(|v| v.trim().is_empty() || v.trim() != v)
+                    .any(|v| v.trim().is_empty() || v.trim() != v || !is_atomic_label(v))
             {
                 return Err(anyhow!(
-                    "permission labels must be nonempty pipe-separated labels"
+                    "permission labels must be nonempty pipe-separated labels, without quotes, \
+                     backslashes or control characters"
                 ));
             }
             fields.insert(header.to_string(), value);
@@ -726,7 +759,7 @@ pub fn admin_detail_problems(
     privileges: &super::import_users::ImportUsersPrivileges,
     verified: bool,
 ) -> Vec<String> {
-    use super::import_users::{GroupAssignmentPolicy, PermissionLabelPolicy};
+    use super::import_users::{GroupAssignmentPolicy, PermissionLabelPolicy, TrusteePolicy};
     let may_update_profile = verified && profile_write_stamped(privileges);
     let mut blockers = Vec::new();
     for row in wanted {
@@ -752,6 +785,16 @@ pub fn admin_detail_problems(
             ));
         }
         if let Some(name) = row.fields.get("trustee").filter(|v| !v.is_empty()) {
+            // An existing administrator's trustee is never replaced, so only a
+            // new account is given one.
+            if !current.contains_key(&row.username.to_lowercase())
+                && !matches!(privileges.trustee, TrusteePolicy::Allowed)
+            {
+                blockers.push(format!(
+                    "administrator '{}' trustee requires trustee-write",
+                    row.username
+                ));
+            }
             if !trustees.contains(name) {
                 blockers.push(format!("administrator '{}' refers to an unregistered trustee; register its genuine public keys first", row.username));
             }
@@ -797,6 +840,25 @@ pub fn admin_detail_problems(
         }
     }
     blockers
+}
+
+/// The trustee names an administrator row may link to, for
+/// [`admin_detail_problems`]: the tenant's live registered trustees and,
+/// only when the Trustees section is imported in the same run, the names the
+/// package registers. A deselected trustee member is never an authority for a
+/// link: its names are ignored, so a link only it would satisfy still blocks
+/// as unregistered, while a link to a trustee the tenant already has is
+/// checked exactly as it would be without a selection.
+pub fn admin_trustee_authority(
+    live: impl IntoIterator<Item = Option<String>>,
+    package: &BTreeSet<String>,
+    trustees_imported: bool,
+) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = live.into_iter().flatten().collect();
+    if trustees_imported {
+        names.extend(package.iter().cloned());
+    }
+    names
 }
 
 /// The rows of `admin_users.csv` whose accounts do not exist yet, with its
@@ -900,12 +962,23 @@ pub enum EventState {
     /// Neither the event nor its realm.
     Absent,
     /// The event's realm exists without the event: an earlier import stopped
-    /// after creating it. Importing again would meet that realm.
+    /// after creating it. The Apply deletes that realm and imports the event
+    /// with a fresh one (sequentech/meta#15549): it is this tenant's realm of
+    /// the package's own event id, and no event row exists, so nothing
+    /// finished is lost. Not an existing event.
     RealmOnly,
     /// The event exists. The import commits the event last, after its
     /// census, so its existence means the import finished; `voters` are the
     /// realm's people, compared with the package's census.
     Present { voters: BTreeSet<String> },
+}
+
+impl EventState {
+    /// No event row: the event is still to be imported, whether or not an
+    /// earlier run left its realm.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, EventState::Absent | EventState::RealmOnly)
+    }
 }
 
 /// The event: imported once, and confirmed with its census by username.
@@ -920,12 +993,7 @@ pub fn event_changes(
     let mut blockers = problems;
     let action = match state {
         EventState::Absent => "import",
-        EventState::RealmOnly => {
-            blockers.push(format!(
-                "the realm of event {event_id} exists without the event: an earlier import stopped part-way; remove that realm before applying again"
-            ));
-            "partial"
-        }
+        EventState::RealmOnly => "recreate-realm",
         EventState::Present { voters } if voters == census => "exists",
         EventState::Present { voters } => {
             let missing = census.difference(voters).count();
@@ -937,7 +1005,7 @@ pub fn event_changes(
         }
     };
     SectionPreview {
-        needs_apply: *state == EventState::Absent,
+        needs_apply: state.is_missing(),
         changes: json!([{"electionEventId": event_id, "action": action, "censusSize": census.len()}]),
         blockers,
     }
@@ -962,7 +1030,9 @@ pub struct PairedEvent {
 /// external id and role. They are created together, in one transaction, so
 /// they are applied only while none of them exists, and some existing
 /// without the others is a blocker, never a completed pair: one was removed
-/// or created by hand, and nothing here overwrites or deletes either.
+/// or created by hand, and nothing here overwrites or deletes either. An
+/// event whose realm alone exists is not an existing one
+/// ([`EventState::is_missing`]).
 pub fn paired_event_changes(
     events: &[PairedEvent],
     census: &BTreeSet<String>,
@@ -981,7 +1051,7 @@ pub fn paired_event_changes(
     }
     let absent: Vec<&PairedEvent> = events
         .iter()
-        .filter(|event| event.state == EventState::Absent)
+        .filter(|event| event.state.is_missing())
         .collect();
     if !absent.is_empty() && absent.len() < events.len() {
         let names = |events: Vec<&PairedEvent>| {
@@ -1003,7 +1073,7 @@ pub fn paired_event_changes(
             names(
                 events
                     .iter()
-                    .filter(|event| event.state != EventState::Absent)
+                    .filter(|event| !event.state.is_missing())
                     .collect()
             ),
         ));
@@ -1013,6 +1083,37 @@ pub fn paired_event_changes(
         changes: json!(changes),
         blockers,
     }
+}
+
+/// The permission labels the package's ERT test twins carry, each once.
+pub fn test_twin_labels(elections: &[sequent_core::types::hasura::core::Election]) -> Vec<String> {
+    elections
+        .iter()
+        .filter(|election| crate::services::election_event_status::is_test_copy(election))
+        .filter_map(|election| election.permission_label.as_deref())
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A blocker for each label of the package's test twins that is not one
+/// canonical permission label: trimmed and atomic
+/// (`post_scope::is_atomic_label`), so never read back as several.
+pub fn test_twin_label_problems(
+    elections: &[sequent_core::types::hasura::core::Election],
+) -> Vec<String> {
+    test_twin_labels(elections)
+        .into_iter()
+        .filter(|label| label.trim() != label.as_str() || !is_atomic_label(label))
+        .map(|label| {
+            format!(
+                "the permission label {label:?} of this package's ERT test elections is not one \
+                 label: it may not hold '|', '\"', '\\', a control character or surrounding spaces"
+            )
+        })
+        .collect()
 }
 
 /// The usernames of the event zip's census, read the way the importer would
@@ -1142,7 +1243,7 @@ fn census_usernames_where(
         if username.trim().is_empty() {
             return Ok(Err(format!("census row {row} has no username")));
         }
-        if !usernames.insert(super::import_users::normalize_username(username)) {
+        if !usernames.insert(sequent_core::types::keycloak::normalize_username(username)) {
             return Ok(Err(format!(
                 "census row {row} repeats an earlier username (compared ignoring case)"
             )));

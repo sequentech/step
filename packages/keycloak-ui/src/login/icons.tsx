@@ -184,3 +184,14 @@ export function CloseIcon() {
         </Icon>
     )
 }
+
+// A phone with a shield on its screen: codes from an app, drawn as the channel icons are.
+export function AuthenticatorAppIcon() {
+    return (
+        <Icon>
+            <path d="M8 2.5h8A2.5 2.5 0 0 1 18.5 5v14a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 19V5A2.5 2.5 0 0 1 8 2.5Z" />
+            <path d="M10.5 18.5h3" />
+            <path d="M12 6.5 15 7.6v2.3c0 2-1.4 3.4-3 4.1-1.6-.7-3-2.1-3-4.1V7.6l3-1.1Z" />
+        </Icon>
+    )
+}

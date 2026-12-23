@@ -5,6 +5,7 @@
 //! writes: the service records a signed statement only after every check passes.
 
 use sequent_core::ballot::{ElectionStatus, PeriodDates, VotingStatus, VotingStatusChannel};
+use sequent_core::types::hasura::core::VotingChannels;
 use sequent_core::types::voter_import::VotersImportedEvidence;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +47,129 @@ pub struct ConfigurationEvidence {
 pub struct ElectionEvidence {
     pub election_id: String,
     pub status: Option<ElectionStatus>,
+    /// Whether the election ever took voting, from its own lifecycle and
+    /// ballot box ([`election_activity`]). Absent in reports written before
+    /// readiness told elections apart: every election counts there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<ElectionActivity>,
+    /// Whether an election that took voting has finished under the seal's
+    /// close rule, its deadline included. Absent for an untouched or
+    /// indeterminate election and in older reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voting_closed: Option<bool>,
+}
+
+/// What an election's own records say of its use in a tested event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElectionActivity {
+    /// Every channel is NOT_STARTED without dates, or was closed directly
+    /// without starting, and its ballot box holds no cast or received ballot.
+    /// Readiness neither closes nor seals it.
+    Untouched,
+    /// Positive evidence says it took voting: a counted channel opened, or
+    /// its ballot box holds ballots. Readiness needs it closed and sealed.
+    Exercised,
+    /// No ballot, and a status that is missing or that the lifecycle writers
+    /// can't produce: whether it took voting can't be verified. It never
+    /// passes and never counts as an election that took voting.
+    Indeterminate,
+}
+
+/// How one channel's own status and dates describe it.
+enum ChannelHistory {
+    /// NOT_STARTED with no dates, or closed directly without starting.
+    Unstarted,
+    /// OPEN or PAUSED, or a recorded start or pause the seal counts.
+    Ran,
+    /// Anything the lifecycle writers can't produce.
+    Contradictory,
+}
+
+fn channel_history(
+    status: &ElectionStatus,
+    channels: &VotingChannels,
+    channel: VotingStatusChannel,
+    seal_at_close: bool,
+) -> ChannelHistory {
+    let dates = status.dates_by_channel(channel);
+    let ran = dates.first_started_at.is_some()
+        || dates.last_started_at.is_some()
+        || dates.first_paused_at.is_some()
+        || dates.last_paused_at.is_some();
+    let stopped = dates.first_stopped_at.is_some() || dates.last_stopped_at.is_some();
+    // The seal's own rule (`seal_deadline`) counts a channel the election
+    // enables, or one that has a first start: a start or pause on any other
+    // channel is a history the seal ignores, so it proves nothing.
+    let counted = channel.channel_from(channels) == Some(true) || dates.first_started_at.is_some();
+    match status.status_by_channel(channel) {
+        VotingStatus::OPEN | VotingStatus::PAUSED => ChannelHistory::Ran,
+        VotingStatus::NOT_STARTED if !ran && !stopped => ChannelHistory::Unstarted,
+        VotingStatus::NOT_STARTED => ChannelHistory::Contradictory,
+        VotingStatus::CLOSED if ran && counted => ChannelHistory::Ran,
+        VotingStatus::CLOSED if !ran && seal_at_close && dates.last_stopped_at.is_some() => {
+            ChannelHistory::Unstarted
+        }
+        VotingStatus::CLOSED => ChannelHistory::Contradictory,
+    }
+}
+
+/// Whether an election ever took voting. Only positive evidence of its own
+/// counts: a channel OPEN or PAUSED, a recorded start or pause on a channel
+/// the seal counts, or a cast or received ballot. Neither the event's status
+/// nor a schedule counts.
+///
+/// A CLOSED channel without a start or pause is the direct close Seal at
+/// close allows for a channel that never started (`expected_next_statuses`),
+/// which took no ballot. The importer writes every election NOT_STARTED, so
+/// no status at all is not an untouched election: like any history the
+/// lifecycle writers can't produce (a stop on a NOT_STARTED channel, a close
+/// without a stop date, a close without start when the event doesn't seal at
+/// close, a start or pause on a channel the seal ignores), it is
+/// indeterminate unless ballots prove it took voting.
+pub fn election_activity(
+    status: Option<&ElectionStatus>,
+    channels: &VotingChannels,
+    has_ballots: bool,
+    seal_at_close: bool,
+) -> ElectionActivity {
+    if has_ballots {
+        return ElectionActivity::Exercised;
+    }
+    let Some(status) = status else {
+        return ElectionActivity::Indeterminate;
+    };
+    let histories: Vec<ChannelHistory> = CHANNELS
+        .into_iter()
+        .map(|channel| channel_history(status, channels, channel, seal_at_close))
+        .collect();
+    if histories
+        .iter()
+        .any(|history| matches!(history, ChannelHistory::Contradictory))
+    {
+        ElectionActivity::Indeterminate
+    } else if histories
+        .iter()
+        .any(|history| matches!(history, ChannelHistory::Ran))
+    {
+        ElectionActivity::Exercised
+    } else {
+        ElectionActivity::Untouched
+    }
+}
+
+/// The `lifecycle` value of a [`FindingCode::StatusMissing`] finding on an
+/// [`ElectionActivity::Indeterminate`] election.
+pub const LIFECYCLE_UNVERIFIABLE: &str = "unverifiable";
+
+/// Elections readiness needs closed and sealed: those that took voting, and
+/// every one in older reports, which tell none apart.
+pub fn exercised_elections(
+    elections: &[ElectionEvidence],
+) -> impl Iterator<Item = &ElectionEvidence> {
+    elections
+        .iter()
+        .filter(|election| matches!(election.activity, None | Some(ElectionActivity::Exercised)))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +181,10 @@ pub struct PublicationEvidence {
     pub publication_ids: Vec<String>,
     pub matches_manifest: bool,
     pub design_count: usize,
+    /// Why the published ballots are not the signed designs of the Posts
+    /// they publish; empty when they are, and in older reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub design_problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +273,9 @@ pub enum FindingCode {
     SealAtCloseOff,
     NoExpectedBoxes,
     BoxesUnsealed,
+    /// The event has elections, but none of them ever opened voting, so it
+    /// proves nothing was tested.
+    NoElectionVoted,
     /// Rehearsal comparisons only: both events carry the same package revision.
     RevisionNotDistinct,
     /// Rehearsal comparisons only: an area of the STL census has more voters
@@ -153,6 +284,9 @@ pub enum FindingCode {
     /// Rehearsal comparisons only: no evidence can prove the STL census is a
     /// subset of the official certified census.
     SubsetNotVerified,
+    /// Rehearsal comparisons only: an event's signed package records it as a
+    /// companion role its position in the comparison can never have.
+    RoleIncompatible,
 }
 
 /// The requested comparison. Absent on the wire means the strict production
@@ -700,18 +834,20 @@ fn publication_findings(event: &EventEvidence, role: EventRole) -> Vec<Readiness
     }
     let mut findings = Vec::new();
     if !publication.matches_manifest {
-        findings.push(
-            ReadinessFinding::new(
-                PublicationMismatch,
-                role,
-                format!(
-                    "The {name} event's published ballot designs ({}) do not match every design of its signed manifest",
-                    publication.design_count
-                ),
-            )
-            .value("publication_id", &publication.publication_id)
-            .value("design_count", publication.design_count),
+        let mut message = format!(
+            "The {name} event's published ballot designs ({}) are not exactly the signed designs of the Posts they publish",
+            publication.design_count
         );
+        let mut finding = ReadinessFinding::new(PublicationMismatch, role, "")
+            .value("publication_id", &publication.publication_id)
+            .value("design_count", publication.design_count);
+        if !publication.design_problems.is_empty() {
+            let problems = publication.design_problems.join("; ");
+            message = format!("{message}: {problems}");
+            finding = finding.value("problems", problems);
+        }
+        finding.message = message;
+        findings.push(finding);
     }
     findings
 }
@@ -720,21 +856,65 @@ fn tested_finished_findings(tested: &EventEvidence) -> Vec<ReadinessFinding> {
     finished_findings(tested, EventRole::Tested)
 }
 
-/// A rehearsal event's own close and seal proof: its complete publication
-/// against its own signed manifest, every channel closed and every expected
-/// box sealed. It compares nothing with another event.
+/// A tested or rehearsal event's own close and seal proof: its published
+/// ballots are signed designs of their Posts, at least one election took
+/// voting, and each election that did is closed and its ballot boxes sealed.
+/// Untouched elections need neither; one whose lifecycle can't be verified
+/// fails. It compares nothing with another event.
 pub(crate) fn finished_findings(tested: &EventEvidence, role: EventRole) -> Vec<ReadinessFinding> {
     use FindingCode::*;
     let name = role_name(role);
     let mut findings = publication_findings(tested, role);
+    let exercised: Vec<&ElectionEvidence> = exercised_elections(&tested.elections).collect();
+    // An election whose lifecycle can't be verified neither passes nor
+    // counts as one that took voting.
+    for election in &tested.elections {
+        if election.activity == Some(ElectionActivity::Indeterminate) {
+            findings.push(
+                ReadinessFinding::new(
+                    StatusMissing,
+                    role,
+                    format!(
+                        "Election {} of the {name} event holds no ballot and has no voting status, or one its lifecycle can't produce: whether it took voting can't be verified",
+                        election.election_id
+                    ),
+                )
+                .election(&election.election_id)
+                .value("lifecycle", LIFECYCLE_UNVERIFIABLE),
+            );
+        }
+    }
     if tested.elections.is_empty() {
         findings.push(ReadinessFinding::new(
             NoElections,
             role,
             format!("The {name} event has no elections"),
         ));
+    } else if exercised.is_empty() {
+        findings.push(ReadinessFinding::new(
+            NoElectionVoted,
+            role,
+            format!("No election of the {name} event ever opened voting"),
+        ));
     }
-    if !tested.all_channels_closed {
+    let mut open = 0;
+    for election in &exercised {
+        if election.voting_closed == Some(false) {
+            open += 1;
+            findings.push(
+                ReadinessFinding::new(
+                    ChannelsOpen,
+                    role,
+                    format!(
+                        "Election {} of the {name} event opened voting and has not finished closing it",
+                        election.election_id
+                    ),
+                )
+                .election(&election.election_id),
+            );
+        }
+    }
+    if !tested.all_channels_closed && open == 0 && !exercised.is_empty() {
         findings.push(ReadinessFinding::new(
             ChannelsOpen,
             role,
@@ -754,6 +934,27 @@ pub(crate) fn finished_findings(tested: &EventEvidence, role: EventRole) -> Vec<
             role,
             format!("The {name} event's publication expects no ballot boxes"),
         ));
+    } else {
+        // An election that took voting with no box to seal proves nothing.
+        for election in &exercised {
+            if !tested
+                .expected_boxes
+                .iter()
+                .any(|(id, _)| *id == election.election_id)
+            {
+                findings.push(
+                    ReadinessFinding::new(
+                        NoExpectedBoxes,
+                        role,
+                        format!(
+                            "Election {} of the {name} event took voting, but no published or stored ballot names a ballot box of it",
+                            election.election_id
+                        ),
+                    )
+                    .election(&election.election_id),
+                );
+            }
+        }
     }
     let mut unsealed: BTreeMap<&str, usize> = BTreeMap::new();
     for (election, _) in tested.expected_boxes.difference(&tested.sealed_boxes) {
@@ -787,7 +988,7 @@ pub fn evaluate(evidence: ReadinessEvidence, checked_at: String) -> ReadinessRep
         (CheckKind::OfficialZero, official_zero_findings(official),
             "The official event has never opened voting and holds no ballots or tally sessions"),
         (CheckKind::TestedFinished, tested_finished_findings(tested),
-            "The complete tested publication matches its signed manifest, every voting channel is closed and every expected ballot box is sealed"),
+            "Every published tested ballot is a signed design of its Post, and each tested election that opened voting is closed with its ballot boxes sealed"),
     ];
     let checks: Vec<ReadinessCheck> = facts
         .into_iter()
@@ -1324,5 +1525,340 @@ pub(crate) mod tests {
         let mut value = evidence();
         value["official"]["voters"]["declared_sha256"] = Value::Null;
         assert!(!check(value).passed);
+    }
+
+    fn status(value: Value) -> ElectionStatus {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// Every channel enabled.
+    fn all_channels() -> VotingChannels {
+        VotingChannels {
+            online: Some(true),
+            kiosk: Some(true),
+            telephone: Some(true),
+            paper: Some(true),
+            early_voting: Some(true),
+        }
+    }
+
+    /// Only ONLINE enabled.
+    fn online_only() -> VotingChannels {
+        VotingChannels {
+            online: Some(true),
+            kiosk: Some(false),
+            telephone: Some(false),
+            paper: Some(false),
+            early_voting: Some(false),
+        }
+    }
+
+    #[test]
+    fn only_positive_evidence_of_its_own_says_an_election_took_voting() {
+        use ElectionActivity::*;
+        let all = all_channels();
+        let activity = |status: &ElectionStatus, seal_at_close: bool| {
+            election_activity(Some(status), &all, false, seal_at_close)
+        };
+        let at = "2026-10-13T10:00:00Z";
+        let untouched = status(json!({}));
+        assert_eq!(activity(&untouched, true), Untouched);
+        // Cast or received ballots, whatever its status says.
+        assert_eq!(
+            election_activity(Some(&untouched), &all, true, true),
+            Exercised
+        );
+        for prefix in ["", "kiosk_", "early_", "telephone_"] {
+            let dates = format!("{prefix}voting_period_dates");
+            let state = format!("{prefix}voting_status");
+            for current in ["OPEN", "PAUSED"] {
+                let open = status(json!({state.clone(): current}));
+                assert_eq!(activity(&open, true), Exercised);
+            }
+            for date in [
+                "first_started_at",
+                "last_started_at",
+                "first_paused_at",
+                "last_paused_at",
+            ] {
+                let ran = status(json!({
+                    state.clone(): "CLOSED", dates.clone(): {date: at, "last_stopped_at": at}
+                }));
+                assert_eq!(activity(&ran, true), Exercised, "{prefix}{date}");
+                // A start or pause on a channel still NOT_STARTED is a
+                // history no writer produces: it proves nothing.
+                let invalid = status(json!({dates.clone(): {date: at}}));
+                assert_eq!(activity(&invalid, true), Indeterminate, "{prefix}{date}");
+            }
+            // Seal at close closes a channel that never started directly:
+            // it took no ballot.
+            let closed_unstarted = status(json!({
+                state.clone(): "CLOSED", dates.clone(): {"first_stopped_at": at, "last_stopped_at": at}
+            }));
+            assert_eq!(activity(&closed_unstarted, true), Untouched);
+            // Without Seal at close no writer closes it that way.
+            assert_eq!(activity(&closed_unstarted, false), Indeterminate);
+            // A close with no stop date, or a stop on a channel that never
+            // started, is not what the lifecycle writes.
+            let undated = status(json!({state.clone(): "CLOSED"}));
+            assert_eq!(activity(&undated, true), Indeterminate);
+            let stopped = status(json!({dates.clone(): {"last_stopped_at": at}}));
+            assert_eq!(activity(&stopped, true), Indeterminate);
+        }
+        // Scheduled lifecycle windows are configuration, not voting (the
+        // election's scheduled dates aren't even an input).
+        let scheduled = status(json!({"lifecycle_windows": {}}));
+        assert_eq!(activity(&scheduled, true), Untouched);
+        let scheduled = status(json!({"lifecycle_windows": {"TEST_VOTING": "CLOSED"}}));
+        assert_eq!(activity(&scheduled, true), Untouched);
+    }
+
+    #[test]
+    fn a_missing_status_without_ballots_is_indeterminate_not_untouched() {
+        use ElectionActivity::*;
+        // The importer writes every election NOT_STARTED: no status at all is
+        // a history readiness can't verify, whatever the seal policy.
+        for seal_at_close in [true, false] {
+            assert_eq!(
+                election_activity(None, &all_channels(), false, seal_at_close),
+                Indeterminate
+            );
+        }
+        // Ballots are positive evidence: it took voting, and its close
+        // (`voting_closed`) can't be proven without a status.
+        assert_eq!(
+            election_activity(None, &all_channels(), true, true),
+            Exercised
+        );
+    }
+
+    #[test]
+    fn a_history_on_a_channel_the_seal_ignores_proves_no_voting() {
+        use ElectionActivity::*;
+        let at = "2026-10-13T10:00:00Z";
+        // ONLINE closed directly; KIOSK, not enabled, CLOSED with a later
+        // start but no first start: the seal doesn't count KIOSK, so its
+        // history would let an untested election read as closed.
+        let contradictory = status(json!({
+            "voting_status": "CLOSED",
+            "voting_period_dates": {"first_stopped_at": at, "last_stopped_at": at},
+            "kiosk_voting_status": "CLOSED",
+            "kiosk_voting_period_dates": {"last_started_at": at, "last_stopped_at": at}
+        }));
+        assert_eq!(
+            election_activity(Some(&contradictory), &online_only(), false, true),
+            Indeterminate
+        );
+        // The same history where the election enables KIOSK is counted.
+        assert_eq!(
+            election_activity(Some(&contradictory), &all_channels(), false, true),
+            Exercised
+        );
+        // A first start on a channel it doesn't enable still counts for the
+        // seal, so it is evidence the seal then holds to its close.
+        let ran = status(json!({
+            "kiosk_voting_status": "CLOSED",
+            "kiosk_voting_period_dates": {"first_started_at": at, "last_stopped_at": at}
+        }));
+        assert_eq!(
+            election_activity(Some(&ran), &online_only(), false, true),
+            Exercised
+        );
+    }
+
+    /// The tested event of [`evidence`] with a second election.
+    fn with_sibling(sibling: Value) -> Value {
+        let mut value = evidence();
+        value["tested"]["elections"] = json!([
+            {"election_id": "election-tested", "status": {}, "activity": "exercised", "voting_closed": true},
+            sibling
+        ]);
+        value
+    }
+
+    #[test]
+    fn an_untouched_sibling_needs_no_close_and_no_seal() {
+        let value = with_sibling(json!({
+            "election_id": "untouched", "status": {}, "activity": "untouched"
+        }));
+        let report = check(value);
+        assert!(report.passed, "{:#?}", report.checks);
+    }
+
+    #[test]
+    fn a_known_not_started_sibling_of_a_complete_test_passes() {
+        let at = "2026-10-13T10:00:00Z";
+        for sibling in [
+            json!({}),
+            json!({"voting_status": "CLOSED", "voting_period_dates": {
+                "first_stopped_at": at, "last_stopped_at": at
+            }}),
+        ] {
+            let activity =
+                election_activity(Some(&status(sibling.clone())), &all_channels(), false, true);
+            assert_eq!(activity, ElectionActivity::Untouched);
+            let value = with_sibling(json!({
+                "election_id": "sibling", "status": sibling, "activity": activity
+            }));
+            let report = check(value);
+            assert!(report.passed, "{:#?}", report.checks);
+        }
+    }
+
+    /// The election-scoped findings of `report` naming an unverifiable
+    /// lifecycle.
+    fn unverifiable(report: &ReadinessReport) -> Vec<String> {
+        findings(report, CheckKind::TestedFinished)
+            .iter()
+            .filter(|finding| {
+                finding.code == FindingCode::StatusMissing
+                    && finding.values.get("lifecycle").map(String::as_str)
+                        == Some(LIFECYCLE_UNVERIFIABLE)
+            })
+            .filter_map(|finding| finding.election_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_sibling_without_status_or_ballots_is_reported_unverifiable() {
+        // NULL status, no ballot: paired with a closed and sealed election
+        // that took voting, it still can't pass.
+        let activity = election_activity(None, &all_channels(), false, true);
+        assert_eq!(activity, ElectionActivity::Indeterminate);
+        let value = with_sibling(json!({
+            "election_id": "imported", "status": null, "activity": activity
+        }));
+        let report = check(value);
+        assert!(!report.passed);
+        assert_eq!(unverifiable(&report), ["imported"]);
+        // It is never said to have opened voting, nor to need a seal.
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        // With ballots stored and no status it took voting, but it is not
+        // safely closed: the snapshot can't prove its close (`voting_closed`
+        // false) and its ballot box stays expected.
+        let activity = election_activity(None, &all_channels(), true, true);
+        assert_eq!(activity, ElectionActivity::Exercised);
+        let mut value = with_sibling(json!({
+            "election_id": "imported", "status": null,
+            "activity": activity, "voting_closed": false
+        }));
+        value["tested"]["expected_boxes"] =
+            json!([["election-tested", "area"], ["imported", "area"]]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        assert!(!report.passed);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.code == FindingCode::ChannelsOpen
+                    && finding.election_id.as_deref() == Some("imported")),
+            "{found:#?}"
+        );
+        // Unverifiable elections alone never count as one that took voting.
+        let unknown = election_activity(None, &all_channels(), false, true);
+        let mut value = evidence();
+        value["tested"]["elections"] = json!([
+            {"election_id": "a", "status": null, "activity": unknown},
+            {"election_id": "b", "status": {"voting_status": "CLOSED"}, "activity": unknown}
+        ]);
+        value["tested"]["expected_boxes"] = json!([]);
+        value["tested"]["sealed_boxes"] = json!([]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        assert!(!report.passed);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.code == FindingCode::NoElectionVoted),
+            "{found:#?}"
+        );
+        assert_eq!(unverifiable(&report), ["a", "b"]);
+        assert!(!found
+            .iter()
+            .any(|finding| finding.code == FindingCode::ChannelsOpen));
+    }
+
+    #[test]
+    fn an_election_that_took_voting_must_be_closed_and_sealed() {
+        // Opened and not closed (or its deadline not reached).
+        let mut value = with_sibling(json!({
+            "election_id": "opened", "status": {"voting_status": "OPEN"},
+            "activity": "exercised", "voting_closed": false
+        }));
+        value["tested"]["expected_boxes"] =
+            json!([["election-tested", "area"], ["opened", "area"]]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        let open = findings(&report, CheckKind::TestedFinished);
+        let open = open
+            .iter()
+            .find(|finding| finding.code == FindingCode::ChannelsOpen)
+            .unwrap();
+        assert_eq!(open.election_id.as_deref(), Some("opened"));
+        // Closed, but its box is not sealed.
+        let mut value = with_sibling(json!({
+            "election_id": "closed", "status": {}, "activity": "exercised", "voting_closed": true
+        }));
+        value["tested"]["expected_boxes"] =
+            json!([["election-tested", "area"], ["closed", "area"]]);
+        let report = check(value);
+        let unsealed = findings(&report, CheckKind::TestedFinished);
+        assert_eq!(unsealed.len(), 1, "{unsealed:#?}");
+        assert_eq!(unsealed[0].code, FindingCode::BoxesUnsealed);
+        assert_eq!(unsealed[0].election_id.as_deref(), Some("closed"));
+        // Took voting with no box expected for it at all.
+        let value = with_sibling(json!({
+            "election_id": "boxless", "status": {}, "activity": "exercised", "voting_closed": true
+        }));
+        let report = check(value);
+        let boxless = findings(&report, CheckKind::TestedFinished);
+        assert_eq!(boxless.len(), 1, "{boxless:#?}");
+        assert_eq!(boxless[0].code, FindingCode::NoExpectedBoxes);
+        assert_eq!(boxless[0].election_id.as_deref(), Some("boxless"));
+    }
+
+    #[test]
+    fn no_election_that_took_voting_is_never_a_pass() {
+        let mut value = evidence();
+        value["tested"]["elections"] = json!([
+            {"election_id": "a", "status": {}, "activity": "untouched"},
+            {"election_id": "b", "status": {}, "activity": "untouched"}
+        ]);
+        value["tested"]["expected_boxes"] = json!([]);
+        value["tested"]["sealed_boxes"] = json!([]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        assert!(!report.passed);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.code == FindingCode::NoElectionVoted),
+            "{found:#?}"
+        );
+        // Elections from a report written before readiness told them apart
+        // all count, as they always did.
+        let mut value = evidence();
+        value["tested"]["elections"] = json!([
+            {"election_id": "election-tested", "status": {}},
+            {"election_id": "legacy", "status": {}}
+        ]);
+        assert!(!check(value).passed);
+    }
+
+    #[test]
+    fn a_publication_mismatch_says_why() {
+        let mut value = evidence();
+        value["tested"]["publication"]["matches_manifest"] = json!(false);
+        value["tested"]["publication"]["design_problems"] = json!(["East in post is not approved"]);
+        let report = check(value);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert_eq!(found[0].code, FindingCode::PublicationMismatch);
+        assert!(found[0].message.contains("East in post"), "{found:#?}");
+        assert!(found[0].values["problems"].contains("East in post"));
+        assert!(!found[0].message.contains("every design"));
     }
 }

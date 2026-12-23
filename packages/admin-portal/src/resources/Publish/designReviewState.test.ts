@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {designReviewState} from "./designReviewState"
+import {designReviewState, isDesignPublishedOnly} from "./designReviewState"
 import type {IDesignReview} from "@/queries/CheckBallotPublicationDesign"
 
 const signed = (approved: boolean, mismatches: string[] = []) => ({
@@ -53,5 +53,19 @@ describe("designReviewState", () => {
         expect(designReviewState(review({published: true, official_keys: true})).notForVoting).toBe(
             false
         )
+    })
+})
+
+describe("isDesignPublishedOnly", () => {
+    it("marks a design publication until a normal Publish supersedes it", () => {
+        expect(isDesignPublishedOnly({design_published_at: "2026-12-01T10:00:00Z"})).toBe(true)
+        expect(
+            isDesignPublishedOnly({
+                design_published_at: "2026-12-01T10:00:00Z",
+                published_at: "2026-12-02T10:00:00Z",
+            })
+        ).toBe(false)
+        expect(isDesignPublishedOnly({published_at: "2026-12-02T10:00:00Z"})).toBe(false)
+        expect(isDesignPublishedOnly({})).toBe(false)
     })
 })

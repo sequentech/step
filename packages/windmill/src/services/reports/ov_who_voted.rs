@@ -14,9 +14,14 @@
 //!   they voted there (pseudonymous events). A voter who revoted is listed
 //!   once. Pending ballots (awaiting an external confirmation) and rejected
 //!   ones are not accepted votes; the tally does not count them either.
-//! - The list shows who voted, never when or how: no ballot time, channel,
-//!   content or ballot ID is read. 2025's "Date voted" column is gone
-//!   (VOTE-PRIVACY: a voted list never shows ballot times).
+//! - Each voter's date voted is when their first accepted ballot in the Post
+//!   was accepted, in the Post's timezone: 2025's "Date voted" column, back
+//!   by decision (meta#15796) over the earlier VOTE-PRIVACY removal. No
+//!   ballot channel, content or ID is read. A pseudonymous event's voters
+//!   have no date voted (`-`): see `NO_DATE`.
+//! - Every Post's list leaves out the TEST elections (ERT test twins,
+//!   `annotations.test_copy_of`): a rehearsal ballot is not a vote, and its
+//!   time never dates a voter.
 //! - The voters, their areas and the counts are read once per generation, so
 //!   the PDF and the CSV list the same rows.
 //! - A large list renders its PDF in batches, one PDF each, in a ZIP.
@@ -27,17 +32,24 @@ use super::report_variables::{
     ExecutionAnnotations,
 };
 use super::template_renderer::*;
+use super::transmission_report::{country_area_ids, event_annotated_areas};
 use super::utils::defuse_formula;
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::reports::{ReportFormat, ReportType};
 use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
-use crate::services::ballot_box_reads::get_event_ballot_box;
+use crate::services::ballot_box_reads::{
+    ballot_box_time, first_accepted_ballots, get_event_ballot_box,
+};
 use crate::services::election_dates::get_election_dates;
+use crate::services::election_event_status::is_test_copy;
 use crate::services::reports::activity_log::csv_export_writer;
+use crate::services::time_zones::election_time_zone;
 use crate::services::users::count_keycloak_enabled_voters_of_areas;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
+use chrono::SecondsFormat;
+use chrono_tz::Tz;
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::privacy::BallotIdentity;
 use sequent_core::ballot::StringifiedPeriodDates;
@@ -48,10 +60,11 @@ use sequent_core::types::hasura::core::{Area, Election};
 use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tokio::sync::OnceCell;
 use tracing::instrument;
+use uuid::Uuid;
 
 /// Keycloak user attributes the list reads besides the account's own names.
 const MIDDLE_NAME_ATTR_NAME: &str = "middleName";
@@ -60,12 +73,18 @@ const SUFFIX_ATTR_NAME: &str = "suffix";
 const VOTER_LOOKUP_BATCH: usize = 1000;
 /// The name of an area without one.
 const NO_AREA: &str = "-";
+/// The date voted of a voter in a pseudonymous event. Its ballots are stored
+/// under pseudonyms, and the participation flags that name its voters carry
+/// no time: putting a ballot's time next to a voter's name is the link the
+/// pseudonymous mode exists to prevent, so the list never makes it.
+pub const NO_DATE: &str = "-";
 
 /// The columns of the CSV, in order. Recovered from the 2025 PDF's columns
-/// (No., Name, ID) and the Post and area each list was printed for; the date
-/// voted is left out on purpose. COMELEC's database schema for this file is
-/// an open decision (VOTE-REPORTS D3): these are not that schema.
-pub const CSV_COLUMNS: [&str; 13] = [
+/// (No., Name, ID, Date voted) and the Post and area each list was printed
+/// for; the date voted is last, so that the earlier columns keep their
+/// places. COMELEC's database schema for this file is an open decision
+/// (VOTE-REPORTS D3): these are not that schema.
+pub const CSV_COLUMNS: [&str; 14] = [
     "election_id",
     "election_external_id",
     "election",
@@ -79,6 +98,7 @@ pub const CSV_COLUMNS: [&str; 13] = [
     "suffix",
     "username",
     "record",
+    "date_voted",
 ];
 
 /// A voter who voted, as the Keycloak account names them.
@@ -115,6 +135,11 @@ pub struct PostInput {
     pub voter_ids: Vec<String>,
     /// Their accounts; a voter whose account is gone has none.
     pub records: HashMap<String, VoterRecord>,
+    /// When each voter's first accepted ballot in the Post was accepted, as
+    /// RFC 3339 in the Post's timezone. A pseudonymous event has none.
+    pub dates_voted: HashMap<String, String>,
+    /// The Post's IANA timezone.
+    pub time_zone: String,
 }
 
 /// One listed voter.
@@ -130,6 +155,14 @@ pub struct ListedVoter {
     pub username: String,
     /// The ballot box names a voter whose account no longer exists.
     pub record_missing: bool,
+    /// When the voter's first accepted ballot in the Post was accepted, as
+    /// RFC 3339 in the Post's timezone; `NO_DATE` in a pseudonymous event.
+    #[serde(default = "no_date")]
+    pub date_voted: String,
+}
+
+fn no_date() -> String {
+    NO_DATE.to_string()
 }
 
 /// An area's part of a Post's list. The field names are 2025's, so the
@@ -152,6 +185,14 @@ pub struct UserDataArea {
     /// Registered (enabled) voters of the area, and those who voted with an
     /// account disabled since.
     pub total: i64,
+    /// The template's "No. of EBs with Voting Privilege who voted": see
+    /// `voted_by_privilege`.
+    #[serde(default)]
+    pub voting_privilege_voted: i64,
+    /// The Post's IANA timezone, for printing its voters' dates in it:
+    /// `{{datetime_zone date_voted ../time_zone style="plain"}}`.
+    #[serde(default)]
+    pub time_zone: String,
     /// The rows of the area this document prints, `first`..=`last` of `voted`.
     pub first: usize,
     pub last: usize,
@@ -177,6 +218,9 @@ pub enum ListScope {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct UserData {
     pub scope: ListScope,
+    /// The country whose areas each Post lists; every area when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
     pub posts: Vec<PostSummary>,
     pub areas: Vec<UserDataArea>,
     /// Voters listed, across every Post.
@@ -206,6 +250,8 @@ pub struct SystemData {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VotedList {
     pub scope: Option<ListScope>,
+    /// The country whose areas each Post lists; every area when unset.
+    pub country: Option<String>,
     pub posts: Vec<PostSummary>,
     pub areas: Vec<UserDataArea>,
 }
@@ -238,6 +284,67 @@ pub fn post_name(annotation: &str, title: &str) -> String {
         "" | NO_AREA => title.to_string(),
         post => post.to_string(),
     }
+}
+
+/// An election's Post name (`post_name`).
+pub async fn election_post_name(election: &Election) -> Result<String> {
+    let language = election.get_default_language();
+    let title = election
+        .get_alias(&language)
+        .unwrap_or_else(|| election.get_name(&language));
+    Ok(post_name(
+        &extract_election_data(election).await?.post,
+        &title,
+    ))
+}
+
+/// The Posts every Post's list covers: the event's elections without their
+/// TEST elections (ERT test twins, by `is_test_copy`). A twin is its Post's
+/// rehearsal: its ballots are not votes, and listing it would list the Post
+/// twice.
+pub fn listed_posts(elections: Vec<Election>) -> Vec<Election> {
+    elections
+        .into_iter()
+        .filter(|election| !is_test_copy(election))
+        .collect()
+}
+
+/// Each voter's date voted: when their first accepted ballot in the Post was
+/// accepted (`first_accepted_ballots`), as RFC 3339 in the Post's timezone,
+/// so a template that prints the date as given prints the Post's date.
+pub fn dates_voted(first_accepted: &[(String, i64)], zone: Tz) -> Result<HashMap<String, String>> {
+    first_accepted
+        .iter()
+        .map(|(voter_id, micros)| {
+            let accepted_at = ballot_box_time(*micros)?.with_timezone(&zone);
+            Ok((
+                voter_id.clone(),
+                accepted_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            ))
+        })
+        .collect()
+}
+
+/// The template's "No. of EBs with Voting Privilege who voted" for a list of
+/// the Post's voters: those who voted at the Post without being registered
+/// there, whose account was found and carries none of the Post's areas.
+///
+/// A proposed reading, pending confirmation (meta#15796): no COMELEC document
+/// defines the line. Electoral board members may vote where they serve
+/// instead of where they are registered (BP 881 section 169; RA 9189 section
+/// 26 as amended by RA 10590), and a vote outside the voter's own areas is
+/// what that privilege allows. A voter whose account is gone is not counted:
+/// nothing says where they were registered.
+pub fn voted_by_privilege(post_areas: &[(String, String)], voters: &[VoterRecord]) -> i64 {
+    voters
+        .iter()
+        .filter(|voter| {
+            voter.found
+                && !post_areas
+                    .iter()
+                    .any(|(area_id, _)| voter.area_ids.contains(area_id))
+        })
+        .count() as i64
 }
 
 /// One Post's areas with their voters. A voter is listed in the first of
@@ -276,6 +383,7 @@ pub fn post_areas(input: &PostInput) -> Vec<UserDataArea> {
         let disabled_voted = voters.iter().filter(|voter| !voter.enabled).count() as i64;
         let registered = input.registered.get(area_id).copied().unwrap_or(0);
         let enabled_voted = voted - disabled_voted;
+        let voting_privilege_voted = voted_by_privilege(&areas, &voters);
         UserDataArea {
             election_id: input.election_id.clone(),
             election_external_id: input.election_external_id.clone(),
@@ -287,6 +395,8 @@ pub fn post_areas(input: &PostInput) -> Vec<UserDataArea> {
             voted,
             not_voted: (registered - enabled_voted).max(0),
             total: registered.max(enabled_voted) + disabled_voted,
+            voting_privilege_voted,
+            time_zone: input.time_zone.clone(),
             first: usize::from(!voters.is_empty()),
             last: voters.len(),
             voters: voters
@@ -295,6 +405,11 @@ pub fn post_areas(input: &PostInput) -> Vec<UserDataArea> {
                 .map(|(index, voter)| ListedVoter {
                     number: index + 1,
                     record_missing: !voter.found,
+                    date_voted: input
+                        .dates_voted
+                        .get(&voter.voter_id)
+                        .cloned()
+                        .unwrap_or_else(no_date),
                     last_name: voter.last_name,
                     first_name: voter.first_name,
                     middle_name: voter.middle_name,
@@ -348,6 +463,30 @@ impl VotedList {
         list
     }
 
+    /// The list of a `country`'s areas (`kept`) in each Post: the Post's
+    /// other areas and its voters in none of its areas are left out, and so
+    /// are the Posts without an area of the country.
+    pub fn of_country(mut self, country: &str, kept: &HashSet<String>) -> Result<Self> {
+        self.areas.retain(|area| kept.contains(&area.area_id));
+        let areas = &self.areas;
+        self.posts.retain_mut(|post| {
+            let post_areas: Vec<&UserDataArea> = areas
+                .iter()
+                .filter(|area| area.election_id == post.election_id)
+                .collect();
+            post.voted = post_areas.iter().map(|area| area.voted).sum();
+            post.areas = post_areas.len();
+            !post_areas.is_empty()
+        });
+        if self.posts.is_empty() {
+            return Err(anyhow!(
+                "No area of country {country} in the report's Posts"
+            ));
+        }
+        self.country = Some(country.to_string());
+        Ok(self)
+    }
+
     /// Voters listed across every Post: the rows of the CSV.
     pub fn rows(&self) -> i64 {
         self.areas.iter().map(|area| area.voted).sum()
@@ -384,10 +523,10 @@ impl VotedList {
     }
 
     /// The CSV's rows: one per listed voter, in the PDF's order.
-    pub fn csv_records(&self) -> impl Iterator<Item = [String; 13]> + '_ {
+    pub fn csv_records(&self) -> impl Iterator<Item = [String; 14]> + '_ {
         self.areas.iter().flat_map(|area| {
             area.voters.iter().map(move |voter| {
-                [
+                let mut row = [
                     area.election_id.clone(),
                     area.election_external_id.clone(),
                     area.election_title.clone(),
@@ -406,8 +545,13 @@ impl VotedList {
                         "found"
                     }
                     .to_string(),
+                    String::new(),
                 ]
-                .map(|cell| defuse_formula(&cell))
+                .map(|cell| defuse_formula(&cell));
+                // The list's own RFC 3339 text or `NO_DATE`, never a voter's:
+                // written as it is, so a dash stays a dash.
+                row[13] = voter.date_voted.clone();
+                row
             })
         })
     }
@@ -547,7 +691,8 @@ impl OVUsersWhoVotedTemplate {
         }
     }
 
-    /// The Posts the list covers: the report's, or every Post of the event.
+    /// The Posts the list covers: the report's, as it names it, or every Post
+    /// of the event (`listed_posts`).
     async fn posts(&self, hasura_transaction: &Transaction<'_>) -> Result<Vec<Election>> {
         match &self.ids.election_id {
             Some(election_id) => Ok(vec![get_election_by_id(
@@ -560,13 +705,15 @@ impl OVUsersWhoVotedTemplate {
             .context("Error reading the report's election")?
             .ok_or_else(|| anyhow!("The report's election {election_id} does not exist"))?]),
             None => {
-                let elections = get_elections(
-                    hasura_transaction,
-                    &self.ids.tenant_id,
-                    &self.ids.election_event_id,
-                )
-                .await
-                .context("Error reading the event's elections")?;
+                let elections = listed_posts(
+                    get_elections(
+                        hasura_transaction,
+                        &self.ids.tenant_id,
+                        &self.ids.election_event_id,
+                    )
+                    .await
+                    .context("Error reading the event's elections")?,
+                );
                 if elections.is_empty() {
                     return Err(anyhow!("The election event has no elections to list"));
                 }
@@ -594,6 +741,8 @@ impl OVUsersWhoVotedTemplate {
     ) -> Result<VotedList> {
         let tenant_id = &self.ids.tenant_id;
         let event_id = &self.ids.election_event_id;
+        let tenant_uuid = Uuid::parse_str(tenant_id).context("Invalid tenant ID")?;
+        let event_uuid = Uuid::parse_str(event_id).context("Invalid election event ID")?;
         let realm = get_event_realm(tenant_id, event_id);
         let elections = self.posts(hasura_transaction).await?;
         let scheduled_events =
@@ -642,13 +791,21 @@ impl OVUsersWhoVotedTemplate {
                 .await?;
                 registered.insert(area.id.clone(), i64::try_from(count)?);
             }
-            // Who voted: never when, how or with which ballot. Pseudonymous
-            // events name their voters only through the participation flags.
+            // Who voted and when, never how or with which ballot.
+            // Pseudonymous events name their voters only through the
+            // participation flags, which carry no time (`NO_DATE`).
             let accepted = store
                 .participation(event_id, Some(election.id.as_str()), None)
                 .await?
                 .voters;
-            let (mut voter_ids, flagged) = if pseudonymous {
+            let zone = election_time_zone(
+                hasura_transaction,
+                tenant_uuid,
+                event_uuid,
+                Uuid::parse_str(&election.id).context("Invalid election ID")?,
+            )
+            .await?;
+            let (mut voter_ids, flagged, dates_voted) = if pseudonymous {
                 (
                     store
                         .participating_voters(event_id, Some(election.id.as_str()))
@@ -656,11 +813,18 @@ impl OVUsersWhoVotedTemplate {
                     store
                         .privacy_participation_count(event_id, Some(election.id.as_str()))
                         .await?,
+                    HashMap::new(),
                 )
             } else {
+                let first_accepted =
+                    first_accepted_ballots(&store.client().await?, event_id, &election.id).await?;
                 (
-                    store.accepted_voters(event_id, &election.id).await?,
+                    first_accepted
+                        .iter()
+                        .map(|(voter_id, _)| voter_id.clone())
+                        .collect(),
                     accepted,
+                    dates_voted(&first_accepted, zone)?,
                 )
             };
             voter_ids.sort();
@@ -685,9 +849,28 @@ impl OVUsersWhoVotedTemplate {
                 registered,
                 voter_ids,
                 records,
+                dates_voted,
+                time_zone: zone.name().to_string(),
             });
         }
-        Ok(VotedList::build(self.scope(), posts))
+        let list = VotedList::build(self.scope(), posts);
+        let country = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options
+            .country;
+        let areas = match country.as_deref() {
+            Some(_) => event_annotated_areas(hasura_transaction, tenant_id, event_id).await?,
+            None => vec![],
+        };
+        let kept = country_area_ids(country.as_deref(), &areas)?;
+        match (country, kept) {
+            (Some(country), Some(kept)) => {
+                list.of_country(country.trim(), &kept.into_iter().collect())
+            }
+            _ => Ok(list),
+        }
     }
 
     async fn user_data(
@@ -699,6 +882,7 @@ impl OVUsersWhoVotedTemplate {
         let app_version = get_app_version();
         Ok(UserData {
             scope: self.scope(),
+            country: list.country.clone(),
             posts: list.posts.clone(),
             areas,
             voted_total: list.rows(),
@@ -901,8 +1085,23 @@ mod tests {
                 .into_iter()
                 .map(|voter| (voter.voter_id.clone(), voter))
                 .collect(),
+            dates_voted: HashMap::new(),
+            time_zone: "UTC".to_string(),
         }
     }
+
+    fn render(template: &str, data: serde_json::Value) -> String {
+        sequent_core::services::reports::render_template_text(
+            template,
+            data.as_object().unwrap().clone(),
+        )
+        .unwrap()
+    }
+
+    /// 16:30 UTC on 5 December 2026: already the 6th in Manila.
+    const LATE_EVENING_UTC: i64 = 1_796_488_200_000_000;
+    /// 00:00 UTC on 6 December 2026.
+    const MIDNIGHT_UTC: i64 = 1_796_515_200_000_000;
 
     fn names(area: &UserDataArea) -> Vec<(usize, &str)> {
         area.voters
@@ -958,6 +1157,56 @@ mod tests {
         assert!(list.areas[2].voters.is_empty());
         assert_eq!((list.areas[2].first, list.areas[2].last), (0, 0));
         assert_eq!(list.rows(), 4);
+    }
+
+    /// TOR 6.6.4: the list of one country's areas in each Post, and the
+    /// Posts that have one.
+    #[test]
+    fn a_country_s_list_keeps_its_areas_in_each_post() {
+        let list = VotedList::build(
+            ListScope::AllPosts,
+            vec![
+                post(
+                    "p1",
+                    "Alpha",
+                    &[("jp-1", "Tokyo"), ("kr-1", "Seoul")],
+                    vec![
+                        voter("v1", "Abad", "María", "jp-1"),
+                        voter("v2", "Santos", "José", "kr-1"),
+                        voter("v3", "Reyes", "Ana", "elsewhere"),
+                    ],
+                ),
+                post(
+                    "p2",
+                    "Zeta",
+                    &[("ae-1", "Dubai")],
+                    vec![voter("v4", "Cruz", "Juan", "ae-1")],
+                ),
+            ],
+        );
+        let japan: HashSet<String> = ["jp-1".to_string()].into_iter().collect();
+        let kept = list.clone().of_country("Japan", &japan).unwrap();
+        assert_eq!(kept.country.as_deref(), Some("Japan"));
+        assert_eq!(
+            kept.posts
+                .iter()
+                .map(|post| (post.election_title.as_str(), post.voted, post.areas))
+                .collect::<Vec<_>>(),
+            [("Alpha", 1, 1)]
+        );
+        assert_eq!(
+            kept.areas
+                .iter()
+                .map(|area| area.area_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Tokyo"]
+        );
+        assert_eq!(names(&kept.areas[0]), [(1, "Abad")]);
+        assert_eq!(kept.rows(), 1);
+
+        let nowhere: HashSet<String> = ["fr-1".to_string()].into_iter().collect();
+        assert!(list.clone().of_country("France", &nowhere).is_err());
+        assert_eq!(list.country, None);
     }
 
     #[test]
@@ -1129,7 +1378,8 @@ mod tests {
                 "李",
                 "'@sum",
                 "user-v1",
-                "found"
+                "found",
+                "-"
             ]
         );
         // Quotes and commas are quoted the RFC 4180 way.
@@ -1164,7 +1414,7 @@ mod tests {
             vec![post("p1", "Alpha", &[("a1", "North")], vec![nameless])],
         );
         assert!(!list.areas[0].voters[0].record_missing);
-        assert!(csv(&list).trim_end().ends_with(",found"));
+        assert!(csv(&list).trim_end().ends_with(",found,-"));
     }
 
     #[test]
@@ -1195,6 +1445,16 @@ mod tests {
         let one = draw(ListScope::Post, list.page(2, 2));
         assert!(one.contains("One Post"));
         assert!(one.contains("Continued: rows 3 to 3 of 3"));
+        assert!(!one.contains("Country:"));
+
+        let data = serde_json::json!({"scope": ListScope::AllPosts, "country": "Japan",
+            "posts": [], "areas": [], "voted_total": 0, "execution_annotations": {}});
+        let japan = sequent_core::services::reports::render_template_text(
+            &template,
+            data.as_object().unwrap().clone(),
+        )
+        .unwrap();
+        assert!(japan.contains("Country: Japan"));
     }
 
     #[test]
@@ -1218,33 +1478,187 @@ mod tests {
     }
 
     #[test]
-    fn a_2025_template_still_draws_without_the_date_voted() {
-        // The 2025 default printed each voter's date voted; the data no
-        // longer has it, and the template still draws, the cell empty.
-        let template = r#"{{#each areas}}{{#each voters}}<td>{{last_name}}</td><td>{{username}}</td><td>{{datetime_zone date_voted output_format="%B %d, %Y"}}</td>{{/each}}<td>{{voting_privilege_voted}}</td>{{/each}}"#;
-        let list = three_areas();
-        let data = serde_json::json!({"areas": list.areas});
-        let rendered = sequent_core::services::reports::render_template_text(
-            template,
-            data.as_object().unwrap().clone(),
-        )
-        .unwrap();
-        assert!(rendered.contains("<td>A1</td><td>user-v1</td>"));
+    fn a_voter_is_dated_by_their_first_accepted_ballot_in_the_posts_timezone() {
+        let first = [
+            ("v1".to_string(), LATE_EVENING_UTC),
+            ("v2".to_string(), MIDNIGHT_UTC),
+        ];
+        let manila = dates_voted(&first, chrono_tz::Asia::Manila).unwrap();
+        assert_eq!(manila.len(), 2);
+        assert_eq!(manila["v1"], "2026-12-06T00:30:00+08:00");
+        assert_eq!(manila["v2"], "2026-12-06T08:00:00+08:00");
+        let utc = dates_voted(&first, chrono_tz::UTC).unwrap();
+        assert_eq!(utc["v1"], "2026-12-05T16:30:00Z");
+        assert!(dates_voted(&[("v1".to_string(), i64::MAX)], chrono_tz::UTC).is_err());
     }
 
     #[test]
-    fn neither_format_names_a_ballot_time_or_choice() {
+    fn each_listed_voter_carries_their_date_voted_and_one_without_it_a_dash() {
+        let mut input = post(
+            "p1",
+            "Alpha",
+            &[("a1", "North")],
+            vec![
+                voter("v1", "Abad", "x", "a1"),
+                voter("v2", "Bello", "x", "a1"),
+            ],
+        );
+        input.dates_voted =
+            HashMap::from([("v1".to_string(), "2026-12-06T00:30:00+08:00".to_string())]);
+        let list = VotedList::build(ListScope::Post, vec![input]);
+        let dates: Vec<&str> = list.areas[0]
+            .voters
+            .iter()
+            .map(|voter| voter.date_voted.as_str())
+            .collect();
+        assert_eq!(dates, ["2026-12-06T00:30:00+08:00", NO_DATE]);
+        let text = csv(&list);
+        let mut reader = csv::Reader::from_reader(text.as_bytes());
+        let rows: Vec<csv::StringRecord> = reader.records().map(Result::unwrap).collect();
+        assert_eq!(&rows[0][13], "2026-12-06T00:30:00+08:00");
+        assert_eq!(&rows[1][13], "-", "the list's own dash is not quoted");
+    }
+
+    #[test]
+    fn a_pseudonymous_events_voters_are_listed_with_a_dash_for_the_date() {
+        // Its participation flags carry no time, so `read_list` gives no
+        // dates: every voter is listed, none dated.
+        let list = three_areas();
+        assert!(list
+            .areas
+            .iter()
+            .flat_map(|area| &area.voters)
+            .all(|voter| voter.date_voted == NO_DATE));
+        let rendered = render(
+            r#"{{#each areas}}{{#each voters}}[{{datetime_zone date_voted ../time_zone output_format="%b %d, %Y" style="plain"}}]{{/each}}{{/each}}"#,
+            serde_json::json!({"areas": list.areas}),
+        );
+        assert_eq!(rendered, "[-]".repeat(5));
+    }
+
+    #[test]
+    fn a_template_prints_each_date_voted_in_its_posts_timezone() {
+        let mut input = post(
+            "p1",
+            "Alpha",
+            &[("a1", "North")],
+            vec![
+                voter("v1", "Abad", "x", "a1"),
+                voter("v2", "Bello", "x", "elsewhere"),
+                voter("v3", "Cruz", "x", "a1"),
+            ],
+        );
+        input.time_zone = "Asia/Manila".to_string();
+        input.dates_voted = dates_voted(
+            &[
+                ("v1".to_string(), LATE_EVENING_UTC),
+                ("v2".to_string(), MIDNIGHT_UTC),
+            ],
+            chrono_tz::Asia::Manila,
+        )
+        .unwrap();
+        let list = VotedList::build(ListScope::AllPosts, vec![input]);
+        let template = r#"{{#each areas}}{{#if voters}}{{#each voters}}<td>{{last_name}}</td><td>{{datetime_zone date_voted ../time_zone output_format="%b %d, %Y" style="plain"}}</td><td>{{datetime from_rfc3339=date_voted output_format="%b %d, %Y"}}</td>{{/each}}{{/if}}<td>{{voting_privilege_voted}}</td>{{/each}}"#;
+        let rendered = render(template, serde_json::json!({"areas": list.areas}));
+        // In the Post's timezone the vote at 00:30 is on the 6th; the 2025
+        // line, `datetime from_rfc3339`, prints the UTC date, the 5th.
+        assert!(rendered.contains("<td>Abad</td><td>Dec 06, 2026</td><td>Dec 05, 2026</td>"));
+        assert!(rendered.contains("<td>Bello</td><td>Dec 06, 2026</td><td>Dec 06, 2026</td>"));
+        assert!(rendered.contains("<td>Cruz</td><td>-</td><td>-</td>"));
+        // North counts none; Bello, found outside the Post's areas, is the
+        // unnamed area's one.
+        assert!(rendered.ends_with(
+            "</td><td>0</td><td>Bello</td><td>Dec 06, 2026</td><td>Dec 06, 2026</td><td>1</td>"
+        ));
+    }
+
+    #[test]
+    fn a_template_can_print_each_date_voted_in_a_fixed_zone() {
+        let line = r#"{{datetime from_rfc3339=date_voted output_format="%b %d, %Y" with_timezone="Asia/Manila"}}"#;
+        // 14:30 in New York on 5 December is 03:30 on the 6th in Manila.
+        let new_york = serde_json::json!({"date_voted": "2026-12-05T14:30:00-05:00"});
+        assert_eq!(render(line, new_york), "Dec 06, 2026");
+        assert_eq!(
+            render(line, serde_json::json!({"date_voted": NO_DATE})),
+            "-"
+        );
+    }
+
+    #[test]
+    fn voters_found_outside_the_posts_areas_are_its_voting_privilege_voters() {
+        let areas = vec![("a1".to_string(), "North".to_string())];
+        assert_eq!(
+            voted_by_privilege(&areas, &[voter("v1", "A", "x", "a1")]),
+            0
+        );
+        assert_eq!(
+            voted_by_privilege(&areas, &[voter("v2", "B", "x", "a9")]),
+            1
+        );
+        let gone = VoterRecord {
+            voter_id: "gone".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            voted_by_privilege(&areas, &[gone]),
+            0,
+            "no account, no count"
+        );
+
+        let mut input = post(
+            "p1",
+            "Alpha",
+            &[("a1", "North")],
+            vec![
+                voter("v1", "Abad", "x", "a1"),
+                voter("v2", "Bello", "x", "a9"),
+            ],
+        );
+        input.voter_ids.push("gone".to_string());
+        let list = VotedList::build(ListScope::Post, vec![input]);
+        let counts: Vec<(&str, i64, i64)> = list
+            .areas
+            .iter()
+            .map(|area| {
+                (
+                    area.area_id.as_str(),
+                    area.voted,
+                    area.voting_privilege_voted,
+                )
+            })
+            .collect();
+        assert_eq!(counts, [("a1", 1, 0), ("", 2, 1)]);
+    }
+
+    #[test]
+    fn every_posts_list_leaves_out_the_test_elections() {
+        let election = |id: &str, annotations: serde_json::Value| -> Election {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "tenant_id": "tenant",
+                "election_event_id": "event",
+                "annotations": annotations,
+            }))
+            .unwrap()
+        };
+        let listed = listed_posts(vec![
+            election("official", serde_json::json!({"post": "Sample Post"})),
+            election("twin", serde_json::json!({"test_copy_of": "official"})),
+            election("blank-mark", serde_json::json!({"test_copy_of": " "})),
+            election("plain", serde_json::Value::Null),
+        ]);
+        let ids: Vec<&str> = listed.iter().map(|election| election.id.as_str()).collect();
+        assert_eq!(ids, ["official", "blank-mark", "plain"]);
+    }
+
+    #[test]
+    fn both_formats_name_the_date_voted_but_no_ballot_or_choice() {
         let list = three_areas();
         let text = csv(&list).to_lowercase();
         let data = serde_json::to_string(&list.areas).unwrap().to_lowercase();
-        for leaked in [
-            "date_voted",
-            "voted_at",
-            "accepted_at",
-            "ballot",
-            "channel",
-            "content",
-        ] {
+        assert!(text.contains("date_voted"));
+        assert!(data.contains("date_voted"));
+        for leaked in ["voted_at", "accepted_at", "ballot", "channel", "content"] {
             assert!(!text.contains(leaked), "CSV names {leaked}");
             assert!(!data.contains(leaked), "PDF data names {leaked}");
         }
@@ -1368,7 +1782,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_default_template_draws_the_preview_without_a_ballot_time() {
+    async fn the_default_template_draws_the_preview_with_each_date_voted() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.devcontainer/minio/public-assets");
         let template = std::fs::read_to_string(root.join("ov_who_voted_user.hbs")).unwrap();
@@ -1399,7 +1813,10 @@ mod tests {
         assert!(rendered.contains("Generated by: sample.admin"));
         let system = std::fs::read_to_string(root.join("ov_who_voted_system.hbs")).unwrap();
         assert!(!system.to_lowercase().contains("<script"));
-        assert!(!lower.contains("date voted"));
+        assert!(rendered.contains("Date voted"));
+        // Post B's voter voted at 07:30 in Tokyo, still the 20th there.
+        assert!(rendered.contains("Apr 20, 2028"));
+        assert!(rendered.contains("No. of EBs with Voting Privilege who voted:"));
         assert!(!lower.contains("voted_at"));
     }
 }

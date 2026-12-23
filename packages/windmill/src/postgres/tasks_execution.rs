@@ -204,15 +204,15 @@ pub async fn update_task_execution_status(
     Ok(())
 }
 
-/// Performs a terminal export status transition only while the task is still
+/// Performs a terminal status transition only while the task is still
 /// active. Duplicate or late deliveries must never change a terminal export
 /// from SUCCESS back to FAILED (or overwrite its document annotation).
-pub async fn update_export_task_execution_status_if_in_progress(
+pub async fn update_task_execution_status_if_in_progress(
     tenant_id: &str,
     task_execution_id: &str,
     new_status: TasksExecutionStatus,
     new_logs: Option<Value>,
-    annotations: Value,
+    annotations: Option<Value>,
 ) -> Result<bool> {
     let db_client: DbClient = get_hasura_pool()
         .await
@@ -231,7 +231,8 @@ pub async fn update_export_task_execution_status_if_in_progress(
                 execution_status = $1,
                 logs = $2,
                 end_at = now(),
-                annotations = COALESCE(annotations, '{}'::jsonb) || $3::jsonb
+                annotations = CASE WHEN $3::jsonb IS NULL THEN annotations
+                                   ELSE COALESCE(annotations, '{}'::jsonb) || $3::jsonb END
             WHERE
                 id = $4 AND
                 tenant_id = $5 AND
@@ -239,7 +240,7 @@ pub async fn update_export_task_execution_status_if_in_progress(
             "#,
         )
         .await
-        .context("Failed to prepare conditional export task update")?;
+        .context("Failed to prepare conditional task update")?;
 
     let updated_rows = db_client
         .execute(
@@ -253,7 +254,7 @@ pub async fn update_export_task_execution_status_if_in_progress(
             ],
         )
         .await
-        .context("Failed to conditionally update export task status")?;
+        .context("Failed to conditionally update task status")?;
 
     Ok(updated_rows == 1)
 }
@@ -441,11 +442,15 @@ pub async fn lock_export_task_with_transaction(
     Ok(())
 }
 
+/// The event's tasks of the tenant that an admin holding `permission_labels`
+/// sees, as Hasura shows them (meta#15628): a task of no Post, or of a Post
+/// without a label or with one of `permission_labels`.
 #[instrument(skip(), err)]
 pub async fn get_tasks_by_election_event_id(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
+    permission_labels: &[String],
 ) -> Result<Vec<TasksExecution>> {
     let tenant_uuid =
         parse_uuid_v4(tenant_id).map_err(|err| anyhow!("Error parsing tenant UUID: {}", err))?;
@@ -463,12 +468,27 @@ pub async fn get_tasks_by_election_event_id(
                 tenant_id = $1
                 AND election_event_id = $2
                 AND type IS DISTINCT FROM 'CREATE_BALLOT_RECEIPT'
+                AND (
+                    election_id IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM sequent_backend.election post
+                        WHERE post.tenant_id = tasks_execution.tenant_id
+                            AND post.election_event_id = tasks_execution.election_event_id
+                            AND post.id = tasks_execution.election_id
+                            AND (post.permission_label IS NULL
+                                OR post.permission_label = ANY($3))
+                    )
+                )
         "#,
         )
         .await?;
 
     let rows = hasura_transaction
-        .query(&statement, &[&tenant_uuid, &election_event_uuid])
+        .query(
+            &statement,
+            &[&tenant_uuid, &election_event_uuid, &permission_labels],
+        )
         .await
         .map_err(|err| anyhow!("Error fetching tasks: {}", err))?;
 

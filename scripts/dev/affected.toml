@@ -108,6 +108,8 @@ summary = "Storybook test runner and network guard shared by every package's sto
 [units.keycloak-extensions]
 summary = "Maven reactor of the Keycloak extensions, including the sequent theme"
 depends = ["keycloak-theme-tests"]
+# The scanovate store rule tests read the event realm template.
+test_inputs = [".devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559.json"]
 
 [units.keycloak-ui]
 summary = "Opt-in React login and message OTP development workspace"
@@ -124,6 +126,12 @@ summary = "Nightwatch load-test image"
 
 [units.monitoring-renderer]
 summary = "Monitoring chart renderer service, tested by monitoring-renderer.yml"
+
+[units.template-renderer]
+summary = "Report template renderer crate and its committed WASM package, tested by template-renderer.yml"
+
+[units.viz-ocr-service]
+summary = "Passport middle-name OCR service, tested by viz-ocr-service.yml"
 
 [units.beyond]
 summary = "The beyond submodule, validated in its own repository"
@@ -323,6 +331,11 @@ units = ["admin-portal", "harvest", "windmill", "hasura"]
 globs = ["scripts/signing/**"]
 units = ["admin-portal"]
 
+# Reads the built admin portal bundle for a second copy of MUI's FocusTrap.
+[[paths]]
+globs = ["scripts/check-single-mui-focustrap.sh"]
+units = ["admin-portal"]
+
 # The authentication theme bundles the existing portal font assets.
 [[paths]]
 globs = ["packages/admin-portal/public/roboto/**"]
@@ -344,6 +357,14 @@ units = ["loadtesting"]
 [[paths]]
 globs = ["packages/monitoring-renderer/**"]
 units = ["monitoring-renderer"]
+
+[[paths]]
+globs = ["packages/template-renderer/**"]
+units = ["template-renderer"]
+
+[[paths]]
+globs = ["packages/viz-ocr-service/**"]
+units = ["viz-ocr-service"]
 
 [[paths]]
 globs = ["beyond"]

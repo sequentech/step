@@ -7,7 +7,7 @@
 //! The request signs the Post's published ballot publication
 //! (`{publication_id}`); a Post without one can't be initialized.
 
-use super::{event_ids, gate_required, refuse, subject_of, EffectProgress};
+use super::{event_ids, gate_required, refuse, refuse_with_reasons, subject_of, EffectProgress};
 use crate::domain::tally_ceremony::TallyValidationError;
 use crate::postgres::signing::SigningRequestRow;
 use crate::postgres::signing_actions::published_publication_of_post;
@@ -210,10 +210,20 @@ pub async fn create_report_tally(
         request.area_id.map(|area_id| vec![area_id.to_string()]),
     )
     .await
-    .map_err(|error| match error.downcast_ref::<TallyValidationError>() {
-        // Refused before it acted.
-        Some(invalid) => refuse("tally-invalid", invalid.to_string()),
-        None => error,
-    })?;
+    // Refused before it acted.
+    .map_err(tally_refusal)?;
     Ok(json!({ "tally_session_id": tally_session_id }))
+}
+
+/// A tally its validation refused, as a refusal that shows people the
+/// validation's message; any other error as it is.
+pub(super) fn tally_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<TallyValidationError>() {
+        Some(invalid) => refuse_with_reasons(
+            "tally-invalid",
+            invalid.to_string(),
+            vec![invalid.to_string()],
+        ),
+        None => error,
+    }
 }

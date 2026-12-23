@@ -17,8 +17,17 @@ import {setReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
 import AuditScreen from "./AuditScreen"
 
 jest.mock("react-i18next", () => ({
-    useTranslation: () => ({t: (key: string) => key, i18n: {language: "en"}}),
+    useTranslation: () => ({
+        // Shows the Ballot ID a text carries, so a test can find it.
+        t: (key: string, options?: {ballotId?: string}) =>
+            options?.ballotId ? `${key}: ${options.ballotId}` : key,
+        i18n: {language: "en"},
+    }),
     Trans: () => null,
+}))
+jest.mock("@sequentech/ui-core", () => ({
+    ...jest.requireActual("@sequentech/ui-core"),
+    downloadBlob: (...args: unknown[]) => mockDownload(...args),
 }))
 jest.mock("@apollo/client/react", () => ({useMutation: () => [mockAudit]}))
 jest.mock("../providers/SettingsContextProvider", () => ({
@@ -37,6 +46,7 @@ jest.mock("../services/BrowserVoterKey", () => ({
     forgetBrowserVoterKey: (...args: unknown[]) => mockForgetBrowserKey(...args),
 }))
 const mockAudit = jest.fn()
+const mockDownload = jest.fn()
 const mockForgetKey = jest.fn()
 const mockForgetBrowserKey = jest.fn()
 const received = {
@@ -109,6 +119,25 @@ test("a confirmed audit drops the cast key and receipt before revealing the audi
     expect(store.getState().receivedBallots.election).toBeUndefined()
     expect(selectAuditableBallot("election")(store.getState())).toBeUndefined()
     expect(screen.getByText(/private-choice-and-randomness/)).toBeVisible()
+})
+
+test("the audit screen shows the short Ballot ID the ballot box signed and hands its receipt to the verifier", async () => {
+    mockAudit.mockResolvedValue({data: {audit_ballot: {ballot_id: "FTBE-MHRX", status: "audited"}}})
+    draw()
+    const download = await screen.findByRole("button", {name: "auditScreen.downloadButton"})
+    expect(screen.getByText("ballotHash: FTBE-MHRX")).toBeVisible()
+    expect(screen.queryByText(/ballotHash: ballot-hash/)).not.toBeInTheDocument()
+    act(() => download.click())
+    expect(mockDownload).toHaveBeenCalledTimes(1)
+    const file = mockDownload.mock.calls[0][0] as File
+    const text = await new Promise<string>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.readAsText(file)
+    })
+    const downloaded = JSON.parse(text)
+    expect(downloaded.ballot_hash).toBe("ballot-hash")
+    expect(downloaded.received_ballot).toEqual(received)
 })
 
 test("a refused audit never reveals the ballot or disposes the still-usable receipt", async () => {

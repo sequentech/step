@@ -80,7 +80,8 @@ phf = { version = "0.11", features = ["macros"], default-features = false }
 # template system
 handlebars = { version = "6.1", optional = true }
 handlebars-chrono = { version = "0.2", features = [ "locale", "timezone" ], optional = true }
-# zone math for the report helpers (never in the WASM build)
+# zone math for the report helpers; default_features (WASM too) uses it to
+# check a tenant package's logs_timezone against the IANA tz database
 chrono-tz = { version = "0.10", optional = true }
 num-format = { version = "0.4", optional = true }
 urlencoding = { version = "2.1", optional = true }
@@ -218,7 +219,7 @@ lambda_inplace = []
 lambda_openwhisk = []
 lambda_aws_lambda = []
 plugins_wit = ["dep:wasmtime", "dep:wasmtime-wasi"]
-default_features = ["dep:electoral-log", "dep:num-bigint", "dep:tempfile", "dep:ammonia", "dep:sha1", "dep:sha2", "dep:hmac", "dep:uuid"]
+default_features = ["dep:chrono-tz", "dep:electoral-log", "dep:num-bigint", "dep:tempfile", "dep:ammonia", "dep:sha1", "dep:sha2", "dep:hmac", "dep:uuid"]
 # Reading .xlsx into an election_config::sheet::Workbook. Separate from
 # default_features because admin-portal and voting-portal have no workbook to
 # read and should not pay for a spreadsheet parser in their bundle.

@@ -60,28 +60,22 @@
       ],
       "values": [
         [
-          "Credential stuffing",
-          "Credential stuffing",
+          "Brute force",
+          "brute_force",
           1,
-          12
+          16
         ],
         [
-          "Brute force",
-          "Brute force",
+          "Credential stuffing",
+          "credential_stuffing",
           2,
-          12
+          15
         ],
         [
-          "Bot traffic",
-          "Bot traffic",
+          "OTP abuse",
+          "otp_abuse",
           3,
-          8
-        ],
-        [
-          "Unknown",
-          "__unknown__",
-          4,
-          8
+          9
         ]
       ]
     },

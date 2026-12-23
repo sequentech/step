@@ -10,4 +10,6 @@ export enum EPublishType {
 export enum EPublishActionsType {
     List = "list",
     Generate = "generate",
+    /** Only Start, Pause and Stop: a Publish tab with no publication yet. */
+    Status = "status",
 }

@@ -21,6 +21,7 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::error;
 use uuid::Uuid;
+use windmill::services::tally_ballot_inclusion::{self, BallotInclusion};
 use windmill::services::tally_public_verification::{
     self, TallyVerificationBoards,
 };
@@ -178,6 +179,67 @@ pub async fn tally_public_verification_transcript(
         dkg_messages: board_messages(base_url, &board.dkg_board).await?,
         tally_messages: board_messages(base_url, &board.tally_board).await?,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TallyBallotInclusionInput {
+    election_event_id: Uuid,
+    tally_session_id: Uuid,
+    /// The short Ballot ID printed on a voter's receipt, or the full ballot
+    /// hash the receipt signs.
+    ballot_id: String,
+}
+
+/// Whether the ballot behind a receipt is among the inputs a tally
+/// session of the caller's tenant counted, for a caller who may read tally
+/// results of every election of the session. Only a status and a reason:
+/// never the voter, the choices or any other ballot data.
+#[post("/tally-ballot-inclusion", format = "json", data = "<body>")]
+pub async fn tally_ballot_inclusion_route(
+    body: Json<TallyBallotInclusionInput>,
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+) -> Result<Json<BallotInclusion>, (Status, String)> {
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::TALLY_RESULTS_READ],
+    )?;
+    let mut hasura_db_client = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(internal)?;
+    let hasura_transaction =
+        hasura_db_client.transaction().await.map_err(internal)?;
+    let election_event_id = body.election_event_id.to_string();
+    let tally_session_id = body.tally_session_id.to_string();
+    authorize_tally_session_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await?;
+    tally_ballot_inclusion::check_inclusion(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &election_event_id,
+        &tally_session_id,
+        &body.ballot_id,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| {
+        error!("error checking a ballot's inclusion in a tally: {error:?}");
+        (
+            Status::InternalServerError,
+            "the ballot's inclusion could not be checked".to_string(),
+        )
+    })
 }
 
 #[cfg(test)]

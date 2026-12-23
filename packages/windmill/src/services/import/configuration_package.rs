@@ -13,13 +13,14 @@ use std::io::Write;
 
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
-use sequent_core::election_config::companion::{companion_of, CompanionRole};
+use sequent_core::election_config::companion::{companion_of, CompanionEvent, CompanionRole};
 use sequent_core::election_config::manifest::Manifest;
 use sequent_core::election_config::package_verify::{
     already_imported, crls_from_pem, importable_member, Admission, ConfigurationSigning, Freshness,
     VerifiedPackage, CONFIGURATION_SIGNING_SETTING,
 };
 use sequent_core::election_config::problem::{Code, Problem};
+use sequent_core::election_config::schedule_scope::{select_member, ScheduleTarget, SCOPED_PREFIX};
 use sequent_core::election_config::Rejected;
 use tempfile::NamedTempFile;
 use tracing::{info, instrument};
@@ -166,7 +167,91 @@ pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
         .map(|census| census.member.as_str())
 }
 
+/// Inline dates, before the event has been deserialized. A malformed non-null
+/// value is not empty. The legacy document is parsed by its normal validator.
+pub fn has_inline_schedule(document: &serde_json::Value) -> bool {
+    match document.get("scheduled_events") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Array(rows)) => !rows.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// The same structured rejection in the desktop check-only and the worker.
+pub fn schedule_rejection(reason: String) -> anyhow::Error {
+    reject(
+        "election event file",
+        Problem::error(Code::InvalidValue, "scheduled events", reason),
+    )
+}
+
+/// Scope is derived from the verified member in the receiver, never a UI
+/// parameter. Leave legacy events byte-for-byte untouched without a JSON pass.
+pub fn project_parameters(
+    raw: String,
+    entries: &[(String, Vec<u8>)],
+    declared: Option<&[CompanionEvent]>,
+    member: PackageMember,
+) -> Result<String> {
+    use sequent_core::election_config::parameter_scope;
+    let refused = |reason: String| {
+        reject(
+            "election event file",
+            Problem::error(Code::InvalidValue, parameter_scope::MEMBER, reason),
+        )
+    };
+    let rows = parameter_scope::from_archive(
+        entries
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+        declared,
+    )
+    .map_err(refused)?;
+    if rows.is_empty() {
+        return Ok(raw);
+    }
+    let mut document = serde_json::from_str(&raw).map_err(|err| {
+        reject(
+            "election event file",
+            sequent_core::election_config::import_problems::not_json(&err),
+        )
+    })?;
+    parameter_scope::apply(&mut document, &rows, member.event_target()).map_err(refused)?;
+    Ok(serde_json::to_string(&document)?)
+}
+
 impl PackageMember {
+    pub fn event_target(self) -> ScheduleTarget {
+        match self {
+            Self::Standalone | Self::Official => ScheduleTarget::Live,
+            Self::Companion(CompanionRole::Rehearsal) => ScheduleTarget::Ert,
+            Self::Companion(CompanionRole::FinalTest) => ScheduleTarget::Ftl,
+        }
+    }
+
+    /// Choose the schedule *once*, before any event or date is inserted. Only
+    /// the importer supplies the role, from the verified package declaration;
+    /// neither the event's display name nor an uploaded field selects it.
+    pub fn schedule_member<'a>(
+        self,
+        names: impl IntoIterator<Item = &'a str>,
+        signed: bool,
+        has_inline_schedule: bool,
+    ) -> Result<Option<&'a str>, String> {
+        let name = select_member(names, self.event_target())?;
+        if name.is_some_and(|name| name.starts_with(SCOPED_PREFIX)) {
+            if !signed {
+                return Err("Event-specific schedules require a signed configuration package; import the complete signed delivery, not its extracted event ZIP.".into());
+            }
+            if has_inline_schedule {
+                return Err(
+                    "Event-specific schedules cannot be mixed with inline event schedules.".into(),
+                );
+            }
+        }
+        Ok(name)
+    }
+
     /// The external id this member's import is recorded under, and whose
     /// last imported revision it must be newer than: the configuration's own
     /// for its event, the declared companion's for a companion. The signed

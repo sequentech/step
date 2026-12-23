@@ -259,6 +259,12 @@ export interface IAuditableBallot {
     voter_signing_pk?: string
     voter_ballot_signature?: string
     voter_credential?: IVoterCredential
+    /**
+     * The ballot box's signed receipt for the audited ballot, so the ballot verifier can
+     * show and check the short Ballot ID the voter was given. Not part of the hashed
+     * ballot.
+     */
+    received_ballot?: IReceivedBallot
 }
 export interface IAuditableSingleBallot extends IAuditableBallot {
     contests: Array<string>

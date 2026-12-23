@@ -12,7 +12,13 @@ import {GraphQLError} from "graphql"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {type ReadState, resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {STORY_IDS, type StoryRecord, eventRecord} from "@/__stories__/fixtures"
+import {
+    STORY_IDS,
+    type StoryRecord,
+    areaRecords,
+    electionRecord,
+    eventRecord,
+} from "@/__stories__/fixtures"
 import type {ElectoralLogRow} from "@/gql/graphql"
 import {WidgetsContextProvider} from "@/providers/WidgetsContextProvider"
 import {startedTask, taskHandler} from "@/components/tally/__stories__/DownloadFixture"
@@ -358,7 +364,15 @@ const meta = {
             "listed": logs,
             "none": [],
         } satisfies Record<Scenario["logs"], unknown[]>
-        data = resourceBoundary({electoral_log: rowsForScenario[args.logs]}, {reads: args.reads})
+        // The export dialog lists the event's elections and areas for its report filters.
+        data = resourceBoundary(
+            {
+                electoral_log: rowsForScenario[args.logs],
+                sequent_backend_election: [electionRecord()],
+                sequent_backend_area: areaRecords(),
+            },
+            {reads: args.reads}
+        )
         graphql = graphqlBoundary(
             {
                 ExportElectionEventLogs: ({variables}) => ({
@@ -453,6 +467,9 @@ const exported = (electionEventId: string, format: string) => [
             electionId: null,
             areaId: null,
             username: null,
+            areaIds: null,
+            accountKind: null,
+            tallyAuthorization: false,
             createdFrom: null,
             createdTo: null,
             timeZone: "UTC",
@@ -534,6 +551,44 @@ export const SigningActivity: Story = {
                 "electoral_log",
                 {filter: {election_event_id: EVENT_ID, statement_kind: "SigningActionExecuted"}},
             ])
+        )
+    },
+}
+
+/** An approval is found by its name or by the kind the list prints: the filter sends the kind. */
+export const SigningApprovalFoundByItsKind: Story = {
+    ...atViewport(1440),
+    args: {logs: "approval-activity"},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByText("Signature request created for Close voting")
+        await userEvent.click(canvas.getByRole("button", {name: "Add filter"}))
+        await userEvent.click(
+            await within(document.body).findByRole("menuitemcheckbox", {name: "Statement kind"})
+        )
+        await userEvent.click(await canvas.findByRole("combobox", {name: "Statement kind"}))
+        const options = within(await within(document.body).findByRole("listbox"))
+        const signed = await options.findByRole("option", {
+            name: "Signing request signed (SigningRequestSigned)",
+        })
+        // Sorted with the other signing requests: after "Signing request created".
+        const menu = options.getAllByRole("option")
+        const created = options.getByRole("option", {name: "Signing request created"})
+        expect(menu.indexOf(created)).toBeLessThan(menu.indexOf(signed))
+        await userEvent.click(signed)
+        await waitFor(() =>
+            expect(data.calls.at(-1)?.args).toMatchObject([
+                "electoral_log",
+                {filter: {election_event_id: EVENT_ID, statement_kind: "SigningRequestSigned"}},
+            ])
+        )
+        // Only the filtered answer drops the request's creation.
+        await waitFor(() =>
+            expect(canvas.queryByText("Signature request created for Close voting")).toBeNull()
+        )
+        expect(canvas.getByText("Approval signed for Close voting (1 of 2)")).toBeVisible()
+        expect(canvas.getByRole("combobox", {name: "Statement kind"})).toHaveTextContent(
+            "Signing request signed (SigningRequestSigned)"
         )
     },
 }

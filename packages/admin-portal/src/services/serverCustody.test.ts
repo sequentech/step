@@ -17,7 +17,9 @@ import {
     resolveCustodyFile,
     SEALED_TRUSTEE_KEYS_FORMAT,
     ServerCustodyError,
+    serverCustodyFailureMessage,
 } from "./serverCustody"
+import {sealedTrusteeKeysFilename} from "./trusteeFilename"
 
 const file = JSON.stringify({
     tenant_id: "tenant",
@@ -409,4 +411,28 @@ test("production ES5 errors retain their class and unavailable deadline reason",
     await expect(
         exports.resolveCustodyFile(file, scope, jest.fn(), undefined, undefined, controller.signal)
     ).rejects.toMatchObject({reason: "unavailable"})
+})
+
+it("names the expected custody file when the server refuses a wrong file", () => {
+    const t = (key: string, options?: Record<string, unknown>) =>
+        `${key} ${String(options?.filename)}`
+    const expected = sealedTrusteeKeysFilename("trustee1", "kc-123")
+    expect(
+        serverCustodyFailureMessage(
+            new ServerCustodyError(EServerCustodyFailure.WrongFile),
+            t,
+            expected
+        )
+    ).toBe("keysGeneration.serverCustody.wrongFile trustee1-custody-kc-123.json")
+    const other = new ServerCustodyError(EServerCustodyFailure.Unavailable)
+    other.message = "unavailable"
+    expect(serverCustodyFailureMessage(other, t, expected)).toBe("unavailable")
+})
+
+it("asks for the expected custody file in every locale", () => {
+    for (const locale of ["cat", "en", "es", "eu", "fr", "gl", "nl", "tl"]) {
+        const text = readFileSync(resolve(__dirname, `../translations/${locale}.ts`), "utf8")
+        const wrongFile = text.match(/\n {16}wrongFile:\s*"([^"]*)"/)
+        expect(wrongFile?.[1]).toContain("{{filename}}")
+    }
 })

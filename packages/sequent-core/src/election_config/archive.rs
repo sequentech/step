@@ -80,6 +80,13 @@ pub fn layout(bundle: &Bundle) -> Layout {
         &bundle.export,
     )];
 
+    if !bundle.scoped_parameters.is_empty() {
+        importable.push(Artifact::json(
+            super::parameter_scope::MEMBER,
+            &serde_json::json!(bundle.scoped_parameters),
+        ));
+    }
+
     // The census, only when there is one — same rule as `reports` below, and for a
     // sharper reason. A plan may carry the shape of an election long before anybody
     // has the membership list, and with no Voters sheet `build_voters` returns a
@@ -110,19 +117,28 @@ pub fn layout(bundle: &Bundle) -> Layout {
         ));
     }
 
-    // The scheduled-events member is the JSON-in-CSV shape, always written even
-    // when empty: the voting window lives here, so an absent file and an empty one
-    // should not be told apart by whether the source had a sheet.
-    let schedule_columns: Vec<&str> = bundle
-        .scheduled_events
-        .columns
-        .iter()
-        .map(String::as_str)
-        .collect();
-    importable.push(Artifact::text(
-        member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
-        json_csv(&schedule_columns, &bundle.scheduled_events.rows),
-    ));
+    // Keep the legacy member byte-identical unless a row is scoped. New
+    // members deliberately do not match an old receiver's global schedule.
+    let mut schedule = |name: String, table: &super::build::JsonTable| {
+        let columns: Vec<_> =
+            table.columns.iter().map(String::as_str).collect();
+        importable.push(Artifact::text(name, json_csv(&columns, &table.rows)));
+    };
+    if let Some(companions) = &bundle.companion_schedules {
+        use super::schedule_scope::ScheduleTarget;
+        for (target, table) in [
+            (ScheduleTarget::Live, &bundle.scheduled_events),
+            (ScheduleTarget::Ert, &companions.ert),
+            (ScheduleTarget::Ftl, &companions.ftl),
+        ] {
+            schedule(target.member_name(suffix), table);
+        }
+    } else {
+        schedule(
+            member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
+            &bundle.scheduled_events,
+        );
+    }
 
     if let Some(reports) = &bundle.reports {
         importable.push(Artifact::csv(
@@ -216,6 +232,20 @@ fn auxiliary(bundle: &Bundle) -> Vec<Artifact> {
             "keycloak_event_realm_patch.json",
             &realm_patch_document(bundle),
         ));
+    }
+
+    // The delivery project plan, loose at the delivery root: not in the
+    // event zip (the importer must never see it) and not in the Admin Portal
+    // zip (nothing there loads it). Written whenever the source stated one,
+    // an empty list included, so the signed manifest authenticates "no
+    // tasks" as distinctly as it authenticates a list; never written when it
+    // did not. The manifest digests every root member, so this is signed
+    // with no change to the manifest format.
+    if let Some(tasks) = &bundle.project_tasks {
+        written.push(Artifact {
+            name: super::project_tasks::MEMBER.to_string(),
+            bytes: super::project_tasks::member_bytes(tasks),
+        });
     }
 
     written
@@ -963,6 +993,49 @@ mod tests {
         );
         // Applied by hand against a realm, not imported into anything.
         assert_eq!(loose, ["keycloak_event_realm_patch.json"]);
+    }
+
+    /// A `ProjectTasks` tab becomes `projects_tasks.json`, loose at the
+    /// delivery root: not imported, not an Admin Portal setting. A
+    /// header-only tab is still the member (an explicit empty list); no tab
+    /// is no member.
+    #[test]
+    fn a_project_tasks_tab_is_a_loose_member_and_no_tab_is_none() {
+        use crate::election_config::project_tasks::{member_bytes, MEMBER};
+        let header: Vec<Cell> = ["id", "kind", "title", "start", "end"]
+            .into_iter()
+            .map(text)
+            .collect();
+        let without = layout(&bundle(vec![]));
+        assert!(!names(&without.auxiliary).contains(&MEMBER));
+
+        let empty =
+            layout(&bundle(vec![("ProjectTasks", vec![header.clone()])]));
+        let member = empty.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        assert_eq!(member.bytes, member_bytes(&[]));
+        assert!(!admin_portal_member(MEMBER));
+        assert!(!names(&empty.importable).contains(&MEMBER));
+
+        let filled = layout(&bundle(vec![(
+            "ProjectTasks",
+            vec![
+                header,
+                vec![
+                    text("go-live"),
+                    text("milestone"),
+                    text("Go live"),
+                    text("2027-03-01T00:00:00Z"),
+                    Cell::Blank,
+                ],
+            ],
+        )]));
+        let member =
+            filled.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        let document =
+            crate::election_config::project_tasks::parse_member(&member.bytes)
+                .unwrap();
+        assert_eq!(document.tasks.len(), 1);
+        assert_eq!(document.tasks[0].id, "go-live");
     }
 
     #[test]

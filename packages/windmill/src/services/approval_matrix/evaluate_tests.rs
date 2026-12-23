@@ -134,9 +134,9 @@ fn version_1_decides_every_voter_as_before() {
 }
 
 #[test]
-fn version_1_decides_documents_without_a_middle_name_as_before() {
-    // Driver's License and Seafarer's Book compare first and middle name
-    // together, so the middle name has no result of its own.
+fn version_1_decides_inputs_without_a_middle_name_result_as_before() {
+    // As in the decisions recorded while a Driver's License and a Seafarer's
+    // Book compared first and middle name together.
     let fields: Vec<&str> = COMELEC_FIELDS
         .iter()
         .copied()

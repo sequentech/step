@@ -404,3 +404,22 @@ fn each_policy_declares_its_roles_and_a_rehearsing_profile_keeps_the_final_test(
         vec!["package.companion-census-missing"]
     );
 }
+
+#[test]
+fn a_test_twin_is_known_by_its_annotation_never_by_its_name() {
+    let twin = json!({"test_copy_of": " e1 "});
+    assert_eq!(test_copy_of(Some(&twin)), Some("e1"));
+    assert!(is_test_election(Some(&twin)));
+    for official in [
+        json!({}),
+        json!({"test_copy_of": ""}),
+        json!({"test_copy_of": "  "}),
+        json!({"test_copy_of": 7}),
+        json!({"name": "Rome TEST"}),
+        json!("test_copy_of"),
+    ] {
+        assert_eq!(test_copy_of(Some(&official)), None, "{official}");
+        assert!(!is_test_election(Some(&official)), "{official}");
+    }
+    assert!(!is_test_election(None));
+}

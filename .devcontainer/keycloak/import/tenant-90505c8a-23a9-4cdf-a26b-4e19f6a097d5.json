@@ -121,6 +121,15 @@
         "attributes": {}
       },
       {
+        "id": "78f0f232-34af-484b-afb4-f4d404148a7b",
+        "name": "monitoring-helpdesk-write",
+        "description": "Record helpdesk issues and change their status",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "7ef827ec-e625-4199-a8c0-c964b853ad72",
         "name": "readiness-check",
         "description": "Verify election readiness",
@@ -1412,7 +1421,7 @@
       {
         "id": "88621c13-eb24-44a3-8cea-b47fd1e755d5",
         "name": "publish-election-write",
-        "description": "",
+        "description": "Publish an Election",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
@@ -2319,6 +2328,15 @@
         "attributes": {}
       },
       {
+        "id": "590bb915-cefa-46ed-8003-5bab3330255c",
+        "name": "sign-generate-vvpat",
+        "description": "Sign: generate the VVPAT",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "92ae7717-e221-4563-a8db-d271002ad4ce",
         "name": "sign-transmit-results",
         "description": "Sign: transmit results",
@@ -2902,6 +2920,7 @@
         "admin-dashboard-view",
         "monitoring-view",
         "monitoring-configure",
+        "monitoring-helpdesk-write",
         "approval-matrix-write",
         "readiness-check",
         "messaging-account-read",
@@ -3084,6 +3103,7 @@
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
         "sign-authorize-manual-verification",
@@ -3320,7 +3340,7 @@
         ]
       },
       "createdTimestamp": 1721744057416,
-      "enabled": true,
+      "enabled": false,
       "totp": false,
       "disableableCredentialTypes": [],
       "requiredActions": [],

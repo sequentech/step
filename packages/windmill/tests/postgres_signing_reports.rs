@@ -20,6 +20,8 @@ mod member_keys;
 mod schema;
 #[path = "support/signing.rs"]
 mod signing;
+#[path = "support/signing_service.rs"]
+mod signing_service;
 
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
@@ -35,6 +37,7 @@ use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
+use signing_service::SigningServiceDouble;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -52,7 +55,7 @@ use windmill::postgres::signing_report_release::{
 use windmill::services::signing::actions::reports::{
     held_report_requests, hold_tally_report, mail_held_report, release_report,
     start_held_tally_reports, start_report_signing, sweep_held_mails, tally_subject_key, HeldMail,
-    ReportPublisher, ReportRenderer, ReportToSign, TallyReport, TallyRequester,
+    HeldReportRequest, ReportPublisher, ReportRenderer, ReportToSign, TallyReport, TallyRequester,
 };
 use windmill::services::signing::actions::transmission::sha256_hex;
 use windmill::services::signing::actions::{
@@ -66,7 +69,6 @@ use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::log::Actor;
 use windmill::services::signing::member_keys::{
     HttpMemberKeyService, IssuerKey, MemberKeyPurpose, MemberKeyService, NewMemberKey, StepUpToken,
-    SIGNING_HSM,
 };
 use windmill::services::signing::pades::{signature_fields, verify_cms, CmsTrust};
 use windmill::services::signing::pdf::{
@@ -937,9 +939,10 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
     }
 }
 
-/// Members' keys on the signing service that `SIGNING_HSM_*` names, so each
-/// signature goes through its PKCS#11 token. Staff certificates come from an
-/// issuer key in memory, as in the other tests.
+/// Members' keys on a signing service over its HTTPS client: the loopback
+/// double, or, in the opt-in integration test, the one `SIGNING_HSM_*` names,
+/// with its PKCS#11 token. Staff certificates come from an issuer key in
+/// memory, as in the other tests.
 struct ServiceKeys {
     members: HttpMemberKeyService,
     issuer: FakeKeys,
@@ -981,17 +984,14 @@ impl MemberKeyService for ServiceKeys {
     }
 }
 
-/// The release of a report its members signed on a signing service with a
-/// PKCS#11 token (SoftHSM, or a device). Each released PDF is written to the
-/// `SIGNED_REPORT_PDF_DIR` directory, when set, for a PDF verifier to check.
-#[tokio::test]
-#[ignore = "needs a signing service: SIGNING_HSM_URL, SIGNING_HSM_CA, SIGNING_HSM_CLIENT_CERT and SIGNING_HSM_CLIENT_KEY"]
-async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+/// Releases each preset's report, signed by members whose keys are on a
+/// signing service that `members`, the platform's HTTPS client, reaches. Each
+/// released PDF is written to the `SIGNED_REPORT_PDF_DIR` directory, when
+/// set, for a PDF verifier to check.
+async fn release_signed_on_the_service(members: HttpMemberKeyService) {
     let _turn = HELD_MAILS.lock().await;
     let keys = ServiceKeys {
-        members: HttpMemberKeyService::from_settings(&SIGNING_HSM)
-            .unwrap()
-            .expect("SIGNING_HSM_URL names the signing service"),
+        members,
         issuer: FakeKeys::default(),
     };
     for preset in &PRESETS {
@@ -1017,6 +1017,58 @@ async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures
             std::fs::write(path, &published[0].1).unwrap();
         }
     }
+}
+
+/// The release of a report its members signed on a signing service, through
+/// the platform's HTTPS client with its client certificate. The service is
+/// always the loopback double, which requires mutual TLS but holds its keys
+/// in memory. The double ignores `SIGNING_HSM_*`, so this test never
+/// contacts a real signer, whatever the environment holds.
+#[tokio::test]
+async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+    let double = SigningServiceDouble::start();
+    release_signed_on_the_service(double.client()).await;
+    // The members' keys and signatures came over the wire.
+    let created = double.created();
+    let signed = double.signed();
+    assert!(!created.is_empty());
+    assert!(!signed.is_empty());
+    for (member, _, _) in &signed {
+        assert!(created.contains(member), "{member} has no key here");
+    }
+}
+
+/// The same release on the signing service that `SIGNING_HSM_*` names, with
+/// a PKCS#11 token (SoftHSM, or a device). It contacts that service, so it
+/// is built only with the `signing-service-integration-tests` feature and
+/// runs only on request:
+/// `cargo test -p windmill --features signing-service-integration-tests
+/// --test postgres_signing_reports -- --ignored configured_signing_service`.
+#[cfg(feature = "signing-service-integration-tests")]
+#[tokio::test]
+#[ignore = "contacts the signing service that SIGNING_HSM_* names"]
+async fn a_report_signed_on_the_configured_signing_service_releases_its_embedded_signatures() {
+    use windmill::services::signing::member_keys::SIGNING_HSM;
+    let members = HttpMemberKeyService::from_settings(&SIGNING_HSM)
+        .unwrap()
+        .expect("SIGNING_HSM_URL names the signing service");
+    release_signed_on_the_service(members).await;
+}
+
+/// The signing service takes only the platform's client certificate. The
+/// double requires mutual TLS, as the service does: a client whose
+/// certificate another CA issued is refused before any key is made.
+#[tokio::test]
+async fn the_signing_service_refuses_a_client_it_does_not_trust() {
+    let double = SigningServiceDouble::start();
+    let stranger = HttpMemberKeyService::from_settings(&double.stranger_settings())
+        .unwrap()
+        .expect("the double's URL is set");
+    assert!(stranger.create("stranger").await.is_err());
+    assert!(double.created().is_empty());
+
+    double.client().create("member").await.unwrap();
+    assert_eq!(double.created(), vec!["member".to_owned()]);
 }
 
 #[tokio::test]
@@ -2409,6 +2461,148 @@ async fn a_released_initialization_report_initializes_its_post() {
         .unwrap()
         .get(0);
     assert_eq!(initialized, Some(true));
+}
+
+/// The held report request of `s`, as `reader` reads it.
+async fn held_entry(
+    client: &mut deadpool_postgres::Client,
+    reader: &SigningCaller,
+    s: &Signed,
+) -> HeldReportRequest {
+    let tx = client.transaction().await.unwrap();
+    let found = held_report_requests(&tx, reader, s.w.tenant, s.w.event)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.request_id == s.summary.id)
+        .expect("the held report's request");
+    tx.rollback().await.unwrap();
+    found
+}
+
+/// meta#15617: a held election return, once its last signature is in, is
+/// released where the Results menu reads it live (the results row, not the
+/// tally's snapshot), its request keeps the download after it ran, the task
+/// names and downloads what it released, and the log says who gave the final
+/// signature and which document was stored. No tally runs again.
+#[tokio::test]
+async fn a_released_election_return_downloads_from_its_request_task_and_log() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    let (_session, results_event_id) = held_initialization_report(&w).await;
+    let target = ReleaseTarget::TallyResult {
+        results_event_id,
+        election_id: w.post,
+        area_id: None,
+        report_type: ReportType::ELECTORAL_RESULTS.to_string(),
+    };
+    let s = signed_to(w, preset, None, Some(target)).await;
+    let reader = s.w.signer("return-reader", ACTION);
+    let mut client = s.w.pool.get().await.unwrap();
+
+    // All signatures in: the request shows its progress, nothing released.
+    let before = held_entry(&mut client, &reader, &s).await;
+    assert_eq!(before.status, SigningRequestStatus::Completed);
+    assert_eq!(before.signatures, i64::from(preset.required));
+    assert_eq!(before.required, i32::from(preset.required));
+    assert_eq!(before.released_document_id, None);
+    assert_eq!(
+        before.results_document_id.as_deref(),
+        Some("post-results.json")
+    );
+    // Its task says what it releases.
+    let task_name: String = client
+        .query_one(
+            "SELECT name FROM sequent_backend.tasks_execution WHERE id = $1",
+            &[&s.task.task_execution_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        task_name.starts_with("Release signed Election Results (Election Return)"),
+        "{task_name}"
+    );
+
+    let effects = ReleaseEffects {
+        documents: s.documents.clone(),
+        publications: Arc::new(ToResultRows(Arc::new(Publications::new(
+            s.documents.clone(),
+            false,
+        )))),
+    };
+    let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+        .await
+        .unwrap();
+    let RunOutcome::Executed(result) = run else {
+        panic!("{run:?}");
+    };
+    let released: Uuid = result["document_id"].as_str().unwrap().parse().unwrap();
+
+    // The live results row offers the signed PDF beside the same results.
+    let documents: Value = client
+        .query_one(
+            "SELECT documents FROM sequent_backend.results_election
+             WHERE results_event_id = $1 AND election_id = $2",
+            &[&results_event_id, &s.w.post],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(documents["pdf"], json!(released.to_string()));
+    assert_eq!(documents["json"], json!("post-results.json"));
+
+    // The executed request keeps its download, for the same results.
+    let after = held_entry(&mut client, &reader, &s).await;
+    assert_eq!(after.status, SigningRequestStatus::Executed);
+    assert_eq!(after.released_document_id, Some(released));
+    assert!(after.released_at.is_some());
+    assert_eq!(
+        after.results_document_id.as_deref(),
+        Some("post-results.json")
+    );
+
+    // The task succeeded and downloads the released document.
+    let task = client
+        .query_one(
+            "SELECT execution_status, annotations, election_id
+             FROM sequent_backend.tasks_execution WHERE id = $1",
+            &[&s.task.task_execution_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(task.get::<_, String>(0), "SUCCESS");
+    let annotations: Value = task.get(1);
+    assert_eq!(annotations["document_id"], json!(released.to_string()));
+    // The task is of the request's Post, which Hasura's task list filters by
+    // the caller's permission labels (meta#15628).
+    assert_eq!(task.get::<_, Option<Uuid>>(2), Some(s.w.post));
+
+    // The log names the release, its final signer and the document.
+    let logged = client
+        .query_one(
+            "SELECT username, body FROM sequent_backend.signing_log_outbox
+             WHERE tenant_id = $1 AND election_event_id = $2
+                 AND statement_kind = 'SigningActionExecuted' AND entry = 0
+                 AND body->'details'->>'released_document_id' = $3",
+            &[&s.w.tenant, &s.w.event, &released.to_string()],
+        )
+        .await
+        .unwrap();
+    let final_signer = format!("sbei-{}-name", preset.required - 1);
+    assert_eq!(
+        logged.get::<_, Option<String>>(0),
+        Some(final_signer.clone())
+    );
+    let body: Value = logged.get(1);
+    assert_eq!(body["details"]["final_signer"], json!(final_signer));
+    let description = body["description"].as_str().unwrap();
+    assert!(
+        description.starts_with("Released the signed Election Results (Election Return)")
+            && description.contains(&released.to_string())
+            && description.contains(&final_signer),
+        "{description}"
+    );
 }
 
 /// Signed by server-held keys, the initialization report initializes its

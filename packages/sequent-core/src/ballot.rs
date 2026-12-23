@@ -1926,6 +1926,24 @@ pub struct ElectionPresentation {
     /// Every area under the election uses it (VOTE-LIFECYCLE).
     #[borsh(skip)]
     pub timezone: Option<String>,
+    /// A planned closing date shown to voters when no close is scheduled
+    /// (meta#15607). Display only: nothing is scheduled from it, so the
+    /// voting period still ends only when an operator closes it or an
+    /// END_VOTING_PERIOD event is scheduled.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_voting_close: Option<PlannedVotingClose>,
+}
+
+/// A display-only planned close: an RFC 3339 instant and, optionally, the
+/// zone it is read in (one of the event's configured timezones).
+#[derive(
+    Serialize, Deserialize, JsonSchema, PartialEq, Eq, Debug, Clone, Default,
+)]
+pub struct PlannedVotingClose {
+    pub scheduled_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 impl hasura_core::Election {
@@ -1969,6 +1987,7 @@ impl Default for ElectionPresentation {
             css: None,
             blank_ballots_policy: Some(BlankBallotsPolicy::default()),
             timezone: None,
+            planned_voting_close: None,
         }
     }
 }

@@ -174,6 +174,13 @@ do not open this signing dialog. Scheduled opening or closing is refused and log
 when the corresponding action requires signatures; people must complete the protected
 transition instead.
 
+While **Close voting** needs signatures, voting that has closed at a Post stays closed.
+The Post's own **Start voting** is refused. Starting or resuming the whole event leaves
+those Posts closed and opens the others, and the Publish tab lists them under **Some
+elections stay closed** (on events with **Do not seal**, with the reason
+`closed-under-signatures`). On events with Do not seal, a whole-event start that would
+open no Post in a channel is refused and changes nothing.
+
 **Generate election returns and other reports.** In **Reports**, the **Signatures** column
 says how many signatures each report needs ("Needs 3") or **Off**. The tally produces
 election returns per Post and country and Initialization Reports per Post; when signatures

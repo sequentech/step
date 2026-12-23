@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {EEarlyVotingPolicy, EVotingStatus} from "@sequentech/ui-core"
-import {isElectionOpenForVoting} from "./VotingAvailability"
+import {isElectionOpenForVoting, isElectionPaused} from "./VotingAvailability"
 
 const {OPEN, CLOSED, NOT_STARTED, PAUSED} = EVotingStatus
 const earlyArea = {allow_early_voting: EEarlyVotingPolicy.ALLOW_EARLY_VOTING}
@@ -113,4 +113,61 @@ test.each([false, true])(
 
 test("missing status fails closed", () => {
     expect(isElectionOpenForVoting({isKiosk: false})).toBe(false)
+})
+
+describe("isElectionPaused", () => {
+    test("an open election in a paused event is paused, not closed", () => {
+        const statuses = {
+            electionStatus: {voting_status: OPEN},
+            eventStatus: {voting_status: PAUSED},
+            isKiosk: false,
+        }
+        expect(isElectionOpenForVoting(statuses)).toBe(false)
+        expect(isElectionPaused(statuses)).toBe(true)
+    })
+
+    test("kiosk voting reads the kiosk statuses", () => {
+        expect(
+            isElectionPaused({
+                electionStatus: {voting_status: OPEN, kiosk_voting_status: OPEN},
+                eventStatus: {voting_status: OPEN, kiosk_voting_status: PAUSED},
+                isKiosk: true,
+            })
+        ).toBe(true)
+        expect(
+            isElectionPaused({
+                electionStatus: {voting_status: OPEN, kiosk_voting_status: OPEN},
+                eventStatus: {voting_status: PAUSED, kiosk_voting_status: OPEN},
+                isKiosk: true,
+            })
+        ).toBe(false)
+    })
+
+    test.each([
+        [PAUSED, OPEN, true],
+        [PAUSED, PAUSED, true],
+        [OPEN, OPEN, false],
+        [CLOSED, PAUSED, false],
+        [NOT_STARTED, PAUSED, false],
+        [CLOSED, CLOSED, false],
+    ])("election %s in event %s: paused %s", (election, event, paused) => {
+        expect(
+            isElectionPaused({
+                electionStatus: {voting_status: election},
+                eventStatus: {voting_status: event},
+                isKiosk: false,
+            })
+        ).toBe(paused)
+    })
+
+    test("a channel the election does not offer is not paused", () => {
+        expect(
+            isElectionPaused({
+                electionStatus: {voting_status: PAUSED},
+                eventStatus: {voting_status: OPEN},
+                channels: {online: false},
+                isKiosk: false,
+            })
+        ).toBe(false)
+    })
 })

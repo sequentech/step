@@ -48,6 +48,8 @@ pub enum ErrorCode {
     ConfirmPolicyShowCastVoteLogsFailed,
     BallotChecksEnded,
     BallotIdMismatch,
+    /// The ballot was made with a demo publication's key: never stored.
+    DemoPublication,
     BallotPublicationValidation,
     TallyValidation,
     VotingStatusValidation,
@@ -68,6 +70,10 @@ pub enum ErrorCode {
     ElectoralLogRecordNotFound,
     InvalidTaskQueuesRequest,
     InvalidReadinessCheck,
+    /// Refused before any lock or write: the caller's permission labels
+    /// don't reach every election of both events.
+    #[strum(serialize = "readiness-outside-permission-labels")]
+    ReadinessOutsidePermissionLabels,
     InvalidTrusteeAction,
     #[strum(serialize = "trustee-keys-step-up-required")]
     TrusteeKeysStepUpRequired,
@@ -140,7 +146,7 @@ pub struct ErrorResponse {
 }
 
 impl ErrorResponse {
-    #[instrument]
+    #[instrument(skip_all)]
     pub fn new(status: Status, message: &str, code: ErrorCode) -> JsonError {
         return Custom(
             status,

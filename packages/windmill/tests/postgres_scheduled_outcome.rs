@@ -1923,6 +1923,54 @@ async fn an_approval_of_a_publication_published_meanwhile_fails() {
     );
 }
 
+/// meta#15657: an approval that signed report templates publishes only
+/// while the stored templates are still the ones it signed.
+#[tokio::test]
+async fn an_approval_whose_report_templates_changed_fails() {
+    let w = world("templates-changed").await;
+    require(&w, SigningAction::ApproveConfiguration, 2).await;
+    let id = publication(&w, None).await;
+    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let outcome = gate_publication(
+        &tx,
+        &who,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &id.to_string(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let request_id = match outcome {
+        GuardOutcome::SigningRequired(summary) => summary.id,
+        GuardOutcome::Proceed => panic!("expected a request"),
+    };
+    // An event from no package signs no templates.
+    let request = w.request(request_id).await;
+    assert!(request.subject.get("report_templates").is_none());
+    // As if the request had signed a template that is no longer stored so.
+    let mut request = request;
+    request.subject["report_templates"] = json!({"init": "00".repeat(32)});
+    let tx = client.transaction().await.unwrap();
+    let error = windmill::services::signing::actions::configuration::publish(
+        &tx,
+        &request,
+        &EffectProgress::default(),
+    )
+    .await
+    .unwrap_err();
+    tx.rollback().await.unwrap();
+    assert_eq!(
+        error
+            .downcast_ref::<windmill::services::signing::actions::EffectRefused>()
+            .unwrap()
+            .code,
+        "report-templates-changed"
+    );
+}
+
 #[tokio::test]
 async fn a_tick_dispatches_a_signed_close_even_after_the_live_row_was_deleted() {
     let w = world("tick-deleted-close").await;

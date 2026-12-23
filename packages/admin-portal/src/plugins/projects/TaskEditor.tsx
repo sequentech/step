@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useEffect, useState} from "react"
 import {
+    Alert,
     Box,
     Button,
     FormControlLabel,
@@ -167,6 +168,11 @@ export const TaskEditor: React.FC<Props> = ({
                 if (canSave) onSave()
             }}
         >
+            {draft.source && (
+                <Alert severity="info" variant="outlined" sx={{mb: 2.5}}>
+                    {t("projects.editor.scheduleNote")}
+                </Alert>
+            )}
             <Box
                 sx={{
                     display: "grid",

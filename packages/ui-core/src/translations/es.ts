@@ -145,6 +145,9 @@ const spanishTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convirtiendo bytes de opción de voto escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Voto más grande de lo esperado",
+                duplicatedSelection: "La misma opción se ha seleccionado más de una vez",
+                blankBallotWithSelections:
+                    "Voto marcado como en blanco pero la pregunta tiene selecciones",
             },
             implicit: {
                 selectedMax_one: "Desmarque {{count}} candidato.",
@@ -170,6 +173,8 @@ const spanishTranslation: TranslationType = {
                     "¡Voto inválido! El orden de preferencia tiene uno o más huecos.",
                 duplicatedPosition:
                     "¡Voto inválido! La misma posición fue seleccionada para dos o más candidatos.",
+                selectedDisabledCandidate:
+                    "¡Voto inválido! Se ha seleccionado un candidato deshabilitado.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const spanishTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "No se puede copiar aquí. El hash está seleccionado: cópielo con el teclado.",
         },
         logout: {
             buttonText: "Cerrar sesión",
@@ -217,6 +226,8 @@ const spanishTranslation: TranslationType = {
                 "La elección comienza en {{years}} años, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Abierta",
             closedElection: "Cerrada",
+            pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votado",
             notVoted: "No votado",
             resultsButton: "Resultados de Votación",
@@ -1062,6 +1073,40 @@ const spanishTranslation: TranslationType = {
                         text: "Plan ilegible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarea desconocido",
+                        text: "Tipo de tarea desconocido — el tipo es task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Archivo de tareas del proyecto rechazado",
+                        text: "Archivo de tareas del proyecto rechazado — las tareas del proyecto del paquete no superaron sus comprobaciones: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tareas ausente o repetida",
+                        text: "Columna de tareas ausente o repetida — la pestaña ProjectTasks necesita cada una de id, kind, title, start, end exactamente una vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarea que no es texto",
+                        text: "Valor de tarea que no es texto — las celdas de ProjectTasks deben ser texto. Escribe las fechas como marcas de tiempo ISO 8601 con desfase, como 2027-03-01T09:00:00+01:00, para que la hoja de cálculo no las convierta en fechas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tareas del proyecto",
+                        text: "Demasiadas tareas del proyecto — {{message}}. Reparte el trabajo en menos tareas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tareas sin encabezado",
+                        text: "Datos de tareas sin encabezado — {{message}}. Pon un encabezado a esa columna o vacíala.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconocida",
+                        text: "Columna de ProjectTasks desconocida — la pestaña ProjectTasks solo tiene las columnas id, kind, title, start, end. Renómbrala o elimínala.",
+                    },
+                    "unreadable": {
+                        lead: "Tareas del proyecto ilegibles",
+                        text: "Tareas del proyecto ilegibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dos veces",
@@ -1071,9 +1116,17 @@ const spanishTranslation: TranslationType = {
                         lead: "Sin copias",
                         text: "Sin copias — el informe {{report}} está configurado para no imprimir ninguna copia. Indique al menos una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla de otro tipo",
+                        text: "Plantilla de otro tipo — el informe {{report}} usa la plantilla «{{template}}», que es una plantilla de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección desconocida",
                         text: "Elección desconocida — el informe {{report}} trata de la elección «{{election}}», que este plan no tiene.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconocida",
+                        text: "Plantilla desconocida — el informe {{report}} usa la plantilla «{{template}}», que la hoja Templates del libro no tiene.",
                     },
                     "unsupported-format": {
                         lead: "Formato no disponible",
@@ -1160,10 +1213,6 @@ const spanishTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Se necesita un receptor compatible",
                         text: "Se necesita un receptor compatible — este receptor no puede aplicar «{{action}}». La regla se conserva en el libro y en el plan. Para generar una entrega, usa un Architect y un receptor que admitan la firma de la verificación manual.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "El libro necesita un Architect actual",
-                        text: "El libro necesita un Architect actual — el libro guarda esta política de firmas en hojas que un Architect anterior ignora. Reábrelo desde blueprint.json o el zip de entrega para conservarla.",
                     },
                 },
                 "threshold": {

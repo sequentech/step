@@ -108,6 +108,13 @@ const uploaded = async (server: FakePackageServer) => {
 const nameField = () => screen.getByLabelText(/projects.create.name/)
 const button = (name: string) => screen.getByRole("button", {name})
 
+test("the dialog's content, which scrolls with a long preview, is reachable by keyboard", () => {
+    setup(new FakePackageServer())
+    const content = screen.getByRole("region", {name: "projects.package.title"})
+    expect(content).toHaveAttribute("tabindex", "0")
+    expect(screen.getByRole("dialog", {name: "projects.package.title"})).toContainElement(content)
+})
+
 test("a package is previewed, then imported, sending only the document, name and timezone", async () => {
     const server = new FakePackageServer()
     server.previews.push(

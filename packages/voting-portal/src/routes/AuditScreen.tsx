@@ -23,6 +23,8 @@ import {
     IAuditableMultiBallot,
     EElectionEventContestEncryptionPolicy,
     EReceiptsPolicy,
+    isSignedReceiptsStyle,
+    sampleBallotId,
 } from "@sequentech/ui-core"
 import {styled} from "@mui/material/styles"
 import Button from "@mui/material/Button"
@@ -35,7 +37,10 @@ import {
 import {Link as RouterLink, useLocation, useNavigate, useParams} from "react-router-dom"
 import {Typography} from "@mui/material"
 import {useAppSelector} from "../store/hooks"
-import {selectBallotForAudit} from "../store/auditableBallots/auditableBallotsSlice"
+import {
+    selectAuditedReceivedBallot,
+    selectBallotForAudit,
+} from "../store/auditableBallots/auditableBallotsSlice"
 import {useAuditBallot} from "../hooks/useAuditBallot"
 import {provideBallotService} from "../services/BallotService"
 import {SettingsContext} from "../providers/SettingsContextProvider"
@@ -138,6 +143,19 @@ const AuditScreen: React.FC = () => {
           ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
           : hashBallot(auditableBallot as IAuditableSingleBallot)
     const ballotHash = auditableBallot && hashedBallot
+    const auditedReceivedBallot = useAppSelector(selectAuditedReceivedBallot(String(electionId)))
+    const receivedBallot =
+        ballotHash && auditedReceivedBallot?.ballot_hash === ballotHash
+            ? auditedReceivedBallot
+            : undefined
+    // The same Ballot ID the review screen showed: the one the ballot box signed, or, for a
+    // ballot that never reached the ballot box (a preview, a demo vote), a sample in its
+    // format. Without receipts it is the ballot hash.
+    const ballotId =
+        receivedBallot?.ballot_id ??
+        (ballotHash && isSignedReceiptsStyle(auditableBallot?.config)
+            ? (sampleBallotId(ballotHash) ?? ballotHash)
+            : ballotHash)
     const backLink = useRootBackLink()
     const navigate = useNavigate()
     const location = useLocation()
@@ -164,7 +182,11 @@ const AuditScreen: React.FC = () => {
             return
         }
         let fileName = `${electionId}-ballot.txt`
-        let file = new File([JSON.stringify(auditableBallot)], fileName, {type: "text/plain"})
+        // The receipt lets the ballot verifier show and check the short Ballot ID.
+        const downloaded = receivedBallot
+            ? {...auditableBallot, received_ballot: receivedBallot}
+            : auditableBallot
+        let file = new File([JSON.stringify(downloaded)], fileName, {type: "text/plain"})
         downloadBlob(file, fileName)
     }
 
@@ -198,7 +220,7 @@ const AuditScreen: React.FC = () => {
 
     return (
         <PageLimit maxWidth="lg" className="audit-screen screen">
-            <BallotHash hash={ballotHash || ""} onHelpClick={() => setOpenBallotIdHelp(true)} />
+            <BallotHash hash={ballotId || ""} onHelpClick={() => setOpenBallotIdHelp(true)} />
             <Box className="stepper-box" marginTop="24px">
                 <Dialog
                     className="audit-ballot-id-help-dialog"

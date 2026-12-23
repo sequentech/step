@@ -7,12 +7,18 @@
 //! get the missing realm roles through Keycloak's partial import, skipping
 //! any role the realm already has.
 //!
-//! Signing roles stay a choice made in Users and Roles. The messaging roles
+//! Signing roles stay a choice made in Users and Roles, except two the
+//! `admin` group gets: `sign-change-signing-rules` and `sign-generate-vvpat`.
+//! The OVCS signed packages give `admin` the latter and
+//! `publish-election-write`, and a tenant reset must not take them from the
+//! admin doing it. `admin` also gets `publish-write`, to publish the whole
+//! event, as the realm templates give it. The messaging roles
 //! replace the `admin-user` reads the release removes, so without a group
 //! every administrator of an existing tenant would lose the event Messaging
 //! tab, Logs and Send Notification: the groups `admin` and `admin-light`
 //! get them as the realm template gives them ([`TEMPLATE_GROUP_GRANTS`]).
-//! Readiness verification is granted only to the administrator group.
+//! Readiness verification and the helpdesk issue log are granted only to
+//! the administrator group.
 //! Any group that manages messaging accounts or configurations can read
 //! the configuration. Only missing mappings are added; each is logged.
 
@@ -35,7 +41,7 @@ use tracing::{error, info, instrument};
 
 /// The permissions the migration adds, with the English label Users and
 /// Roles shows for each, which becomes the role's description.
-pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
+pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 34] = [
     (
         Permissions::FORENSIC_READ,
         "Read isolated forensic network data",
@@ -102,6 +108,7 @@ pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
         Permissions::SIGN_GENERATE_REPORTS,
         "Sign: generate other election reports",
     ),
+    (Permissions::SIGN_GENERATE_VVPAT, "Sign: generate the VVPAT"),
     (Permissions::SIGN_TRANSMIT_RESULTS, "Sign: transmit results"),
     (
         Permissions::SIGN_APPROVE_VOTER,
@@ -142,6 +149,11 @@ pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
         Permissions::TENANT_RESET,
         "Reset the tenant to before its first configuration package",
     ),
+    (Permissions::PUBLISH_ELECTION_WRITE, "Publish an Election"),
+    (
+        Permissions::MONITORING_HELPDESK_WRITE,
+        "Record helpdesk issues and change their status",
+    ),
 ];
 
 /// Roles each template group receives when upgrading an existing realm;
@@ -159,6 +171,17 @@ pub const TEMPLATE_GROUP_GRANTS: [(&str, &[Permissions]); 2] = [
             // Rule changes need its signature from this release on; the
             // administrators who could change them keep doing so.
             Permissions::SIGN_CHANGE_SIGNING_RULES,
+            // The OVCS signed packages give these to `admin`, and the realm
+            // templates don't: a tenant reset, which restores the template
+            // groups' roles, would take them from the admin doing it, so it
+            // refused to run (sequentech/meta#15768).
+            Permissions::PUBLISH_ELECTION_WRITE,
+            Permissions::SIGN_GENERATE_VVPAT,
+            // Generate Publication for the whole event needs it; the COMELEC
+            // template's `admin` lacked it (sequentech/meta#15827).
+            Permissions::PUBLISH_WRITE,
+            // The Dashboard's helpdesk issue log (sequentech/meta#15842).
+            Permissions::MONITORING_HELPDESK_WRITE,
         ],
     ),
     (

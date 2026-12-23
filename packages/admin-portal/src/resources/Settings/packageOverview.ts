@@ -18,8 +18,10 @@ import {
     type ApplicationView,
     type ApplyMode,
     type CensusRequirement,
+    type ImportSelection,
     type PackageRequirements,
     type PackageSection,
+    type ProjectsView,
     type SectionView,
     type ActiveSubmission,
 } from "./configurationPackage"
@@ -31,6 +33,7 @@ export type SectionBadge =
     | "blocked"
     | "missing"
     | "notInPackage"
+    | "skipped"
     | "failed"
     | "notConfirmed"
     | "applying"
@@ -55,6 +58,9 @@ export const sectionBadge = (section: SectionView | undefined, running: boolean)
             return "missing"
         case "not-included":
             return "notInPackage"
+        case "skipped":
+            // Carried by the package and intentionally not imported.
+            return "skipped"
         case "failed":
             return "failed"
         case "submitting":
@@ -112,6 +118,86 @@ export const orderedSectionBadges = (
         }
     })
 }
+
+/**
+ * The Projects (Gantt) row: a ninth presentation row after the eight package
+ * sections. It is not a package section (never in import_sections or the
+ * requirements); its badge comes from the record's own Projects status.
+ */
+export const PROJECTS_ROW = "projects" as const
+
+export interface ProjectsRow {
+    badge: SectionBadge
+    view?: ProjectsView
+}
+
+const projectsChanges = (projects: ProjectsView): boolean =>
+    !!projects.enablesPlugin ||
+    (!!projects.counts &&
+        projects.counts.create + projects.counts.update + projects.counts.delete > 0)
+
+/** The badge for the run's Projects step, from its recorded state only. */
+export const projectsBadge = (
+    projects: ProjectsView | undefined,
+    running: boolean
+): SectionBadge => {
+    if (!projects) return "notRun"
+    // A write begun and not settled is never shown as done or as not begun.
+    if (projects.inFlight) return running ? "applying" : "notConfirmed"
+    switch (projects.state) {
+        case "not-selected":
+            // Not chosen: nothing in Projects was read or changed.
+            return "skipped"
+        case "no-schedule":
+            // Optional and absent from the package: not a blocker.
+            return "notInPackage"
+        case "pending":
+            return running ? "waiting" : "notStarted"
+        case "blocked":
+        case "needs-timezone":
+            return "blocked"
+        case "previewed":
+            return projectsChanges(projects) ? "willChange" : "unchanged"
+        case "unchanged":
+            return "unchanged"
+        case "applied":
+            return "applied"
+        case "failed":
+        case "not-previewed":
+            // Rolled back, or a preview that stopped: nothing was written.
+            return "failed"
+        default:
+            // "unknown", or a state this portal does not know: never claim success.
+            return "notConfirmed"
+    }
+}
+
+/** The Projects row of the run being shown, by the same confirmation rule as the sections. */
+export const projectsRow = (
+    view: ApplicationView | null | undefined,
+    running: boolean,
+    executionStatus: string | null | undefined
+): ProjectsRow => {
+    const projected = projectsBadge(view?.projects, running)
+    const badge =
+        projected === "applied" && isUnconfirmedApplied(view, executionStatus)
+            ? "notConfirmed"
+            : projected
+    // Every place that shows this result (run card, panel, table, history)
+    // reads the same normalized state: a result not confirmed is "unknown",
+    // with what earlier runs applied kept as recorded.
+    const shown =
+        view?.projects && badge === "notConfirmed" && view.projects.state !== "unknown"
+            ? {...view.projects, state: "unknown"}
+            : view?.projects
+    return {badge, ...(shown ? {view: shown} : {})}
+}
+
+/** A previewed Projects import that would change something. */
+const projectsWillChange = (view: ApplicationView | null | undefined): boolean =>
+    view?.projects?.choice === "import" &&
+    view.projects.state === "previewed" &&
+    projectsChanges(view.projects)
 
 export type RunStep = "package" | "preview" | "review" | "apply"
 export type StageState =
@@ -275,6 +361,18 @@ export const changingSections = (view: ApplicationView | null | undefined): Pack
         return !!found && proposesChange(found)
     })
 
+/**
+ * What a finished preview would change, in the order Apply runs it: the
+ * package sections, then Projects (display only: never a package section).
+ * The page's count, the confirmation's order and its proposed changes use it.
+ */
+export const changingItems = (
+    view: ApplicationView | null | undefined
+): Array<PackageSection | typeof PROJECTS_ROW> => [
+    ...changingSections(view),
+    ...(projectsWillChange(view) ? [PROJECTS_ROW] : []),
+]
+
 export interface RunIdentity {
     packageSha256?: string
     /** The requirements the receiver bound to the run, when it recorded them. */
@@ -347,6 +445,9 @@ export type Recovery =
           packageSha256: string
           /** The original requirements, locked for the continuation. */
           requirements: PackageRequirements
+          /** The original import selection, locked too; absent when the run
+           * recorded none (it imported everything the package carried). */
+          importSections?: ImportSelection
           applied: PackageSection[]
           remaining: PackageSection[]
           /**
@@ -413,7 +514,7 @@ export const readRecovery = (
         view.sections.some(
             (section) =>
                 section.section === name &&
-                !["applied", "not-included", "unchanged"].includes(section.state)
+                !["applied", "not-included", "skipped", "unchanged"].includes(section.state)
         )
     )
     // A persisted submission proves Apply started even when no section completed.
@@ -444,11 +545,16 @@ export const readRecovery = (
     const requirements =
         readRunIdentity(latest.annotations)?.requirements ?? ownFollow?.requirements ?? null
     if (!requirements) return {kind: "blocked", taskId, reason: "requirementsUnknown", applied}
+    // A recorded selection this portal cannot read is never widened to "everything".
+    if (record.selection != null && !view.importSections) {
+        return {kind: "blocked", taskId, reason: "requirementsUnknown", applied}
+    }
     return {
         kind: "recoverable",
         taskId,
         packageSha256: sha,
         requirements,
+        ...(view.importSections ? {importSections: view.importSections} : {}),
         applied,
         remaining,
         documentId: ownFollow && !ownFollow.encryptedPayloadSha256 ? ownFollow.documentId : null,

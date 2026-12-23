@@ -45,8 +45,8 @@ const answer = (overrides: Record<string, unknown>) => ({
 })
 
 const evaluate = (matrix: IApprovalMatrix | null = MATRIX, entry = EMatrixEntry.TOOLBAR) =>
-    renderHook(() => useExampleEvaluation("event-1", matrix, sampleEnrollment(), entry, false))
-        .result.current
+    renderHook(() => useExampleEvaluation("event-1", matrix, sampleEnrollment(), entry)).result
+        .current
 
 beforeEach(() => {
     mockResult = {}

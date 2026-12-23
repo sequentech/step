@@ -18,7 +18,7 @@ import {
 } from "./ApprovalMatrixTest"
 import {EIdentityMethod, ITestEnrollment, humanizeField} from "./approvalMatrix"
 import {EMatrixEntry, recordedDecision, sampleEnrollment} from "./approvalExample"
-import {IApplication} from "./approvalReview"
+import {IApplication, sentToPersonByPolicy} from "./approvalReview"
 
 const {ACCEPTED, PENDING} = IApplicationsStatus
 const COMPARED = ["firstName", "middleName", "lastName", "dateOfBirth", "embassy"]
@@ -92,13 +92,13 @@ function setUp({application, applied, evaluation = decided(3, ACCEPTED)}: Setup 
         applied: applied ?? recorded?.enrollment ?? sampleEnrollment(),
         onApply: jest.fn(),
         entry,
-        joint: false,
         source: application && {
             name: [application.applicant_data as Record<string, string>]
                 .map(({firstName, lastName}) => [firstName, lastName].filter(Boolean).join(" "))
                 .join(""),
             status: application.status,
             recorded,
+            policyOverride: sentToPersonByPolicy(application),
             onBack: jest.fn(),
         },
         comparedFields: COMPARED,
@@ -310,6 +310,60 @@ describe("opened from an enrollment", () => {
         ).toBeInTheDocument()
     })
 
+    it("gives the middle name of a seafarer's book a result of its own", () => {
+        const seafarer = (fields: Record<string, string>) =>
+            carol({
+                inputs: {
+                    identity: "MANUAL_ENTRY",
+                    voter_found: true,
+                    already_enrolled: false,
+                    valid_id: "seamanBook",
+                    fields,
+                },
+            })
+        const all = Object.fromEntries(COMPARED.map((field) => [field, "MATCHES"]))
+        setUp({application: seafarer({...all, middleName: "DIFFERS"}), evaluation: decided(2)})
+        expect(summary()).toMatchObject({
+            "ID type": "Seafarer's Book",
+            "First Name": "Same",
+            "Middle Name": "Different",
+        })
+        fireEvent.click(screen.getByRole("button", {name: "Try other details"}))
+        const editor = draft("Trying other details — not in the simulation yet")
+        choose(editor, "Middle Name", "Same")
+        expect(editor.getByRole("button", {name: "Apply"})).toBeEnabled()
+        expect(screen.queryByText("Compared with the first name")).toBeNull()
+    })
+
+    it("shows the middle name of a decision from before it was compared on its own as not recorded", () => {
+        // The first and middle name were compared together then, and recorded as the first name.
+        const older = carol({
+            inputs: {
+                identity: "MANUAL_ENTRY",
+                voter_found: true,
+                already_enrolled: false,
+                valid_id: "seamanBook",
+                fields: {
+                    firstName: "MATCHES",
+                    lastName: "MATCHES",
+                    dateOfBirth: "MATCHES",
+                    embassy: "MATCHES",
+                },
+            },
+        })
+        setUp({application: older, evaluation: decided(2)})
+        expect(summary()).toMatchObject({"First Name": "Same", "Middle Name": "Not recorded"})
+        expect(screen.queryByText("Compared with the first name")).toBeNull()
+        expect(
+            screen.getByText(
+                "A compared detail wasn't recorded, so the simulation isn't compared with the recorded decision."
+            )
+        ).toBeInTheDocument()
+        fireEvent.click(screen.getByRole("button", {name: "Try other details"}))
+        const editor = draft("Trying other details — not in the simulation yet")
+        expect(editor.getByRole("group", {name: "Middle Name"})).toBeInTheDocument()
+    })
+
     it("explains first that an unreadable decision is simulated with the sample", () => {
         setUp({application: carol({inputs: {voter_found: "yes"}})})
         expect(heading(3, "Simulating the enrollment of Carol Sample")).toBeInTheDocument()
@@ -353,6 +407,56 @@ describe("opened from an enrollment", () => {
         expect(line.parentElement).toHaveTextContent(
             "Several registry voters fit. Its status is now Approved."
         )
+    })
+
+    const rejectedNoVoter = (reason: string, policy?: string): IApplication => {
+        const application = carol({
+            rule: null,
+            decision: "REJECTED",
+            reason,
+            inputs: {
+                identity: "VERIFIED",
+                voter_found: false,
+                already_enrolled: false,
+                valid_id: null,
+                fields: {},
+            },
+            candidates: 0,
+        })
+        return policy
+            ? {
+                  ...application,
+                  annotations: {
+                      ...(application.annotations as Record<string, unknown>),
+                      "no-matching-voter-policy": policy,
+                  },
+              }
+            : application
+    }
+    const POLICY_TEXT =
+        "The rules rejected it; this event's policy sends enrollments with no matching voter " +
+        "to a person."
+
+    it("says that the event's policy sent a rejected enrollment to a person", () => {
+        // As Windmill stores it: a NO_VOTER rejection under a PENDING_APPROVAL policy.
+        setUp({application: rejectedNoVoter("NO_VOTER", "PENDING_APPROVAL")})
+        const line = screen.getByText(/^Last rule of version 1 · Reject\./)
+        expect(line.parentElement).toHaveTextContent(
+            `Its status is now Needs review. ${POLICY_TEXT}`
+        )
+        expect(summary()["Already enrolled"]).toBe("No · as recorded at enrollment")
+    })
+
+    it.each([
+        ["no stored policy", "NO_VOTER", undefined],
+        ["a REJECT policy", "NO_VOTER", "REJECT"],
+        ["another reason", "IDENTITY_NOT_VERIFIED", "PENDING_APPROVAL"],
+        ["the voter-facing reason text", "no-matching-voter", "PENDING_APPROVAL"],
+    ])("claims no policy override for a pending rejection with %s", (_, reason, policy) => {
+        setUp({application: rejectedNoVoter(reason, policy)})
+        const line = screen.getByText(/^Last rule of version 1 · Reject\./)
+        expect(line.parentElement).toHaveTextContent("Its status is now Needs review.")
+        expect(line.parentElement).not.toHaveTextContent(POLICY_TEXT)
     })
 })
 

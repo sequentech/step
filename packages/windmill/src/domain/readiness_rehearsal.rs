@@ -12,8 +12,9 @@
 use super::readiness::{
     area_label, certification_findings, finished_findings, official_zero_findings, role_name,
     ConfigurationEvidence, EventEvidence, EventRole, FindingCode, ReadinessFinding,
-    RehearsalComparison,
+    RehearsalComparison, LIFECYCLE_UNVERIFIABLE,
 };
+use sequent_core::election_config::companion::CompanionRole;
 use serde::{Deserialize, Serialize};
 
 /// The independent questions a rehearsal comparison answers.
@@ -116,7 +117,6 @@ fn common_signed_pair(
     ert: &ConfigurationEvidence,
     right_role: EventRole,
 ) -> bool {
-    use sequent_core::election_config::companion::CompanionRole;
     left_role == EventRole::Official
         && right_role == EventRole::Ert
         && official.companion_role.is_none()
@@ -124,6 +124,43 @@ fn common_signed_pair(
         && official.manifest_sha256.len() == 64
         && official.manifest_sha256 == ert.manifest_sha256
         && official.revision == ert.revision
+}
+
+/// The signed companion roles an event in each rehearsal position can never
+/// have: a companion is never the official side, a final test is never an
+/// ERT or STL, and an ERT is never an STL. No recorded role (a legacy event,
+/// or the configuration's own event) refuses nothing.
+fn refused_roles(role: EventRole) -> &'static [CompanionRole] {
+    use CompanionRole::*;
+    match role {
+        EventRole::Official | EventRole::Stl => &[FinalTest, Rehearsal],
+        EventRole::Ert => &[FinalTest],
+        EventRole::Tested | EventRole::Both => &[],
+    }
+}
+
+/// A known signed role that contradicts the requested position is refused,
+/// whatever the revisions, so the report never labels such an event with
+/// the requested role as if it were consistent.
+fn role_finding(
+    configuration: &ConfigurationEvidence,
+    role: EventRole,
+) -> Option<ReadinessFinding> {
+    let recorded = configuration.companion_role?;
+    refused_roles(role).contains(&recorded).then(|| {
+        ReadinessFinding::new(
+            FindingCode::RoleIncompatible,
+            role,
+            format!(
+                "The {} event's signed package records it as the {} companion, which cannot be compared as the {} event",
+                role_name(role),
+                recorded.as_str(),
+                role_name(role)
+            ),
+        )
+        .value("recorded", recorded.as_str())
+        .value("requested", role_name(role))
+    })
 }
 
 /// Approved content, external ID, approvers and areas must match; the two
@@ -166,6 +203,8 @@ fn configuration_findings(
     };
     findings.extend(configuration_complete(a, left_role));
     findings.extend(configuration_complete(b, right_role));
+    findings.extend(role_finding(a, left_role));
+    findings.extend(role_finding(b, right_role));
     if a.revision == b.revision && !common_signed_pair(a, left_role, b, right_role) {
         findings.push(
             ReadinessFinding::new(
@@ -285,8 +324,22 @@ fn subset_findings(official: &EventEvidence, stl: &EventEvidence) -> Vec<Readine
     findings
 }
 
+/// A rehearsal event's lifecycle findings, its elections whose lifecycle
+/// can't be verified (`StatusMissing`) included.
 fn is_lifecycle(code: FindingCode) -> bool {
-    matches!(code, FindingCode::NoElections | FindingCode::ChannelsOpen)
+    matches!(
+        code,
+        FindingCode::NoElections
+            | FindingCode::NoElectionVoted
+            | FindingCode::ChannelsOpen
+            | FindingCode::StatusMissing
+    )
+}
+
+/// An election whose lifecycle can't be verified either way.
+fn is_unverifiable(finding: &ReadinessFinding) -> bool {
+    finding.code == FindingCode::StatusMissing
+        && finding.values.get("lifecycle").map(String::as_str) == Some(LIFECYCLE_UNVERIFIABLE)
 }
 
 /// The official event must be untouched; a rehearsal event must have closed.
@@ -316,13 +369,13 @@ fn seal_findings(event: &EventEvidence, role: EventRole) -> Vec<ReadinessFinding
 fn lifecycle_message(comparison: RehearsalComparison) -> &'static str {
     match comparison {
         RehearsalComparison::ErtStl => {
-            "The ERT and STL events each have elections and every voting channel closed"
+            "The ERT and STL events each have an election that took voting and each one that did is closed"
         }
         RehearsalComparison::OfficialErt => {
-            "The official event has never opened voting and holds no ballots or tally sessions; the ERT event has elections and every voting channel closed"
+            "The official event has never opened voting and holds no ballots or tally sessions; the ERT event has an election that took voting and each one that did is closed"
         }
         RehearsalComparison::OfficialStl => {
-            "The official event has never opened voting and holds no ballots or tally sessions; the STL event has elections and every voting channel closed"
+            "The official event has never opened voting and holds no ballots or tally sessions; the STL event has an election that took voting and each one that did is closed"
         }
     }
 }
@@ -335,6 +388,9 @@ fn verdict_of(kind: RehearsalCheckKind, findings: &[ReadinessFinding]) -> Rehear
             .iter()
             .all(|finding| finding.code == FindingCode::SubsetNotVerified)
     {
+        RehearsalVerdict::NotVerified
+    } else if kind == RehearsalCheckKind::Lifecycle && findings.iter().all(is_unverifiable) {
+        // Unknown, not proven wrong: it never reads as consistent either.
         RehearsalVerdict::NotVerified
     } else {
         RehearsalVerdict::Inconsistent
@@ -379,7 +435,7 @@ pub fn evaluate_rehearsal(
     facts.push((
         Seal,
         seal,
-        "Each rehearsal event's complete publication matches its own signed manifest and every expected ballot box is sealed",
+        "Each rehearsal event's published ballots are signed designs of their elections and each election that took voting has its ballot boxes sealed",
     ));
     let checks: Vec<RehearsalCheck> = facts
         .into_iter()

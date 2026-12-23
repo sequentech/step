@@ -27,11 +27,16 @@ import {
     IVoterCredentialIssuer,
     verifyVoterCredential,
 } from "@sequentech/ui-core"
+import type {AcceptedVoterSignature} from "./voterSignature"
 
 export interface IConfirmationBallot {
     ballot_hash: string
+    /** The Ballot ID the Voting Portal showed: the short one under signed receipts. */
+    ballot_id: string
     election_config: IBallotStyle
     decoded_questions: Array<IDecodedVoteContest>
+    /** The verified voter signature and credential of the ballot, if it has them. */
+    voter_signature?: AcceptedVoterSignature
 }
 
 export interface IBallotService {

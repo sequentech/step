@@ -124,6 +124,8 @@ export interface IPanelOptions {
     details?: ISigningPanelData["details"]
     /** The election event's time zone. */
     timeZone?: string | null
+    /** What the action left: a refused one keeps its reasons under `error.reasons`. */
+    executionResult?: Record<string, unknown> | null
 }
 
 const signedAt = (index: number) => `2028-05-12T10:${String(41 + 2 * index).padStart(2, "0")}:00Z`
@@ -141,6 +143,7 @@ export async function makePanel({
     subject,
     details = null,
     timeZone = null,
+    executionResult = null,
 }: IPanelOptions = {}): Promise<ISigningPanelData> {
     const withDocument =
         action === SigningAction.GenerateElectionReturns || action === SigningAction.GenerateReports
@@ -211,7 +214,7 @@ export async function makePanel({
             completed_at: done ? signedAt(signed.length - 1) : null,
             executed_at:
                 status === SigningRequestStatus.Executed ? signedAt(signed.length - 1) : null,
-            execution_result: null,
+            execution_result: executionResult,
         },
         rule: {
             action,
