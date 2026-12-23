@@ -124,6 +124,7 @@ pub fn preview(text: &str) -> Result<ImportPreview, PluginError> {
                 status,
                 notes: restore_text(cell(6)),
                 order: i32::try_from(rows.len()).map_err(invalid)?,
+                source: None,
             };
             if let Err(error) = task.validate() {
                 errors.push(error.to_string());

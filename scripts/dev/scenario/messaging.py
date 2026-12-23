@@ -192,6 +192,7 @@ def _whatsapp(
         channel="WHATSAPP",
         sender={
             "provider": "WHATSAPP_CLOUD_API",
+            "provider_endpoint": "FAKE_PROVIDER",
             "business_account_id": f"demo-waba-{number}",
             "phone_number_id": f"demo-wa-number-{number}",
             "display_phone_number": display,
@@ -225,7 +226,7 @@ FIRST_ORGANIZATION = Profile(
             channel="VIBER",
             sender={
                 "provider": "VIBER_INFOBIP",
-                # Replaced by MESSAGING_INFOBIP_URL (the fake routes).
+                "provider_endpoint": "FAKE_PROVIDER",
                 "base_url": "https://demo-infobip.example.org",
                 "sender": "DemoElections",
                 "approved_templates": _templates(
@@ -243,6 +244,7 @@ FIRST_ORGANIZATION = Profile(
             channel="MESSENGER",
             sender={
                 "provider": "MESSENGER_SEND_API",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "page_id": "100000000000001",
                 "page_name": "Elections",
                 "page_username": "demo.elections",
@@ -259,6 +261,7 @@ FIRST_ORGANIZATION = Profile(
             channel="SMS",
             sender={
                 "provider": "AWS_SNS",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "sender_id": "Elections",
                 "region": "us-east-1",
             },
@@ -272,6 +275,7 @@ FIRST_ORGANIZATION = Profile(
             channel="EMAIL",
             sender={
                 "provider": "AWS_SES",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "from_address": "elections@demo-provider.example.org",
                 "from_name": "Elections",
                 "region": "us-east-1",
@@ -314,7 +318,7 @@ SECOND_ORGANIZATION = Profile(
             channel="VIBER",
             sender={
                 "provider": "VIBER_INFOBIP",
-                # Replaced by MESSAGING_INFOBIP_URL (the fake routes).
+                "provider_endpoint": "FAKE_PROVIDER",
                 "base_url": "https://demo-infobip.example.org",
                 "sender": "StaffAssociation",
                 "approved_templates": _templates(
@@ -331,6 +335,7 @@ SECOND_ORGANIZATION = Profile(
             channel="MESSENGER",
             sender={
                 "provider": "MESSENGER_SEND_API",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "page_id": "100000000000002",
                 "page_name": "Staff Association",
                 "page_username": "demo.staff.association",
@@ -346,6 +351,7 @@ SECOND_ORGANIZATION = Profile(
             channel="SMS",
             sender={
                 "provider": "AWS_SNS",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "sender_id": "StaffAssoc",
                 "region": "eu-west-1",
             },
@@ -358,6 +364,7 @@ SECOND_ORGANIZATION = Profile(
             channel="EMAIL",
             sender={
                 "provider": "AWS_SES",
+                "provider_endpoint": "FAKE_PROVIDER",
                 "from_address": "votes@staff-association.demo-provider.example.org",
                 "from_name": "Staff Association",
                 "region": "eu-west-1",

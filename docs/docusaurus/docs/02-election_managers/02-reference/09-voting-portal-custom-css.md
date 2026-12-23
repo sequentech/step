@@ -146,12 +146,16 @@ to the CSS inside an auditable ballot imported into the ballot verifier.
 | Complete Ballot ID row, including its label and controls | `.ballot-id-container`                                                            |
 | Bordered value group                                     | `.ballot-id-border`                                                               |
 | Label / status icon                                      | `.ballot-id-label` / `.ballot-id-status-icon`                                     |
-| Both responsive values                                   | `.ballot-id-value`                                                                |
-| Individual responsive variants                           | `.ballot-id-value-desktop`, `.ballot-id-value-mobile`                             |
+| Value, shown whole at every width (a long one wraps)     | `.ballot-id-value`, also `.ballot-id-value-desktop`                               |
+| Copy and help buttons, which wrap together               | `.ballot-id-actions`                                                              |
 | Help control                                             | `.ballot-id-help-button`                                                          |
-| Copy control / status                                    | `.hash-copy-button`, `.hash-copy-status`                                          |
+| Copy control / its icon and label / status               | `.hash-copy-button` / `.hash-copy-icon`, `.hash-copy-label` / `.hash-copy-status` |
 | Verification heading / description / QR                  | `.ballot-verification-title`, `.ballot-verification-description`, `.qr-container` |
 | Receipt / finish actions                                 | `.print-receipt-button`, `.finish-button`                                         |
+
+The copy control's `data-state` is `idle`, `copied` for two seconds after a copy, or
+`error` when the browser refused it. The narrow-screen value `.ballot-id-value-mobile`
+is no longer rendered: the Ballot ID has one rendering at every width.
 
 Confirmation dialogs use `.ballot-id-help-dialog`, `.demo-ballot-id-help-dialog`,
 `.demo-ballot-url-dialog`, `.demo-print-receipt-dialog` and `.print-receipt-error-dialog`.
@@ -164,7 +168,7 @@ To hide **only the complete Ballot ID row**, on desktop and mobile:
 }
 ```
 
-This rule also hides the row's copy/help controls and responsive value links, so they do
+This rule also hides the row's copy/help controls and the value link, so they do
 not leave keyboard stops behind. It does not hide the verification description,
 QR code, receipt action or Finish button. No section is hidden by default, and
 CSS does not change ballot encryption, casting or verification. Fully acclaimed

@@ -3,17 +3,22 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {fireEvent, render, screen} from "@testing-library/react"
+import {fireEvent, render, screen, within} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {
     EMessageChannel,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
+    EProviderPolicy,
     IMessagingAccount,
+    IMessagingProviderDeployment,
 } from "@/types/messaging"
 import {SettingsMessaging} from "./SettingsMessaging"
 
 let mockAccounts: IMessagingAccount[] = []
+let mockDeployment: IMessagingProviderDeployment | undefined
+let mockDeploymentUnavailable = false
 const mockRefetch = jest.fn()
 
 jest.mock("@apollo/client", () => ({
@@ -40,6 +45,8 @@ jest.mock("@/hooks/useMessagingAccounts", () => ({
         loading: false,
         error: undefined,
         refetch: mockRefetch,
+        deployment: mockDeployment,
+        deploymentUnavailable: mockDeploymentUnavailable,
     }),
 }))
 jest.mock(
@@ -84,6 +91,54 @@ const viber = (overrides: Partial<IMessagingAccount> = {}): IMessagingAccount =>
     status: null,
     is_default: true,
     ...overrides,
+})
+
+beforeEach(() => {
+    mockAccounts = []
+    mockDeployment = undefined
+    mockDeploymentUnavailable = false
+})
+
+it.each([
+    [EProviderPolicy.ANY, EProviderEndpoint.FAKE_PROVIDER, "accountsSimulated"],
+    [EProviderPolicy.FAKE_ONLY, EProviderEndpoint.PROVIDER, "forced"],
+] as const)(
+    "warns about simulated accounts under %s and marks the name",
+    (policy, endpoint, warning) => {
+        mockDeployment = {fake_provider_available: true, provider_policy: policy}
+        mockAccounts = [
+            viber({
+                sender: {
+                    provider: EMessagingProvider.VIBER_INFOBIP,
+                    base_url: "https://x.api.infobip.com",
+                    sender: "Staff Association",
+                    provider_endpoint: endpoint,
+                },
+            }),
+        ]
+        render(<SettingsMessaging />)
+        expect(screen.getByRole("alert")).toHaveTextContent(`messaging.providerChoice.${warning}`)
+        const accountName = screen.getByRole("cell", {name: /Staff Association Viber/})
+        expect(within(accountName).getByText("messaging.providerChoice.local")).toBeVisible()
+    }
+)
+
+it("calls out channels configured for local delivery even before accounts exist", () => {
+    mockDeployment = {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+        simulated_channels: [EMessageChannel.VIBER],
+    }
+    render(<SettingsMessaging />)
+    expect(screen.getByRole("alert")).toHaveTextContent("messaging.providerChoice.forcedChannels")
+})
+
+it("reports when deployment routing could not be checked", () => {
+    mockDeploymentUnavailable = true
+    render(<SettingsMessaging />)
+    expect(screen.getByRole("alert")).toHaveTextContent(
+        "messaging.providerChoice.statusUnavailable"
+    )
 })
 
 it("shows the account as the list reads it again, not as it was when the drawer opened (R4-09)", () => {

@@ -29,6 +29,20 @@ class CiDependenciesTests(unittest.TestCase):
         verify_dependencies(clang=True, run=self.run)
         self.run.assert_any_call(["clang", "--version"], check=True)
 
+    def test_pdfsig_checks_poppler_pdfsig(self):
+        verify_dependencies(pdfsig=True, run=self.run)
+        self.assertEqual(self.run.call_args_list[-1], call(["pdfsig", "-v"], check=True))
+
+    def test_missing_pdfsig_fails_instead_of_skipping_tests(self):
+        def run(command, **kwargs):
+            if command[0] == "pdfsig":
+                raise FileNotFoundError("pdfsig")
+            return subprocess.CompletedProcess(command, 0)
+
+        self.run.side_effect = run
+        with self.assertRaises(FileNotFoundError):
+            verify_dependencies(pdfsig=True, run=self.run)
+
     def test_postgres_checks_the_same_binaries_as_the_core_fixture(self):
         def run(command, **kwargs):
             return subprocess.CompletedProcess(

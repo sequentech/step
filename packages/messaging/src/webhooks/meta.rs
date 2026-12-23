@@ -227,6 +227,7 @@ mod tests {
 
     fn whatsapp_account() -> AccountSender {
         AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: "waba-1".to_string(),
             phone_number_id: "pn-1".to_string(),
             display_phone_number: "+63 2 8123 4567".to_string(),
@@ -238,6 +239,7 @@ mod tests {
 
     fn messenger_account() -> AccountSender {
         AccountSender::MESSENGER_SEND_API {
+            provider_endpoint: Default::default(),
             page_id: "page-1".to_string(),
             page_name: Some("COMELEC".to_string()),
             page_username: Some("comelec".to_string()),

@@ -6,6 +6,7 @@ import {useMutation} from "@apollo/client"
 import {useGetOne, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
 import {
+    Alert,
     Box,
     Button,
     Chip,
@@ -30,12 +31,14 @@ import SyncIcon from "@mui/icons-material/Sync"
 import VisibilityIcon from "@mui/icons-material/Visibility"
 import {ITenantSettings} from "@sequentech/ui-core"
 import {ChannelLabel, Dialog} from "@sequentech/ui-essentials"
+import {AccountLocalProviderBadge} from "@/components/LocalProviderBadge"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
 import {IPermissions} from "@/types/keycloak"
 import {
     EMessagePurpose,
+    EProviderPolicy,
     EReadinessBlocker,
     IMessagingAccount,
     MESSAGE_CHANNELS,
@@ -45,6 +48,8 @@ import {
     accountSenderLabel,
     accountUnsupported,
     checkedForAnotherIdentity,
+    ELocalProviderReason,
+    localProviderReason,
 } from "@/services/messaging"
 import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
 import {CHECK_MESSAGING_ACCOUNT} from "@/queries/CheckMessagingAccount"
@@ -114,10 +119,19 @@ const MessagingAccountList: React.FC = () => {
         loading,
         error,
         refetch,
+        deployment,
+        deploymentUnavailable,
     } = useMessagingAccounts({
         callbackStatus: true,
     })
     const accounts = useMemo(() => sortAccounts(unsorted), [unsorted])
+    const forcedLocal = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
+    const simulatedChannels = deployment?.simulated_channels ?? []
+    const hasLocalProviderAccounts = accounts.some(
+        (account) =>
+            localProviderReason(account.sender, deployment ?? account.provider_deployment) ===
+            ELocalProviderReason.ACCOUNT
+    )
     const {data: tenant} = useGetOne(
         "sequent_backend_tenant",
         {id: tenantId},
@@ -214,6 +228,25 @@ const MessagingAccountList: React.FC = () => {
                 )}
             </Box>
 
+            {forcedLocal && (
+                <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>
+            )}
+            {!forcedLocal && simulatedChannels.length > 0 && (
+                <Alert severity="warning">
+                    {t("messaging.providerChoice.forcedChannels", {
+                        channels: new Intl.ListFormat(i18n.language).format(
+                            simulatedChannels.map((channel) => t(`messaging.channel.${channel}`))
+                        ),
+                    })}
+                </Alert>
+            )}
+            {hasLocalProviderAccounts && (
+                <Alert severity="warning">{t("messaging.providerChoice.accountsSimulated")}</Alert>
+            )}
+            {deploymentUnavailable && (
+                <Alert severity="warning">{t("messaging.providerChoice.statusUnavailable")}</Alert>
+            )}
+
             {loading && accounts.length === 0 ? (
                 <CircularProgress aria-label={t("messagingAccounts.list.loading")} />
             ) : error ? (
@@ -250,7 +283,27 @@ const MessagingAccountList: React.FC = () => {
                                                 label={t(`messaging.channel.${account.channel}`)}
                                             />
                                         </TableCell>
-                                        <TableCell>{account.name}</TableCell>
+                                        <TableCell>
+                                            <Box
+                                                sx={{
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    alignItems: "flex-start",
+                                                    gap: 0.5,
+                                                }}
+                                            >
+                                                <Typography
+                                                    variant="body2"
+                                                    sx={{overflowWrap: "anywhere"}}
+                                                >
+                                                    {account.name}
+                                                </Typography>
+                                                <AccountLocalProviderBadge
+                                                    account={account}
+                                                    deployment={deployment}
+                                                />
+                                            </Box>
+                                        </TableCell>
                                         <TableCell>
                                             {accountSenderLabel(account.sender) ?? "–"}
                                         </TableCell>
@@ -445,6 +498,8 @@ const MessagingAccountList: React.FC = () => {
                     <MessagingAccountEditor
                         key="new"
                         canWrite={canWrite}
+                        deployment={deployment}
+                        deploymentUnavailable={deploymentUnavailable}
                         onChanged={reload}
                         onCreated={created}
                         onClose={() => setDrawer({kind: "CLOSED"})}
@@ -455,6 +510,8 @@ const MessagingAccountList: React.FC = () => {
                         key={drawerAccount.id}
                         account={drawerAccount}
                         canWrite={canWrite}
+                        deployment={deployment}
+                        deploymentUnavailable={deploymentUnavailable}
                         initialCallback={drawer.kind === "CREATED" ? drawer.callback : undefined}
                         onChanged={reload}
                         onClose={() => setDrawer({kind: "CLOSED"})}
@@ -491,7 +548,7 @@ const MessagingAccountList: React.FC = () => {
 
 /**
  * Settings > Messaging: the accounts and their monthly volumes, and the Sent
- * messages tab where the dev fake provider routes answer (`MessagingTabs`).
+ * messages tab where the dev local provider routes answer (`MessagingTabs`).
  */
 export const SettingsMessaging: React.FC<{sentMessagesRefreshMs?: number}> = ({
     sentMessagesRefreshMs,

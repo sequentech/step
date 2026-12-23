@@ -426,3 +426,83 @@ fn a_contest_list_that_is_not_a_list_is_hashed_as_it_is() {
         r#"{"candidates":"none","contests":null}"#
     );
 }
+
+#[test]
+fn v2_excludes_only_root_event_messaging_and_preserves_v1() {
+    let keys = event_keys();
+    let base = style("s1", "a1", "e1");
+    let digest = |style: &BallotStyle, algorithm| {
+        ballot_design_digest_with_algorithm(style, &keys, algorithm).unwrap()
+    };
+    let v1 = ballot_design_digest(&base, &keys).unwrap();
+    let v2 = digest(&base, DesignDigestAlgorithm::V2);
+    assert_ne!(v1, v2, "even without messaging, V2 is domain separated");
+    assert_eq!(digest(&base, DesignDigestAlgorithm::V1), v1);
+
+    let mut changed = base.clone();
+    changed.election_event_annotations = Some(Default::default());
+    assert_eq!(digest(&changed, DesignDigestAlgorithm::V2), v2);
+    let mut annotations = changed.election_event_annotations.take().unwrap();
+    for field in [
+        crate::types::messaging::MESSAGING_CONFIG_ANNOTATION,
+        "janitor.param.event.messaging_config",
+    ] {
+        annotations.insert(field.to_string(), "target".to_string());
+        changed.election_event_annotations = Some(annotations.clone());
+        assert_eq!(digest(&changed, DesignDigestAlgorithm::V2), v2);
+        assert_ne!(digest(&changed, DesignDigestAlgorithm::V1), v1);
+    }
+
+    annotations
+        .insert("voter-facing-annotation".to_string(), "changed".to_string());
+    changed.election_event_annotations = Some(annotations);
+    assert_ne!(digest(&changed, DesignDigestAlgorithm::V2), v2);
+
+    let mut same_key_elsewhere = serde_json::to_value(&base).unwrap();
+    same_key_elsewhere["election_annotations"] =
+        json!({"messaging:config": "still ballot design"});
+    let changed: BallotStyle =
+        serde_json::from_value(same_key_elsewhere).unwrap();
+    assert_ne!(digest(&changed, DesignDigestAlgorithm::V2), v2);
+}
+
+#[test]
+fn the_hsm_voter_credential_issuer_is_not_ballot_design() {
+    // meta#15524: windmill sets the issuer at generation on a stack with an
+    // HSM; the signed package was digested without one.
+    let keys = event_keys();
+    let base = style("s1", "a1", "e1");
+    let mut issued = base.clone();
+    issued.voter_credential_issuer =
+        Some(crate::voter_credential::VoterCredentialIssuer {
+            key_id: "voter-credential/issuer".to_string(),
+            key_version: 1,
+            public_key: "cHVibGljLWtleQ==".to_string(),
+        });
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        let digest = |style: &BallotStyle| {
+            ballot_design_digest_with_algorithm(style, &keys, algorithm)
+                .unwrap()
+        };
+        assert_eq!(digest(&issued), digest(&base), "{algorithm:?}");
+
+        // A real design change still changes the digest, issuer or not.
+        let mut redesigned = issued.clone();
+        redesigned.election_annotations = Some(
+            [("voter-facing-annotation".to_string(), "new".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_ne!(digest(&redesigned), digest(&base), "{algorithm:?}");
+    }
+
+    // A field of the same name below the root is still hashed.
+    let mut nested = serde_json::to_value(&base).unwrap();
+    nested["election_annotations"] =
+        json!({"voter_credential_issuer": "voter-facing text"});
+    let nested: BallotStyle = serde_json::from_value(nested).unwrap();
+    assert_ne!(
+        ballot_design_digest(&nested, &keys).unwrap(),
+        ballot_design_digest(&base, &keys).unwrap()
+    );
+}

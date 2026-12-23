@@ -109,3 +109,22 @@ valid, and all of its tasks are saved together.
 | `notes` | Optional, at most 16,000 characters |
 
 Files are UTF-8, at most 1 MiB and 1000 tasks.
+
+## Extra planning tasks from an Architect workbook
+
+Add an optional `ProjectTasks` tab with the columns `id,kind,title,start,end`.
+Use a stable, unique text ID per row. Enter `task` or `milestone` in `kind`.
+Enter dates as **RFC 3339 text with an explicit UTC offset**, for example
+`2026-12-18T09:00:00+08:00`. Format the Excel cells as **Text** before
+entering dates; a normal Excel date/time cell has no time zone. A task needs
+an end after its start. Leave `end` blank for a milestone.
+
+These rows are included in the signed configuration package for Projects.
+They do not create or change scheduled election actions. An older package
+without this tab leaves workbook tasks alone. An explicitly empty tab
+(header only) removes previously imported workbook tasks on a newer import,
+without removing manual tasks or schedule-derived tasks.
+
+Reimporting the same signed package preserves edits made in Projects. A newer
+revision can update the title and dates of the rows it owns; review the preview
+before importing.

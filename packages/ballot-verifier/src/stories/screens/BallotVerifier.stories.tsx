@@ -70,13 +70,17 @@ function publishedBallotStyle(tenant: EStoryTenant) {
 
 interface Scenario {
     data: EStoryDataState
+    /** Without sign-in, as for a preview's audit download. */
+    disableAuth?: boolean
 }
 let auth: AuthContextValues
 
-function VerifierScreen() {
+function VerifierScreen({disableAuth = false}: {disableAuth?: boolean}) {
     const [store] = useState(() => configureStore({reducer: {ballotStyles}}))
     return (
-        <SettingsContext.Provider value={{loaded: true, globalSettings: settings}}>
+        <SettingsContext.Provider
+            value={{loaded: true, globalSettings: {...settings, DISABLE_AUTH: disableAuth}}}
+        >
             <AuthContext.Provider value={auth}>
                 <Provider store={store}>
                     <App />
@@ -157,7 +161,9 @@ const meta = {
             expect(violations.list()).toEqual([])
         }
     },
-    render: (_args, {globals}) => <VerifierScreen key={JSON.stringify(globals)} />,
+    render: (args, {globals}) => (
+        <VerifierScreen key={JSON.stringify(globals)} disableAuth={args.disableAuth} />
+    ),
 } satisfies Meta<Scenario>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -257,5 +263,14 @@ export const CustomBranding: Story = {
             )
         )
         await waitFor(() => expect(getComputedStyle(heading).color).toBe("rgb(11, 79, 58)"))
+    },
+}
+
+/** Without sign-in the verifier checks a ballot against the ballot style it carries. */
+export const WithoutSignIn: Story = {
+    args: {disableAuth: true},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText(text("homeScreen.step1"))).toBeVisible()
     },
 }

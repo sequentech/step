@@ -11,7 +11,7 @@ const variables = {
     tenantId: "tenant",
     electionEventId: "event",
     electionId: "election",
-    electionAlias: "election-alias",
+    electionAlias: "center:1:context:POST:test",
     startDate: "2026-09-01",
     endDate: "2026-09-14",
     userTimezone: "UTC",

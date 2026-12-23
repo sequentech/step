@@ -16,6 +16,9 @@ jest.mock("react-admin", () => {
         Layout: ({children}: {children: React.ReactNode}) => <>{children}</>,
     }
 })
+jest.mock("./TenantStyleGate", () => ({
+    TenantStyleGate: ({children}: {children: React.ReactNode}) => <>{children}</>,
+}))
 jest.mock("./CustomAppBar", () => ({CustomAppBar: () => null}))
 jest.mock("./CustomMenu", () => ({CustomMenu: () => null}))
 jest.mock("./menu/CustomSidebar", () => ({CustomSidebar: () => null}))
@@ -39,6 +42,9 @@ jest.mock("@/lib/signing/api", () => ({createSigningApi: () => ({})}))
 jest.mock("@sequentech/ui-core", () => ({}))
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
 jest.mock("@/resources/Publish/ClosedVotingCard", () => ({ClosedVotingCard: () => null}))
+jest.mock("@/resources/User/ManualVerification", () => ({
+    ManualVerificationCompletion: () => null,
+}))
 jest.mock("@/resources/Reports/ReportSigning", () => ({
     ReportCompletionActions: () => null,
     TransmissionCompletionActions: () => null,

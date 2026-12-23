@@ -14,7 +14,7 @@ const mockRecord = {
     id: "event",
     tenant_id: "tenant",
     status: {voting_status: "OPEN"},
-    presentation: {},
+    presentation: {ballot_box_seal_policy: "do-not-seal"},
 }
 let mockElections = [
     {

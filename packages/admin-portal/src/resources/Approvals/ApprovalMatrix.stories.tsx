@@ -271,6 +271,43 @@ export const EditARuleAndSave: Story = {
     },
 }
 
+export const ARuleThatSaysDetailsDiffer: Story = {
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await ruleCards(canvasElement)
+        await userEvent.click(canvas.getByRole("button", {name: "Edit rule 5"}))
+        const editor = await dialog("Edit rule 5")
+        await userEvent.click(editor.getByRole("combobox", {name: "What the voter is told"}))
+        await userEvent.click(
+            await within(document.body).findByRole("option", {name: "Details differ"})
+        )
+        await userEvent.click(editor.getByRole("button", {name: "Apply"}))
+
+        await waitFor(async () =>
+            expect((await ruleCards(canvasElement))[4]).toHaveTextContent(
+                /^5When.*Send to a person.*The voter is told: “Details differ”\./
+            )
+        )
+        const bar = within(await canvas.findByRole("region", {name: "Unsaved changes"}))
+        await expect(bar.getByText("Rule 5 changed")).toBeVisible()
+        await userEvent.click(bar.getByRole("button", {name: "Save as version 2"}))
+        const confirmation = await dialog("Save as version 2?")
+        await userEvent.click(confirmation.getByRole("button", {name: "Save version 2"}))
+
+        await expect(await canvas.findByText("Version 2")).toBeVisible()
+        const expected = comelecMatrix()
+        expected.rules[4].then = {
+            decision: IApplicationsStatus.PENDING,
+            reason: EMatrixReason.DETAILS_DIFFER,
+        }
+        expect(matrixCalls("SaveApprovalMatrix")).toHaveLength(1)
+        expect(matrixCalls("SaveApprovalMatrix")[0].variables).toEqual({
+            electionEventId: EVENT_ID,
+            matrix: expected,
+        })
+    },
+}
+
 export const ReorderAddDeleteAndDiscard: Story = {
     args: {saved: "association"},
     play: async ({canvasElement}) => {

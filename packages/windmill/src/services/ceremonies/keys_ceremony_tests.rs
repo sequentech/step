@@ -8,9 +8,10 @@ use crate::adapters::memory::keys_ceremony::{
     MemoryKeysCeremonyAudit, MemoryKeysCeremonyStore, MemoryKeysCeremonyTasks, QueuedTask,
     StoreCall,
 };
+use crate::postgres::trustee::{TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use chrono::{DateTime, Local, TimeZone};
 use sequent_core::types::ceremonies::Log;
-use sequent_core::types::ceremonies::{Trustee, TrusteeStatus};
+use sequent_core::types::ceremonies::{Trustee, TrusteeKeysCustody, TrusteeStatus};
 use sequent_core::types::hasura::core::Trustee as TrusteeRecord;
 use sequent_core::types::hasura::core::{Election, ElectionEvent};
 use serde_json::{json, Value};
@@ -105,6 +106,7 @@ fn keys_ceremony(
             .map(|(name, status)| Trustee {
                 name: name.to_string(),
                 status: status.clone(),
+                keys_custody: TrusteeKeysCustody::default(),
             })
             .collect(),
     };
@@ -845,4 +847,371 @@ fn malformed_ceremony_status_cannot_hide_a_reported_public_key() {
         ceremony_public_key_state(&ceremony, Some(ELECTION_PUBLIC_KEY)),
         CeremonyPublicKeyState::NotOnBoard
     );
+}
+
+/// The fixture, with `name`'s keys sealed to the HSM and its runner's
+/// registration of the row's keys recorded.
+fn with_sealed_trustee(fixture: Fixture, name: &str) -> Fixture {
+    let fixture = with_unregistered_sealed_trustee(fixture, name);
+    {
+        let mut tables = fixture.store.tables();
+        let row = tables
+            .trustees
+            .iter()
+            .find(|trustee| trustee.name.as_deref() == Some(name))
+            .cloned()
+            .expect("trustee");
+        tables.runner_bindings.push(TrusteeRunnerBinding {
+            tenant_id: row.tenant_id.clone(),
+            trustee_id: row.id.clone(),
+            trustee_name: name.to_string(),
+            signing_public_key: row.public_key.clone().unwrap(),
+            share_encryption_public_key: row.share_encryption_public_key.clone().unwrap(),
+        });
+    }
+    fixture
+}
+
+/// The fixture, with `name`'s keys sealed to the HSM, as its annotations
+/// say, and no registration of its runner recorded.
+fn with_unregistered_sealed_trustee(fixture: Fixture, name: &str) -> Fixture {
+    for trustee in fixture.store.tables().trustees.iter_mut() {
+        if trustee.name.as_deref() == Some(name) {
+            trustee.annotations = Some(json!({"keys_custody": "HSM_SEALED"}));
+        }
+    }
+    fixture
+}
+
+fn runner_not_registered(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<TrusteeKeysError>() == Some(&TrusteeKeysError::RunnerNotRegistered)
+}
+
+/// After a tenant reset, the sealed trustee's row may hold keys its runner
+/// never registered (or no longer holds): the ceremony is refused, with an
+/// error that says to retry, before anything is stored.
+#[tokio::test]
+async fn a_sealed_trustee_whose_runner_has_not_registered_is_refused_before_anything_is_stored() {
+    let fixture = with_unregistered_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+
+    assert!(runner_not_registered(&error), "{error:#}");
+    let message = format!("{error:#}");
+    assert!(message.contains(OTHER_TRUSTEE), "{message}");
+    assert!(message.contains("retry"), "{message}");
+    assert!(fixture.nothing_created());
+    assert!(fixture.audit.entries().is_empty());
+}
+
+/// A reset that rewinds the row's keys leaves the runner's binding naming
+/// its newer pair, or the binding names another tenant, trustee or name: the
+/// row's keys are not the runner's, whatever its annotations say.
+#[tokio::test]
+async fn a_binding_that_is_not_exactly_the_rows_is_refused() {
+    type Change = fn(&mut TrusteeRunnerBinding);
+    let changes: [(&str, Change); 5] = [
+        ("signing key", |binding| {
+            binding.signing_public_key = "rewound".into()
+        }),
+        ("encryption key", |binding| {
+            binding.share_encryption_public_key = "rewound".into()
+        }),
+        ("tenant", |binding| {
+            binding.tenant_id = "other-tenant".into()
+        }),
+        ("trustee id", |binding| {
+            binding.trustee_id = "other-id".into()
+        }),
+        ("trustee name", |binding| {
+            binding.trustee_name = THIRD_TRUSTEE.into()
+        }),
+    ];
+    for (what, change) in changes {
+        let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+        change(&mut fixture.store.tables().runner_bindings[0]);
+
+        let error = fixture
+            .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+            .await
+            .unwrap_err();
+
+        assert!(runner_not_registered(&error), "{what}: {error:#}");
+        assert!(fixture.nothing_created(), "{what}");
+    }
+}
+
+/// Once the runner registers its current pair again, the same request
+/// starts the ceremony with the keys it holds.
+#[tokio::test]
+async fn a_ceremony_refused_for_an_unregistered_runner_starts_once_it_registers() {
+    let fixture = with_unregistered_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+    assert!(runner_not_registered(&error), "{error:#}");
+
+    let fixture = with_sealed_trustee(fixture, OTHER_TRUSTEE);
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+}
+
+/// Trustees that hold their own keys need no runner, as before.
+#[tokio::test]
+async fn self_held_trustees_need_no_runner_registration() {
+    let fixture = Fixture::new();
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    assert!(fixture.store.tables().runner_bindings.is_empty());
+}
+
+#[tokio::test]
+async fn a_ceremony_records_each_trustees_keys_custody() {
+    let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    // A trustee that holds its own keys is written as before.
+    assert_eq!(
+        fixture.ceremony(NEW_CEREMONY).status.unwrap()["trustees"],
+        json!([
+            {"name": "trustee1", "status": "WAITING"},
+            {"name": "trustee2", "status": "WAITING", "keys_custody": "HSM_SEALED"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_automated_ceremony_with_a_sealed_trustee_is_refused_before_anything_is_stored() {
+    let fixture = with_sealed_trustee(Fixture::new(), TRUSTEE);
+
+    let error = fixture
+        .create(KeysCeremonyRequest {
+            policy: CeremoniesPolicy::AUTOMATED_CEREMONIES,
+            ..creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE])
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.downcast_ref::<TrusteeKeysError>(),
+        Some(&TrusteeKeysError::AutomatedCeremony)
+    );
+    assert!(fixture.nothing_created());
+    assert!(fixture.audit.entries().is_empty());
+
+    // A manual one starts.
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_trustees_are_read_while_their_registrations_are_locked() {
+    let fixture = Fixture::new();
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    let tables = fixture.store.tables();
+    assert_eq!(tables.registration_locks, vec![TENANT.to_string()]);
+    assert_eq!(tables.trustee_reads_locked, vec![true]);
+}
+
+/// The protected marker that a runner manages `name`, as its registration
+/// writes it, naming the row's current id.
+fn runner_managed(fixture: &Fixture, name: &str) {
+    let mut tables = fixture.store.tables();
+    let id = tables
+        .trustees
+        .iter()
+        .find(|trustee| trustee.name.as_deref() == Some(name))
+        .map(|trustee| trustee.id.clone())
+        .expect("trustee");
+    tables.runner_identities.push(TrusteeRunnerIdentity {
+        tenant_id: TENANT.to_string(),
+        trustee_name: name.to_string(),
+        trustee_id: id,
+    });
+}
+
+/// The fixture's trustee `name` relabelled as holding its own keys, as an
+/// admin or an import may write its annotations.
+fn relabel_self_held(fixture: &Fixture, name: &str) {
+    for trustee in fixture.store.tables().trustees.iter_mut() {
+        if trustee.name.as_deref() == Some(name) {
+            trustee.annotations = Some(json!({"keys_custody": "SELF_HELD"}));
+        }
+    }
+}
+
+/// The reset fence is taken first: a tenant being reset starts no ceremony,
+/// and its trustees are neither locked nor read.
+#[tokio::test]
+async fn a_ceremony_of_a_tenant_being_reset_is_refused_before_any_trustee_lock() {
+    let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+    fixture.store.tables().resetting.insert(TENANT.to_string());
+
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.downcast_ref::<TrusteeKeysError>(),
+        Some(&TrusteeKeysError::TenantResetting)
+    );
+    assert!(fixture.nothing_created());
+    assert!(fixture.audit.entries().is_empty());
+    let tables = fixture.store.tables();
+    assert_eq!(tables.trustee_calls, vec!["hold_against_reset"]);
+    assert!(tables.registration_locks.is_empty());
+}
+
+/// Otherwise the fence still comes first, tenant before trustees.
+#[tokio::test]
+async fn the_reset_fence_comes_before_the_trustee_lock_and_reads() {
+    let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fixture.store.tables().trustee_calls,
+        vec![
+            "hold_against_reset",
+            "lock_trustee_registration_shared",
+            "trustees_by_name",
+            "runner_identities",
+            "runner_bindings",
+        ]
+    );
+}
+
+/// A runner-managed trustee relabelled SELF_HELD in its editable annotations
+/// is still checked: without its runner's binding the ceremony is refused.
+#[tokio::test]
+async fn a_runner_managed_trustee_relabelled_self_held_still_needs_its_runner() {
+    let fixture = Fixture::new();
+    runner_managed(&fixture, OTHER_TRUSTEE);
+    relabel_self_held(&fixture, OTHER_TRUSTEE);
+
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+
+    assert!(runner_not_registered(&error), "{error:#}");
+    assert!(format!("{error:#}").contains(OTHER_TRUSTEE));
+    assert!(fixture.nothing_created());
+}
+
+/// With its runner's exact binding, the relabelled trustee takes part as
+/// sealed: the protected marker, not the annotation, says who holds its keys.
+#[tokio::test]
+async fn a_bound_runner_managed_trustee_takes_part_as_sealed_whatever_its_label() {
+    let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+    runner_managed(&fixture, OTHER_TRUSTEE);
+    relabel_self_held(&fixture, OTHER_TRUSTEE);
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fixture.ceremony(NEW_CEREMONY).status.unwrap()["trustees"],
+        json!([
+            {"name": "trustee1", "status": "WAITING"},
+            {"name": "trustee2", "status": "WAITING", "keys_custody": "HSM_SEALED"},
+        ])
+    );
+}
+
+/// A reset keeps the marker, empties the bindings and restores an older row
+/// (rewound keys, or another id under the same name): the ceremony is
+/// refused until the runner registers again, whatever the row's label.
+#[tokio::test]
+async fn a_reset_of_an_acknowledged_binding_refuses_until_the_runner_registers() {
+    for (what, relabel, new_id) in [
+        ("rewound keys", false, false),
+        ("rewound keys, relabelled", true, false),
+        ("another row under the name", true, true),
+    ] {
+        let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+        runner_managed(&fixture, OTHER_TRUSTEE);
+        // The reset: bindings emptied, the baseline's older row back.
+        {
+            let mut tables = fixture.store.tables();
+            tables.runner_bindings.clear();
+            let older = trustee(OTHER_TRUSTEE);
+            let row = tables
+                .trustees
+                .iter_mut()
+                .find(|trustee| trustee.name.as_deref() == Some(OTHER_TRUSTEE))
+                .unwrap();
+            row.public_key = older.public_key;
+            row.share_encryption_public_key = older.share_encryption_public_key;
+            if new_id {
+                row.id = "restored-id".to_string();
+            }
+        }
+        if relabel {
+            relabel_self_held(&fixture, OTHER_TRUSTEE);
+        }
+
+        let error = fixture
+            .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+            .await
+            .unwrap_err();
+
+        assert!(runner_not_registered(&error), "{what}: {error:#}");
+        assert!(fixture.nothing_created(), "{what}");
+
+        // The runner registers its current keys for the row: it starts.
+        let fixture = with_sealed_trustee(fixture, OTHER_TRUSTEE);
+        fixture
+            .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+            .await
+            .unwrap();
+    }
+}
+
+/// A self-held row no runner manages (an imported trustee, say) is not
+/// affected by another trustee's marker.
+#[tokio::test]
+async fn a_self_held_trustee_no_runner_manages_needs_no_registration() {
+    let fixture = Fixture::new();
+    fixture
+        .store
+        .tables()
+        .runner_identities
+        .push(TrusteeRunnerIdentity {
+            tenant_id: TENANT.to_string(),
+            trustee_name: THIRD_TRUSTEE.to_string(),
+            trustee_id: format!("{THIRD_TRUSTEE}-id"),
+        });
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
 }

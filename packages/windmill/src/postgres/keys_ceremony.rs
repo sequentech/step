@@ -81,6 +81,36 @@ pub async fn get_keys_ceremonies(
     Ok(keys_ceremonies)
 }
 
+/// The keys ceremonies of every election event of the tenant that list the
+/// trustee.
+#[instrument(err, skip_all)]
+pub async fn get_keys_ceremonies_of_trustee(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    trustee_id: &str,
+) -> Result<Vec<KeysCeremony>> {
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            r#"
+                SELECT
+                    *
+                FROM
+                    sequent_backend.keys_ceremony
+                WHERE
+                    tenant_id = $1 AND
+                    $2 = ANY(trustee_ids);
+            "#,
+            &[&parse_uuid_v4(tenant_id)?, &parse_uuid_v4(trustee_id)?],
+        )
+        .await?;
+    rows.into_iter()
+        .map(|row| -> Result<KeysCeremony> {
+            row.try_into()
+                .map(|res: KeysCeremonyWrapper| -> KeysCeremony { res.0 })
+        })
+        .collect()
+}
+
 const KEYS_CEREMONY_BY_ID_QUERY: &str = r#"
     SELECT
         *
@@ -107,6 +137,49 @@ pub async fn get_keys_ceremony_by_id(
         KEYS_CEREMONY_BY_ID_QUERY,
     )
     .await
+}
+
+/// What the ceremony recorded at creation and what the elections currently
+/// assigned to it say. Preserve null labels to detect incomplete assignments.
+pub struct CustodyPermissionLabels {
+    pub recorded: Vec<String>,
+    pub assigned: Vec<Option<String>>,
+}
+
+#[instrument(err, skip_all)]
+pub async fn get_custody_permission_labels(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    keys_ceremony_id: &str,
+) -> Result<Option<CustodyPermissionLabels>> {
+    let row = tx
+        .query_opt(
+            r#"
+            SELECT COALESCE(k.permission_label, ARRAY[]::text[]) AS recorded, ARRAY(
+                SELECT DISTINCT e.permission_label
+                FROM sequent_backend.election e
+                WHERE e.tenant_id = k.tenant_id
+                  AND e.election_event_id = k.election_event_id
+                  AND e.keys_ceremony_id = k.id
+            ) AS assigned
+            FROM sequent_backend.keys_ceremony k
+            WHERE k.tenant_id = $1 AND k.election_event_id = $2 AND k.id = $3
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(keys_ceremony_id)?,
+            ],
+        )
+        .await?;
+    row.map(|row| {
+        Ok(CustodyPermissionLabels {
+            recorded: row.try_get("recorded")?,
+            assigned: row.try_get("assigned")?,
+        })
+    })
+    .transpose()
 }
 
 /// Reads the keys ceremony and locks its row until the transaction ends, so

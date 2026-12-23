@@ -305,6 +305,9 @@ async fn export_users_impl(
             participation
                 .as_ref()
                 .map(|grant| grant.election_ids.as_slice()),
+            participation
+                .as_ref()
+                .and_then(|grant| grant.election_areas.as_deref()),
         )
         .await
         .map_err(|err| Error::String(format!("Error listing users: {err:?}")))?;

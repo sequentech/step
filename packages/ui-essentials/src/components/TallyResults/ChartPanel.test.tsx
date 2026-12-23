@@ -3,7 +3,9 @@
 
 import React from "react"
 import {renderToStaticMarkup} from "react-dom/server"
-import {Chart} from "./ChartPanel"
+import {render} from "@testing-library/react"
+import {Chart, PieChart, pieChartOptions} from "./ChartPanel"
+import {TALLY_RESULTS_PIE_COLORS} from "./constants"
 
 jest.mock("react-apexcharts", () => {
     const react = jest.requireActual<typeof import("react")>("react")
@@ -42,4 +44,32 @@ it("keeps legends keyboard reachable when the caller supplies no options or call
     expect(renderToStaticMarkup(<Chart options={{chart: {}}} />)).toContain(
         'data-mounted-index="0"'
     )
+})
+
+it("leaves the legend to PieChart and the percentage off slices too thin to hold it", () => {
+    const options = pieChartOptions(["Votes", "Non voters"], ["#111111", "#222222"])
+    expect(options.legend?.show).toBe(false)
+    expect(options.colors).toEqual(["#111111", "#222222"])
+    expect(options.plotOptions?.pie?.dataLabels?.minAngleToShowLabel).toBe(18)
+    expect(options.dataLabels?.style?.fontSize).toBe("13px")
+})
+
+it("draws one wrapping legend entry per slice, coloured like the slice", () => {
+    const {container} = render(<PieChart labels={["<b>Votes</b>", "Non voters"]} series={[3, 1]} />)
+    const entries = [...container.querySelectorAll(".seq-tally-results-pie__legend-item")]
+    expect(entries.map((entry) => entry.textContent)).toEqual(["<b>Votes</b>", "Non voters"])
+    expect(container.querySelector(".seq-tally-results-pie__legend b")).toBeNull()
+    const colour = (value: string) => {
+        const element = globalThis.document.createElement("div")
+        element.style.backgroundColor = value
+        return element.style.backgroundColor
+    }
+    expect(
+        entries.map(
+            (entry) =>
+                getComputedStyle(
+                    entry.querySelector(".seq-tally-results-pie__legend-marker") as Element
+                ).backgroundColor
+        )
+    ).toEqual(TALLY_RESULTS_PIE_COLORS.slice(0, 2).map(colour))
 })

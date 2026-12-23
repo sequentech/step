@@ -13,7 +13,7 @@ use crate::services::audit_log::{
 };
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log_board::get_board_signing_key;
+use crate::services::electoral_log_board::get_board_public_key;
 use crate::services::electoral_log_board::get_event_board;
 use crate::services::electoral_log_board::get_event_databases;
 use anyhow::{anyhow, Context, Result};
@@ -34,7 +34,6 @@ use sequent_core::types::hasura::core::{Election, ElectionEvent};
 use thiserror::Error;
 use tracing::info;
 use tracing::{event, instrument, Level};
-use voting_crypto::signing::VerificationKey;
 
 const VOTING_STATUS_CHANNELS: [VotingStatusChannel; 4] = [
     VotingStatusChannel::ONLINE,
@@ -108,6 +107,25 @@ pub fn election_event_deletion_refusal(
     }
 
     Ok(None)
+}
+
+/// The elections with voting open or paused on some channel.
+pub fn elections_with_voting_open(elections: &[Election]) -> Result<Vec<&Election>> {
+    let mut open = vec![];
+    for election in elections {
+        let Some(status) = election.status.clone() else {
+            continue;
+        };
+        let status: ElectionStatus = deserialize_value(status)
+            .map_err(|err| anyhow!("Error parsing status of election {}: {err:?}", election.id))?;
+        if VOTING_STATUS_CHANNELS
+            .iter()
+            .any(|channel| status.status_by_channel(*channel).is_open())
+        {
+            open.push(election);
+        }
+    }
+    Ok(open)
 }
 
 /// Loads the election event and its elections and returns why they must not
@@ -276,7 +294,9 @@ pub async fn stage_election_event_deletion(
     // is deleted all the same.
     let retired = extra["status"] == serde_json::json!(DeletedLogStatus::Retired);
     if let (Some(board), true) = (board.as_deref(), retired) {
-        match get_board_signing_key(
+        // For an externally signed board, the recorded public key: no
+        // signer is needed to keep the retired log verifiable.
+        match get_board_public_key(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
@@ -285,8 +305,7 @@ pub async fn stage_election_event_deletion(
         .await
         {
             Ok(key) => {
-                extra["system_public_key"] =
-                    serde_json::json!(VerificationKey::from_sk(&key)?.to_b64_string()?);
+                extra["system_public_key"] = serde_json::json!(key.to_b64_string()?);
             }
             Err(error) => tracing::warn!(
                 election_event_id,
@@ -509,6 +528,30 @@ mod deletion_refusal_tests {
             None,
         )];
         assert_eq!(refusal(&event, &elections, &[]), None);
+    }
+
+    #[test]
+    fn names_only_the_elections_with_voting_open_or_paused() {
+        let with_id = |id: &str, status: Option<Value>| Election {
+            id: id.to_string(),
+            ..election(status, None)
+        };
+        let elections = [
+            with_id("open", Some(json!({"kiosk_voting_status": "OPEN"}))),
+            with_id("closed", Some(json!({"voting_status": "CLOSED"}))),
+            with_id("paused", Some(json!({"voting_status": "PAUSED"}))),
+            with_id("unset", None),
+        ];
+        let open: Vec<&str> = elections_with_voting_open(&elections)
+            .unwrap()
+            .into_iter()
+            .map(|election| election.id.as_str())
+            .collect();
+        assert_eq!(open, ["open", "paused"]);
+        assert!(
+            elections_with_voting_open(&[with_id("bad", Some(json!({"voting_status": 3})))])
+                .is_err()
+        );
     }
 
     #[test]

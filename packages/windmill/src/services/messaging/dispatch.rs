@@ -7,14 +7,14 @@
 //! the provider said. Nothing here ever tries another channel: a message
 //! that can't go out on its channel gets one FAILED row with its reason.
 
-use super::accounts::{not_ready_reason, runtime_account, send_readiness};
+use super::accounts::{not_ready_reason, runtime_account, send_readiness_with};
 use super::audit::{AttemptOutcome, MessageKind, ENVIRONMENT_PROVIDER};
 use super::config::get_event_messaging_config;
 use super::keys::{tenant_key, TenantKey};
 use crate::postgres::messaging::{
     cancel_retry, get_message, get_messaging_account, insert_message, last_get_started_at,
-    list_attempts, list_messaging_accounts, mark_dispatched, transition_message, MessageRecord,
-    MessagingAccount, NewMessage, StateChange,
+    list_attempts, list_messaging_accounts, mark_dispatched, newer_code_exists, transition_message,
+    MessageRecord, MessagingAccount, NewMessage, StateChange,
 };
 use crate::postgres::rate_bucket::{self, Take};
 use crate::services::providers::email_sender::{EmailSender, TransportFailure};
@@ -26,15 +26,17 @@ use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
 use messaging::attempts::{decide, next_retry_at, AttemptRecord, Dispatch};
 use messaging::destination::Destination;
-use messaging::providers::{self, Endpoints};
+use messaging::providers::{self, Endpoints, ProviderPolicy, SimulationKey};
 use messaging::rate_limit::BucketShare;
 use messaging::sender::{
-    preflight, ChannelSender, FailureKind, OutboundMessage, ProviderFailure, SendOutcome,
+    preflight, send_resending_once_if_not_sent, ChannelSender, FailureKind, OutboundMessage,
+    ProviderFailure, SendOutcome,
 };
 use sequent_core::types::messaging::{
     AccountCheck, AccountSender, BillingCategory, DeliveryFeedback, EventMessagingConfig,
     MessageAttemptState, MessageChannel, MessageContent, MessagePurpose, MessageReason,
-    NoticeRecipient, OutOfWindowPolicy, ProviderCapabilities, RecipientKind, RETRY_PREPARE_HOURS,
+    NoticeRecipient, OutOfWindowPolicy, ProviderCapabilities, RecipientKind, TemplateButton,
+    RETRY_PREPARE_HOURS,
 };
 use sequent_core::types::templates::SendTemplateBody;
 use sequent_core::types::voter_channel::{VoterChannel, VoterChannelSource};
@@ -115,6 +117,50 @@ pub struct ProviderTemplate {
     pub name: String,
     /// The provider's code for the template's language.
     pub language: Option<String>,
+    /// The values of its buttons, in its button order. `None`: the
+    /// provider's default for the purpose; empty: none.
+    pub buttons: Option<Vec<TemplateButton>>,
+}
+
+/// The approved template a message is sent with, and the provider's code
+/// for its language: the message's own, then the event's most specific
+/// binding, then the Viber account's entered templates. Its buttons go
+/// with it: the binding's or the message's, never another template's.
+pub(crate) fn chosen_template(
+    channel: MessageChannel,
+    purpose: MessagePurpose,
+    template_key: Option<&str>,
+    language: Option<&str>,
+    message_template: Option<&ProviderTemplate>,
+    config: Option<&EventMessagingConfig>,
+    sender: Option<&AccountSender>,
+) -> Option<ProviderTemplate> {
+    message_template
+        .cloned()
+        .or_else(|| {
+            config
+                .and_then(|c| c.template_for(channel, purpose, template_key, language))
+                .map(|binding| ProviderTemplate {
+                    name: binding.provider_template.clone(),
+                    language: Some(binding.provider_language().to_string()),
+                    buttons: binding.buttons.clone(),
+                })
+        })
+        .or_else(|| match sender {
+            Some(AccountSender::VIBER_INFOBIP {
+                approved_templates, ..
+            }) => approved_templates.get(&purpose).and_then(|by_language| {
+                language
+                    .and_then(|language| by_language.get_key_value(language))
+                    .or_else(|| by_language.iter().next())
+                    .map(|(language, name)| ProviderTemplate {
+                        name: name.clone(),
+                        language: Some(language.clone()),
+                        buttons: None,
+                    })
+            }),
+            _ => None,
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -316,12 +362,23 @@ impl Dispatcher {
 
     pub async fn global() -> Result<&'static Dispatcher> {
         DISPATCHER
-            .get_or_try_init(|| async { Dispatcher::new(Endpoints::from_env()) })
+            .get_or_try_init(|| async {
+                let mut endpoints = Endpoints::from_env()?;
+                if endpoints.fake_provider.is_some() {
+                    let master = crate::services::vault::get_master_secret().await?;
+                    endpoints.simulation_key = Some(SimulationKey::new(master.as_slice())?);
+                }
+                Dispatcher::new(endpoints)
+            })
             .await
     }
 
     pub fn http(&self) -> &reqwest::Client {
         &self.http
+    }
+
+    pub(super) fn configured_endpoints() -> Option<&'static Endpoints> {
+        DISPATCHER.get().map(|dispatcher| &dispatcher.endpoints)
     }
 }
 
@@ -558,6 +615,7 @@ pub async fn record_refusal(client: &mut DbClient, refusal: &Refusal) -> Result<
             error: Some(refusal.reason.to_string()),
             failure: Some(FailureKind::PERMANENT),
             billing_category: None,
+            expires_at: None,
         },
     )
     .await?;
@@ -1019,6 +1077,7 @@ pub async fn deliver_within(
             error: None,
             failure: None,
             billing_category: None,
+            expires_at: delivery.expires_at,
         };
 
         let prepared: std::result::Result<(Box<dyn ChannelSender>, OutboundMessage, bool), String> =
@@ -1051,47 +1110,20 @@ pub async fn deliver_within(
                 // The approved template and the provider's code for its
                 // language: the message's own, then the event's most
                 // specific binding, then the account's declared approvals.
-                let template: Option<ProviderTemplate> = delivery
-                    .provider_template
-                    .clone()
-                    .or_else(|| {
-                        config
-                            .as_ref()
-                            .and_then(|c| {
-                                c.template_for(
-                                    channel,
-                                    delivery.purpose,
-                                    delivery.template_key.as_deref(),
-                                    delivery.language.as_deref(),
-                                )
-                            })
-                            .map(|binding| ProviderTemplate {
-                                name: binding.provider_template.clone(),
-                                language: Some(binding.provider_language().to_string()),
-                            })
-                    })
-                    .or_else(|| match account.as_ref().map(|a| &a.sender) {
-                        Some(AccountSender::VIBER_INFOBIP {
-                            approved_templates, ..
-                        }) => approved_templates
-                            .get(&delivery.purpose)
-                            .and_then(|by_language| {
-                                delivery
-                                    .language
-                                    .as_ref()
-                                    .and_then(|language| by_language.get_key_value(language))
-                                    .or_else(|| by_language.iter().next())
-                                    .map(|(language, name)| ProviderTemplate {
-                                        name: name.clone(),
-                                        language: Some(language.clone()),
-                                    })
-                            }),
-                        _ => None,
-                    });
+                let template = chosen_template(
+                    channel,
+                    delivery.purpose,
+                    delivery.template_key.as_deref(),
+                    delivery.language.as_deref(),
+                    delivery.provider_template.as_ref(),
+                    config.as_ref(),
+                    account.as_ref().map(|a| &a.sender),
+                );
                 let language = template
                     .as_ref()
                     .and_then(|t| t.language.clone())
                     .or_else(|| delivery.language.clone());
+                let template_buttons = template.as_ref().and_then(|t| t.buttons.clone());
                 let provider_template = template.map(|t| t.name);
                 let (sender, last_get_started): (Box<dyn ChannelSender>, _) = match &account {
                     Some(account) => {
@@ -1112,6 +1144,11 @@ pub async fn deliver_within(
                         };
                         (sender, last)
                     }
+                    None if dispatcher.endpoints.policy_for(Some(channel))
+                        == ProviderPolicy::FAKE_ONLY =>
+                    {
+                        return Err(providers::PROVIDER_CANNOT_BE_SIMULATED.to_string());
+                    }
                     None if matches!(channel, MessageChannel::EMAIL | MessageChannel::SMS) => {
                         (Box::new(EnvironmentSender { channel }), None)
                     }
@@ -1128,6 +1165,7 @@ pub async fn deliver_within(
                         language,
                         content,
                         provider_template,
+                        template_buttons,
                         idempotency_key: format!("{}:{attempt}", delivery.logical_key),
                         expires_at: delivery.expires_at,
                         last_inbound_at: last_get_started,
@@ -1144,7 +1182,7 @@ pub async fn deliver_within(
         // (no account) are outside it.
         let blocker = match (&prepared, &account, policy.readiness) {
             (Ok(_), Some(account), ReadinessGate::CHECKED) => {
-                send_readiness(account, delivery.purpose).err()
+                send_readiness_with(account, delivery.purpose, &dispatcher.endpoints).err()
             }
             _ => None,
         };
@@ -1234,19 +1272,50 @@ pub async fn deliver_within(
             None => {
                 mark_dispatched(&tx, &queued.id).await?;
                 tx.commit().await?;
-                let outcome = match policy.answer_by {
-                    Some(answer_by) => {
-                        match tokio::time::timeout_at(answer_by, sender.send(&message)).await {
-                            Ok(outcome) => outcome,
-                            Err(_) => {
-                                warn!(message_id = %queued.id, %channel, "{PROVIDER_ANSWER_LATE}");
-                                SendOutcome::Unknown {
-                                    reason: PROVIDER_ANSWER_LATE.to_string(),
-                                }
+                let send = async {
+                    // A request that never left goes once more, unless a
+                    // newer code for the recipient replaced this one.
+                    let check_client = &mut *client;
+                    let attempt_record = &queued;
+                    let purpose = delivery.purpose;
+                    let may_resend = move || async move {
+                        if purpose != MessagePurpose::OTP {
+                            return true;
+                        }
+                        let replaced = async {
+                            let tx = check_client.transaction().await?;
+                            let replaced = newer_code_exists(&tx, attempt_record).await?;
+                            tx.commit().await?;
+                            anyhow::Ok(replaced)
+                        }
+                        .await;
+                        match replaced {
+                            Ok(replaced) => !replaced,
+                            Err(error) => {
+                                warn!(message_id = %attempt_record.id, "not sent again: {error:#}");
+                                false
                             }
                         }
+                    };
+                    let report =
+                        send_resending_once_if_not_sent(sender.as_ref(), &message, may_resend)
+                            .await;
+                    if let Some(reason) = &report.resent_after {
+                        warn!(message_id = %queued.id, %channel, %reason, "not sent: sent once more");
                     }
-                    None => sender.send(&message).await,
+                    report.outcome
+                };
+                let outcome = match policy.answer_by {
+                    Some(answer_by) => match tokio::time::timeout_at(answer_by, send).await {
+                        Ok(outcome) => outcome,
+                        Err(_) => {
+                            warn!(message_id = %queued.id, %channel, "{PROVIDER_ANSWER_LATE}");
+                            SendOutcome::Unknown {
+                                reason: PROVIDER_ANSWER_LATE.to_string(),
+                            }
+                        }
+                    },
+                    None => send.await,
                 };
                 tx = client.transaction().await?;
                 outcome
@@ -1261,6 +1330,14 @@ pub async fn deliver_within(
             },
             SendOutcome::Rejected(failure) => {
                 failure_change(&tx, delivery, attempt, failure).await?
+            }
+            SendOutcome::NotSent { reason } => {
+                let failure = ProviderFailure {
+                    kind: FailureKind::TRANSIENT,
+                    code: None,
+                    reason: reason.clone(),
+                };
+                failure_change(&tx, delivery, attempt, &failure).await?
             }
             SendOutcome::Unknown { reason } => StateChange {
                 error: Some(reason.clone()),
@@ -1278,7 +1355,14 @@ pub async fn deliver_within(
             }
         };
         tx.commit().await?;
-        info!(message_id = %queued.id, %channel, state = %outcome.state(), "message attempt");
+        match change.error.as_deref() {
+            Some(reason) => {
+                warn!(message_id = %queued.id, %channel, state = %outcome.state(), %reason, "message attempt")
+            }
+            None => {
+                info!(message_id = %queued.id, %channel, state = %outcome.state(), "message attempt")
+            }
+        }
         let mut result = DeliveryResult::from_record(&current);
         // The attempt's entry says what the ledger says, also when a fast
         // report moved it on before the send's answer was recorded; and
@@ -1292,6 +1376,99 @@ pub async fn deliver_within(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_template_goes_with_its_own_buttons() {
+        use sequent_core::types::messaging::{
+            EventChannelConfig, OutOfWindowPolicy, TemplateBinding, TemplateButton,
+            TemplateButtonType,
+        };
+        use std::collections::BTreeMap;
+        let quick = |payload: &str| TemplateButton {
+            kind: TemplateButtonType::QUICK_REPLY,
+            parameter: payload.to_string(),
+        };
+        let config = EventMessagingConfig {
+            channels: vec![EventChannelConfig {
+                channel: MessageChannel::WHATSAPP,
+                account_id: "wa-1".to_string(),
+                purposes: vec![MessagePurpose::OTP],
+                templates: vec![TemplateBinding {
+                    purpose: MessagePurpose::OTP,
+                    key: None,
+                    language: "en".to_string(),
+                    provider_template: "authentication".to_string(),
+                    provider_language: Some("en_GB".to_string()),
+                    buttons: Some(vec![quick("NA")]),
+                }],
+                out_of_window: OutOfWindowPolicy::DISABLED,
+            }],
+            ..Default::default()
+        };
+        // The event's binding, with its buttons.
+        assert_eq!(
+            chosen_template(
+                MessageChannel::WHATSAPP,
+                MessagePurpose::OTP,
+                None,
+                Some("en"),
+                None,
+                Some(&config),
+                None,
+            ),
+            Some(ProviderTemplate {
+                name: "authentication".to_string(),
+                language: Some("en_GB".to_string()),
+                buttons: Some(vec![quick("NA")]),
+            })
+        );
+        // The message's own template wins, with its own buttons: none set
+        // means the provider's default, never the binding's.
+        let own = ProviderTemplate {
+            name: "reminder".to_string(),
+            language: None,
+            buttons: None,
+        };
+        assert_eq!(
+            chosen_template(
+                MessageChannel::WHATSAPP,
+                MessagePurpose::OTP,
+                None,
+                Some("en"),
+                Some(&own),
+                Some(&config),
+                None,
+            ),
+            Some(own)
+        );
+        // Viber's entered templates have no buttons.
+        let viber = AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
+            base_url: "https://x.api.infobip.com".to_string(),
+            sender: "COMELEC".to_string(),
+            approved_templates: BTreeMap::from([(
+                MessagePurpose::OTP,
+                BTreeMap::from([("en".to_string(), "tpl-otp".to_string())]),
+            )]),
+            content_mode: Default::default(),
+        };
+        assert_eq!(
+            chosen_template(
+                MessageChannel::VIBER,
+                MessagePurpose::OTP,
+                None,
+                Some("en"),
+                None,
+                None,
+                Some(&viber),
+            ),
+            Some(ProviderTemplate {
+                name: "tpl-otp".to_string(),
+                language: Some("en".to_string()),
+                buttons: None,
+            })
+        );
+    }
 
     fn target(channel: MessageChannel, destination: &str) -> NoticeTarget {
         NoticeTarget {

@@ -15,13 +15,14 @@ use crate::services::cast_votes::{CastVote, CastVoteStatus};
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
-use crate::services::electoral_log_board::get_board_signing_key;
+use crate::services::electoral_log_board::get_board_signer;
 use crate::services::external::utils::{
     datafix_annotations, external_voter_lock_key, is_datafix_election_event,
     DATAFIX_VOTER_LOCK_SECS,
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::receive_ballot::must_be_received;
+use crate::services::voter_credentials::{check_cast_credential, BallotCredentialScope};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
@@ -39,6 +40,7 @@ use anyhow::Error;
 #[cfg(test)]
 use sequent_core::ballot::EGracePeriodPolicy;
 use sequent_core::ballot::ElectionEventPresentation;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::LEGACY_TYPES_VERSION;
 use sequent_core::ballot::{
     AreaPresentation, EarlyVotingPolicy, ElectionPresentation, ElectionStatus, VoterSigningPolicy,
@@ -68,8 +70,7 @@ use strum_macros::Display;
 use tracing::{debug, error, info, instrument, trace};
 use uuid::Uuid;
 use voting_crypto::hash::{hash_to_array, Hash, HashWrapper};
-use voting_crypto::signing::Signature;
-use voting_crypto::signing::VerificationKey;
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 use voting_crypto::RecordSerialize;
 use voting_crypto::RistrettoCtx;
 
@@ -292,8 +293,13 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotIdMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureFailed(_)
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotAlreadyCast
-        | CastVoteError::BallotAudited => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
+        | CastVoteError::DemoPublication
+        | CastVoteError::BallotAudited
+        | CastVoteError::CiphertextAlreadyCast => {
+            Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err))
+        }
         _ => Err(cast_vote_err),
     }
 }
@@ -355,6 +361,9 @@ pub enum CastVoteError {
     SerializeVoterIdFailed(String),
     #[serde(rename = "serialize_ballot_failed")]
     SerializeBallotFailed(String),
+    #[serde(rename = "ciphertext_already_cast")]
+    #[strum(to_string = "ciphertext_already_cast")]
+    CiphertextAlreadyCast,
     #[serde(rename = "pok_validation_failed")]
     PokValidationFailed(String),
     #[serde(rename = "ballot_sign_failed")]
@@ -364,6 +373,10 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_voter_signature_required")]
     #[strum(to_string = "ballot_voter_signature_required")]
     BallotVoterSignatureRequired,
+    /// The event requires voter credentials, and the ballot's is missing,
+    /// or not one for its voter and key, signed by the published issuer.
+    #[serde(rename = "ballot_voter_credential_failed")]
+    BallotVoterCredentialFailed(String),
     #[serde(rename = "ballot_style_mismatch")]
     BallotStyleMismatch(String),
     #[serde(rename = "ballot_not_received")]
@@ -387,6 +400,16 @@ pub enum CastVoteError {
     BallotIdMismatch(String),
     #[serde(rename = "get_ballot_style_failed")]
     GetBallotStyleFailed(String),
+    /// The election event requires sealed cast votes and the ballot could
+    /// not be sealed to its key (or its key is missing or not the pinned
+    /// one): nothing is stored.
+    #[serde(rename = "ballot_seal_failed")]
+    BallotSealFailed(String),
+    /// The ballot was made with a publication whose public key is the demo
+    /// stand-in: nothing can be cast against it, and nothing is stored.
+    #[serde(rename = "demo_publication")]
+    #[strum(to_string = "demo_publication")]
+    DemoPublication,
     #[serde(rename = "unknown_error")]
     UnknownError(String),
 }
@@ -539,43 +562,101 @@ pub(crate) async fn try_cast(
         username
     };
 
-    crate::services::receive_ballot::check_published_ballot(
-        &hasura_transaction,
-        tenant_id,
-        election_event_id,
-        area_id,
-        &input,
-        presentation
-            .contest_encryption_policy
-            .clone()
-            .unwrap_or_default(),
-    )
-    .await?;
-
-    let (ballot_tracker_policy, published_ballot_styles) = ballot_tracker_context(
-        &hasura_transaction,
-        Some(&presentation),
-        tenant_id,
-        election_event_id,
-        area_id,
-        &input.election_id.to_string(),
-    )
-    .await?;
-
-    let hash_result = if is_multi_contest {
-        deserialize_and_check_multi_ballot(
-            &input,
-            voter_id,
-            &ballot_tracker_policy,
-            &published_ballot_styles,
-        )
+    // An event that requires sealed cast votes stores them sealed to its
+    // HSM key; an event without the flag stores plaintext, as always.
+    let seal_key =
+        crate::services::cast_vote_seal::cast_key(&hasura_transaction, tenant_id, &election_event)
+            .await
+            .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?;
+    let format = if is_multi_contest {
+        BallotFormat::HashableMultiBallot
     } else {
-        deserialize_and_check_ballot(
-            &input,
-            voter_id,
-            &ballot_tracker_policy,
-            &published_ballot_styles,
-        )
+        BallotFormat::HashableBallot
+    };
+    let election_id_text = input.election_id.to_string();
+    let row_scope = crate::services::cast_vote_seal::RowScope {
+        tenant_id,
+        election_event_id,
+        election_id: &election_id_text,
+        area_id,
+    };
+
+    let hash_result = match (&seal_key, received_cast.as_ref()) {
+        // The ballot box checked the ballot when it received it, and stored it
+        // sealed: casting it takes the sealed ballot as it is.
+        (Some(key), Some(received)) => {
+            sealed_received_hashes(key, &row_scope, format, &received.received_ballot, voter_id)
+        }
+        _ => {
+            let ballot_style = crate::services::receive_ballot::check_published_ballot(
+                &hasura_transaction,
+                tenant_id,
+                election_event_id,
+                area_id,
+                &input,
+                presentation
+                    .contest_encryption_policy
+                    .clone()
+                    .unwrap_or_default(),
+            )
+            .await;
+            // A demo publication's refusal is final: no retry can cast it.
+            let ballot_style = match ballot_style {
+                Err(CastVoteError::DemoPublication) => {
+                    return Ok(CastOutcome::refused(CastVoteError::DemoPublication));
+                }
+                other => other?,
+            };
+
+            let (ballot_tracker_policy, published_ballot_styles) = ballot_tracker_context(
+                &hasura_transaction,
+                Some(&presentation),
+                tenant_id,
+                election_event_id,
+                area_id,
+                &input.election_id.to_string(),
+            )
+            .await?;
+
+            let checked = if is_multi_contest {
+                deserialize_and_check_multi_ballot(
+                    &input,
+                    voter_id,
+                    &ballot_tracker_policy,
+                    &published_ballot_styles,
+                )
+            } else {
+                deserialize_and_check_ballot(
+                    &input,
+                    voter_id,
+                    &ballot_tracker_policy,
+                    &published_ballot_styles,
+                )
+            };
+            // A received ballot's credential was checked when the ballot box
+            // received it.
+            let voter_signing_policy = presentation
+                .voter_signing_policy
+                .clone()
+                .unwrap_or_default();
+            checked.and_then(|hashes| {
+                if received_cast.is_none() {
+                    check_cast_credential(
+                        &voter_signing_policy,
+                        voting_channel,
+                        ballot_style.voter_credential_issuer.as_ref(),
+                        &BallotCredentialScope {
+                            tenant_id,
+                            election_event_id,
+                            ballot_identity: voter_id,
+                            now: chrono::Utc::now().timestamp(),
+                        },
+                        &input.content,
+                    )?;
+                }
+                Ok(hashes)
+            })
+        }
     };
 
     let (mut pseudonym_h, vote_h, voter_signature_data) = match hash_result {
@@ -626,17 +707,48 @@ pub(crate) async fn try_cast(
     // votes reuse this read transaction directly. Either way the connection is
     // released before a refusal is logged below. The sequencer appends an accepted
     // ballot's record to the log.
-    let format = if is_multi_contest {
-        BallotFormat::HashableMultiBallot
-    } else {
-        BallotFormat::HashableBallot
-    };
+    // What the ballot box stores: the voter's ballot, or, in an event that
+    // requires sealing, the ballot sealed to the event's key (a received
+    // ballot is already sealed).
+    let (stored_format, stored_content, returned_content) =
+        match (&seal_key, received_cast.as_ref()) {
+            (None, _) => (
+                format.to_string(),
+                input.content.clone(),
+                Some(input.content.clone()),
+            ),
+            (Some(_), Some(_)) => (
+                electoral_log::cast_vote_seal::sealed_format(&format.to_string()),
+                input.content.clone(),
+                None,
+            ),
+            (Some(key), None) => {
+                let envelope = crate::services::cast_vote_seal::seal_ballot(
+                    key,
+                    row_scope,
+                    &format.to_string(),
+                    &input.ballot_id,
+                    &vote_h.0.clone().to_inner(),
+                    &input.content,
+                )
+                .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?;
+                (
+                    electoral_log::cast_vote_seal::sealed_format(&format.to_string()),
+                    envelope
+                        .to_content()
+                        .map_err(|error| CastVoteError::BallotSealFailed(error.to_string()))?,
+                    Some(input.content.clone()),
+                )
+            }
+        };
     let ballot = BallotToAccept {
         input: &input,
         election_event: &election_event,
         voting_channel,
         ids,
-        format,
+        format: &stored_format,
+        content: &stored_content,
+        returned_content: returned_content.as_deref(),
         status: initial_status,
         auth_time,
         voter_ip,
@@ -806,7 +918,7 @@ pub fn deserialize_and_check_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -874,7 +986,7 @@ pub fn deserialize_and_check_multi_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -933,20 +1045,88 @@ pub fn deserialize_and_check_multi_ballot(
     Ok((pseudonym_h, vote_h, voter_signature_opt))
 }
 
+/// The hashes and voter signature of a received ballot the ballot box stored
+/// sealed, as casting it needs them. The ballot box checked the ballot (its
+/// Ballot ID, ballot style, proofs and voter signature) when it received it;
+/// the sealed ballot carries that Ballot ID and cast-vote hash, which must be
+/// the received ballot's, under the event's key, for this election and area.
+fn sealed_received_hashes(
+    key: &crate::services::cast_vote_seal::SealKey,
+    row: &crate::services::cast_vote_seal::RowScope<'_>,
+    format: BallotFormat,
+    received: &electoral_log::adapters::ballot_box_received::ReceivedBallot,
+    voter_id: &str,
+) -> Result<
+    (
+        PseudonymHash,
+        CastVoteHash,
+        Option<(VoterVerificationKey, VoterSignature)>,
+    ),
+    CastVoteError,
+> {
+    let refused = |reason: &str| CastVoteError::BallotSealFailed(reason.to_string());
+    let envelope = electoral_log::cast_vote_seal::SealedBallot::from_content(&received.content)
+        .map_err(|_| {
+            refused("The received ballot is not sealed in an event that requires sealing")
+        })?;
+    if envelope.key_id != key.key_id || envelope.key_version != key.key_version {
+        return Err(refused("The received ballot is sealed to another key"));
+    }
+    if envelope.inner_format != format.to_string() {
+        return Err(refused("The received ballot has another format"));
+    }
+    if envelope.ballot_id != received.ballot_hash {
+        return Err(CastVoteError::BallotIdMismatch(format!(
+            "Expected {} but got {}",
+            received.ballot_hash, envelope.ballot_id
+        )));
+    }
+    // The sealed ballot is bound to the election and area it was received in.
+    if received.election_id != row.election_id
+        || !received.area_id.eq_ignore_ascii_case(row.area_id)
+    {
+        return Err(CastVoteError::CheckStatusFailed(
+            "The ballot was received in another election or area".to_string(),
+        ));
+    }
+    let cast_vote_hash: Hash = envelope
+        .cast_vote_hash_bytes()
+        .map_err(|error| refused(&error.to_string()))?
+        .try_into()
+        .map_err(|_| refused("The sealed cast-vote hash is not a hash"))?;
+    let pseudonym = hash_voter_id(voter_id)
+        .map_err(|error| CastVoteError::SerializeVoterIdFailed(error.to_string()))?;
+    let verification_key = VoterVerificationKey::from_b64_string(&received.voter_signing_pk)
+        .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
+    let signature = VoterSignature::from_b64_string(&received.voter_ballot_signature)
+        .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
+    Ok((
+        PseudonymHash(HashWrapper::new(pseudonym)),
+        CastVoteHash(HashWrapper::new(cast_vote_hash)),
+        Some((verification_key, signature)),
+    ))
+}
+
 /// A vote to accept into the ballot box, once its ballot has been checked.
 struct BallotToAccept<'a> {
     input: &'a InsertCastVoteInput,
     election_event: &'a ElectionEvent,
     voting_channel: VotingStatusChannel,
     ids: CastVoteIds<'a>,
-    format: BallotFormat,
+    /// The stored row's format and content: the voter's ballot, or the
+    /// sealed ballot (`hsm-seal-v1+<format>`).
+    format: &'a str,
+    content: &'a str,
+    /// What the cast vote answers with: the voter's own ballot, never a
+    /// sealed one.
+    returned_content: Option<&'a str>,
     status: BallotStatus,
     auth_time: &'a Option<i64>,
     voter_ip: &'a Option<String>,
     voter_country: &'a Option<String>,
     username: &'a Option<String>,
     user_agent: &'a Option<String>,
-    voter_signature_data: &'a Option<(VerificationKey, Signature)>,
+    voter_signature_data: &'a Option<(VoterVerificationKey, VoterSignature)>,
     is_early_voting_area: bool,
     pseudonym_hash: &'a PseudonymHash,
     ballot_hash: &'a CastVoteHash,
@@ -968,6 +1148,8 @@ async fn accept_into_ballot_box(
         voting_channel,
         ids,
         format,
+        content,
+        returned_content,
         status,
         auth_time,
         voter_ip,
@@ -983,6 +1165,17 @@ async fn accept_into_ballot_box(
     let election_id = input.election_id.to_string();
     let area_uuid = parse_uuid_v4(ids.area_id)
         .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "area_id".to_string()))?;
+    // Shared with a tenant reset: held until the ballot is stored, so a reset
+    // claims the tenant only once no ballot is between this check and its
+    // ballot box, and counts every ballot accepted before it.
+    if crate::postgres::tenant_reset::hold_against_reset(&hasura_transaction, ids.tenant_id)
+        .await
+        .map_err(|e| CastVoteError::CheckStatusFailed(format!("{e:#}")))?
+    {
+        return Err(CastVoteError::CheckStatusFailed(
+            "The tenant is being reset".to_string(),
+        ));
+    }
     let effective_voting_channel = check_status(
         ids.tenant_id,
         ids.election_event_id,
@@ -995,6 +1188,18 @@ async fn accept_into_ballot_box(
         is_early_voting_area,
     )
     .await?;
+    // Read again now that voting was seen open: sealing can only have been
+    // required before voting opened, so a requirement that committed since
+    // the stored form was chosen is visible here.
+    let sealing = crate::services::cast_vote_seal::sealing(
+        &hasura_transaction,
+        ids.tenant_id,
+        ids.election_event_id,
+    )
+    .await
+    .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?;
+    crate::services::cast_vote_seal::check_row_format(&sealing, format, &input.ballot_id)
+        .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?;
     let allowed_votes = get_allowed_votes(
         &hasura_transaction,
         ids.tenant_id,
@@ -1003,17 +1208,12 @@ async fn accept_into_ballot_box(
     )
     .await
     .map_err(|e| CastVoteError::CheckRevotesFailed(e.to_string()))?;
-    hasura_transaction
-        .commit()
-        .await
-        .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
 
     let voter_signature: Option<Vec<u8>> = voter_signature_data
         .as_ref()
         .map(|(_, signature)| signature.to_bytes().to_vec());
     let pseudonym_hash = pseudonym_hash.0.clone().to_inner();
     let ballot_hash = ballot_hash.0.clone().to_inner();
-    let format = format.to_string();
     let channel = effective_voting_channel.to_string();
     let accept = AcceptBallot {
         election_event_id: ids.election_event_id,
@@ -1021,8 +1221,8 @@ async fn accept_into_ballot_box(
         area_id: ids.area_id,
         voter_id: ids.voter_id,
         ballot_id: &input.ballot_id,
-        format: &format,
-        content: &input.content,
+        format,
+        content,
         voter_signature: voter_signature.as_deref(),
         pseudonym_hash: &pseudonym_hash,
         ballot_hash: &ballot_hash,
@@ -1034,39 +1234,49 @@ async fn accept_into_ballot_box(
         allowed_votes,
     };
     let _phase = CastVotePhase::start("accept");
-    let (outcome, receipt) = match received {
-        Some(received) => {
-            let forensic = election_event
-                .get_presentation()
-                .map_err(|_| CastVoteError::CheckStatusFailed("Invalid privacy policy".into()))?
-                .unwrap_or_default()
-                .network_data_policy
-                .unwrap_or_default();
-            let network = if crate::services::vote_privacy::identity_mode(election_event)
-                .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
-                == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym
-                && forensic == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore
-            {
-                voter_ip
-                    .as_deref()
-                    .map(|ip| (ip, voter_country.as_deref(), user_agent.as_deref()))
-            } else {
-                None
-            };
-            let (outcome, cast_at, receipt) =
-                crate::services::cast_ballot::accept_received_cast_with_network(
-                    &accept, received, network,
-                )
-                .await?;
-            (outcome, Some((cast_at, receipt)))
-        }
-        None => (
-            accept_ballot(&accept)
-                .await
-                .map_err(|e| CastVoteError::InsertFailed(format!("{e:#}")))?,
-            None,
-        ),
-    };
+    let stored = async {
+        Ok::<_, CastVoteError>(match received {
+            Some(received) => {
+                let forensic = election_event
+                    .get_presentation()
+                    .map_err(|_| CastVoteError::CheckStatusFailed("Invalid privacy policy".into()))?
+                    .unwrap_or_default()
+                    .network_data_policy
+                    .unwrap_or_default();
+                let network = if crate::services::vote_privacy::identity_mode(election_event)
+                    .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
+                    == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym
+                    && forensic
+                        == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore
+                {
+                    voter_ip
+                        .as_deref()
+                        .map(|ip| (ip, voter_country.as_deref(), user_agent.as_deref()))
+                } else {
+                    None
+                };
+                let (outcome, cast_at, receipt) =
+                    crate::services::cast_ballot::accept_received_cast_with_network(
+                        &accept, received, network,
+                    )
+                    .await?;
+                (outcome, Some((cast_at, receipt)))
+            }
+            None => (
+                accept_ballot(&accept)
+                    .await
+                    .map_err(|e| CastVoteError::InsertFailed(format!("{e:#}")))?,
+                None,
+            ),
+        })
+    }
+    .await;
+    // Stored or refused: a reset waiting for the tenant may claim it now.
+    hasura_transaction
+        .commit()
+        .await
+        .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
+    let (outcome, receipt) = stored?;
     match outcome {
         AcceptOutcome::Accepted { id, .. } => {
             let accepted_at = receipt
@@ -1081,7 +1291,7 @@ async fn accept_into_ballot_box(
                     area_id: Some(ids.area_id.to_string()),
                     created_at: Some(accepted_at),
                     last_updated_at: Some(accepted_at),
-                    content: Some(input.content.clone()),
+                    content: returned_content.map(str::to_string),
                     voter_id_string: Some(ids.voter_id.to_string()),
                     election_event_id: ids.election_event_id.to_string(),
                     ballot_id: Some(input.ballot_id.clone()),
@@ -1106,6 +1316,7 @@ async fn accept_into_ballot_box(
             crate::services::ballot_box_seal::BALLOT_BOX_SEALED_MESSAGE.to_string(),
         )),
         AcceptOutcome::NotReceivable => Err(CastVoteError::BallotNotReceived),
+        AcceptOutcome::CiphertextAlreadyCast => Err(CastVoteError::CiphertextAlreadyCast),
     }
 }
 
@@ -1124,16 +1335,16 @@ async fn get_electoral_log(
     let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
 
-    let protocol_manager = get_board_signing_key(
+    let system = get_board_signer(
         hasura_transaction,
         tenant_id,
         Some(&election_event.id),
         &board_name,
     )
     .await?;
-    Ok(ElectoralLog::for_system_with_signing_key(
+    Ok(ElectoralLog::for_system_with_signer(
         board_name.as_str(),
-        &protocol_manager,
+        system,
     ))
 }
 
@@ -1181,6 +1392,42 @@ fn check_signed_channel_deadline(
     Ok(())
 }
 
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
+    match current_voting_status {
+        VotingStatus::OPEN => started_by_close,
+        VotingStatus::CLOSED => {
+            was_running_until_stopped(dates)
+                && started_by_close
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
 /// Applies the existing vote-acceptance policy after `check_status` has loaded
 /// the election state. The requested channel continues to drive status, date,
 /// and grace-period checks; the effective channel is derived only after the
@@ -1224,6 +1471,13 @@ fn check_status_with_loaded_election(
         && voting_channel == VotingStatusChannel::ONLINE
         && current_voting_status != VotingStatus::PAUSED;
     let grace_period_duration = grace_period.unwrap_or_else(Duration::zero);
+    let allow_early_voting =
+        effective_voting_channel_for_status(voting_channel, is_early_voting_area, election_status)
+            == VotingStatusChannel::EARLY_VOTING;
+    // Before the scheduled close, Online must be Open, or Not started with
+    // early voting Open for the voter's Area.
+    let open_or_early = current_voting_status == VotingStatus::OPEN
+        || (current_voting_status == VotingStatus::NOT_STARTED && allow_early_voting);
 
     if let Some(close_date_esq_event) = close_date_esq_event_opt {
         let close_date_plus_grace_period = close_date_esq_event + grace_period_duration;
@@ -1235,10 +1489,25 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if now <= close_date_esq_event && current_voting_status != VotingStatus::OPEN {
+            if now <= close_date_esq_event && !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
+            }
+
+            // The grace period extends voting that was open at the scheduled
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
+                return Err(CastVoteError::CheckStatusFailed(format!(
+                    "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
+                )));
             }
         } else {
             if now > close_date_esq_event {
@@ -1248,26 +1517,22 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if current_voting_status != VotingStatus::OPEN {
+            if !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(format!(
                     "Election Voting Status for voting_channel={voting_channel:?} is {current_voting_status:?} instead of Open and grace_period_policy does not apply or is not set"
                 )));
             }
         }
     } else {
-        // Preserve the pre-ticket acceptance rule: this exception is only
-        // consulted when there is no configured online close date.
-        let allow_early_voting = is_early_voting_area
-            && election_status.status_by_channel(VotingStatusChannel::EARLY_VOTING)
-                == VotingStatus::OPEN
-            && election_status.status_by_channel(VotingStatusChannel::ONLINE)
-                == VotingStatus::NOT_STARTED;
         let last_stopped_at = dates_by_channel
             .last_stopped_at
             .map(|val| val.with_timezone(&Local));
+        // Without a scheduled close, grace extends only voting that was running
+        // when it was closed, not voting paused before the close.
         let allow_grace_period_voting = match last_stopped_at {
             Some(close_date) => {
                 apply_grace_period
+                    && was_running_until_stopped(&dates_by_channel)
                     && now < close_date + grace_period_duration
                     && auth_time_local < close_date
             }
@@ -1352,7 +1617,6 @@ pub(crate) async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local = parse_voter_auth_time(*auth_time)?;
 
@@ -1373,6 +1637,9 @@ pub(crate) async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
     let election_presentation = parse_election_presentation(presentation)?;
 
     let election_status: ElectionStatus = status
@@ -1427,7 +1694,7 @@ pub(crate) async fn check_status(
     )
     .await?;
 
-    check_status_with_loaded_election(
+    let effective_voting_channel = check_status_with_loaded_election(
         now,
         auth_time_local,
         voting_channel,
@@ -1436,7 +1703,29 @@ pub(crate) async fn check_status(
         &election_status,
         &election_presentation,
         election_id,
+    )?;
+    check_effective_channel_enabled(
+        voting_channel,
+        effective_voting_channel,
+        &election_voting_channels,
     )
+}
+
+/// An early vote also needs Early voting enabled in the election: an
+/// event-wide Start opens it in every election of the event.
+fn check_effective_channel_enabled(
+    voting_channel: VotingStatusChannel,
+    effective_voting_channel: VotingStatusChannel,
+    election_voting_channels: &VotingChannels,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    if effective_voting_channel != voting_channel
+        && effective_voting_channel.channel_from(election_voting_channels) != Some(true)
+    {
+        return Err(CastVoteError::VotingChannelNotEnabled(format!(
+            "Voting Channel {effective_voting_channel:?} is not enabled in the election"
+        )));
+    }
+    Ok(effective_voting_channel)
 }
 
 /// With the Ballot Box Seal Policy set to Seal at close, voting into a

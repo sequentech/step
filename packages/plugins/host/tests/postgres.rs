@@ -10,7 +10,10 @@ use sequent_plugin_api::{
     RecordStore,
 };
 use sequent_plugin_host::{
-    postgres::{Compatibility, PluginState, Registry, RoleProvisioner},
+    postgres::{
+        reset_tenant_plugin, Compatibility, PluginReset, PluginState, Registry, RoleProvisioner,
+        ACTION_TENANT_RESET,
+    },
     Identity,
 };
 use sequent_plugin_projects::{application::MANIFEST, Projects};
@@ -134,6 +137,20 @@ async fn execute(
 ) -> Result<Value, PluginError> {
     let tx = db.client.transaction().await.unwrap();
     let result = registry.execute(&tx, who, plugin, op, input).await?;
+    tx.commit().await.unwrap();
+    Ok(result)
+}
+
+/// A trusted host call, as the verified-package route makes it.
+async fn execute_host(
+    db: &mut TestDb,
+    registry: &Registry,
+    who: &Identity,
+    op: &str,
+    input: Value,
+) -> Result<Value, PluginError> {
+    let tx = db.client.transaction().await.unwrap();
+    let result = registry.execute_host(&tx, who, PROJECTS, op, input).await?;
     tx.commit().await.unwrap();
     Ok(result)
 }
@@ -1025,5 +1042,713 @@ async fn election_tables_are_untouched_and_tenant_deletion_cascades() {
         assert_eq!(db.count(table, a.tenant_id).await, 0, "{table}");
         assert!(db.count(table, b.tenant_id).await > 0, "{table}");
     }
+    db.remove().await;
+}
+
+/// One row of a package's `export_scheduled_events` member, as Architect
+/// writes it: every field a JSON literal.
+fn schedule_row(id: &str, processor: &str, at: &str, election: &str) -> String {
+    let quoted = |value: Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+    format!(
+        "{},null,null,null,null,null,null,null,{},{},{},null\n",
+        quoted(json!(id)),
+        quoted(json!(processor)),
+        quoted(json!({"cron": null, "scheduled_date": at, "timezone": "Asia/Manila"})),
+        quoted(json!({"election_id": election})),
+    )
+}
+
+fn schedule(voting_end: &str) -> String {
+    let post = "6f1c1d9e-0000-4000-8000-00000000000a";
+    let mut text = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n".to_owned();
+    text += &schedule_row(
+        "e1",
+        "START_READINESS_TEST",
+        "2028-03-01T09:00:00+08:00",
+        post,
+    );
+    text += &schedule_row(
+        "e2",
+        "END_READINESS_TEST",
+        "2028-03-01T17:00:00+08:00",
+        post,
+    );
+    text += &schedule_row(
+        "e3",
+        "START_VOTING_PERIOD",
+        "2028-04-10T08:00:00+08:00",
+        post,
+    );
+    text += &schedule_row("e4", "END_VOTING_PERIOD", voting_end, post);
+    text
+}
+
+fn schedule_import(revision: u64, digit: char, text: &str) -> Value {
+    json!({
+        "source": {"key": "CFG-PH-2028", "revision": revision, "sha256": digit.to_string().repeat(64)},
+        "name": "Overseas voting 2028",
+        "timezone": null,
+        "schedule": text,
+    })
+}
+
+async fn record_versions(db: &TestDb, tenant: Uuid) -> Vec<(Uuid, i32, Value)> {
+    db.client
+        .query(
+            "SELECT id, version, data FROM sequent_backend.plugin_record \
+             WHERE tenant_id=$1 ORDER BY id",
+            &[&tenant],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_alone() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let (a, b) = (db.tenant().await, db.tenant().await);
+    enable(&mut db, &registry, &a).await;
+    enable(&mut db, &registry, &b).await;
+    let first = schedule("2028-05-09T18:00:00+08:00");
+
+    // Writers can plan but not import a schedule.
+    let mut writer = a.clone();
+    writer.roles.retain(|role| role != "projects-manage");
+    let refused = execute_host(
+        &mut db,
+        &registry,
+        &writer,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(PluginError::Forbidden)),
+        "{refused:?}"
+    );
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, 0);
+
+    let imported = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported["import"]["counts"]["create"], json!(2));
+    let after_first = record_versions(&db, a.tenant_id).await;
+    assert_eq!(after_first.len(), 3);
+    let events = db.count("plugin_record_event", a.tenant_id).await;
+
+    // The same package again is a replay: it writes nothing, neither a
+    // record change nor a history entry (see `SchedulePlan::replay`).
+    let again = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["import"]["counts"]["unchanged"], json!(2));
+    assert_eq!(record_versions(&db, a.tenant_id).await, after_first);
+    assert_eq!(db.count("plugin_record_event", a.tenant_id).await, events);
+
+    // Another tenant importing the same configuration gets its own project.
+    let other = execute_host(
+        &mut db,
+        &registry,
+        &b,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other["project"]["id"], imported["project"]["id"]);
+    assert_eq!(other["import"]["counts"]["create"], json!(2));
+    assert_eq!(record_versions(&db, a.tenant_id).await, after_first);
+
+    // A new revision updates the moved task in place.
+    let second = schedule("2028-05-10T18:00:00+08:00");
+    let updated = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(2, 'b', &second),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated["import"]["counts"]["update"], json!(1));
+    assert_eq!(updated["import"]["counts"]["unchanged"], json!(1));
+    let after_second = record_versions(&db, a.tenant_id).await;
+    assert_eq!(after_second.len(), 3);
+    let changed: Vec<_> = after_first
+        .iter()
+        .zip(&after_second)
+        .filter(|(before, after)| before.1 != after.1)
+        .map(|(_, after)| after.2["title"].clone())
+        .collect();
+    // The project (its source revision) and the voting task.
+    assert_eq!(changed.len(), 2, "{changed:?}");
+    assert!(changed.contains(&json!("Voting — election 6f1c1d9e")));
+
+    // People's planning on an imported task survives a reimport that moves
+    // its dates: only the schedule's own fields change.
+    let voting = record_versions(&db, a.tenant_id)
+        .await
+        .into_iter()
+        .find(|(_, _, data)| data["title"] == json!("Voting — election 6f1c1d9e"))
+        .unwrap();
+    let mut planned = voting.2.clone();
+    planned["status"] = json!("in_progress");
+    planned["notes"] = json!("Courier booked");
+    planned.as_object_mut().unwrap().remove("source");
+    execute(
+        &mut db,
+        &registry,
+        &a,
+        PROJECTS,
+        "save-task",
+        json!({
+            "project_id": imported["project"]["id"], "id": voting.0,
+            "expected_version": voting.1, "task": planned,
+        }),
+    )
+    .await
+    .unwrap();
+    let third = schedule("2028-05-11T18:00:00+08:00");
+    execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(3, 'e', &third),
+    )
+    .await
+    .unwrap();
+    let kept = record_versions(&db, a.tenant_id)
+        .await
+        .into_iter()
+        .find(|(id, _, _)| *id == voting.0)
+        .unwrap();
+    assert_eq!(kept.2["end"], json!("2028-05-11T18:00:00+08:00"));
+    assert_eq!(kept.2["status"], json!("in_progress"));
+    assert_eq!(kept.2["notes"], json!("Courier booked"));
+    assert_eq!(kept.2["source"], voting.2["source"]);
+    let after_second = record_versions(&db, a.tenant_id).await;
+
+    // An invalid or stale import rolls back and writes nothing.
+    let events = db.count("plugin_record_event", a.tenant_id).await;
+    let bad = second.replace("END_VOTING_PERIOD", "OPEN_THE_POLLS");
+    assert!(execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(3, 'c', &bad)
+    )
+    .await
+    .is_err());
+    assert!(execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(1, 'a', &first)
+    )
+    .await
+    .is_err());
+    assert_eq!(record_versions(&db, a.tenant_id).await, after_second);
+    assert_eq!(db.count("plugin_record_event", a.tenant_id).await, events);
+
+    let core: String = db
+        .client
+        .query_one("SELECT value FROM sequent_backend.scheduled_event", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(core, "untouched");
+    db.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn the_gateway_cannot_import_and_an_empty_schedule_clears_only_imported_tasks() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let a = db.tenant().await;
+    enable(&mut db, &registry, &a).await;
+    let first = schedule("2028-05-09T18:00:00+08:00");
+
+    // A client request can't name either schedule operation, even with every
+    // permission: the schedule must come from a package the host verified.
+    for op in ["import-schedule", "preview-schedule-import"] {
+        let refused = execute(
+            &mut db,
+            &registry,
+            &a,
+            PROJECTS,
+            op,
+            schedule_import(1, 'a', &first),
+        )
+        .await;
+        assert!(matches!(refused, Err(PluginError::NotFound)), "{refused:?}");
+        assert!(matches!(
+            registry.authorize(&a, PROJECTS, op),
+            Err(PluginError::NotFound)
+        ));
+    }
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, 0);
+
+    let imported = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await
+    .unwrap();
+    let project_id = imported["project"]["id"].clone();
+    let manual = record(
+        execute(
+            &mut db,
+            &registry,
+            &a,
+            PROJECTS,
+            "save-task",
+            json!({"project_id": project_id, "task": task("Print manuals")}),
+        )
+        .await
+        .unwrap(),
+    );
+
+    // Revision 2's member has its header and no rows.
+    let header = first.lines().next().unwrap().to_owned() + "\n";
+    let cleared = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(2, 'b', &header),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared["import"]["counts"]["delete"], json!(2));
+    assert_eq!(cleared["import"]["counts"]["kept"], json!(1));
+    let rows = record_versions(&db, a.tenant_id).await;
+    assert_eq!(rows.len(), 2, "the project and the manual task");
+    assert!(rows
+        .iter()
+        .any(|(id, version, _)| *id == manual.id && *version == manual.version));
+    db.remove().await;
+}
+
+async fn plugin_state(db: &TestDb, tenant: Uuid, plugin: &str) -> Option<(String, i32)> {
+    db.client
+        .query_opt(
+            "SELECT state, version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&tenant, &plugin],
+        )
+        .await
+        .unwrap()
+        .map(|row| (row.get(0), row.get(1)))
+}
+
+/// Enable for a package import and import its schedule in one transaction,
+/// committing only when both succeed: what the package application does.
+async fn enable_and_import(
+    db: &mut TestDb,
+    registry: &Registry,
+    who: &Identity,
+    input: Value,
+) -> Result<(bool, Value), PluginError> {
+    let tx = db.client.transaction().await.unwrap();
+    let enabled = registry
+        .enable_for_host_operation(
+            &tx,
+            who,
+            PROJECTS,
+            "import-schedule",
+            "configuration-package",
+        )
+        .await?;
+    let imported = registry
+        .execute_host(&tx, who, PROJECTS, "import-schedule", input)
+        .await?;
+    tx.commit().await.unwrap();
+    Ok((enabled, imported))
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn a_package_import_enables_projects_without_provisioning_and_rolls_back_whole() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let a = db.tenant().await;
+    let first = schedule("2028-05-09T18:00:00+08:00");
+
+    // Neither right alone turns the plugin on; nothing is written.
+    for missing in ["projects-manage", "tenant-write", "admin-user"] {
+        let mut partial = a.clone();
+        partial.roles.retain(|role| role != missing);
+        let refused = enable_and_import(
+            &mut db,
+            &registry,
+            &partial,
+            schedule_import(1, 'a', &first),
+        )
+        .await;
+        assert!(matches!(refused, Err(PluginError::Forbidden)), "{missing}");
+        assert_eq!(plugin_state(&db, a.tenant_id, PROJECTS).await, None);
+    }
+
+    // An import that fails after enabling leaves the plugin as it was.
+    let bad = first.replace("END_VOTING_PERIOD", "OPEN_THE_POLLS");
+    assert!(
+        enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &bad))
+            .await
+            .is_err()
+    );
+    assert_eq!(plugin_state(&db, a.tenant_id, PROJECTS).await, None);
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, 0);
+    assert_eq!(db.count("plugin_record_event", a.tenant_id).await, 0);
+
+    let (enabled, imported) =
+        enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+            .await
+            .unwrap();
+    assert!(enabled);
+    assert_eq!(imported["import"]["counts"]["create"], json!(2));
+    assert_eq!(
+        plugin_state(&db, a.tenant_id, PROJECTS).await,
+        Some(("enabled".into(), 1))
+    );
+    let reason: Value = db
+        .client
+        .query_one(
+            "SELECT after_data FROM sequent_backend.plugin_record_event \
+             WHERE tenant_id=$1 AND action='enabled'",
+            &[&a.tenant_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(reason["reason"], "configuration-package");
+
+    // Already on: not changed again, no second lifecycle event, and the
+    // same package converges on the same project and tasks.
+    let records = record_versions(&db, a.tenant_id).await;
+    let (enabled, again) =
+        enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+            .await
+            .unwrap();
+    assert!(!enabled);
+    assert_eq!(again["project"]["id"], imported["project"]["id"]);
+    assert_eq!(again["import"]["counts"]["unchanged"], json!(2));
+    assert_eq!(record_versions(&db, a.tenant_id).await, records);
+    assert_eq!(
+        plugin_state(&db, a.tenant_id, PROJECTS).await,
+        Some(("enabled".into(), 1))
+    );
+
+    // An incompatible stored data version is refused, not overwritten.
+    db.client
+        .execute(
+            "UPDATE sequent_backend.plugin_tenant SET data_version=2, state='disabled' \
+             WHERE tenant_id=$1",
+            &[&a.tenant_id],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first)).await,
+        Err(PluginError::Incompatible)
+    ));
+    db.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn a_tenant_reset_clears_projects_and_keeps_history_other_plugins_and_tenants() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let (a, b) = (db.tenant().await, db.tenant().await);
+    let first = schedule("2028-05-09T18:00:00+08:00");
+    let (_, imported) = enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+        .await
+        .unwrap();
+    execute(
+        &mut db,
+        &registry,
+        &a,
+        PROJECTS,
+        "save-task",
+        json!({"project_id": imported["project"]["id"], "task": task("Print manuals")}),
+    )
+    .await
+    .unwrap();
+    // Another plugin of the same tenant, and Projects on another tenant.
+    set_state(
+        &mut db,
+        &registry,
+        &a,
+        "other",
+        PluginState::Enabled,
+        0,
+        Provisioning::Succeeds,
+    )
+    .await
+    .unwrap();
+    execute(
+        &mut db,
+        &registry,
+        &a,
+        "other",
+        "create-project",
+        json!({"name": "Theirs", "timezone": "UTC"}),
+    )
+    .await
+    .unwrap();
+    enable_and_import(&mut db, &registry, &b, schedule_import(1, 'a', &first))
+        .await
+        .unwrap();
+    let b_records = record_versions(&db, b.tenant_id).await;
+    let events_before = db.count("plugin_record_event", a.tenant_id).await;
+
+    let tx = db.client.transaction().await.unwrap();
+    approve_reset(&tx, a.tenant_id).await;
+    let reset = reset_tenant_plugin(&tx, a.tenant_id, &MANIFEST, "tenant-reset")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        reset,
+        PluginReset {
+            records_deleted: 4,
+            was_enabled: true
+        }
+    );
+    let projects_left: i64 = db
+        .client
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.plugin_record \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&a.tenant_id, &PROJECTS],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(projects_left, 0);
+    assert_eq!(
+        plugin_state(&db, a.tenant_id, PROJECTS).await.unwrap().0,
+        "disabled"
+    );
+    // History is kept, with one entry for the reset.
+    assert_eq!(
+        db.count("plugin_record_event", a.tenant_id).await,
+        events_before + 1
+    );
+    let last: String = db
+        .client
+        .query_one(
+            "SELECT action FROM sequent_backend.plugin_record_event \
+             WHERE tenant_id=$1 AND plugin_id=$2 ORDER BY id DESC LIMIT 1",
+            &[&a.tenant_id, &PROJECTS],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(last, ACTION_TENANT_RESET);
+    // The other plugin and the other tenant are untouched.
+    assert_eq!(
+        plugin_state(&db, a.tenant_id, "other").await.unwrap().0,
+        "enabled"
+    );
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, 1);
+    assert_eq!(record_versions(&db, b.tenant_id).await, b_records);
+    assert_eq!(
+        plugin_state(&db, b.tenant_id, PROJECTS).await.unwrap().0,
+        "enabled"
+    );
+
+    // A second reset changes and records nothing.
+    let tx = db.client.transaction().await.unwrap();
+    approve_reset(&tx, a.tenant_id).await;
+    let again = reset_tenant_plugin(&tx, a.tenant_id, &MANIFEST, "tenant-reset")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(again, PluginReset::default());
+    assert_eq!(
+        db.count("plugin_record_event", a.tenant_id).await,
+        events_before + 1
+    );
+
+    // The same package imports again after the reset, from scratch.
+    let (enabled, reimported) =
+        enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+            .await
+            .unwrap();
+    assert!(enabled);
+    assert_eq!(reimported["project"]["id"], imported["project"]["id"]);
+    assert_eq!(reimported["import"]["counts"]["create"], json!(2));
+    assert_eq!(reimported["import"]["counts"]["kept"], json!(0));
+
+    // Same stable project id, but none of its earlier life is shown: not the
+    // manual task, nor the earlier import's tasks. The table still holds it.
+    let reset_event: i64 = db
+        .client
+        .query_one(
+            "SELECT max(id) FROM sequent_backend.plugin_record_event \
+             WHERE tenant_id=$1 AND plugin_id=$2 AND action='tenant-reset'",
+            &[&a.tenant_id, &PROJECTS],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut reader = a.clone();
+    reader.roles = vec!["admin-user".into(), "projects-read".into()];
+    let history = execute(
+        &mut db,
+        &registry,
+        &reader,
+        PROJECTS,
+        "history",
+        json!({"project_id": reimported["project"]["id"]}),
+    )
+    .await
+    .unwrap();
+    let events = history["events"].as_array().unwrap();
+    assert!(!events.is_empty());
+    for event in events {
+        assert!(event["id"].as_i64().unwrap() > reset_event, "{event}");
+        assert_ne!(event["after"]["data"]["title"], json!("Print manuals"));
+    }
+    assert!(db.count("plugin_record_event", a.tenant_id).await > events.len() as i64);
+    db.remove().await;
+}
+
+async fn approve_reset(tx: &tokio_postgres::Transaction<'_>, tenant: Uuid) {
+    tx.execute(
+        "SELECT set_config('sequent.tenant_reset', $1, true)",
+        &[&tenant.to_string()],
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn the_reset_helper_refuses_outside_an_approved_reset_of_exactly_that_tenant() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let (a, b) = (db.tenant().await, db.tenant().await);
+    let first = schedule("2028-05-09T18:00:00+08:00");
+    enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+        .await
+        .unwrap();
+    let records = db.count("plugin_record", a.tenant_id).await;
+    // No approval at all, and an approval for another tenant.
+    for approved in [None, Some(b.tenant_id)] {
+        let tx = db.client.transaction().await.unwrap();
+        if let Some(other) = approved {
+            approve_reset(&tx, other).await;
+        }
+        assert!(matches!(
+            reset_tenant_plugin(&tx, a.tenant_id, &MANIFEST, "tenant-reset").await,
+            Err(PluginError::Forbidden)
+        ));
+        tx.rollback().await.unwrap();
+    }
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, records);
+    assert_eq!(
+        plugin_state(&db, a.tenant_id, PROJECTS).await.unwrap().0,
+        "enabled"
+    );
+    db.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn a_reset_restores_an_already_disabled_row_with_stale_settings_and_keeps_other_plugins() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let a = db.tenant().await;
+    set_state(
+        &mut db,
+        &registry,
+        &a,
+        "other",
+        PluginState::Enabled,
+        0,
+        Provisioning::Succeeds,
+    )
+    .await
+    .unwrap();
+    db.client
+        .execute(
+            "UPDATE sequent_backend.plugin_tenant SET settings='{\"keep\":true}' \
+             WHERE tenant_id=$1 AND plugin_id='other'",
+            &[&a.tenant_id],
+        )
+        .await
+        .unwrap();
+    // Projects: off, no records, but row-level leftovers of an earlier use.
+    db.client
+        .execute(
+            "INSERT INTO sequent_backend.plugin_tenant \
+             (tenant_id, plugin_id, state, data_version, settings, updated_by) \
+             VALUES ($1, $2, 'disabled', $3, '{\"source\":\"old\"}', 'someone')",
+            &[&a.tenant_id, &PROJECTS, &(MANIFEST.data_version + 1)],
+        )
+        .await
+        .unwrap();
+    let tx = db.client.transaction().await.unwrap();
+    approve_reset(&tx, a.tenant_id).await;
+    let reset = reset_tenant_plugin(&tx, a.tenant_id, &MANIFEST, "tenant-reset")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(reset, PluginReset::default());
+    let row = db
+        .client
+        .query_one(
+            "SELECT state, settings, data_version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&a.tenant_id, &PROJECTS],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "disabled");
+    assert_eq!(row.get::<_, Value>(1), json!({}));
+    assert_eq!(row.get::<_, i32>(2), MANIFEST.data_version);
+    // The other plugin keeps its settings and state.
+    let other = db
+        .client
+        .query_one(
+            "SELECT state, settings FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id='other'",
+            &[&a.tenant_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(other.get::<_, String>(0), "enabled");
+    assert_eq!(other.get::<_, Value>(1), json!({"keep": true}));
+    // A clean re-enable is possible again (not refused as incompatible).
+    let first = schedule("2028-05-09T18:00:00+08:00");
+    enable_and_import(&mut db, &registry, &a, schedule_import(1, 'a', &first))
+        .await
+        .unwrap();
     db.remove().await;
 }

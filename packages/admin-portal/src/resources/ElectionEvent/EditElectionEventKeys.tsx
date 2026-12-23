@@ -9,7 +9,7 @@ import {
     TrusteeNamesQuery,
 } from "@/gql/graphql"
 import {styled} from "@mui/material/styles"
-import React, {ReactNode, useEffect, useMemo, useState} from "react"
+import React, {ReactNode, useEffect, useMemo, useRef, useState} from "react"
 import {
     DatagridConfigurable,
     List,
@@ -47,6 +47,11 @@ import {LIST_KEYS_CEREMONY} from "@/queries/ListKeysCeremonies"
 import {GET_TRUSTEES_NAMES} from "@/queries/GetTrusteesNames"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {useKeysPermissions} from "./useKeysPermissions"
+import {
+    ETrusteeKeysUploadScreen,
+    savedTrusteeKeysUploadTarget,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
 import {TrusteeItems} from "@/components/TrusteeItems"
 import {StyledChip} from "@/components/StyledChip"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
@@ -212,6 +217,22 @@ export const EditElectionEventKeys: React.FC<EditElectionEventKeysProps> = (prop
     useEffect(() => {
         goBack()
     }, [electionEvent])
+
+    // Back from the sign-in, the ceremony whose upload was saved opens again.
+    const resumedUpload = useRef(false)
+    useEffect(() => {
+        if (resumedUpload.current || !canTrusteeCeremony || !electionEvent?.id || !keysCeremonies) {
+            return
+        }
+        resumedUpload.current = true
+        const ceremonyId = savedTrusteeKeysUploadTarget(
+            trusteeKeysUploadStorage(),
+            ETrusteeKeysUploadScreen.Check,
+            electionEvent.id,
+            Date.now()
+        )
+        if (ceremonyId) viewTrusteeCeremony(ceremonyId)
+    }, [canTrusteeCeremony, electionEvent?.id, keysCeremonies])
 
     const getCeremony = (id: Identifier): Sequent_Backend_Keys_Ceremony | undefined => {
         if (keysCeremonies) {

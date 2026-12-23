@@ -108,7 +108,9 @@ test.describe("with every tab permission", () => {
         )
     })
 
-    test("keeps only the audit tabs of a locked-down event", async ({page, portal}) => {
+    // Lockdown freezes the setup only (meta#15671): approvals, voters, keys,
+    // tally, tasks and the voting schedule stay; data, areas and publish go.
+    test("keeps the operational tabs of a locked-down event", async ({page, portal}) => {
         operationalLists(portal)
         mockEvent(
             portal,
@@ -118,7 +120,19 @@ test.describe("with every tab permission", () => {
             )
         )
         await openEvent(page, portal)
-        await expect(tabs(page)).toHaveText(["IVR", "Voters", "Certificates", "Logs", "Reports"])
+        await expect(tabs(page)).toHaveText([
+            "IVR",
+            "Voters",
+            "Keys",
+            "Certificates",
+            "Tally",
+            "Tally sheet imports",
+            "Tasks",
+            "Logs",
+            "Scheduled Events",
+            "Reports",
+            "Approvals",
+        ])
     })
 })
 

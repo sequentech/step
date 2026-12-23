@@ -95,6 +95,30 @@ class EnrollmentWindowCheckTest {
     }
   }
 
+  /**
+   * A Post with an official and a TEST election (meta#15550): windmill writes one window with every
+   * election in {@code election_ids}, opening at the earliest of them.
+   */
+  @Test
+  void aPostOfSeveralElectionsIsCheckedByItsOneWindow() {
+    String attribute =
+        "{\"Dubai PCG\":{\"election_id\":\"official\",\"election_ids\":[\"official\",\"test\"],"
+            + "\"opens_at\":\"2028-02-08T20:00:00Z\",\"closes_at\":\"2028-05-08T10:00:00Z\","
+            + "\"time_zone\":\"Asia/Dubai\",\"close_time_zone\":\"Asia/Manila\"}}";
+    EnrollmentWindows.Window window = EnrollmentWindows.parse(attribute).lookup("Dubai PCG");
+    assertNull(window.problem());
+    assertEquals("official", window.electionId());
+    assertRefused(
+        attribute,
+        COMELEC.post(),
+        COMELEC.opens().minusSeconds(1),
+        EnrollmentWindows.NOT_OPEN_MESSAGE);
+    TestContext inside = context(attribute, COMELEC.post());
+    new EnrollmentWindowCheck(clockAt(COMELEC.opens())).validate(inside.context);
+    verify(inside.context).success();
+    verify(inside.context, never()).validationError(any(), anyList());
+  }
+
   @Test
   void aRealmWithoutTheAttributeAcceptsEveryPost() {
     TestContext test = context(null, COMELEC.post());

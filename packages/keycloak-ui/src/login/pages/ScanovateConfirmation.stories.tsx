@@ -76,6 +76,30 @@ export const ConfirmSubmitsTheAction: Story = {
     },
 }
 
+export const WithoutAMiddleName: Story = {
+    args: {
+        kcContext: {
+            storedAttributes: [
+                {key: "firstName", value: "JUAN", type: "text"},
+                {key: "middleName", value: "", type: "text"},
+                {key: "lastName", value: "DELA CRUZ", type: "text"},
+            ],
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        // The details read from the ID, not the header's version and hash.
+        const details = canvasElement.querySelector(".auth-summary")
+        await expect(details).toBeInTheDocument()
+        const labels = Array.from(details?.querySelectorAll("dt") ?? [], (term) => term.textContent)
+        await expect(labels).toEqual(["First name", "Middle name", "Last name", "ID"])
+        const empty = canvas.getByText("Empty", {selector: "dd"})
+        await expect(empty).toBeVisible()
+        await expect(empty).toHaveClass("empty")
+    },
+}
+
 export const UnknownDocumentType: Story = {
     args: {kcContext: {documentType: "default"}},
     play: async ({canvasElement}) => {

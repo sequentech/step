@@ -83,6 +83,43 @@ async fn verified_claims(
     Ok(serde_json::from_value(verified)?)
 }
 
+/// Why a bearer guard refused a request. The guard logs it, never the
+/// header's value.
+enum BearerRefusal {
+    Missing,
+    UnsupportedScheme,
+    Invalid,
+}
+
+impl BearerRefusal {
+    fn reason(&self) -> &'static str {
+        match self {
+            BearerRefusal::Missing => "missing authentication",
+            BearerRefusal::UnsupportedScheme => {
+                "unsupported authorization scheme"
+            }
+            BearerRefusal::Invalid => "invalid bearer token",
+        }
+    }
+}
+
+/// The request's bearer token, as sent, and its verified claims.
+async fn verified_bearer<'r>(
+    request: &'r Request<'_>,
+) -> Result<(&'r str, JwtClaims), BearerRefusal> {
+    let authorization = request
+        .headers()
+        .get_one("authorization")
+        .ok_or(BearerRefusal::Missing)?;
+    let token = authorization
+        .strip_prefix("Bearer ")
+        .ok_or(BearerRefusal::UnsupportedScheme)?;
+    let claims = verified_claims(request, token)
+        .await
+        .map_err(|_| BearerRefusal::Invalid)?;
+    Ok((token, claims))
+}
+
 #[rocket::async_trait]
 impl<'r> FromRequest<'r> for JwtClaims {
     type Error = ();
@@ -90,29 +127,51 @@ impl<'r> FromRequest<'r> for JwtClaims {
     async fn from_request(
         request: &'r Request<'_>,
     ) -> Outcome<Self, Self::Error> {
-        let headers = request.headers().clone();
-        match headers.get_one("authorization") {
-            Some(authorization) => {
-                match authorization.strip_prefix("Bearer ") {
-                    Some(token) => {
-                        match verified_claims(request, token).await {
-                            Ok(jwt) => Outcome::Success(jwt),
-                            Err(_) => {
-                                warn!("JwtClaims guard: invalid bearer token");
-                                Outcome::Error((Status::Unauthorized, ()))
-                            }
-                        }
-                    }
-                    None => {
-                        warn!(
-                            "JwtClaims guard: unsupported authorization scheme"
-                        );
-                        Outcome::Error((Status::Unauthorized, ()))
-                    }
-                }
+        match verified_bearer(request).await {
+            Ok((_, claims)) => Outcome::Success(claims),
+            Err(refusal) => {
+                warn!("JwtClaims guard: {}", refusal.reason());
+                Outcome::Error((Status::Unauthorized, ()))
             }
-            None => {
-                warn!("JwtClaims guard: missing authentication");
+        }
+    }
+}
+
+/// A verified bearer token kept as it was sent, for a route that passes it on
+/// to a service that checks it itself. `Debug` shows neither the token nor
+/// its claims.
+pub struct BearerToken {
+    pub claims: JwtClaims,
+    token: String,
+}
+
+impl BearerToken {
+    /// The token as sent, without the `Bearer ` scheme.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+
+impl std::fmt::Debug for BearerToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BearerToken({REDACTED})")
+    }
+}
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for BearerToken {
+    type Error = ();
+
+    async fn from_request(
+        request: &'r Request<'_>,
+    ) -> Outcome<Self, Self::Error> {
+        match verified_bearer(request).await {
+            Ok((token, claims)) => Outcome::Success(BearerToken {
+                claims,
+                token: token.to_string(),
+            }),
+            Err(refusal) => {
+                warn!("BearerToken guard: {}", refusal.reason());
                 Outcome::Error((Status::Unauthorized, ()))
             }
         }

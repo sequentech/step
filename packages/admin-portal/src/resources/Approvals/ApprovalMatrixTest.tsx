@@ -47,7 +47,6 @@ import {
 } from "./approvalStyles"
 
 const NOT_REPORTED = ""
-const FIRST_NAME = "firstName"
 const KEY = "approvalsScreen.matrix.example"
 /**
  * The room the matrix screen's sticky save bar takes at the bottom of the window, as
@@ -93,13 +92,12 @@ export function useExampleEvaluation(
     electionEventId: string,
     matrix: IApprovalMatrix | null,
     applied: ITestEnrollment,
-    entry: EMatrixEntry,
-    joint: boolean
+    entry: EMatrixEntry
 ): IExampleEvaluation {
     const tested = useMemo(() => (matrix ? cleanMatrix(matrix) : null), [matrix])
     const enrollment = useMemo(
-        () => enrollmentFor(applied, tested?.compared_fields ?? [], entry, joint),
-        [applied, tested, entry, joint]
+        () => enrollmentFor(applied, tested?.compared_fields ?? [], entry),
+        [applied, tested, entry]
     )
     const {data, loading, error} = useQuery<EvaluateApprovalMatrixQuery>(EVALUATE_APPROVAL_MATRIX, {
         variables: {electionEventId, matrix: tested, enrollment},
@@ -134,6 +132,11 @@ export interface IExampleSource {
     /** The application's status now. */
     status?: string | null
     recorded: IRecordedDecision | null
+    /**
+     * The event's no-matching-voter policy, not the rules, sent it to a person: a
+     * recorded NO_VOTER rejection under a stored PENDING_APPROVAL policy.
+     */
+    policyOverride?: boolean
     onBack: () => void
 }
 
@@ -243,8 +246,6 @@ export interface ApprovalMatrixTestProps {
     onApply: (enrollment: ITestEnrollment) => void
     /** How details without a result are read: as the sample's, or as an enrollment's. */
     entry: EMatrixEntry
-    /** Whether the example's ID gives first and middle name together. */
-    joint: boolean
     /** The enrollment the screen was opened from. */
     source?: IExampleSource
     comparedFields: string[]
@@ -260,7 +261,6 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
     applied,
     onApply,
     entry,
-    joint,
     source,
     comparedFields,
     validIds,
@@ -316,18 +316,12 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
             : validIds.includes(id)
               ? t(id)
               : t(`${KEY}.noLongerOffered`, {id: t(id)})
-    const stateText = (state: EFieldState) => {
-        if (state === EFieldState.WITH_FIRST_NAME) {
-            return comparedFields.includes(FIRST_NAME)
-                ? t(`${KEY}.withFirstName`)
-                : t(`${KEY}.notComparedForId`)
-        }
-        return state === EFieldState.NOT_RECORDED
+    const stateText = (state: EFieldState) =>
+        state === EFieldState.NOT_RECORDED
             ? t(`${KEY}.notRecorded`)
             : t(`approvalsScreen.matrix.fieldMatch.${state}`)
-    }
     const stateOf = (enrollment: ITestEnrollment, field: string) =>
-        fieldState(enrollment, field, entry, joint)
+        fieldState(enrollment, field, entry)
 
     const startEditing = () => {
         setDraft(applied)
@@ -376,7 +370,11 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
     const alreadyEnrolledLabel = String(t("approvalsScreen.matrix.dialog.alreadyEnrolled"))
     const validIdLabel = String(t("approvalsScreen.matrix.dialog.validId"))
 
-    const recordedLine = (value: IRecordedDecision, status?: string | null) => {
+    const recordedLine = (
+        value: IRecordedDecision,
+        status?: string | null,
+        policyOverride = false
+    ) => {
         const outcome = t(`approvalsScreen.matrix.decisions.${value.decision}`)
         return (
             <Box sx={{marginTop: "4px", fontSize: "14px"}}>
@@ -394,6 +392,7 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                 {isStatus(status) && status !== value.decision && (
                     <> {t(`${KEY}.statusNow`, {status: t(`approvalsScreen.status.${status}`)})}</>
                 )}
+                {policyOverride && <> {t(`${KEY}.policyOverride`)}</>}
             </Box>
         )
     }
@@ -432,7 +431,7 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                 panel !== EPanelState.CHANGED_FROM_SAMPLE ? (
                     <>
                         <SectionHeading>{t(`${KEY}.recorded`)}</SectionHeading>
-                        {recordedLine(recorded, source.status)}
+                        {recordedLine(recorded, source.status, source.policyOverride)}
                     </>
                 ) : (
                     <Notice data-tone="warning" sx={{padding: "8px 12px"}}>
@@ -451,7 +450,14 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
             <dt>{voterFoundLabel}</dt>
             <dd>{yesNo(applied.voter_found)}</dd>
             <dt>{alreadyEnrolledLabel}</dt>
-            <dd>{yesNo(applied.voter_found && applied.already_enrolled)}</dd>
+            <dd>
+                {yesNo(applied.voter_found && applied.already_enrolled)}
+                {panel === EPanelState.RECORDED
+                    ? ` · ${t(`${KEY}.asRecorded`)}`
+                    : panel === EPanelState.CHANGED || panel === EPanelState.CHANGED_FROM_SAMPLE
+                      ? ` · ${t(`${KEY}.asEdited`)}`
+                      : ""}
+            </dd>
             <dt>{validIdLabel}</dt>
             <dd>{idText(applied.valid_id)}</dd>
             {applied.voter_found &&
@@ -474,18 +480,14 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                         <Muted> · {t(`${KEY}.notRecorded`)}</Muted>
                     )}
                 </span>
-                {state === EFieldState.WITH_FIRST_NAME ? (
-                    <Muted>{stateText(state)}</Muted>
-                ) : (
-                    choice(
-                        fieldLabel(field),
-                        Object.values(EFieldMatch).map((match) => ({
-                            value: match,
-                            text: String(t(`approvalsScreen.matrix.fieldMatch.${match}`)),
-                        })),
-                        MATCH[state],
-                        (match) => setDraft({...value, fields: {...value.fields, [field]: match}})
-                    )
+                {choice(
+                    fieldLabel(field),
+                    Object.values(EFieldMatch).map((match) => ({
+                        value: match,
+                        text: String(t(`approvalsScreen.matrix.fieldMatch.${match}`)),
+                    })),
+                    MATCH[state],
+                    (match) => setDraft({...value, fields: {...value.fields, [field]: match}})
                 )}
             </FieldRow>
         )

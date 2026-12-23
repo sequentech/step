@@ -46,6 +46,10 @@ jest.mock("sequent-core", () => {
         "sign_ballot_cast_js",
         "forget_voter_signing_key_js",
         "verify_cast_receipt_js",
+        "ballot_voter_signing_bytes_js",
+        "multi_ballot_voter_signing_bytes_js",
+        "cast_statement_bytes_js",
+        "verify_voter_credential_js",
         "verify_ballot_log_proof_js",
         "normalize_ballot_id_js",
         "check_voting_not_allowed_next",
@@ -120,6 +124,20 @@ const castReceipt = {
     key_id: "fd110d301d2f077d",
     cast_signature: "cast-signature",
     cast_receipt_signature: "ballot-box-cast-signature",
+}
+const issuer = {key_id: "voter-credential/issuer", key_version: 1, public_key: "issuer-key"}
+const voterCredential = {
+    statement: {
+        tenant_id: "tenant-1",
+        election_event_id: "event-1",
+        voter_subject: "subject",
+        voter_signing_pk: "voter-key",
+        issued_at: 1_800_000_000,
+        expires_at: 1_800_001_800,
+        issuer_key_id: "voter-credential/issuer",
+        issuer_key_version: 1,
+    },
+    signature: "issuer-signature",
 }
 const option = candidate("candidate-1")
 const question = contest({candidates: [option]})
@@ -351,6 +369,41 @@ const cases: AdapterCase[] = [
         run: () => adapter.verifyCastReceipt(ballotBoxKey, castReceipt),
         backend: backend.verify_cast_receipt_js,
         args: [ballotBoxKey, castReceipt],
+        result: true,
+    },
+    {
+        name: "ballot signing bytes",
+        run: () => adapter.ballotVoterSigningBytes("ballot-1", "election-1", auditableBallot),
+        backend: backend.ballot_voter_signing_bytes_js,
+        args: ["ballot-1", "election-1", auditableBallot],
+        result: "c2lnbmluZy1ieXRlcw==",
+    },
+    {
+        name: "multi-ballot signing bytes",
+        run: () => adapter.multiBallotVoterSigningBytes("ballot-1", "election-1", multiBallot),
+        backend: backend.multi_ballot_voter_signing_bytes_js,
+        args: ["ballot-1", "election-1", multiBallot],
+        result: "bXVsdGktYnl0ZXM=",
+    },
+    {
+        name: "cast statement bytes",
+        run: () => adapter.castStatementBytes("election-1", "FTBE-MHRX"),
+        backend: backend.cast_statement_bytes_js,
+        args: ["election-1", "FTBE-MHRX"],
+        result: "Y2FzdA==",
+    },
+    {
+        name: "voter credential verification",
+        run: () =>
+            adapter.verifyVoterCredential(
+                voterCredential,
+                issuer,
+                "tenant-1",
+                "event-1",
+                "voter-key"
+            ),
+        backend: backend.verify_voter_credential_js,
+        args: [voterCredential, issuer, "tenant-1", "event-1", "voter-key"],
         result: true,
     },
     {

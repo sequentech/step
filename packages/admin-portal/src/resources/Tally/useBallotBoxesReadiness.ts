@@ -7,6 +7,7 @@ import {useQuery} from "@apollo/client"
 import {EBallotBoxSealPolicy} from "@sequentech/ui-core"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {GET_BALLOT_BOX_SEALS} from "@/queries/GetBallotBoxSeals"
+import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {IPermissions} from "@/types/keycloak"
 import {
     EBallotBoxSealStatus,
@@ -23,23 +24,10 @@ import {
 } from "@/services/tallyEligibility"
 
 /** The event's seal policy, from its presentation (an object, or its JSON text). */
-export const ballotBoxSealPolicyOf = (presentation: unknown): EBallotBoxSealPolicy => {
-    let value = presentation
-    if (typeof value === "string") {
-        try {
-            value = JSON.parse(value)
-        } catch {
-            value = null
-        }
-    }
-    const policy =
-        value && typeof value === "object"
-            ? (value as {ballot_box_seal_policy?: unknown}).ballot_box_seal_policy
-            : undefined
-    return policy === EBallotBoxSealPolicy.SEAL_AT_CLOSE
+export const ballotBoxSealPolicyOf = (presentation: unknown): EBallotBoxSealPolicy =>
+    isSealAtClose(presentation)
         ? EBallotBoxSealPolicy.SEAL_AT_CLOSE
         : EBallotBoxSealPolicy.DO_NOT_SEAL
-}
 
 const unknownSummary = (readiness: EBallotBoxesReadiness): IBallotBoxesSummary => ({
     readiness,

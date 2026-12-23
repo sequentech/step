@@ -4,6 +4,7 @@
 import {Box} from "@mui/material"
 import React, {useEffect, useState} from "react"
 import {styled} from "@mui/material/styles"
+import {FontAwesomeIcon} from "@fortawesome/react-fontawesome"
 import IconButton from "../IconButton/IconButton"
 import Icon from "../Icon/Icon"
 import DecorativeIconBox from "../Icon/DecorativeIconBox"
@@ -62,6 +63,12 @@ export interface BallotHashCopyLabels {
     copy: string
     copied: string
     error: string
+    /**
+     * Words to print on the button, "Copy" and then "Copied". With them the button
+     * shows its label beside the icon and is a 44 px target; the longer labels above
+     * stay its accessible name and what the status line announces.
+     */
+    short?: {copy: string; copied: string}
 }
 
 export interface BallotHashProps {
@@ -82,6 +89,47 @@ const COPY_ICON = {
     copied: faCheck,
     error: faTriangleExclamation,
 }
+
+const LabelledCopyButton = styled("button")(({theme}) => ({
+    "display": "inline-flex",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "gap": "8px",
+    "minWidth": "44px",
+    "minHeight": "44px",
+    "margin": 0,
+    "padding": "0 16px",
+    "border": `1.5px solid ${theme.palette.extraGrey.main}`,
+    "borderRadius": "10px",
+    "background": theme.palette.white,
+    "color": theme.palette.brandColor,
+    "font": "inherit",
+    "fontSize": "0.9375rem",
+    "fontWeight": 700,
+    "lineHeight": 1,
+    "whiteSpace": "nowrap",
+    "cursor": "pointer",
+    "transition": "background-color 0.18s, border-color 0.18s, color 0.18s",
+    "&:hover": {
+        borderColor: theme.palette.brandColor,
+    },
+    "&:focus-visible": {
+        outline: `2px solid ${theme.palette.black}`,
+        outlineOffset: "2px",
+        boxShadow: `0 0 0 2px ${theme.palette.white}`,
+    },
+    "& .hash-copy-icon": {
+        width: "16px",
+        height: "16px",
+    },
+    // Event CSS is scoped under the portal's wrapper class and may restyle this
+    // button at rest and on hover; the copied state has to outrank both to show.
+    "&&&&[data-state='copied']": {
+        borderColor: theme.palette.brandSuccess,
+        background: theme.palette.green.light,
+        color: theme.palette.green.dark,
+    },
+}))
 
 export const copyBallotHash = async (
     hash: string,
@@ -127,6 +175,39 @@ export const BallotHashCopyButton: React.FC<Pick<BallotHashProps, "hash" | "copy
         return null
     }
 
+    const status = (
+        <CopyStatus
+            className="hash-copy-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+        >
+            {copyStatus === CopyBallotHashStatus.Idle ? "" : copyStatusLabel}
+        </CopyStatus>
+    )
+
+    if (copyLabels.short) {
+        return (
+            <>
+                <LabelledCopyButton
+                    type="button"
+                    className="hash-copy-button"
+                    data-state={copyStatus}
+                    aria-label={copyStatusLabel}
+                    onClick={handleCopy}
+                >
+                    <FontAwesomeIcon className="hash-copy-icon" icon={COPY_ICON[copyStatus]} />
+                    <span className="hash-copy-label">
+                        {copyStatus === CopyBallotHashStatus.Copied
+                            ? copyLabels.short.copied
+                            : copyLabels.short.copy}
+                    </span>
+                </LabelledCopyButton>
+                {status}
+            </>
+        )
+    }
+
     return (
         <>
             <IconButton
@@ -144,14 +225,7 @@ export const BallotHashCopyButton: React.FC<Pick<BallotHashProps, "hash" | "copy
                 fontSize="1.125rem"
                 onClick={handleCopy}
             />
-            <CopyStatus
-                className="hash-copy-status"
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-            >
-                {copyStatus === CopyBallotHashStatus.Idle ? "" : copyStatusLabel}
-            </CopyStatus>
+            {status}
         </>
     )
 }

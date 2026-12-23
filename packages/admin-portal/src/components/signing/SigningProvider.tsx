@@ -18,8 +18,14 @@ import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {createSigningApi, type ISigningApi, type ISigningPanelData} from "@/lib/signing/api"
 import {takeResume} from "@/lib/signing/request"
+import {readDisplayReturn, discardDisplayReturn} from "@/lib/signing/operationalGoldReturn"
 import type {SigningAction} from "@/lib/signing/types"
 import type {IPermissions} from "@/types/keycloak"
+import {
+    takeServerHeldSigningResume,
+    type IServerHeldSigningResume,
+} from "@/services/serverHeldSigningStepUp"
+import type {DirectApprovalAttempts} from "./DirectApprovalDialog"
 import {SigningRequestPanel} from "./SigningRequestPanel"
 
 export interface IOpenSigningRequestOptions {
@@ -31,6 +37,10 @@ export interface IOpenSigningRequestOptions {
     onChange?: (data: ISigningPanelData) => void
     /** Only a request of this election event is shown (a handover note names it). */
     eventId?: string
+    electionId?: string
+    restoreManagedDialog?: boolean
+    /** A server-held signature the viewer started before signing in again. */
+    serverHeldResume?: IServerHeldSigningResume
 }
 
 export interface ISigningRequestContext {
@@ -39,6 +49,8 @@ export interface ISigningRequestContext {
     close: () => void
     /** The request whose panel is open. */
     requestId: string | null
+    /** Asks whether this server signs with signers' server-held keys; the answer is kept. */
+    checkServerHeldSigning: () => void
 }
 
 const SigningContext = createContext<ISigningRequestContext | null>(null)
@@ -136,6 +148,7 @@ export const SigningProvider: React.FC<ISigningProviderProps> = ({
     )
     const [opened, setOpened] = useState<IOpened | null>(null)
     const [visible, setVisible] = useState(false)
+    const [directApprovalAttempts] = useState<DirectApprovalAttempts>(() => new Map())
 
     const open = useCallback((requestId: string, options: IOpenSigningRequestOptions = {}) => {
         setOpened((previous) => ({requestId, ...options, nonce: (previous?.nonce ?? 0) + 1}))
@@ -151,15 +164,46 @@ export const SigningProvider: React.FC<ISigningProviderProps> = ({
         } catch {
             return
         }
+        const managed = readDisplayReturn(target, window.location.pathname, {
+            tenant: tenantId,
+            official: userId,
+        })
+        if (managed) {
+            discardDisplayReturn(target)
+            open(managed.marker.request, {
+                eventId: managed.marker.event,
+                electionId: managed.marker.page.election_id,
+                restoreManagedDialog: true,
+            })
+            return
+        }
+        const serverHeld = takeServerHeldSigningResume(target, {tenantId, userId}, Date.now())
+        if (serverHeld) {
+            open(serverHeld.request_id, {
+                sign: true,
+                eventId: serverHeld.election_event_id,
+                serverHeldResume: serverHeld,
+            })
+            return
+        }
         const resume = takeResume(target, {tenantId})
         if (resume) {
             open(resume.requestId, {sign: true, eventId: resume.eventId})
         }
     }, [isAuthenticated, userId, tenantId, storage, open])
 
+    const checkServerHeldSigning = useCallback(() => {
+        signingApi.serverHeldSigning?.().catch(() => undefined)
+    }, [signingApi])
+
     const context = useMemo(
-        () => ({open, close, requestId: visible ? (opened?.requestId ?? null) : null}),
-        [open, close, visible, opened]
+        () => ({
+            open,
+            close,
+            requestId: visible ? (opened?.requestId ?? null) : null,
+            checkServerHeldSigning,
+        }),
+        [open, close, visible, opened, checkServerHeldSigning]
     )
     const actions = opened
         ? (opened.completionActions ??
@@ -177,10 +221,14 @@ export const SigningProvider: React.FC<ISigningProviderProps> = ({
                         open={visible}
                         onClose={close}
                         autoSign={opened.sign}
+                        directApprovalAttempts={directApprovalAttempts}
                         completionActions={actions}
                         onChange={opened.onChange}
                         storage={storage}
                         expectedEventId={opened.eventId}
+                        expectedElectionId={opened.electionId}
+                        restoreManagedDialog={opened.restoreManagedDialog}
+                        serverHeldResume={opened.serverHeldResume}
                     />
                 </SigningErrorBoundary>
             ) : null}

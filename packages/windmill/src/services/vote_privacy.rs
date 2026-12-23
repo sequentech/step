@@ -35,10 +35,16 @@ pub fn configure_new_event(event: &mut ElectionEvent) -> Result<()> {
         .entry("network_data_policy")
         .or_insert(serde_json::json!("do-not-store"));
     if mode == BallotIdentity::Pseudonym {
-        object.insert(
-            "voter_signing_policy".into(),
-            serde_json::json!("with-signature"),
-        );
+        let requires_credential = object
+            .get("voter_signing_policy")
+            .and_then(|value| serde_json::from_value::<VoterSigningPolicy>(value.clone()).ok())
+            .is_some_and(|policy| policy.requires_credential());
+        if !requires_credential {
+            object.insert(
+                "voter_signing_policy".into(),
+                serde_json::json!(VoterSigningPolicy::WITH_SIGNATURE.to_string()),
+            );
+        }
         let receipts = object
             .entry("receipts")
             .or_insert_with(|| serde_json::json!({}));
@@ -71,7 +77,10 @@ pub fn require_signed_receipts(
         let presentation = event.get_presentation()?.unwrap_or_default();
         ensure!(
             presentation.receipts_policy() == ReceiptsPolicy::SIGNED_BY_BALLOT_BOX
-                && presentation.voter_signing_policy == Some(VoterSigningPolicy::WITH_SIGNATURE),
+                && presentation
+                    .voter_signing_policy
+                    .as_ref()
+                    .is_some_and(VoterSigningPolicy::signs_ballots),
             "Voter pseudonyms require signed ballot-box receipts and voter signatures"
         );
         ensure!(
@@ -179,7 +188,7 @@ pub async fn allocate_added_voter(
 pub fn received_log_entry(
     tenant: &str,
     pending: &electoral_log::adapters::privacy::PendingReceivedBallot,
-    key: &voting_crypto::signing::SigningKey,
+    key: &electoral_log::signer::SharedSigner,
 ) -> Result<electoral_log::LogEntry> {
     use electoral_log::adapters::privacy::ReceivedEvidenceKind;
     use electoral_log::messages::{message::Message, privacy::*};
@@ -204,7 +213,7 @@ pub fn received_log_entry(
                 )?,
                 encrypted_ballot: ballot.content.clone(),
             },
-            key,
+            key.as_ref(),
         )?,
         ReceivedEvidenceKind::Audited => Message::private_ballot_event_message_at(
             &ballot.election_event_id,
@@ -220,7 +229,7 @@ pub fn received_log_entry(
                 .timestamp()
                 .try_into()
                 .context("Invalid ballot audit time")?,
-            key,
+            key.as_ref(),
         )?,
     };
     Ok(electoral_log::LogEntry {
@@ -239,7 +248,7 @@ pub fn cast_log_entry(
     tenant: &str,
     event: &str,
     ballot: &electoral_log::adapters::ballot_box::PendingBallot,
-    key: &voting_crypto::signing::SigningKey,
+    key: &electoral_log::signer::SharedSigner,
 ) -> Result<electoral_log::LogEntry> {
     use electoral_log::messages::{message::Message, privacy::BallotCastEvidence};
     ensure!(
@@ -264,7 +273,7 @@ pub fn cast_log_entry(
             cast_receipt_json: serde_json::to_string(&receipt)?,
             voting_channel: ballot.voting_channel.clone(),
         },
-        key,
+        key.as_ref(),
     )?;
     Ok(electoral_log::LogEntry {
         delivery_id: crate::services::ballot_box::ballot_delivery_id(event, ballot.seq),
@@ -307,13 +316,9 @@ pub async fn queue_rejection(
         event_row.bulletin_board_reference,
     )
     .context("Event log unavailable")?;
-    let key = crate::services::electoral_log_board::get_board_signing_key(
-        &tx,
-        tenant,
-        Some(event),
-        &board,
-    )
-    .await?;
+    let key =
+        crate::services::electoral_log_board::get_board_signer(&tx, tenant, Some(event), &board)
+            .await?;
     let message = Message::private_ballot_event_message(
         event,
         pseudonym,
@@ -323,7 +328,7 @@ pub async fn queue_rejection(
             ballot_id: None,
             outcome: PrivateBallotOutcome::Rejected,
         },
-        &key,
+        key.as_ref(),
     )?;
     queue_message(
         event,
@@ -357,6 +362,25 @@ mod tests {
             "do-not-store"
         );
         row.presentation.as_mut().unwrap()["receipts"]["policy"] = serde_json::json!("disabled");
+        assert!(require_signed_receipts(&row, None).is_err());
+    }
+    #[test]
+    fn new_pseudonymous_events_keep_a_voter_credential_requirement() {
+        let mut row = event(serde_json::json!({"voter_signing_policy":"with-credential"}));
+        configure_new_event(&mut row).unwrap();
+        assert_eq!(
+            row.presentation.as_ref().unwrap()["voter_signing_policy"],
+            "with-credential"
+        );
+        require_signed_receipts(&row, Some(VotingStatusChannel::ONLINE)).unwrap();
+        let mut row = event(serde_json::json!({"voter_signing_policy":"no-signature"}));
+        configure_new_event(&mut row).unwrap();
+        assert_eq!(
+            row.presentation.as_ref().unwrap()["voter_signing_policy"],
+            "with-signature"
+        );
+        row.presentation.as_mut().unwrap()["voter_signing_policy"] =
+            serde_json::json!("no-signature");
         assert!(require_signed_receipts(&row, None).is_err());
     }
     #[test]

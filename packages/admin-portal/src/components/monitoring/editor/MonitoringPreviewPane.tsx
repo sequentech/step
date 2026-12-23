@@ -9,6 +9,7 @@ import {EMonitoringRenderState, type IMonitoringRenderResponse} from "./types"
 import {EPreviewStatus} from "./yamlDraft"
 import {previewDocument} from "./previewDocument"
 import {useBucketedWidth} from "../useBucketedWidth"
+import {noticeText, reasonText} from "../lib/notices"
 
 export interface MonitoringPreviewPaneProps {
     title?: string
@@ -81,7 +82,13 @@ export const MonitoringPreviewPane: React.FC<MonitoringPreviewPaneProps> = ({
                         }
                     >
                         <strong>{t(`monitoring.editor.preview.state.${preview.state}`)}</strong>
-                        {preview.reason ? ` · ${preview.reason}` : ""}
+                        {preview.reason
+                            ? ` · ${
+                                  preview.state === EMonitoringRenderState.NOT_CONNECTED
+                                      ? reasonText(t, preview.reason)
+                                      : preview.reason
+                              }`
+                            : ""}
                         {preview.state === EMonitoringRenderState.NOT_CONNECTED
                             ? ` ${t("monitoring.editor.preview.notConnectedTail")}`
                             : ""}
@@ -94,7 +101,7 @@ export const MonitoringPreviewPane: React.FC<MonitoringPreviewPaneProps> = ({
             </Box>
             {preview?.notices?.map((notice) => (
                 <Typography key={notice} variant="caption" color="text.secondary">
-                    {notice}
+                    {noticeText(t, notice)}
                 </Typography>
             ))}
         </Paper>

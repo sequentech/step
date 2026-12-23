@@ -81,6 +81,7 @@ use crate::tasks::publish_electoral_log_checkpoint::{
 };
 use crate::tasks::publish_results_website::publish_results_website_task;
 use crate::tasks::purge_queue_archives::purge_queue_archives;
+use crate::tasks::purge_staged_credentials::purge_staged_credentials;
 use crate::tasks::purge_vote_privacy::purge_vote_privacy;
 use crate::tasks::recompute_schedule_instants::recompute_schedule_instants;
 use crate::tasks::reconcile_messages::reconcile_messages;
@@ -93,6 +94,7 @@ use crate::tasks::refresh_monitoring_snapshot::{
 use crate::tasks::refresh_staff_crls::refresh_staff_crls;
 use crate::tasks::render_document_pdf::render_document_pdf;
 use crate::tasks::render_report::render_report;
+use crate::tasks::reset_tenant::reset_tenant_t;
 use crate::tasks::review_boards::review_boards;
 use crate::tasks::review_cast_votes::review_cast_votes;
 use crate::tasks::run_signed_action::run_signed_action;
@@ -218,7 +220,7 @@ pub fn get_worker_threads() -> usize {
 }
 
 /// Update global app execution status.
-#[instrument]
+#[instrument(skip_all)]
 pub fn set_is_app_active(new_val: bool) {
     *IS_APP_ACTIVE
         .write()
@@ -240,7 +242,7 @@ static CELERY_APP: OnceCell<Arc<Celery>> = OnceCell::const_new();
 const REQUEST_CELERY_APP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Returns the global Celery app.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn get_celery_app() -> Arc<Celery> {
     init_celery_app().await.unwrap_or_else(|err| {
         tracing::error!("{:#}", err);
@@ -250,7 +252,7 @@ pub async fn get_celery_app() -> Arc<Celery> {
 
 /// Builds the global Celery app, or returns the error that kept it from being built; a later
 /// call tries again.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn init_celery_app() -> Result<Arc<Celery>> {
     CELERY_APP
         .get_or_try_init(generate_celery_app)
@@ -260,14 +262,14 @@ pub async fn init_celery_app() -> Result<Arc<Celery>> {
 
 /// The global Celery app for producers inside requests, such as a voter's: an unreachable
 /// task-queue database fails their enqueue within seconds instead of failing the request.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn try_get_celery_app() -> Result<Arc<Celery>> {
     tokio::time::timeout(REQUEST_CELERY_APP_TIMEOUT, init_celery_app())
         .await
         .map_err(|_| anyhow!("Timed out connecting to the task-queue database"))?
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn generate_celery_app() -> Result<Arc<Celery>> {
     let CeleryConfig {
         prefetch_count,
@@ -336,12 +338,14 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             publish_electoral_log_checkpoint,
             publish_periodic_electoral_log_checkpoints,
             purge_queue_archives,
+            purge_staged_credentials,
             manage_electoral_log_dead_letters,
             export_certificate_authority,
             create_transmission_package_task,
             send_transmission_package_task,
             delete_election_event_t,
             delete_tenant_t,
+            reset_tenant_t,
             delete_users,
             export_tasks_execution,
             scheduled_reports,
@@ -424,6 +428,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             publish_electoral_log_checkpoint::NAME => Queue::Short.queue_name(),
             publish_periodic_electoral_log_checkpoints::NAME => Queue::Beat.queue_name(),
             purge_queue_archives::NAME => Queue::Beat.queue_name(),
+            purge_staged_credentials::NAME => Queue::Beat.queue_name(),
             manage_electoral_log_dead_letters::NAME => Queue::Short.queue_name(),
             generate_activity_logs_report::NAME => Queue::Reports.queue_name(), // Using reports queue because there is more memory allocated for that queue
             export_tasks_execution::NAME => Queue::ImportExport.queue_name(),
@@ -451,6 +456,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             send_transmission_package_task::NAME => Queue::Short.queue_name(),
             delete_election_event_t::NAME => Queue::Short.queue_name(),
             delete_tenant_t::NAME => Queue::Short.queue_name(),
+            reset_tenant_t::NAME => Queue::Short.queue_name(),
             // Same queue as import_users/export_users: same order of
             // magnitude of work over the same voter set.
             delete_users::NAME => Queue::ImportExport.queue_name(),

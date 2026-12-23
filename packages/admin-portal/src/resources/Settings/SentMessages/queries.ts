@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {gql} from "@apollo/client"
 
-// What the dev fake provider routes received (plan §2.10). The action fails
+// What the dev local provider routes received (plan §2.10). The action fails
 // where the routes aren't mounted, and the Sent messages tab isn't shown.
 // No email HTML here: it is polled every 5 s and the views need only the
 // preview; `has_html` says whether the email has HTML (R6-03).

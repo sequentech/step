@@ -118,6 +118,9 @@ pub enum MessagingProvider {
     /// Viber Business Messages through Infobip. This is not Viber's bot
     /// API.
     VIBER_INFOBIP,
+    /// WhatsApp Business through Infobip, which registers the sender and
+    /// relays Meta's approved templates.
+    WHATSAPP_INFOBIP,
     /// Removed: a provider described by configuration. Parses so stored
     /// accounts load; see [`MessagingProvider::support`].
     HTTP_API,
@@ -211,6 +214,9 @@ impl MessagingProvider {
                 Some(MessageChannel::MESSENGER)
             }
             MessagingProvider::VIBER_INFOBIP => Some(MessageChannel::VIBER),
+            MessagingProvider::WHATSAPP_INFOBIP => {
+                Some(MessageChannel::WHATSAPP)
+            }
             MessagingProvider::HTTP_API | MessagingProvider::CONSOLE => None,
         }
     }
@@ -283,6 +289,19 @@ impl MessagingProvider {
                 delivery_feedback: DeliveryFeedback::PROVIDER_RECEIPTS,
                 reconciliation: true,
                 conversation_window_hours: None,
+                requires_provider_approval: false,
+            },
+            // Meta's rules, through Infobip: approved templates outside the
+            // 24-hour window. Infobip has no WhatsApp message lookup, and
+            // registering the sender is its approval.
+            MessagingProvider::WHATSAPP_INFOBIP => ProviderCapabilities {
+                channel,
+                recipient: RecipientKind::PHONE_NUMBER,
+                purposes: both.clone(),
+                template_required_for: both,
+                delivery_feedback: DeliveryFeedback::PROVIDER_RECEIPTS,
+                reconciliation: false,
+                conversation_window_hours: Some(24),
                 requires_provider_approval: false,
             },
             MessagingProvider::HTTP_API | MessagingProvider::CONSOLE => {
@@ -438,9 +457,21 @@ pub enum MessageReason {
     #[strum(serialize = "The code expired before it could be sent")]
     CODE_EXPIRED_BEFORE_SENDING,
     /// An unknown outcome older than [`UNRESOLVED_AFTER_HOURS`]. Shown as
-    /// Unresolved: delivery couldn't be confirmed. Never a failure.
+    /// Unresolved: delivery couldn't be confirmed. Never a failure, except
+    /// for a code that can't be used any more
+    /// ([`MessageReason::CODE_EXPIRED_UNCONFIRMED`],
+    /// [`MessageReason::CODE_REPLACED_UNCONFIRMED`]).
     #[strum(serialize = "Delivery couldn't be confirmed")]
     UNRESOLVED,
+    /// A code whose outcome was still unknown when it expired: closed as
+    /// FAILED, after its own reason. Codes are never sent again.
+    #[strum(serialize = "The code expired before its delivery was confirmed")]
+    CODE_EXPIRED_UNCONFIRMED,
+    /// A code whose outcome was still unknown when a newer code went to the
+    /// same recipient: the newer one replaces it. Closed as FAILED, after
+    /// its own reason, and never sent again.
+    #[strum(serialize = "A newer code was sent before this one was confirmed")]
+    CODE_REPLACED_UNCONFIRMED,
     /// A send to selected voters that names none. Refused when scheduled.
     #[strum(serialize = "Select at least one voter")]
     SELECTED_WITHOUT_VOTERS,
@@ -513,6 +544,12 @@ impl MessageReason {
                 "The code expired before it could be sent"
             }
             UNRESOLVED => "Delivery couldn't be confirmed",
+            CODE_EXPIRED_UNCONFIRMED => {
+                "The code expired before its delivery was confirmed"
+            }
+            CODE_REPLACED_UNCONFIRMED => {
+                "A newer code was sent before this one was confirmed"
+            }
             SELECTED_WITHOUT_VOTERS => "Select at least one voter",
             UNSUPPORTED_PROVIDER => {
                 "Unsupported provider: replace this account"
@@ -717,6 +754,90 @@ pub enum OutOfWindowPolicy {
     UTILITY_MESSAGES,
 }
 
+/// What a Viber account sends: the partner's approved templates, or the
+/// message's own text. Viber bills transactional text sent without an
+/// approved template at its promotional rate.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    Default,
+)]
+pub enum ViberContentMode {
+    /// Codes and notices need an approved template per purpose and
+    /// language.
+    #[default]
+    APPROVED_TEMPLATES,
+    /// Codes and notices are sent as their rendered text.
+    FREE_TEXT,
+}
+
+/// The kind of a template button that takes a value when sent.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+)]
+pub enum TemplateButtonType {
+    /// A URL button: the value completes its address. An authentication
+    /// template's copy-code button is sent as one, with the code.
+    URL,
+    /// A quick reply: the value is the payload returned when it is pressed.
+    QUICK_REPLY,
+}
+
+/// A value [`TEMPLATE_BUTTON_CODE`] in a button's parameter becomes the
+/// code being sent.
+pub const TEMPLATE_BUTTON_CODE: &str = "{{code}}";
+
+/// One button of an approved template, as it is sent.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
+pub struct TemplateButton {
+    #[serde(rename = "type")]
+    pub kind: TemplateButtonType,
+    /// The value; [`TEMPLATE_BUTTON_CODE`] is replaced with the code.
+    pub parameter: String,
+}
+
+impl MessagingProvider {
+    /// The buttons a template is sent with when its binding or message sets
+    /// none. WhatsApp through Infobip sends a code's template with its
+    /// copy-code button, carrying the code, then a quick reply; everything
+    /// else sends none.
+    pub fn default_template_buttons(
+        &self,
+        purpose: MessagePurpose,
+    ) -> Vec<TemplateButton> {
+        match (self, purpose) {
+            (MessagingProvider::WHATSAPP_INFOBIP, MessagePurpose::OTP) => vec![
+                TemplateButton {
+                    kind: TemplateButtonType::URL,
+                    parameter: TEMPLATE_BUTTON_CODE.to_string(),
+                },
+                TemplateButton {
+                    kind: TemplateButtonType::QUICK_REPLY,
+                    parameter: "NA".to_string(),
+                },
+            ],
+            _ => vec![],
+        }
+    }
+}
+
 /// Why a purpose cannot be enabled on an account, most fundamental first.
 #[allow(non_camel_case_types)]
 #[derive(
@@ -734,6 +855,8 @@ pub enum OutOfWindowPolicy {
 pub enum ReadinessBlocker {
     /// The account's provider was removed: replace the account.
     UNSUPPORTED_PROVIDER,
+    /// The account needs a fake provider, and the deployment has no address for it.
+    FAKE_PROVIDER_NOT_CONFIGURED,
     /// The account's last check was of another identity (another WhatsApp
     /// number or business account, Messenger Page, Viber sender, SNS or SES
     /// identity): nothing it said counts until the account is checked as
@@ -791,13 +914,13 @@ pub struct AccountCheck {
 impl AccountCheck {
     /// Whether this check describes an account whose identity is
     /// `current`. A check that doesn't name its identity was stored before
-    /// identities were recorded; it describes the identity the account had
-    /// then, which an identity change records, so it counts until then.
+    /// identities were recorded; it can only describe a real-provider
+    /// identity. An identity change records the previous identity.
     pub fn is_for(&self, current: &AccountIdentity) -> bool {
-        self.details
-            .identity
-            .as_ref()
-            .map_or(true, |checked| checked == current)
+        self.details.identity.as_ref().map_or_else(
+            || !current.ids.contains_key(PROVIDER_ENDPOINT_ID),
+            |checked| checked == current,
+        )
     }
 
     /// The provider approval readiness uses: the one the check reported,
@@ -833,6 +956,37 @@ pub enum ApprovalSource {
     /// The provider has no API for it: an administrator entered it, and it
     /// is shown as such.
     ADMIN_ENTERED,
+}
+
+/// What an account's check describes.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+)]
+pub enum CheckSource {
+    /// The provider's answers to a connection check made here.
+    #[default]
+    PROVIDER_CHECK,
+    /// What the signed configuration package that installed the account
+    /// declared: the account as its author checked it. Taken as checked
+    /// here until an administrator checks it, or its credentials change;
+    /// the daily pass leaves it alone.
+    CONFIGURATION_PACKAGE,
+}
+
+impl CheckSource {
+    pub fn is_provider_check(&self) -> bool {
+        *self == CheckSource::PROVIDER_CHECK
+    }
 }
 
 /// The provider's details from a check. Every part is optional: a provider
@@ -896,6 +1050,9 @@ pub struct AccountCheckDetails {
     /// (`appsecret_proof`). Absent where it wasn't checked.
     #[serde(default)]
     pub app_secret: Option<AppSecretStatus>,
+    /// Where this check comes from. Absent in every check made here.
+    #[serde(default, skip_serializing_if = "CheckSource::is_provider_check")]
+    pub source: CheckSource,
 }
 
 /// Whether an account's Meta app secret matched its app.
@@ -918,6 +1075,8 @@ pub struct AccountIdentity {
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
 }
+
+const PROVIDER_ENDPOINT_ID: &str = "provider_endpoint";
 
 /// How many [`NumberChange`]s an account keeps.
 pub const NUMBER_CHANGES_KEPT: usize = 50;
@@ -1121,6 +1280,9 @@ pub struct AccountSummary {
     /// identity ([`AccountCheck::is_for`]).
     #[serde(default)]
     pub identity: Option<AccountIdentity>,
+    /// A deployment setting prevents sending on this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_blocker: Option<ReadinessBlocker>,
     /// Public, non-secret label shown to voters (sender name, Page name).
     pub public_label: Option<String>,
     /// Messenger only: the Page voters open to connect.
@@ -1157,6 +1319,11 @@ pub struct TemplateBinding {
     /// `en_US` for `en`.
     #[serde(default)]
     pub provider_language: Option<String>,
+    /// The values of the template's buttons, in its button order. `None`:
+    /// the provider's default for the purpose
+    /// ([`MessagingProvider::default_template_buttons`]); empty: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<TemplateButton>>,
 }
 
 impl TemplateBinding {
@@ -1239,6 +1406,12 @@ pub enum MessagingConfigError {
     },
     OUT_OF_WINDOW_NOT_SUPPORTED {
         channel: MessageChannel,
+    },
+    /// A binding's template button has no value.
+    TEMPLATE_BUTTON_WITHOUT_VALUE {
+        channel: MessageChannel,
+        purpose: MessagePurpose,
+        language: String,
     },
     /// Messenger notices reach voters outside the 24-hour window only as
     /// an approved utility template: bind one for notices.
@@ -1413,6 +1586,7 @@ impl EventMessagingConfig {
                     *purpose,
                     None,
                 );
+                readiness.blockers.extend(account.routing_blocker);
                 readiness.blockers.extend(callback_blocker(
                     channel,
                     *purpose,
@@ -1426,6 +1600,22 @@ impl EventMessagingConfig {
                         purpose: *purpose,
                         blockers: readiness.blockers,
                     });
+                }
+            }
+            for binding in &channel_config.templates {
+                if binding
+                    .buttons
+                    .iter()
+                    .flatten()
+                    .any(|button| button.parameter.trim().is_empty())
+                {
+                    errors.push(
+                        MessagingConfigError::TEMPLATE_BUTTON_WITHOUT_VALUE {
+                            channel,
+                            purpose: binding.purpose,
+                            language: binding.language.clone(),
+                        },
+                    );
                 }
             }
             let template_purposes = &account.capabilities.template_required_for;
@@ -1594,6 +1784,24 @@ impl MessageChannel {
     }
 }
 
+/// Which destination a supported sender uses. The fake address belongs to
+/// the deployment and is resolved at runtime.
+#[allow(non_camel_case_types)]
+#[derive(
+    Serialize, Deserialize, Debug, Display, PartialEq, Eq, Clone, Copy, Default,
+)]
+pub enum ProviderEndpoint {
+    #[default]
+    PROVIDER,
+    FAKE_PROVIDER,
+}
+
+impl ProviderEndpoint {
+    pub fn is_provider(&self) -> bool {
+        *self == Self::PROVIDER
+    }
+}
+
 /// Non-secret identifiers of a sending account, per provider. Stored in
 /// `messaging_account.sender`.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
@@ -1601,6 +1809,11 @@ impl MessageChannel {
 #[allow(non_camel_case_types)]
 pub enum AccountSender {
     AWS_SES {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         from_address: String,
         from_name: Option<String>,
         region: Option<String>,
@@ -1615,11 +1828,21 @@ pub enum AccountSender {
         server_url: String,
     },
     AWS_SNS {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         sender_id: Option<String>,
         origination_number: Option<String>,
         region: Option<String>,
     },
     WHATSAPP_CLOUD_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         business_account_id: String,
         phone_number_id: String,
         display_phone_number: String,
@@ -1632,6 +1855,11 @@ pub enum AccountSender {
         api_base_url: Option<String>,
     },
     MESSENGER_SEND_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         page_id: String,
         page_name: Option<String>,
         page_username: Option<String>,
@@ -1640,6 +1868,11 @@ pub enum AccountSender {
         api_base_url: Option<String>,
     },
     VIBER_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         /// The account's Infobip API base URL.
         base_url: String,
         /// The Viber sender (service) name registered with Infobip.
@@ -1649,6 +1882,25 @@ pub enum AccountSender {
         /// API is not generally available.
         #[serde(default)]
         approved_templates: BTreeMap<MessagePurpose, BTreeMap<String, String>>,
+        /// Templates or free text. Kept apart from `approved_templates`, so
+        /// switching back finds them.
+        #[serde(default)]
+        content_mode: ViberContentMode,
+    },
+    WHATSAPP_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
+        /// The account's Infobip API base URL.
+        base_url: String,
+        /// The WhatsApp number registered with Infobip, in international
+        /// format without `+`, such as `447796344125`.
+        sender_number: String,
+        /// The business name voters see, when it isn't the number.
+        #[serde(default)]
+        display_name: Option<String>,
     },
     /// Any provider with a JSON HTTP API, described by configuration.
     HTTP_API(HttpApiSender),
@@ -1875,10 +2127,67 @@ pub struct HttpApiSender {
 }
 
 impl AccountSender {
+    /// The stored endpoint choice, available only for providers with a simulator.
+    pub fn provider_endpoint(&self) -> Option<ProviderEndpoint> {
+        match self {
+            Self::AWS_SES {
+                provider_endpoint, ..
+            }
+            | Self::AWS_SNS {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_CLOUD_API {
+                provider_endpoint, ..
+            }
+            | Self::MESSENGER_SEND_API {
+                provider_endpoint, ..
+            }
+            | Self::VIBER_INFOBIP {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_INFOBIP {
+                provider_endpoint, ..
+            } => Some(*provider_endpoint),
+            Self::SMTP { .. } | Self::HTTP_API(_) | Self::CONSOLE {} => None,
+        }
+    }
+
+    pub fn set_provider_endpoint(&mut self, endpoint: ProviderEndpoint) {
+        match self {
+            Self::AWS_SES {
+                provider_endpoint, ..
+            }
+            | Self::AWS_SNS {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_CLOUD_API {
+                provider_endpoint, ..
+            }
+            | Self::MESSENGER_SEND_API {
+                provider_endpoint, ..
+            }
+            | Self::VIBER_INFOBIP {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_INFOBIP {
+                provider_endpoint, ..
+            } => *provider_endpoint = endpoint,
+            Self::SMTP { .. } | Self::HTTP_API(_) | Self::CONSOLE {} => {}
+        }
+    }
+
     /// What identifies the sender to its provider: a check of another
     /// identity says nothing about this one. Names, labels, API versions
     /// and templates are not part of it.
     pub fn identity(&self) -> AccountIdentity {
+        self.identity_for_endpoint(self.provider_endpoint().unwrap_or_default())
+    }
+
+    /// The identity of a check at the destination selected by the deployment.
+    pub fn identity_for_endpoint(
+        &self,
+        endpoint: ProviderEndpoint,
+    ) -> AccountIdentity {
         let ids: Vec<(&str, Option<&str>)> = match self {
             AccountSender::AWS_SES {
                 from_address,
@@ -1900,6 +2209,7 @@ impl AccountSender {
                 sender_id,
                 origination_number,
                 region,
+                ..
             } => vec![
                 ("sender_id", sender_id.as_deref()),
                 ("origination_number", origination_number.as_deref()),
@@ -1922,18 +2232,33 @@ impl AccountSender {
                 ("base_url", Some(base_url.trim_end_matches('/'))),
                 ("sender", Some(sender.as_str())),
             ],
+            AccountSender::WHATSAPP_INFOBIP {
+                base_url,
+                sender_number,
+                ..
+            } => vec![
+                ("base_url", Some(base_url.trim_end_matches('/'))),
+                (
+                    "sender_number",
+                    Some(sender_number.trim().trim_start_matches('+')),
+                ),
+            ],
             AccountSender::HTTP_API(_) | AccountSender::CONSOLE {} => vec![],
         };
+        let mut ids: BTreeMap<_, _> = ids
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = value?.trim();
+                (!value.is_empty())
+                    .then(|| (name.to_string(), value.to_string()))
+            })
+            .collect();
+        if endpoint == ProviderEndpoint::FAKE_PROVIDER {
+            ids.insert(PROVIDER_ENDPOINT_ID.to_string(), endpoint.to_string());
+        }
         AccountIdentity {
             provider: self.provider(),
-            ids: ids
-                .into_iter()
-                .filter_map(|(name, value)| {
-                    let value = value?.trim();
-                    (!value.is_empty())
-                        .then(|| (name.to_string(), value.to_string()))
-                })
-                .collect(),
+            ids,
         }
     }
 
@@ -1954,6 +2279,13 @@ impl AccountSender {
                 DeliveryFeedback::UNAVAILABLE
             };
             capabilities.reconciliation = api.reconcile.is_some();
+        }
+        if let AccountSender::VIBER_INFOBIP {
+            content_mode: ViberContentMode::FREE_TEXT,
+            ..
+        } = self
+        {
+            capabilities.template_required_for = vec![];
         }
         // SES reports deliveries only through its SNS notification topic.
         if let AccountSender::AWS_SES {
@@ -1985,6 +2317,9 @@ impl AccountSender {
             }
             AccountSender::VIBER_INFOBIP { .. } => {
                 MessagingProvider::VIBER_INFOBIP
+            }
+            AccountSender::WHATSAPP_INFOBIP { .. } => {
+                MessagingProvider::WHATSAPP_INFOBIP
             }
             AccountSender::CONSOLE {} => MessagingProvider::CONSOLE,
         }
@@ -2019,6 +2354,21 @@ impl AccountSender {
                 page_name, page_id, ..
             } => Some(page_name.clone().unwrap_or(page_id.clone())),
             AccountSender::VIBER_INFOBIP { sender, .. } => Some(sender.clone()),
+            AccountSender::WHATSAPP_INFOBIP {
+                sender_number,
+                display_name,
+                ..
+            } => Some(
+                display_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        format!(
+                            "+{}",
+                            sender_number.trim().trim_start_matches('+')
+                        )
+                    }),
+            ),
             AccountSender::HTTP_API(api) => api.label.clone(),
             AccountSender::CONSOLE {} => None,
         }
@@ -2107,7 +2457,10 @@ impl MessagingProvider {
             | MessagingProvider::MESSENGER_SEND_API => {
                 vec![CredentialName::ACCESS_TOKEN]
             }
-            MessagingProvider::VIBER_INFOBIP => vec![CredentialName::API_KEY],
+            MessagingProvider::VIBER_INFOBIP
+            | MessagingProvider::WHATSAPP_INFOBIP => {
+                vec![CredentialName::API_KEY]
+            }
             MessagingProvider::SMTP => vec![CredentialName::SMTP_PASSWORD],
             MessagingProvider::AWS_SES
             | MessagingProvider::AWS_SNS
@@ -2130,7 +2483,8 @@ impl MessagingProvider {
                 CredentialName::APP_SECRET,
                 CredentialName::VERIFY_TOKEN,
             ],
-            MessagingProvider::VIBER_INFOBIP => vec![
+            MessagingProvider::VIBER_INFOBIP
+            | MessagingProvider::WHATSAPP_INFOBIP => vec![
                 CredentialName::API_KEY,
                 CredentialName::REPORT_USERNAME,
                 CredentialName::REPORT_PASSWORD,
@@ -2362,6 +2716,7 @@ mod tests {
             identity: None,
             public_label: Some(format!("{id} label")),
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }
@@ -2384,6 +2739,7 @@ mod tests {
             language: language.to_string(),
             provider_template: template.to_string(),
             provider_language: None,
+            buttons: None,
         }
     }
 
@@ -2422,6 +2778,7 @@ mod tests {
 
     fn whatsapp_sender(phone_number_id: &str) -> AccountSender {
         AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: " 100 ".to_string(),
             phone_number_id: phone_number_id.to_string(),
             display_phone_number: "+1 555 0100".to_string(),
@@ -2524,6 +2881,7 @@ mod tests {
             })
         );
         let sns = AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: Some(" ".to_string()),
@@ -2768,6 +3126,209 @@ mod tests {
             )
             .expect("round trip"),
             sender
+        );
+    }
+
+    #[test]
+    fn a_viber_account_needs_templates_unless_it_sends_free_text() {
+        // Accounts saved before the setting existed keep sending templates.
+        let stored: AccountSender = serde_json::from_value(serde_json::json!({
+            "provider": "VIBER_INFOBIP",
+            "base_url": "https://abc.api.infobip.com",
+            "sender": "COMELEC"
+        }))
+        .expect("sender");
+        let AccountSender::VIBER_INFOBIP { content_mode, .. } = &stored else {
+            panic!("VIBER_INFOBIP");
+        };
+        assert_eq!(*content_mode, ViberContentMode::APPROVED_TEMPLATES);
+        assert_eq!(
+            stored
+                .capabilities(MessageChannel::VIBER)
+                .expect("capabilities")
+                .template_required_for,
+            vec![MessagePurpose::OTP, MessagePurpose::NOTICE]
+        );
+
+        let free_text: AccountSender =
+            serde_json::from_value(serde_json::json!({
+                "provider": "VIBER_INFOBIP",
+                "base_url": "https://abc.api.infobip.com",
+                "sender": "COMELEC",
+                "content_mode": "FREE_TEXT"
+            }))
+            .expect("sender");
+        let capabilities = free_text
+            .capabilities(MessageChannel::VIBER)
+            .expect("capabilities");
+        assert!(capabilities.template_required_for.is_empty());
+        assert_eq!(
+            capabilities.purposes,
+            vec![MessagePurpose::OTP, MessagePurpose::NOTICE]
+        );
+        assert_eq!(
+            serde_json::to_value(&free_text).expect("json")["content_mode"],
+            "FREE_TEXT"
+        );
+        // Neither the mode nor the templates are part of the identity: a
+        // switch keeps the account's last check.
+        assert_eq!(free_text.identity(), stored.identity());
+    }
+
+    #[test]
+    fn a_templates_buttons_are_set_on_its_binding_else_the_providers_default() {
+        let button = |kind, parameter: &str| TemplateButton {
+            kind,
+            parameter: parameter.to_string(),
+        };
+        // Out of the box, WhatsApp through Infobip sends a code's template
+        // with the code's button and a quick reply; nothing else has any.
+        assert_eq!(
+            MessagingProvider::WHATSAPP_INFOBIP
+                .default_template_buttons(MessagePurpose::OTP),
+            vec![
+                button(TemplateButtonType::URL, TEMPLATE_BUTTON_CODE),
+                button(TemplateButtonType::QUICK_REPLY, "NA"),
+            ]
+        );
+        for (provider, purpose) in [
+            (MessagingProvider::WHATSAPP_INFOBIP, MessagePurpose::NOTICE),
+            (MessagingProvider::WHATSAPP_CLOUD_API, MessagePurpose::OTP),
+            (MessagingProvider::VIBER_INFOBIP, MessagePurpose::OTP),
+        ] {
+            assert!(provider.default_template_buttons(purpose).is_empty());
+        }
+        // Bindings saved before buttons existed load, and save as they were.
+        let stored = serde_json::json!({"purpose": "OTP", "language": "en",
+            "provider_template": "authentication"});
+        let binding: TemplateBinding =
+            serde_json::from_value(stored.clone()).expect("binding");
+        assert_eq!(binding.buttons, None);
+        assert_eq!(
+            serde_json::to_value(&binding).expect("json").get("buttons"),
+            None
+        );
+        let configured = serde_json::json!({"purpose": "NOTICE",
+            "language": "en", "provider_template": "polls_close",
+            "buttons": [{"type": "URL", "parameter": "vote"},
+                        {"type": "QUICK_REPLY", "parameter": "STOP"}]});
+        let binding: TemplateBinding =
+            serde_json::from_value(configured.clone()).expect("binding");
+        assert_eq!(
+            serde_json::to_value(&binding).expect("json")["buttons"],
+            configured["buttons"]
+        );
+        let mut unknown = configured;
+        unknown["buttons"][0]["type"] = "CALL".into();
+        assert!(serde_json::from_value::<TemplateBinding>(unknown).is_err());
+    }
+
+    #[test]
+    fn a_bound_template_button_needs_a_value() {
+        let accounts = vec![account(
+            "wa-1",
+            MessageChannel::WHATSAPP,
+            MessagingProvider::WHATSAPP_INFOBIP,
+            ready_check(&[
+                (MessagePurpose::OTP, "en"),
+                (MessagePurpose::NOTICE, "en"),
+            ]),
+        )];
+        let config = EventMessagingConfig {
+            channels: vec![EventChannelConfig {
+                templates: vec![
+                    TemplateBinding {
+                        purpose: MessagePurpose::OTP,
+                        buttons: Some(vec![]),
+                        ..binding(None, "en", "authentication")
+                    },
+                    TemplateBinding {
+                        buttons: Some(vec![TemplateButton {
+                            kind: TemplateButtonType::QUICK_REPLY,
+                            parameter: " ".to_string(),
+                        }]),
+                        ..binding(None, "en", "polls_close")
+                    },
+                ],
+                ..channel_config(
+                    MessageChannel::WHATSAPP,
+                    "wa-1",
+                    &[MessagePurpose::OTP, MessagePurpose::NOTICE],
+                )
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            config.validate(TENANT, &accounts, &[]),
+            Err(vec![MessagingConfigError::TEMPLATE_BUTTON_WITHOUT_VALUE {
+                channel: MessageChannel::WHATSAPP,
+                purpose: MessagePurpose::NOTICE,
+                language: "en".to_string(),
+            }])
+        );
+    }
+
+    #[test]
+    fn whatsapp_through_infobip_sends_approved_templates_with_an_api_key() {
+        let sender: AccountSender = serde_json::from_value(serde_json::json!({
+            "provider": "WHATSAPP_INFOBIP",
+            "base_url": "https://abc.api.infobip.com/",
+            "sender_number": "+447796344125",
+            "display_name": "COMELEC"
+        }))
+        .expect("sender");
+        let provider = sender.provider();
+        assert_eq!(provider, MessagingProvider::WHATSAPP_INFOBIP);
+        assert_eq!(provider.channel(), Some(MessageChannel::WHATSAPP));
+        assert_eq!(provider.support(), ProviderSupport::SUPPORTED);
+        assert!(provider.capabilities(MessageChannel::VIBER).is_none());
+        let capabilities = sender
+            .capabilities(MessageChannel::WHATSAPP)
+            .expect("capabilities");
+        assert_eq!(
+            capabilities,
+            ProviderCapabilities {
+                channel: MessageChannel::WHATSAPP,
+                recipient: RecipientKind::PHONE_NUMBER,
+                purposes: vec![MessagePurpose::OTP, MessagePurpose::NOTICE],
+                template_required_for: vec![
+                    MessagePurpose::OTP,
+                    MessagePurpose::NOTICE
+                ],
+                delivery_feedback: DeliveryFeedback::PROVIDER_RECEIPTS,
+                // Infobip has no WhatsApp message lookup.
+                reconciliation: false,
+                conversation_window_hours: Some(24),
+                // Infobip registers the sender: no separate approval.
+                requires_provider_approval: false,
+            }
+        );
+        assert_eq!(
+            sender.identity().ids,
+            BTreeMap::from([
+                (
+                    "base_url".to_string(),
+                    "https://abc.api.infobip.com".to_string()
+                ),
+                ("sender_number".to_string(), "447796344125".to_string()),
+            ])
+        );
+        assert_eq!(sender.public_label(), Some("COMELEC".to_string()));
+        let unnamed: AccountSender =
+            serde_json::from_value(serde_json::json!({
+                "provider": "WHATSAPP_INFOBIP",
+                "base_url": "https://abc.api.infobip.com",
+                "sender_number": "447796344125"
+            }))
+            .expect("sender");
+        assert_eq!(unnamed.public_label(), Some("+447796344125".to_string()));
+        assert_eq!(
+            provider.required_credentials(),
+            vec![CredentialName::API_KEY]
+        );
+        assert_eq!(
+            provider.accepted_credentials(),
+            MessagingProvider::VIBER_INFOBIP.accepted_credentials()
         );
     }
 
@@ -3212,6 +3773,50 @@ mod tests {
     }
 
     #[test]
+    fn fake_sender_choices_have_distinct_check_identities() {
+        use serde_json::json;
+
+        let senders = [
+            json!({"provider": "AWS_SES", "from_address": "sender@example.org"}),
+            json!({"provider": "AWS_SNS", "sender_id": "Sender"}),
+            json!({"provider": "WHATSAPP_CLOUD_API", "business_account_id": "1", "phone_number_id": "2", "display_phone_number": "+12345678", "api_version": "v23.0"}),
+            json!({"provider": "MESSENGER_SEND_API", "page_id": "1234", "api_version": "v23.0"}),
+            json!({"provider": "VIBER_INFOBIP", "base_url": "https://test.api.infobip.com", "sender": "Sender"}),
+            json!({"provider": "WHATSAPP_INFOBIP", "base_url": "https://test.api.infobip.com", "sender_number": "12345678"}),
+        ];
+        for mut wire in senders {
+            let real: AccountSender =
+                serde_json::from_value(wire.clone()).unwrap();
+            let real_identity = real.identity();
+            assert!(!real_identity.ids.contains_key("provider_endpoint"));
+            assert!(serde_json::to_value(&real)
+                .unwrap()
+                .get("provider_endpoint")
+                .is_none());
+
+            wire["provider_endpoint"] = json!("FAKE_PROVIDER");
+            let fake: AccountSender = serde_json::from_value(wire).unwrap();
+            let mut expected = real_identity.clone();
+            expected.ids.insert(
+                "provider_endpoint".to_string(),
+                "FAKE_PROVIDER".to_string(),
+            );
+            assert_eq!(fake.identity(), expected);
+            assert_eq!(
+                serde_json::to_value(&fake).unwrap()["provider_endpoint"],
+                "FAKE_PROVIDER"
+            );
+
+            let mut check = AccountCheck::default();
+            assert!(check.is_for(&real_identity));
+            assert!(!check.is_for(&fake.identity()));
+            check.details.identity = Some(fake.identity());
+            assert!(!check.is_for(&real_identity));
+            assert!(check.is_for(&fake.identity()));
+        }
+    }
+
+    #[test]
     fn configuration_round_trips_with_defaults() {
         let config: EventMessagingConfig = serde_json::from_str(
             r#"{"version":1,"channels":[{"channel":"SMS","account_id":"a"}]}"#,
@@ -3290,6 +3895,7 @@ mod tests {
     #[test]
     fn ses_receipts_need_the_notification_topic() {
         let ses = |topic: Option<&str>| AccountSender::AWS_SES {
+            provider_endpoint: Default::default(),
             from_address: "noreply@example.org".to_string(),
             from_name: None,
             region: None,

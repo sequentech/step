@@ -66,12 +66,19 @@ async fn event(tx: &Transaction<'_>, tenant: Uuid, event: Uuid, actions: &[Signi
 
 #[test]
 fn only_the_sign_permissions_name_an_action() {
+    // Design Publish is signed with Publish's permission, which names
+    // Publish: the action whose rule each action applies.
     for action in SigningAction::iter() {
         assert_eq!(
             signing_action_of(&action.sign_permission().to_string()),
-            Some(action)
+            Some(action.rule_action()),
+            "{action}"
         );
     }
+    assert_eq!(
+        signing_action_of(&SigningAction::PublishDesign.sign_permission().to_string()),
+        Some(SigningAction::ApproveConfiguration)
+    );
     for other in [
         Permissions::SIGNING_RULES_WRITE.to_string(),
         Permissions::ELECTION_EVENT_SIGNATURES_TAB.to_string(),
