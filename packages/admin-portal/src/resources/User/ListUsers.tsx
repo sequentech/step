@@ -1399,6 +1399,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                         {showAuthorizedElections && (
                             <FunctionField
                                 source="attributes.authorized-election-ids"
+                                sortable={false}
                                 label={String(
                                     t("usersAndRolesScreen.users.fields.authorized-election-ids")
                                 )}
