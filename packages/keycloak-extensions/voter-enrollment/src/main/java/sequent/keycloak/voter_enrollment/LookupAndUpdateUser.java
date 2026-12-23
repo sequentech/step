@@ -657,8 +657,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         user.removeRequiredAction(UserModel.RequiredAction.TERMS_AND_CONDITIONS);
       }
     }
-    log.info("authenticate(): setUser");
-    context.setUser(user);
+    if (autoLogin) {
+      // Select the voter only if they continue to log in: since Keycloak 26.8.3 a selected user
+      // can't be cleared without restarting the flow, and the finish page must not keep one.
+      log.info("authenticate(): setUser");
+      context.setUser(user);
+    }
 
     try {
       user.credentialManager().updateCredential(UserCredentialModel.password(password, false));
@@ -688,9 +692,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       // action
       MessageOTPCredentialProvider credentialProvider = getCredentialProvider(context.getSession());
       credentialProvider.createCredential(
-          context.getRealm(),
-          context.getUser(),
-          MessageOTPCredentialModel.create(/* isSetup= */ true));
+          context.getRealm(), user, MessageOTPCredentialModel.create(/* isSetup= */ true));
     }
 
     if (autoLogin) {
@@ -738,8 +740,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
           .setClientNote(
               AuthorizationEndpointBase.APP_INITIATED_FLOW, LoginActionsService.AUTHENTICATE_PATH);
 
-      // Clear the user and show the finish form.
-      context.clearUser();
+      // Show the finish form.
       Response form = context.form().createForm("registration-finish.ftl");
       context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
     }

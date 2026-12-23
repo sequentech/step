@@ -118,7 +118,7 @@ The original login event stays available to the separate forensic sender. Both N
 Policies exclude attribution from ordinary storage; only an explicitly enabled forensic policy
 allows that sender to transmit it. This change does not delete historical audit rows.
 
-The disposable integration check uses pinned Keycloak 26.7.5 and PostgreSQL, enables audit storage
+The disposable integration check uses pinned Keycloak 26.8.3 and PostgreSQL, enables audit storage
 in imported realms, tests actual database rows and custom audit delivery under both policies,
 and verifies session API/database redaction, online/offline refresh across restart, logout,
 idempotent quiesced cleanup and refusal of unsafe provider selection. Its queue and forensic endpoints use

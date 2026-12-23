@@ -13,8 +13,8 @@
 # To add more software to the image, take a look at
 # https://www.keycloak.org/server/containers#_installing_additional_rpm_packages
 
-ARG OID4VP_VERSION=0.6.2
-ARG OID4VP_SHA256=f6cd968bc77fec4f8e1417d3caeefe4920941e01b119f152f1c9186bbd2b2e15
+ARG OID4VP_VERSION=0.19.0
+ARG OID4VP_SHA256=e22a30306bc5e418de4c4af5fdb6af228b64005ec79a66f62ec50d76bd1d080a
 
 # Optional offline dependency source. The default, scratch, copies an empty
 # directory and leaves the online build unchanged. Point it at
@@ -94,9 +94,9 @@ RUN set -eux; \
     tar -xzf /tmp/oid4vp.tar.gz -C /build; \
     cd /build/keycloak-extension-oid4vp-${OID4VP_VERSION}; \
     if [ -d /vendor/m2-repo-oid4vp ]; then \
-        mvn -B -o ${reproducible} -Dmaven.repo.local=/vendor/m2-repo-oid4vp clean package -DskipTests; \
+        mvn -B -o ${reproducible} -Dmaven.repo.local=/vendor/m2-repo-oid4vp -pl core -am clean package -DskipTests; \
     else \
-        mvn -B ${reproducible} clean package -DskipTests; \
+        mvn -B ${reproducible} -pl core -am clean package -DskipTests; \
     fi
 
 # Build the React login themes (packages/keycloak-ui) and lay them out as
@@ -126,14 +126,11 @@ COPY --from=scripts ./dev /build/repo/scripts/dev
 WORKDIR /build/repo
 RUN python3 -m scripts.dev.keycloak prepare --runtime built
 
-FROM quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85 AS builder
+FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222 AS builder
 ARG OID4VP_VERSION
 
-# The extension OID4VP_VERSION v0.6.2 requires Keycloak 26.6.1 or later, as
-# it references UserAuthenticationIdentityProvider which was introduced in that version
-# Keycloak 26.8 changed the return type of
-# SdJwtPresentationConsumer#verifySdJwtPresentation, which v0.6.2 calls, so this
-# image stays on 26.7 until OID4VP_VERSION moves to a release built for 26.8.
+# OID4VP_VERSION has to be a release built for this Keycloak line: the extension
+# calls internal Keycloak classes, whose signatures change between minor versions.
 
 # Enable health and metrics support
 ENV KC_HEALTH_ENABLED=true
@@ -173,7 +170,7 @@ COPY --chown=keycloak:keycloak \
 
 COPY --chown=keycloak:keycloak \
    --from=oid4vp-build \
-   /build/keycloak-extension-oid4vp-${OID4VP_VERSION}/target/keycloak-extension-oid4vp.jar \
+   /build/keycloak-extension-oid4vp-${OID4VP_VERSION}/core/target/keycloak-extension-oid4vp.jar \
    /opt/keycloak/providers/
 
 COPY --chown=keycloak:keycloak --from=themes-build /build/repo/.cache/keycloak-ui/themes/ /opt/keycloak/themes/
@@ -191,40 +188,10 @@ RUN case "${KEYCLOAK_AUGMENTATION}" in \
         *) echo "KEYCLOAK_AUGMENTATION must be in-image or at-start" >&2; exit 1 ;; \
     esac
 
-FROM quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85
-# Distrust the roots behind the compromised eMudhra intermediates
-# (https://github.com/sequentech/meta/issues/14445). Keycloak 26.7.5 still
-# trusts emSign ECC Root CA - G3 in both the PEM bundle and the JVM cacerts,
-# which back SES/SNS, reCAPTCHA and IdP calls and the url-truststore fallback.
-# update-ca-trust cannot run here (the image ships p11-kit's `trust` without
-# libp11-kit), so remove each root from the extracted stores directly: the PEM
-# and OpenSSL bundles, the hashed directory and the Java cacerts. The final
-# check fails the build if either root is still trusted.
-USER root
-RUN <<'EOF'
-set -eu
-pem=/etc/pki/ca-trust/extracted/pem
-for name in 'emSign ECC Root CA - G3' 'Comodo AAA Services root'; do
-    file="$(printf '%s' "$name" | tr ' ' '_').pem"
-    for b in "$pem/tls-ca-bundle.pem" /etc/pki/ca-trust/extracted/openssl/ca-bundle.trust.crt; do
-        sed -i "/^# ${name}\$/,/^-----END .*CERTIFICATE-----\$/d" "$b"
-    done
-    for l in "$pem"/directory-hash/*; do
-        if [ "$(basename "$l")" = "$file" ] || { [ -L "$l" ] && [ "$(readlink "$l")" = "$file" ]; }; then rm -f "$l"; fi
-    done
-    alias="$(printf '%s' "$name" | tr -d ' ' | tr 'A-Z' 'a-z')"
-    if keytool -list -cacerts -storepass changeit -alias "$alias" >/dev/null 2>&1; then
-        keytool -delete -cacerts -storepass changeit -alias "$alias"
-    fi
-done
-if grep -qE '^# (emSign ECC Root CA - G3|Comodo AAA Services root)$' \
-        "$pem/tls-ca-bundle.pem" /etc/pki/ca-trust/extracted/openssl/ca-bundle.trust.crt \
-    || ls "$pem/directory-hash" | grep -qE '^(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.pem$' \
-    || keytool -list -cacerts -storepass changeit | grep -qE '^(emsigneccrootca-g3|comodoaaaservicesroot),'; then
-    echo 'eMudhra-compromised root still trusted' >&2; exit 1
-fi
-EOF
-USER 1000
+# The 26.8.3 PEM bundle and JVM cacerts trust neither emSign ECC Root CA - G3
+# nor Comodo AAA Services root, the roots behind the compromised eMudhra
+# intermediates (https://github.com/sequentech/meta/issues/14445).
+FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
 COPY --from=builder /opt/keycloak/ /opt/keycloak/
 COPY --from=spis-build /build/keycloak-provider-conf/quarkus.properties /opt/keycloak/conf/quarkus.properties
 
