@@ -146,6 +146,8 @@ const englishTranslation = {
                 bytesToUtf8Conversion:
                     "Error converting write-in from bytes to UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ballot larger than expected",
+                duplicatedSelection: "The same choice was selected more than once",
+                blankBallotWithSelections: "Ballot marked as blank but the contest has selections",
             },
             implicit: {
                 selectedMax_one: "Deselect {{count}} candidate.",
@@ -171,6 +173,7 @@ const englishTranslation = {
                     "Invalid vote! The order of preference has one or more gaps.",
                 duplicatedPosition:
                     "Invalid vote! The same position was selected for two or more candidates.",
+                selectedDisabledCandidate: "Invalid vote! A disabled candidate was selected.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but the contest doesn't allow it",
