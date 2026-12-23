@@ -107,12 +107,6 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
       return;
     }
 
-    // A browser authentication session survives failureChallenge(), so a retry may still carry
-    // the user attributed by the previous attempt. Clear it before resolving the new submission;
-    // otherwise setUser() rejects a different unique candidate as USER_CONFLICT, and failures
-    // without an attributable candidate can be charged to the stale account.
-    context.clearUser();
-
     List<String> matchAttributes =
         Utils.getMultivalueString(
             context.getAuthenticatorConfig(),
@@ -149,11 +143,11 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
                 matchPolicy,
                 context.getAuthenticatorConfig());
 
-    // Set even on failure/lockout, before signaling the outcome, as the standard username/password
-    // form does. fail() charges the failure itself: see there.
-    result.attributableUser().ifPresent(context::setUser);
-
     if (result.authenticatedUser().isPresent()) {
+      // Selected only once authenticated: since 26.8.3 Keycloak doesn't let the session's user be
+      // changed or cleared without restarting the flow, so a user left by a failed attempt would
+      // make the voter's next attempt fail as a USER_CONFLICT.
+      context.setUser(result.authenticatedUser().get());
       // Keycloak 26.7 clears a user's brute-force failures after a login only when the login
       // recorded a counted credential type, so name the password, as UsernamePasswordForm does.
       context.success(PasswordCredentialModel.TYPE);
@@ -189,12 +183,11 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
   }
 
   /**
-   * Keycloak's flow engine logs a failure after this authenticator returns, against the user still
-   * on the authentication session or its attempted-username note. This form clears the user, so an
-   * account that hasn't authenticated doesn't stay on the session between requests, and drops any
-   * username an earlier step noted, which would charge that account too or instead. The engine then
-   * finds nobody to charge, so a failure attributed to one account is charged here. A failure
-   * shared by several candidates was charged during resolution.
+   * Keycloak's flow engine logs a failure after this authenticator returns, against the user on the
+   * authentication session or its attempted-username note. This form never selects an account that
+   * hasn't authenticated, and drops any username an earlier step noted, which would charge that
+   * account instead. The engine then finds nobody to charge, so a failure attributed to one account
+   * is charged here. A failure shared by several candidates was charged during resolution.
    */
   private void fail(
       AuthenticationFlowContext context,
@@ -207,7 +200,6 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
         user ->
             MultiAttributeCredentialResolver.chargeFailedLogin(
                 context.getSession(), context.getRealm(), user));
-    context.clearUser();
     AuthenticationSessionModel authenticationSession = context.getAuthenticationSession();
     if (authenticationSession != null) {
       authenticationSession.removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
@@ -227,7 +219,6 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
     context.getEvent().error(permanent ? Errors.USER_DISABLED : Errors.USER_TEMPORARILY_DISABLED);
     Response challengeResponse = challenge(context, formData, INVALID_CREDENTIALS_MESSAGE);
     context.forceChallenge(challengeResponse);
-    context.clearUser();
   }
 
   /**
