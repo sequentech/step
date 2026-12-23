@@ -1497,6 +1497,11 @@ const dutchTranslation: TranslationType = {
             ceremonyTitle: "Te Tellen Verkiezingen",
             initializationTitle: "Verkiezingen voor Initialisatierapport",
             ceremonySubTitle: "Kies de verkiezingen die u wilt tellen",
+            inProgress: {
+                warning:
+                    "Een telsessie die is aangemaakt op {{date}} is nog bezig. Open die voordat u een nieuwe aanmaakt.",
+                open: "Telsessie openen",
+            },
             tallyTitle: "Voortgang Telling Verkiezingen",
             logsTitle: "Logs",
             resultsTitle: "Resultaten & Deelname",
