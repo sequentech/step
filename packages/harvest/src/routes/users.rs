@@ -206,7 +206,7 @@ fn ensure_secret_attributes_not_queried(
     Ok(())
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, services))]
 #[post("/delete-user", format = "json", data = "<body>")]
 pub async fn delete_user(
     claims: jwt::JwtClaims,
