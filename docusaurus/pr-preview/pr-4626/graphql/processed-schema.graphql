@@ -8803,6 +8803,7 @@ type cast_vote {
   area_id: uuid
   ballot_id: String
   cast_ballot_signature: bytea
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   """An object relationship"""
@@ -8856,6 +8857,7 @@ input cast_vote_bool_exp {
   area_id: uuid_comparison_exp
   ballot_id: String_comparison_exp
   cast_ballot_signature: bytea_comparison_exp
+  ciphertext_fingerprints: String_array_comparison_exp
   content: String_comparison_exp
   created_at: timestamptz_comparison_exp
   election: election_bool_exp
@@ -8912,6 +8914,7 @@ input cast_vote_insert_input {
   area_id: uuid
   ballot_id: String
   cast_ballot_signature: bytea
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   election: election_obj_rel_insert_input
@@ -8930,6 +8933,7 @@ input cast_vote_insert_input {
 type cast_vote_max_fields {
   area_id: uuid
   ballot_id: String
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   election_event_id: uuid
@@ -8945,6 +8949,7 @@ type cast_vote_max_fields {
 type cast_vote_min_fields {
   area_id: uuid
   ballot_id: String
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   election_event_id: uuid
@@ -8981,6 +8986,7 @@ input cast_vote_order_by {
   area_id: order_by
   ballot_id: order_by
   cast_ballot_signature: order_by
+  ciphertext_fingerprints: order_by
   content: order_by
   created_at: order_by
   election: election_order_by
@@ -9021,6 +9027,8 @@ enum cast_vote_select_column {
   """column name"""
   cast_ballot_signature
   """column name"""
+  ciphertext_fingerprints
+  """column name"""
   content
   """column name"""
   created_at
@@ -9050,6 +9058,7 @@ input cast_vote_set_input {
   area_id: uuid
   ballot_id: String
   cast_ballot_signature: bytea
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   election_event_id: uuid
@@ -9078,6 +9087,7 @@ input cast_vote_stream_cursor_value_input {
   area_id: uuid
   ballot_id: String
   cast_ballot_signature: bytea
+  ciphertext_fingerprints: [String!]
   content: String
   created_at: timestamptz
   election_event_id: uuid
@@ -9102,6 +9112,8 @@ enum cast_vote_update_column {
   ballot_id
   """column name"""
   cast_ballot_signature
+  """column name"""
+  ciphertext_fingerprints
   """column name"""
   content
   """column name"""
