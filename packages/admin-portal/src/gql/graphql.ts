@@ -31252,6 +31252,7 @@ export type Sequent_Backend_Tasks_Execution = {
   labels?: Maybe<Scalars['jsonb']['output']>;
   logs?: Maybe<Scalars['json']['output']>;
   name: Scalars['String']['output'];
+  progress?: Maybe<Scalars['jsonb']['output']>;
   start_at: Scalars['timestamptz']['output'];
   /** An object relationship */
   tenant: Sequent_Backend_Tenant;
@@ -31274,6 +31275,12 @@ export type Sequent_Backend_Tasks_ExecutionLabelsArgs = {
 
 /** columns and relationships of "sequent_backend.tasks_execution" */
 export type Sequent_Backend_Tasks_ExecutionLogsArgs = {
+  path?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+/** columns and relationships of "sequent_backend.tasks_execution" */
+export type Sequent_Backend_Tasks_ExecutionProgressArgs = {
   path?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -31303,6 +31310,7 @@ export type Sequent_Backend_Tasks_Execution_Aggregate_FieldsCountArgs = {
 export type Sequent_Backend_Tasks_Execution_Append_Input = {
   annotations?: InputMaybe<Scalars['jsonb']['input']>;
   labels?: InputMaybe<Scalars['jsonb']['input']>;
+  progress?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
 /** Boolean expression to filter rows from the table "sequent_backend.tasks_execution". All fields are combined with a logical 'AND'. */
@@ -31320,6 +31328,7 @@ export type Sequent_Backend_Tasks_Execution_Bool_Exp = {
   labels?: InputMaybe<Jsonb_Comparison_Exp>;
   logs?: InputMaybe<Json_Comparison_Exp>;
   name?: InputMaybe<String_Comparison_Exp>;
+  progress?: InputMaybe<Jsonb_Comparison_Exp>;
   start_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   tenant?: InputMaybe<Sequent_Backend_Tenant_Bool_Exp>;
   tenant_id?: InputMaybe<Uuid_Comparison_Exp>;
@@ -31336,18 +31345,21 @@ export enum Sequent_Backend_Tasks_Execution_Constraint {
 export type Sequent_Backend_Tasks_Execution_Delete_At_Path_Input = {
   annotations?: InputMaybe<Array<Scalars['String']['input']>>;
   labels?: InputMaybe<Array<Scalars['String']['input']>>;
+  progress?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 /** delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array */
 export type Sequent_Backend_Tasks_Execution_Delete_Elem_Input = {
   annotations?: InputMaybe<Scalars['Int']['input']>;
   labels?: InputMaybe<Scalars['Int']['input']>;
+  progress?: InputMaybe<Scalars['Int']['input']>;
 };
 
 /** delete key/value pair or string element. key/value pairs are matched based on their key value */
 export type Sequent_Backend_Tasks_Execution_Delete_Key_Input = {
   annotations?: InputMaybe<Scalars['String']['input']>;
   labels?: InputMaybe<Scalars['String']['input']>;
+  progress?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** input type for inserting data into table "sequent_backend.tasks_execution" */
@@ -31362,6 +31374,7 @@ export type Sequent_Backend_Tasks_Execution_Insert_Input = {
   labels?: InputMaybe<Scalars['jsonb']['input']>;
   logs?: InputMaybe<Scalars['json']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
+  progress?: InputMaybe<Scalars['jsonb']['input']>;
   start_at?: InputMaybe<Scalars['timestamptz']['input']>;
   tenant?: InputMaybe<Sequent_Backend_Tenant_Obj_Rel_Insert_Input>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -31426,6 +31439,7 @@ export type Sequent_Backend_Tasks_Execution_Order_By = {
   labels?: InputMaybe<Order_By>;
   logs?: InputMaybe<Order_By>;
   name?: InputMaybe<Order_By>;
+  progress?: InputMaybe<Order_By>;
   start_at?: InputMaybe<Order_By>;
   tenant?: InputMaybe<Sequent_Backend_Tenant_Order_By>;
   tenant_id?: InputMaybe<Order_By>;
@@ -31442,6 +31456,7 @@ export type Sequent_Backend_Tasks_Execution_Pk_Columns_Input = {
 export type Sequent_Backend_Tasks_Execution_Prepend_Input = {
   annotations?: InputMaybe<Scalars['jsonb']['input']>;
   labels?: InputMaybe<Scalars['jsonb']['input']>;
+  progress?: InputMaybe<Scalars['jsonb']['input']>;
 };
 
 /** select columns of table "sequent_backend.tasks_execution" */
@@ -31467,6 +31482,8 @@ export enum Sequent_Backend_Tasks_Execution_Select_Column {
   /** column name */
   Name = 'name',
   /** column name */
+  Progress = 'progress',
+  /** column name */
   StartAt = 'start_at',
   /** column name */
   TenantId = 'tenant_id',
@@ -31486,6 +31503,7 @@ export type Sequent_Backend_Tasks_Execution_Set_Input = {
   labels?: InputMaybe<Scalars['jsonb']['input']>;
   logs?: InputMaybe<Scalars['json']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
+  progress?: InputMaybe<Scalars['jsonb']['input']>;
   start_at?: InputMaybe<Scalars['timestamptz']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
   type?: InputMaybe<Scalars['String']['input']>;
@@ -31511,6 +31529,7 @@ export type Sequent_Backend_Tasks_Execution_Stream_Cursor_Value_Input = {
   labels?: InputMaybe<Scalars['jsonb']['input']>;
   logs?: InputMaybe<Scalars['json']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
+  progress?: InputMaybe<Scalars['jsonb']['input']>;
   start_at?: InputMaybe<Scalars['timestamptz']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
   type?: InputMaybe<Scalars['String']['input']>;
@@ -31538,6 +31557,8 @@ export enum Sequent_Backend_Tasks_Execution_Update_Column {
   Logs = 'logs',
   /** column name */
   Name = 'name',
+  /** column name */
+  Progress = 'progress',
   /** column name */
   StartAt = 'start_at',
   /** column name */
