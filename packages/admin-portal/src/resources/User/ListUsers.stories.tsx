@@ -30,10 +30,36 @@ const user = {
     attributes: {},
     votes_info: [],
 }
+const AREA_ID = "55555555-5555-4555-8555-555555555555"
+const AREA_ELECTIONS = {
+    sequent_backend_area_contest: ["mayor", "council"].map((election) => ({
+        id: `${election}-area-contest`,
+        area_id: AREA_ID,
+        contest: {id: `${election}-contest`, election_id: `${election}-election`},
+    })),
+    sequent_backend_election: ["mayor", "council"].map((election) => ({
+        id: `${election}-election`,
+        external_id: election,
+    })),
+}
+const area = {id: AREA_ID, name: "North"}
+// Alice and Carol aren't restricted, Bob is restricted to one Election.
+const electionVoters = [
+    {...user, area},
+    {
+        ...user,
+        id: "listed-user",
+        username: "bob",
+        area,
+        attributes: {"authorized-election-ids": ["council", null]},
+    },
+    {...user, id: "no-area-user", username: "carol"},
+]
 interface Scenario {
     permissions: string[]
     eventScope: boolean
     messagingRecords: "none" | "channels"
+    areaElections?: "loads" | "fails" | "pending"
 }
 let boundary: ReturnType<typeof graphqlBoundary>
 let data: ReturnType<typeof dataBoundary>
@@ -82,10 +108,30 @@ const meta = {
     },
     beforeEach: ({args}) => {
         boundary = graphqlBoundary({
+            GetAreaElections: () => {
+                if (args.areaElections === "pending") return new Promise<never>(() => {})
+                if (args.areaElections === "fails") throw new Error("Lookup failed")
+                return {data: AREA_ELECTIONS}
+            },
             GetUserProfileConfiguration: () => ({
                 data: {
                     get_user_profile_configuration: {
                         attributes: [
+                            ...(args.areaElections
+                                ? [
+                                      {
+                                          name: "authorized-election-ids",
+                                          display_name: "Elections",
+                                          multivalued: true,
+                                          annotations: {},
+                                          validations: {},
+                                          group: null,
+                                          required: null,
+                                          permissions: null,
+                                          selector: null,
+                                      },
+                                  ]
+                                : []),
                             {
                                 name: "username",
                                 display_name: "Username",
@@ -129,6 +175,12 @@ const meta = {
         })
         data = dataBoundary({
             getList: async <RecordType extends RaRecord>(resource: string) => {
+                if (resource === "user" && args.areaElections) {
+                    return {
+                        data: electionVoters as unknown as RecordType[],
+                        total: electionVoters.length,
+                    }
+                }
                 if (resource === "user") {
                     const users =
                         args.messagingRecords === "channels"
@@ -182,6 +234,20 @@ const meta = {
                 if (resource === "role") return {data: [] as RecordType[], total: 0}
                 data.unexpected.push(resource)
                 throw new Error("Unexpected list resource")
+            },
+            getMany: async <RecordType extends RaRecord>(
+                resource: string,
+                {ids}: {ids: readonly (string | number)[]}
+            ) => {
+                if (resource !== "sequent_backend_election_by_external_id") {
+                    data.unexpected.push(resource)
+                    throw new Error("Unexpected related read")
+                }
+                const elections = ids.map((id) => ({
+                    id,
+                    name: id === "mayor" ? "Mayor" : "Council",
+                }))
+                return {data: elections as unknown as RecordType[]}
             },
             getOne: async <RecordType extends RaRecord>(
                 resource: string,
@@ -384,4 +450,51 @@ export const SelectionReplacesTopActions: Story = {
 export const SelectionReplacesTopActionsOnPhone: Story = {
     ...SelectionReplacesTopActions,
     globals: {viewport: {value: "mobile1", isRotated: false}},
+}
+
+/** The text of each voter's cell in the Elections column. */
+async function electionCells(canvasElement: HTMLElement) {
+    const canvas = await loaded(canvasElement)
+    const header = canvas.getByRole("columnheader", {name: "Elections"})
+    const column = (header as HTMLTableCellElement).cellIndex
+    const cell = (name: string) => {
+        const row = canvas.getByText(name).closest("tr")
+        if (!row) throw new Error(`Missing voter row ${name}`)
+        return row.children[column] as HTMLElement
+    }
+    return {canvas, header, cell}
+}
+
+export const ElectionsColumn: Story = {
+    args: {areaElections: "loads"},
+    play: async ({canvasElement}) => {
+        const {header, cell} = await electionCells(canvasElement)
+        await waitFor(() => expect(cell("alice")).toHaveTextContent("MayorCouncil"))
+        await waitFor(() => expect(cell("bob")).toHaveTextContent(/^Council$/))
+        expect(cell("carol")).toHaveTextContent(/^$/)
+        // Sorting by a multi-valued attribute fails on the server.
+        expect(within(header).queryByRole("button")).not.toBeInTheDocument()
+    },
+}
+
+export const ElectionsColumnWhileTheAreasLoad: Story = {
+    args: {areaElections: "pending"},
+    play: async ({canvasElement}) => {
+        const {cell} = await electionCells(canvasElement)
+        await waitFor(() => expect(cell("alice")).toHaveTextContent("Loading data ..."))
+        await waitFor(() => expect(cell("bob")).toHaveTextContent(/^Council$/))
+        expect(cell("carol")).toHaveTextContent(/^$/)
+    },
+}
+
+export const ElectionsColumnWhenTheAreasFail: Story = {
+    args: {areaElections: "fails"},
+    play: async ({canvasElement}) => {
+        const {canvas, cell} = await electionCells(canvasElement)
+        await waitFor(() => expect(cell("alice")).toHaveTextContent("A client error occurred"))
+        await waitFor(() => expect(cell("bob")).toHaveTextContent(/^Council$/))
+        expect(cell("carol")).toHaveTextContent(/^$/)
+        // One message per voter must not be announced once per row.
+        expect(canvas.queryByRole("alert")).not.toBeInTheDocument()
+    },
 }
