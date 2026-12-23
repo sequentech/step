@@ -136,9 +136,10 @@ Keycloak versions without **Lookup table name** ignore the setting. They behave 
 no table and store the joined key, such as `09:0150`, as the voter's area.
 
 - Move a table to the realm only when every Keycloak node runs a version with the setting. Importing
-  a table in the Admin Portal moves it.
+  a table in the Admin Portal moves it. The Admin Portal refuses to import when the Keycloak node
+  that answers has an older version, but it can't check the other nodes.
 - Before going back to an older version, put the table back in **Lookup table** and clear
-  **Lookup table name**.
+  **Lookup table name** (see [Moving a table back to the mapper](#moving-a-table-back-to-the-mapper)).
 :::
 
 ---
@@ -150,8 +151,9 @@ itself is created in Keycloak.
 
 1. Open the election event and select the **Areas** tab.
 2. Click **IdP Area Mapping**. The panel shows, for each area mapper, the format of its keys and how
-   many keys, mapped areas and areas without a key it has. It also warns about a table that
-   Keycloak would refuse and about areas that aren't in the election event.
+   many keys, mapped areas and areas without a key it has. It names up to 50 areas without a key;
+   **Export areas without a key** downloads all of them. It also warns about a table that Keycloak
+   would refuse and about areas that aren't in the election event.
 3. To change the table, click **Export CSV**, edit the file, and load it with **Import CSV**.
 
 The CSV file has these columns:
@@ -169,9 +171,15 @@ key,area_id,area_name
 ```
 
 The file replaces the whole table. It is checked first, and the panel lists the wrong lines. Nothing
-changes until the file has no errors and you confirm. If other mappers use the same named table, the
-mapper gets a table of its own and the others keep theirs. The table can't be changed while the
-election event is locked down.
+changes until the file has no errors and you confirm. Before you confirm, the panel shows how many
+keys and ranges the file adds, removes and moves to another area. Check these numbers: a spreadsheet
+can turn the key `0150` into `150` without a warning.
+
+The file with the areas without a key has the same columns, with an empty `key`. To map those areas,
+fill in their keys and add the rows to the exported table. Rows with an empty key can't be imported.
+
+If other mappers use the same named table, the mapper gets a table of its own and the others keep
+theirs. The table can't be changed while the election event is locked down.
 
 New voters get their area from the new table. Voters who already logged in get it on their next
 login, which can change their area, so avoid changing the table while voting is in progress. If the
@@ -369,3 +377,32 @@ Load it with the Admin REST API, and store it in the realm (see
 
 Test the new table with a login before voting opens: an invalid table fails every login through
 the identity provider, and a table that misses precincts makes the area check reject those voters.
+
+### Moving a Table Back to the Mapper
+
+Do this before going back to a Keycloak version without **Lookup table name**. The Admin Portal can't
+do it. `TOKEN` and `MAPPER_URL` are the ones from the steps above.
+
+1. Save the mapper and its table. `TABLE_NAME` is the mapper's **Lookup table name**:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" > mapper.json
+   TABLE_NAME=$(jq -r '.config["lookup.table.name"] // "" | gsub("^\\s+|\\s+$"; "")' mapper.json)
+   curl -s -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
+     | jq -e -j --arg name "idp-lookup-table.$TABLE_NAME" '.attributes[$name]' > table.txt
+   ```
+
+   If the last command fails or `table.txt` is empty, stop: the mapper names no table in the realm.
+
+2. Put the table in the mapper and clear the name, in one request:
+
+   ```bash
+   jq --rawfile table table.txt \
+     'del(.config["lookup.table.name"]) | .config["lookup.table"] = $table' mapper.json \
+     > mapper-with-table.json
+   curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     --data @mapper-with-table.json "$MAPPER_URL"
+   ```
+
+Repeat both steps for every mapper with a **Lookup table name**. The realm attribute can stay: older
+versions ignore it.

@@ -14,9 +14,11 @@ export const GET_IDP_AREA_MAPPINGS = gql`
                 sources
                 separator
                 storage
+                realm_tables_supported
                 key_count
                 mapped_area_count
                 unmapped_area_count
+                unmapped_areas
                 unknown_area_count
                 error
             }
@@ -29,11 +31,13 @@ export const EXPORT_IDP_AREA_MAPPING = gql`
         $electionEventId: String!
         $idpAlias: String!
         $mapperId: String!
+        $content: IdpAreaMappingExportContent!
     ) {
         export_idp_area_mapping(
             election_event_id: $electionEventId
             idp_alias: $idpAlias
             mapper_id: $mapperId
+            content: $content
         ) {
             document_id
         }
@@ -58,6 +62,11 @@ export const IMPORT_IDP_AREA_MAPPING = gql`
             mode: $mode
         ) {
             applied
+            changes {
+                added_key_count
+                removed_key_count
+                moved_key_count
+            }
             key_count
             mapped_area_count
             unmapped_area_count

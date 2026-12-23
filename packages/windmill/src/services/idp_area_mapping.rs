@@ -27,6 +27,7 @@ use sequent_core::util::integrity_check::integrity_check;
 use sequent_core::util::temp_path::write_into_named_temp_file;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use strum_macros::Display;
 use tracing::{info, instrument};
 
 const KEY_COLUMN: &str = "key";
@@ -34,12 +35,31 @@ const AREA_ID_COLUMN: &str = "area_id";
 const AREA_NAME_COLUMN: &str = "area_name";
 const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 const CSV_MEDIA_TYPE: &str = "text/csv";
-const EXPORT_FILE_NAME: &str = "idp-area-mapping";
 
 const USERNAME_TARGET: &str = "USERNAME";
 
 /// Errors reported for one file; the rest are only counted.
 const MAX_REPORTED_ERRORS: usize = 50;
+/// Areas without a key listed for one mapper; the rest are only counted.
+const MAX_LISTED_AREAS: usize = 50;
+
+/// Why a mapping can't be exported or imported until the administrator
+/// changes something.
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
+pub enum IdpAreaMappingRefusal {
+    #[strum(to_string = "the area mapper no longer exists")]
+    MissingMapper,
+    #[strum(to_string = "the current table isn't valid: {0}")]
+    InvalidTable(LookupTableError),
+    #[strum(to_string = "the key '{0}' would become a range in the file")]
+    RangeLikeKey(String),
+    #[strum(
+        to_string = "Keycloak must be upgraded first, its current version would give voters a wrong area"
+    )]
+    KeycloakTooOld,
+}
+
+impl std::error::Error for IdpAreaMappingRefusal {}
 
 /// Where a mapper's table is kept.
 #[allow(non_camel_case_types)]
@@ -60,13 +80,35 @@ pub struct IdpAreaMapping {
     pub sources: Vec<String>,
     pub separator: String,
     pub storage: IdpAreaMappingStorage,
+    /// Whether Keycloak can read the table once it's in the realm.
+    pub realm_tables_supported: bool,
     pub key_count: usize,
     pub mapped_area_count: usize,
     pub unmapped_area_count: usize,
+    /// Names of the first areas without a key.
+    pub unmapped_areas: Vec<String>,
     /// Areas in the table that the election event doesn't have.
     pub unknown_area_count: usize,
     /// Why Keycloak refuses the table, which fails every login that uses it.
     pub error: Option<String>,
+}
+
+#[allow(non_camel_case_types)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdpAreaMappingExportContent {
+    /// The whole table.
+    MAPPING,
+    /// The areas without a key, as rows whose key is empty.
+    UNMAPPED_AREAS,
+}
+
+impl IdpAreaMappingExportContent {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::MAPPING => "idp-area-mapping",
+            Self::UNMAPPED_AREAS => "idp-areas-without-key",
+        }
+    }
 }
 
 #[allow(non_camel_case_types)]
@@ -97,9 +139,20 @@ pub struct IdpAreaMappingError {
     pub value: String,
 }
 
+/// What a file changes in the current table.
+#[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdpAreaMappingChanges {
+    pub added_key_count: usize,
+    pub removed_key_count: usize,
+    /// Keys that map to another area.
+    pub moved_key_count: usize,
+}
+
 #[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct IdpAreaMappingImport {
     pub applied: bool,
+    /// `None` when the current table can't be read.
+    pub changes: Option<IdpAreaMappingChanges>,
     pub key_count: usize,
     pub mapped_area_count: usize,
     pub unmapped_area_count: usize,
@@ -135,31 +188,68 @@ fn mapper_table(
         .transpose()
 }
 
-/// Mapped, unmapped and unknown areas of a table.
-fn count_areas(table: &LookupTable, areas: &[Area]) -> (usize, usize, usize) {
-    let event: HashSet<&str> = areas.iter().map(|area| area.id.as_str()).collect();
+fn area_name(area: &Area) -> &str {
+    area.name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(&area.id)
+}
+
+struct AreaCoverage<'a> {
+    mapped_count: usize,
+    /// The event's areas without a key, by name.
+    unmapped: Vec<&'a Area>,
+    /// Areas in the table that the event doesn't have.
+    unknown_count: usize,
+}
+
+fn area_coverage<'a>(table: &LookupTable, areas: &'a [Area]) -> AreaCoverage<'a> {
     let used: HashSet<String> = table
         .rows()
         .iter()
         .map(|row| row.value.to_ascii_lowercase())
         .collect();
-    let mapped = used
+    let (mapped, mut unmapped): (Vec<_>, Vec<_>) = areas
         .iter()
-        .filter(|area| event.contains(area.as_str()))
-        .count();
-    (mapped, event.len() - mapped, used.len() - mapped)
+        .partition(|area| used.contains(area.id.as_str()));
+    unmapped.sort_by_key(|area| (area_name(area), &area.id));
+    AreaCoverage {
+        mapped_count: mapped.len(),
+        unmapped,
+        unknown_count: used.len() - mapped.len(),
+    }
+}
+
+fn changes(current: &LookupTable, new: &LookupTable) -> IdpAreaMappingChanges {
+    let areas_by_key = |table: &LookupTable| -> HashMap<String, String> {
+        table
+            .rows()
+            .iter()
+            .map(|row| (row.key.clone(), row.value.to_ascii_lowercase()))
+            .collect()
+    };
+    let (current, new) = (areas_by_key(current), areas_by_key(new));
+    let kept: Vec<_> = new
+        .iter()
+        .filter_map(|(key, area)| Some((area, current.get(key)?)))
+        .collect();
+    IdpAreaMappingChanges {
+        added_key_count: new.len() - kept.len(),
+        removed_key_count: current.len() - kept.len(),
+        moved_key_count: kept.iter().filter(|(new, old)| new != old).count(),
+    }
 }
 
 fn describe(
     mapper: &IdentityProviderMapperRepresentation,
-    realm_tables: &HashMap<String, String>,
+    realm: &RealmLookupMappers,
     areas: &[Area],
 ) -> IdpAreaMapping {
-    let (table, error) = match mapper_table(mapper, realm_tables) {
+    let (table, error) = match mapper_table(mapper, &realm.attributes) {
         Ok(table) => (table.unwrap_or_default(), None),
         Err(error) => (LookupTable::default(), Some(error.to_string())),
     };
-    let (mapped_area_count, unmapped_area_count, unknown_area_count) = count_areas(&table, areas);
+    let coverage = area_coverage(&table, areas);
     let separator = config_value(mapper, LOOKUP_SEPARATOR);
     IdpAreaMapping {
         idp_alias: mapper.identity_provider_alias.clone().unwrap_or_default(),
@@ -180,37 +270,64 @@ fn describe(
             Some(_) => IdpAreaMappingStorage::REALM,
             None => IdpAreaMappingStorage::MAPPER,
         },
+        realm_tables_supported: realm.realm_tables_supported,
         key_count: table.rows().len(),
-        mapped_area_count,
-        unmapped_area_count,
-        unknown_area_count,
+        mapped_area_count: coverage.mapped_count,
+        unmapped_area_count: coverage.unmapped.len(),
+        unmapped_areas: coverage
+            .unmapped
+            .iter()
+            .take(MAX_LISTED_AREAS)
+            .map(|area| area_name(area).replace(LINE_BREAKS, " "))
+            .collect(),
+        unknown_area_count: coverage.unknown_count,
         error,
     }
 }
 
-fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
+/// Writes rows of a key, an area id and an area name.
+fn write_csv<'a>(rows: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Result<Vec<u8>> {
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
+    for (key, area_id, name) in rows {
+        writer.write_record([key, area_id, &name.replace(LINE_BREAKS, " ")])?;
+    }
+    writer
+        .into_inner()
+        .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
+}
+
+fn mapping_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
     if let Some(key) = table.range_like_key() {
-        return Err(anyhow!(
-            "The table's single key '{key}' would become a range in the file"
-        ));
+        return Err(IdpAreaMappingRefusal::RangeLikeKey(key.to_string()).into());
     }
     let names: HashMap<&str, &str> = areas
         .iter()
         .map(|area| (area.id.as_str(), area.name.as_deref().unwrap_or_default()))
         .collect();
-    let mut writer = csv::Writer::from_writer(vec![]);
-    writer.write_record([KEY_COLUMN, AREA_ID_COLUMN, AREA_NAME_COLUMN])?;
-    for row in table.rows() {
-        let area_id = row.value.to_ascii_lowercase();
-        let name = names
-            .get(area_id.as_str())
-            .map(|name| name.replace(LINE_BREAKS, " "))
-            .unwrap_or_default();
-        writer.write_record([row.key.as_str(), row.value.as_str(), name.as_str()])?;
-    }
-    writer
-        .into_inner()
-        .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
+    write_csv(table.rows().iter().map(|row| {
+        let name = names.get(row.value.to_ascii_lowercase().as_str());
+        (
+            row.key.as_str(),
+            row.value.as_str(),
+            name.copied().unwrap_or_default(),
+        )
+    }))
+}
+
+fn unmapped_areas_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
+    write_csv(
+        area_coverage(table, areas)
+            .unmapped
+            .into_iter()
+            .map(|area| {
+                (
+                    "",
+                    area.id.as_str(),
+                    area.name.as_deref().unwrap_or_default(),
+                )
+            }),
+    )
 }
 
 /// Line where a record starts. The reader's position is before the line
@@ -349,7 +466,7 @@ fn find_area_mapper<'a>(
                 && mapper.id.as_deref() == Some(mapper_id)
                 && sets_the_area(mapper)
         })
-        .ok_or_else(|| anyhow!("No area mapper {mapper_id} in identity provider {idp_alias}"))
+        .ok_or_else(|| IdpAreaMappingRefusal::MissingMapper.into())
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -370,11 +487,12 @@ pub async fn get_idp_area_mappings(
     let areas = get_event_areas(hasura_transaction, tenant_id, election_event_id).await?;
     Ok(mappers
         .into_iter()
-        .map(|mapper| describe(mapper, &realm.attributes, &areas))
+        .map(|mapper| describe(mapper, &realm, &areas))
         .collect())
 }
 
-/// Writes the table to a CSV document and returns its id.
+/// Writes the table, or the areas it has no key for, to a CSV document and
+/// returns its id.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn export_idp_area_mapping(
     hasura_transaction: &Transaction<'_>,
@@ -382,14 +500,21 @@ pub async fn export_idp_area_mapping(
     election_event_id: &str,
     idp_alias: &str,
     mapper_id: &str,
+    content: IdpAreaMappingExportContent,
 ) -> Result<String> {
     let realm = get_lookup_mappers(tenant_id, election_event_id).await?;
     let mapper = find_area_mapper(&realm, idp_alias, mapper_id)?;
-    let table = mapper_table(mapper, &realm.attributes)?.unwrap_or_default();
+    let table = mapper_table(mapper, &realm.attributes)
+        .map_err(IdpAreaMappingRefusal::InvalidTable)?
+        .unwrap_or_default();
     let areas = get_event_areas(hasura_transaction, tenant_id, election_event_id).await?;
-    let (_file, path, size) =
-        write_into_named_temp_file(&to_csv(&table, &areas)?, EXPORT_FILE_NAME, ".csv")
-            .with_context(|| "Error writing the CSV file")?;
+    let csv = match content {
+        IdpAreaMappingExportContent::MAPPING => mapping_csv(&table, &areas)?,
+        IdpAreaMappingExportContent::UNMAPPED_AREAS => unmapped_areas_csv(&table, &areas)?,
+    };
+    let file_name = content.file_name();
+    let (_file, path, size) = write_into_named_temp_file(&csv, file_name, ".csv")
+        .with_context(|| "Error writing the CSV file")?;
     let document = upload_and_return_document(
         hasura_transaction,
         &path,
@@ -397,7 +522,7 @@ pub async fn export_idp_area_mapping(
         CSV_MEDIA_TYPE,
         tenant_id,
         Some(election_event_id.to_string()),
-        &format!("{EXPORT_FILE_NAME}.csv"),
+        &format!("{file_name}.csv"),
         None,
         false,
     )
@@ -406,6 +531,7 @@ pub async fn export_idp_area_mapping(
 }
 
 /// Checks a CSV document and, in `APPLY` mode, replaces the table with it.
+/// Refused when Keycloak couldn't read the new table.
 #[instrument(skip(hasura_transaction), err)]
 #[allow(clippy::too_many_arguments)]
 pub async fn import_idp_area_mapping(
@@ -434,6 +560,9 @@ pub async fn import_idp_area_mapping(
 
     let realm = get_lookup_mappers(tenant_id, election_event_id).await?;
     let mapper = find_area_mapper(&realm, idp_alias, mapper_id)?;
+    if !realm.realm_tables_supported {
+        return Err(IdpAreaMappingRefusal::KeycloakTooOld.into());
+    }
     let areas = get_event_areas(hasura_transaction, tenant_id, election_event_id).await?;
     let case = mapper
         .config
@@ -458,14 +587,18 @@ pub async fn import_idp_area_mapping(
             table.rows().len()
         );
     }
-    let (mapped_area_count, unmapped_area_count, _) = count_areas(&table, &areas);
+    let coverage = area_coverage(&table, &areas);
+    let changes = mapper_table(mapper, &realm.attributes)
+        .ok()
+        .map(|current| changes(&current.unwrap_or_default(), &table));
     let error_count = errors.len();
     errors.truncate(MAX_REPORTED_ERRORS);
     Ok(IdpAreaMappingImport {
         applied: apply,
+        changes,
         key_count: table.rows().len(),
-        mapped_area_count,
-        unmapped_area_count,
+        mapped_area_count: coverage.mapped_count,
+        unmapped_area_count: coverage.unmapped.len(),
         error_count,
         errors,
     })
@@ -523,6 +656,14 @@ mod tests {
         }
     }
 
+    fn realm(tables: &[(&str, &str)]) -> RealmLookupMappers {
+        RealmLookupMappers {
+            attributes: strings(tables),
+            realm_tables_supported: true,
+            ..Default::default()
+        }
+    }
+
     fn read(
         csv: &str,
     ) -> (
@@ -559,7 +700,7 @@ mod tests {
     fn an_exported_table_can_be_imported_back() {
         let text = format!("{NORTH} = 09:0001..0420, 7\n{SOUTH} = 8");
         let table = LookupTable::parse(&text, LookupKeyCase::NONE).unwrap();
-        let csv = String::from_utf8(to_csv(&table, &areas()).unwrap()).unwrap();
+        let csv = String::from_utf8(mapping_csv(&table, &areas()).unwrap()).unwrap();
         assert_eq!(
             csv,
             format!(
@@ -593,7 +734,56 @@ mod tests {
     #[test]
     fn refuses_to_export_a_single_key_that_would_become_a_range() {
         let table = LookupTable::parse(&format!("1..9,{NORTH}"), LookupKeyCase::NONE).unwrap();
-        assert!(to_csv(&table, &areas()).is_err());
+        let error = mapping_csv(&table, &areas()).unwrap_err();
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&IdpAreaMappingRefusal::RangeLikeKey("1..9".to_string()))
+        );
+        assert!(error.to_string().contains("'1..9'"));
+    }
+
+    #[test]
+    fn lists_the_areas_without_a_key_by_name() {
+        let mut areas = areas();
+        areas.push(area(FOREIGN, "East"));
+        let table = LookupTable::parse(
+            &format!("{} = 1", NORTH.to_uppercase()),
+            LookupKeyCase::NONE,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(unmapped_areas_csv(&table, &areas).unwrap()).unwrap(),
+            format!("key,area_id,area_name\n,{FOREIGN},East\n,{SOUTH},South lower\n")
+        );
+
+        let many: Vec<_> = (0..MAX_LISTED_AREAS + 10)
+            .map(|number| area(&format!("area-{number:03}"), ""))
+            .collect();
+        let mapping = describe(&mapper("area", &[]), &realm(&[]), &many);
+        assert_eq!(mapping.unmapped_area_count, MAX_LISTED_AREAS + 10);
+        assert_eq!(mapping.unmapped_areas.len(), MAX_LISTED_AREAS);
+        assert_eq!(mapping.unmapped_areas[0], "area-000");
+    }
+
+    #[test]
+    fn counts_the_keys_a_file_changes() {
+        let table = |text: &str| LookupTable::parse(text, LookupKeyCase::NONE).unwrap();
+        let current = table(&format!("{NORTH} = 0150, 0151, 1..5\n{SOUTH} = 0160"));
+        assert_eq!(
+            changes(&current, &current),
+            IdpAreaMappingChanges::default()
+        );
+        assert_eq!(
+            changes(
+                &current,
+                &table(&format!("{} = 150, 0151, 0160, 1..5", NORTH.to_uppercase()))
+            ),
+            IdpAreaMappingChanges {
+                added_key_count: 1,
+                removed_key_count: 1,
+                moved_key_count: 1,
+            }
+        );
     }
 
     #[test]
@@ -658,13 +848,13 @@ mod tests {
 
     #[test]
     fn describes_where_a_table_is_and_what_it_covers() {
-        let realm_tables = strings(&[(
+        let realm = realm(&[(
             "idp-lookup-table.areas",
             &format!("{NORTH} = 1..5, 7\n{FOREIGN} = 8"),
         )]);
         let mapping = describe(
             &mapper("area", &[("lookup.table.name", "areas")]),
-            &realm_tables,
+            &realm,
             &areas(),
         );
         assert_eq!(
@@ -676,9 +866,11 @@ mod tests {
                 sources: vec!["region".to_string(), "precinct".to_string()],
                 separator: ":".to_string(),
                 storage: IdpAreaMappingStorage::REALM,
+                realm_tables_supported: true,
                 key_count: 3,
                 mapped_area_count: 1,
                 unmapped_area_count: 1,
+                unmapped_areas: vec!["South lower".to_string()],
                 unknown_area_count: 1,
                 error: None,
             }
@@ -686,7 +878,7 @@ mod tests {
 
         let inline = describe(
             &mapper("area", &[("lookup.table", &format!("{SOUTH} = 1"))]),
-            &realm_tables,
+            &realm,
             &areas(),
         );
         assert_eq!(inline.storage, IdpAreaMappingStorage::MAPPER);
@@ -694,7 +886,7 @@ mod tests {
 
         let missing = describe(
             &mapper("area", &[("lookup.table.name", "other")]),
-            &realm_tables,
+            &realm,
             &areas(),
         );
         assert!(missing.error.is_some());

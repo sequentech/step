@@ -924,12 +924,17 @@ const tagalogTranslation: TranslationType = {
                 keyFormat: "Format ng key:",
                 summary:
                     "Mga key at range: {{keys}}. Mga lugar na may key: {{areas}}. Mga lugar na walang key: {{unmapped}}.",
+                unmappedAreas: "Walang key: {{areas}}.",
+                moreAreas: "At {{areas}} pa.",
+                keycloakTooOld:
+                    "Kailangang i-upgrade ang Keycloak bago makapag-import ng pagtatalaga. Magbibigay ng maling lugar sa mga botante ang kasalukuyang bersyon nito.",
                 invalidTable:
                     "Hindi makakapag-log in ang mga botante sa pagtatalagang ito: {{error}}",
                 unknownAreas: "Mga lugar sa pagtatalagang ito na wala sa halalan: {{areas}}.",
                 storedInMapper:
                     "Binabasa ng bawat pag-log in ang pagtatalagang ito mula sa database, na mabagal kapag malaki. Upang manatili ito sa memorya, i-export ito at i-import muli.",
                 export: "I-export ang CSV",
+                exportUnmapped: "I-export ang mga lugar na walang key",
                 exportError: "Error sa pag-export ng pagtatalaga ng lugar",
                 import: "Mag-import ng CSV",
                 importError: "Error sa pag-import ng pagtatalaga ng lugar",
@@ -940,9 +945,13 @@ const tagalogTranslation: TranslationType = {
                 line: "Linya {{line}}:",
                 confirm: {
                     title: "Palitan ang pagtatalaga ng lugar?",
+                    changes:
+                        "Kumpara sa kasalukuyang pagtatalaga, mga key at range na idinagdag: {{added}}, inalis: {{removed}}, inilipat sa ibang lugar: {{moved}}.",
                     replaces: "Papalitan ng file ang buong pagtatalaga.",
                     loggedInVoters:
                         "Maaaring magkaroon ng ibang lugar ang mga botanteng nakapag-log in na sa susunod nilang pag-log in. Iwasang palitan ang pagtatalaga habang may botohan.",
+                    everyKeycloakNode:
+                        "Magpatuloy lamang kung na-upgrade na ang lahat ng Keycloak node. Magbibigay ng maling lugar sa mga botante ang node na may mas lumang bersyon.",
                     ok: "Palitan",
                 },
                 errors: {

@@ -629,11 +629,20 @@ export type IdpAreaMapping = {
   mapped_area_count: Scalars['Int']['output'];
   mapper_id: Scalars['String']['output'];
   mapper_name: Scalars['String']['output'];
+  realm_tables_supported: Scalars['Boolean']['output'];
   separator: Scalars['String']['output'];
   sources: Array<Scalars['String']['output']>;
   storage: IdpAreaMappingStorage;
   unknown_area_count: Scalars['Int']['output'];
   unmapped_area_count: Scalars['Int']['output'];
+  unmapped_areas: Array<Scalars['String']['output']>;
+};
+
+export type IdpAreaMappingChanges = {
+  __typename?: 'IdpAreaMappingChanges';
+  added_key_count: Scalars['Int']['output'];
+  moved_key_count: Scalars['Int']['output'];
+  removed_key_count: Scalars['Int']['output'];
 };
 
 export type IdpAreaMappingError = {
@@ -653,9 +662,15 @@ export enum IdpAreaMappingErrorKind {
   UnknownArea = 'UNKNOWN_AREA'
 }
 
+export enum IdpAreaMappingExportContent {
+  Mapping = 'MAPPING',
+  UnmappedAreas = 'UNMAPPED_AREAS'
+}
+
 export type IdpAreaMappingImport = {
   __typename?: 'IdpAreaMappingImport';
   applied: Scalars['Boolean']['output'];
+  changes?: Maybe<IdpAreaMappingChanges>;
   error_count: Scalars['Int']['output'];
   errors: Array<IdpAreaMappingError>;
   key_count: Scalars['Int']['output'];
@@ -3028,6 +3043,7 @@ export type Mutation_RootExport_Election_Event_TasksArgs = {
 
 /** mutation root */
 export type Mutation_RootExport_Idp_Area_MappingArgs = {
+  content: IdpAreaMappingExportContent;
   election_event_id: Scalars['String']['input'];
   idp_alias: Scalars['String']['input'];
   mapper_id: Scalars['String']['input'];

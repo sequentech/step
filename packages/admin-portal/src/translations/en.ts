@@ -908,11 +908,16 @@ const englishTranslation = {
                 keyFormat: "Key format:",
                 summary:
                     "Keys and ranges: {{keys}}. Areas with a key: {{areas}}. Areas without a key: {{unmapped}}.",
+                unmappedAreas: "Without a key: {{areas}}.",
+                moreAreas: "And {{areas}} more.",
+                keycloakTooOld:
+                    "Keycloak has to be upgraded before a mapping can be imported. Its current version would give voters a wrong area.",
                 invalidTable: "Voters can't log in with this mapping: {{error}}",
                 unknownAreas: "Areas in this mapping that aren't in the election event: {{areas}}.",
                 storedInMapper:
                     "Every login reads this mapping from the database, which is slow for a large one. To keep it in memory, export it and import it again.",
                 export: "Export CSV",
+                exportUnmapped: "Export areas without a key",
                 exportError: "Error exporting the area mapping",
                 import: "Import CSV",
                 importError: "Error importing the area mapping",
@@ -923,9 +928,13 @@ const englishTranslation = {
                 line: "Line {{line}}:",
                 confirm: {
                     title: "Replace the area mapping?",
+                    changes:
+                        "Compared with the current mapping, keys and ranges added: {{added}}, removed: {{removed}}, moved to another area: {{moved}}.",
                     replaces: "The file replaces the whole mapping.",
                     loggedInVoters:
                         "Voters who already logged in can get a different area on their next login. Avoid replacing the mapping during voting.",
+                    everyKeycloakNode:
+                        "Continue only if every Keycloak node has been upgraded. A node with an older version would give voters a wrong area.",
                     ok: "Replace",
                 },
                 errors: {

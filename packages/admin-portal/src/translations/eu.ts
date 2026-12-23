@@ -916,12 +916,17 @@ const basqueTranslation: TranslationType = {
                 keyFormat: "Gakoaren formatua:",
                 summary:
                     "Gakoak eta tarteak: {{keys}}. Gakoa duten eremuak: {{areas}}. Gakorik gabeko eremuak: {{unmapped}}.",
+                unmappedAreas: "Gakorik gabe: {{areas}}.",
+                moreAreas: "Eta beste {{areas}}.",
+                keycloakTooOld:
+                    "Keycloak eguneratu behar da esleipen bat inportatu aurretik. Uneko bertsioak eremu okerra emango lieke hautesleei.",
                 invalidTable: "Hautesleek ezin dute saioa hasi esleipen honekin: {{error}}",
                 unknownAreas:
                     "Hauteskunde-ekitaldian ez dauden esleipen honetako eremuak: {{areas}}.",
                 storedInMapper:
                     "Saio-hasiera bakoitzak datu-basetik irakurtzen du esleipen hau, eta hori motela da handia bada. Memorian gordetzeko, esportatu eta inportatu berriro.",
                 export: "Esportatu CSVa",
+                exportUnmapped: "Esportatu gakorik gabeko eremuak",
                 exportError: "Errorea eremu-esleipena esportatzean",
                 import: "Inportatu CSVa",
                 importError: "Errorea eremu-esleipena inportatzean",
@@ -933,9 +938,13 @@ const basqueTranslation: TranslationType = {
                 line: "{{line}}. lerroa:",
                 confirm: {
                     title: "Eremu-esleipena ordeztu?",
+                    changes:
+                        "Uneko esleipenarekin alderatuta, gehitutako gako eta tarteak: {{added}}, kendutakoak: {{removed}}, beste eremu batera aldatutakoak: {{moved}}.",
                     replaces: "Fitxategiak esleipen osoa ordezten du.",
                     loggedInVoters:
                         "Saioa dagoeneko hasi duten hautesleek beste eremu bat jaso dezakete hurrengo saio-hasieran. Saihestu esleipena bozketan zehar ordeztea.",
+                    everyKeycloakNode:
+                        "Jarraitu Keycloak-en nodo guztiak eguneratu badira bakarrik. Bertsio zaharragoa duen nodo batek eremu okerra emango lieke hautesleei.",
                     ok: "Ordeztu",
                 },
                 errors: {

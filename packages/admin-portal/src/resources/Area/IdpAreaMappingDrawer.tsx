@@ -14,6 +14,7 @@ import {FormStyles} from "@/components/styles/FormStyles"
 import {
     ExportIdpAreaMappingMutation,
     GetIdpAreaMappingsQuery,
+    IdpAreaMappingExportContent,
     IdpAreaMappingImportMode,
     IdpAreaMappingStorage,
     ImportIdpAreaMappingMutation,
@@ -23,6 +24,7 @@ import {
     GET_IDP_AREA_MAPPINGS,
     IMPORT_IDP_AREA_MAPPING,
 } from "@/queries/IdpAreaMapping"
+import {getGraphQLActionErrorReason, hasGraphQLActionErrorCode} from "@/services/graphqlActionError"
 import {IPermissions} from "@/types/keycloak"
 import {DownloadDocument} from "../User/DownloadDocument"
 import {keyFormat} from "./idpAreaMapping"
@@ -36,7 +38,18 @@ const READ_CONTEXT = {
 const WRITE_CONTEXT = {
     headers: {"x-hasura-role": IPermissions.KEYCLOAK_REALM_ATTRIBUTES_WRITE},
 }
-const EXPORT_FILE_NAME = "idp-area-mapping.csv"
+const EXPORT_FILE_NAMES: Record<IdpAreaMappingExportContent, string> = {
+    [IdpAreaMappingExportContent.Mapping]: "idp-area-mapping.csv",
+    [IdpAreaMappingExportContent.UnmappedAreas]: "idp-areas-without-key.csv",
+}
+const REFUSED_ERROR_CODE = "IdpAreaMappingRefused"
+
+/** The message of a failed action, with the reason when the admin can fix it. */
+const withReason = (message: string, error: unknown): string => {
+    const reason =
+        hasGraphQLActionErrorCode(error, REFUSED_ERROR_CODE) && getGraphQLActionErrorReason(error)
+    return reason ? `${message}: ${reason}` : message
+}
 
 interface IdpAreaMappingItemProps {
     mapping: Mapping
@@ -53,7 +66,7 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
 }) => {
     const {t} = useTranslation()
     const notify = useNotify()
-    const [exportedDocumentId, setExportedDocumentId] = useState<string | null>(null)
+    const [exported, setExported] = useState<{documentId: string; fileName: string}>()
     const [isUploading, setIsUploading] = useState(false)
     const [upload, setUpload] = useState<{documentId: string; sha256: string}>()
     const [checked, setChecked] = useState<ImportResult>()
@@ -74,13 +87,16 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
         {context: WRITE_CONTEXT}
     )
 
-    const handleExport = async () => {
+    const handleExport = async (content: IdpAreaMappingExportContent) => {
         try {
-            const {data} = await exportMapping({variables})
-            setExportedDocumentId(data?.export_idp_area_mapping?.document_id ?? null)
+            const {data} = await exportMapping({variables: {...variables, content}})
+            const documentId = data?.export_idp_area_mapping?.document_id
+            setExported(documentId ? {documentId, fileName: EXPORT_FILE_NAMES[content]} : undefined)
         } catch (error) {
             console.error(error)
-            notify(t("electionEventScreen.idpAreaMapping.exportError"), {type: "error"})
+            notify(withReason(t("electionEventScreen.idpAreaMapping.exportError"), error), {
+                type: "error",
+            })
         }
     }
 
@@ -93,7 +109,9 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
             return data?.import_idp_area_mapping ?? undefined
         } catch (error) {
             console.error(error)
-            notify(t("electionEventScreen.idpAreaMapping.importError"), {type: "error"})
+            notify(withReason(t("electionEventScreen.idpAreaMapping.importError"), error), {
+                type: "error",
+            })
         }
     }
 
@@ -138,6 +156,8 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
     }
 
     const hasErrors = !!checked && checked.error_count > 0
+    const isInMapper = mapping.storage === IdpAreaMappingStorage.Mapper && mapping.key_count > 0
+    const unlistedAreas = mapping.unmapped_area_count - mapping.unmapped_areas.length
 
     return (
         <Box
@@ -158,6 +178,22 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                     unmapped: mapping.unmapped_area_count,
                 })}
             </Typography>
+            {!mapping.error && mapping.unmapped_areas.length > 0 && (
+                <Typography variant="body2" paragraph className="idp-area-mapping-unmapped">
+                    {t("electionEventScreen.idpAreaMapping.unmappedAreas", {
+                        areas: mapping.unmapped_areas.join(", "),
+                    })}
+                    {unlistedAreas > 0 &&
+                        ` ${t("electionEventScreen.idpAreaMapping.moreAreas", {
+                            areas: unlistedAreas,
+                        })}`}
+                </Typography>
+            )}
+            {!mapping.realm_tables_supported && (
+                <Alert severity="warning" sx={{marginBottom: 1}}>
+                    {t("electionEventScreen.idpAreaMapping.keycloakTooOld")}
+                </Alert>
+            )}
             {mapping.error && (
                 <Alert severity="error" sx={{marginBottom: 1}}>
                     {t("electionEventScreen.idpAreaMapping.invalidTable", {error: mapping.error})}
@@ -170,7 +206,7 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                     })}
                 </Alert>
             )}
-            {mapping.storage === IdpAreaMappingStorage.Mapper && mapping.key_count > 0 && (
+            {isInMapper && mapping.realm_tables_supported && (
                 <Alert severity="info" sx={{marginBottom: 1}}>
                     {t("electionEventScreen.idpAreaMapping.storedInMapper")}
                 </Alert>
@@ -178,14 +214,24 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
 
             <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
                 <Button
-                    disabled={isExporting || !!exportedDocumentId || !!mapping.error}
-                    onClick={handleExport}
+                    disabled={isExporting || !!exported || !!mapping.error}
+                    onClick={() => handleExport(IdpAreaMappingExportContent.Mapping)}
                     className="idp-area-mapping-export"
                 >
                     {t("electionEventScreen.idpAreaMapping.export")}
                 </Button>
+                {mapping.unmapped_area_count > 0 && (
+                    <Button
+                        disabled={isExporting || !!exported || !!mapping.error}
+                        onClick={() => handleExport(IdpAreaMappingExportContent.UnmappedAreas)}
+                        className="idp-area-mapping-export-unmapped"
+                    >
+                        {t("electionEventScreen.idpAreaMapping.exportUnmapped")}
+                    </Button>
+                )}
                 {canEdit && !isUploading && (
                     <Button
+                        disabled={!mapping.realm_tables_supported}
                         onClick={() => setIsUploading(true)}
                         className="idp-area-mapping-import"
                     >
@@ -193,12 +239,12 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                     </Button>
                 )}
             </Box>
-            {exportedDocumentId && (
+            {exported && (
                 <DownloadDocument
-                    documentId={exportedDocumentId}
+                    documentId={exported.documentId}
                     electionEventId={electionEventId}
-                    fileName={EXPORT_FILE_NAME}
-                    onDownload={() => setExportedDocumentId(null)}
+                    fileName={exported.fileName}
+                    onDownload={() => setExported(undefined)}
                     withProgress
                 />
             )}
@@ -258,9 +304,23 @@ const IdpAreaMappingItem: React.FC<IdpAreaMappingItemProps> = ({
                         unmapped: checked?.unmapped_area_count,
                     })}
                 </Typography>
+                {checked?.changes && (
+                    <Typography variant="body1" paragraph className="idp-area-mapping-changes">
+                        {t("electionEventScreen.idpAreaMapping.confirm.changes", {
+                            added: checked.changes.added_key_count,
+                            removed: checked.changes.removed_key_count,
+                            moved: checked.changes.moved_key_count,
+                        })}
+                    </Typography>
+                )}
                 <Typography variant="body1" paragraph>
                     {t("electionEventScreen.idpAreaMapping.confirm.replaces")}
                 </Typography>
+                {mapping.storage === IdpAreaMappingStorage.Mapper && (
+                    <Alert severity="warning" sx={{marginBottom: 1}}>
+                        {t("electionEventScreen.idpAreaMapping.confirm.everyKeycloakNode")}
+                    </Alert>
+                )}
                 <Alert severity="warning">
                     {t("electionEventScreen.idpAreaMapping.confirm.loggedInVoters")}
                 </Alert>

@@ -925,6 +925,10 @@ const catalanTranslation: TranslationType = {
                 keyFormat: "Format de la clau:",
                 summary:
                     "Claus i rangs: {{keys}}. Àrees amb clau: {{areas}}. Àrees sense clau: {{unmapped}}.",
+                unmappedAreas: "Sense clau: {{areas}}.",
+                moreAreas: "I {{areas}} més.",
+                keycloakTooOld:
+                    "Cal actualitzar Keycloak abans d'importar una assignació. La versió actual donaria als votants una àrea incorrecta.",
                 invalidTable:
                     "Els votants no poden iniciar sessió amb aquesta assignació: {{error}}",
                 unknownAreas:
@@ -932,6 +936,7 @@ const catalanTranslation: TranslationType = {
                 storedInMapper:
                     "Cada inici de sessió llegeix aquesta assignació de la base de dades, cosa que és lenta si és gran. Per mantenir-la en memòria, exporta-la i importa-la de nou.",
                 export: "Exporta CSV",
+                exportUnmapped: "Exporta les àrees sense clau",
                 exportError: "Error en exportar l'assignació d'àrees",
                 import: "Importa CSV",
                 importError: "Error en importar l'assignació d'àrees",
@@ -943,9 +948,13 @@ const catalanTranslation: TranslationType = {
                 line: "Línia {{line}}:",
                 confirm: {
                     title: "Vols reemplaçar l'assignació d'àrees?",
+                    changes:
+                        "Respecte a l'assignació actual, claus i rangs afegits: {{added}}, eliminats: {{removed}}, moguts a una altra àrea: {{moved}}.",
                     replaces: "El fitxer reemplaça tota l'assignació.",
                     loggedInVoters:
                         "Els votants que ja han iniciat sessió poden rebre una àrea diferent en el proper inici de sessió. Evita reemplaçar l'assignació durant la votació.",
+                    everyKeycloakNode:
+                        "Continua només si s'han actualitzat tots els nodes de Keycloak. Un node amb una versió anterior donaria als votants una àrea incorrecta.",
                     ok: "Reemplaça",
                 },
                 errors: {

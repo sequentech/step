@@ -920,12 +920,17 @@ const dutchTranslation: TranslationType = {
                 keyFormat: "Sleutelformaat:",
                 summary:
                     "Sleutels en reeksen: {{keys}}. Gebieden met een sleutel: {{areas}}. Gebieden zonder sleutel: {{unmapped}}.",
+                unmappedAreas: "Zonder sleutel: {{areas}}.",
+                moreAreas: "En nog {{areas}}.",
+                keycloakTooOld:
+                    "Keycloak moet worden bijgewerkt voordat een toewijzing kan worden geïmporteerd. De huidige versie zou kiezers een verkeerd gebied geven.",
                 invalidTable: "Kiezers kunnen niet inloggen met deze toewijzing: {{error}}",
                 unknownAreas:
                     "Gebieden in deze toewijzing die niet bij het verkiezingsevenement horen: {{areas}}.",
                 storedInMapper:
                     "Elke login leest deze toewijzing uit de database, wat traag is als ze groot is. Exporteer ze en importeer ze opnieuw om ze in het geheugen te houden.",
                 export: "CSV exporteren",
+                exportUnmapped: "Gebieden zonder sleutel exporteren",
                 exportError: "Fout bij het exporteren van de gebiedstoewijzing",
                 import: "CSV importeren",
                 importError: "Fout bij het importeren van de gebiedstoewijzing",
@@ -937,9 +942,13 @@ const dutchTranslation: TranslationType = {
                 line: "Regel {{line}}:",
                 confirm: {
                     title: "De gebiedstoewijzing vervangen?",
+                    changes:
+                        "Vergeleken met de huidige toewijzing, sleutels en reeksen toegevoegd: {{added}}, verwijderd: {{removed}}, verplaatst naar een ander gebied: {{moved}}.",
                     replaces: "Het bestand vervangt de hele toewijzing.",
                     loggedInVoters:
                         "Kiezers die al hebben ingelogd, kunnen bij hun volgende login een ander gebied krijgen. Vervang de toewijzing liever niet tijdens het stemmen.",
+                    everyKeycloakNode:
+                        "Ga alleen verder als alle Keycloak-nodes zijn bijgewerkt. Een node met een oudere versie zou kiezers een verkeerd gebied geven.",
                     ok: "Vervangen",
                 },
                 errors: {

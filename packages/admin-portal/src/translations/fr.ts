@@ -925,6 +925,10 @@ const frenchTranslation: TranslationType = {
                 keyFormat: "Format de la clé :",
                 summary:
                     "Clés et plages : {{keys}}. Zones avec une clé : {{areas}}. Zones sans clé : {{unmapped}}.",
+                unmappedAreas: "Sans clé : {{areas}}.",
+                moreAreas: "Et {{areas}} de plus.",
+                keycloakTooOld:
+                    "Keycloak doit être mis à jour avant d'importer une affectation. Sa version actuelle attribuerait une zone incorrecte aux électeurs.",
                 invalidTable:
                     "Les électeurs ne peuvent pas se connecter avec cette affectation : {{error}}",
                 unknownAreas:
@@ -932,6 +936,7 @@ const frenchTranslation: TranslationType = {
                 storedInMapper:
                     "Chaque connexion lit cette affectation dans la base de données, ce qui est lent si elle est volumineuse. Pour la conserver en mémoire, exportez-la puis importez-la à nouveau.",
                 export: "Exporter en CSV",
+                exportUnmapped: "Exporter les zones sans clé",
                 exportError: "Erreur lors de l'exportation de l'affectation des zones",
                 import: "Importer un CSV",
                 importError: "Erreur lors de l'importation de l'affectation des zones",
@@ -943,9 +948,13 @@ const frenchTranslation: TranslationType = {
                 line: "Ligne {{line}} :",
                 confirm: {
                     title: "Remplacer l'affectation des zones ?",
+                    changes:
+                        "Par rapport à l'affectation actuelle, clés et plages ajoutées : {{added}}, supprimées : {{removed}}, déplacées vers une autre zone : {{moved}}.",
                     replaces: "Le fichier remplace toute l'affectation.",
                     loggedInVoters:
                         "Les électeurs déjà connectés peuvent recevoir une zone différente à leur prochaine connexion. Évitez de remplacer l'affectation pendant le vote.",
+                    everyKeycloakNode:
+                        "Continuez uniquement si tous les nœuds Keycloak ont été mis à jour. Un nœud avec une version antérieure attribuerait une zone incorrecte aux électeurs.",
                     ok: "Remplacer",
                 },
                 errors: {

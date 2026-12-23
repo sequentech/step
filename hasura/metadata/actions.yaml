@@ -1865,6 +1865,14 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: REALM
+        - name: IdpAreaMappingExportContent
+          values:
+              - description: null
+                is_deprecated: null
+                value: MAPPING
+              - description: null
+                is_deprecated: null
+                value: UNMAPPED_AREAS
         - name: IdpAreaMappingImportMode
           values:
               - description: null
@@ -1982,6 +1990,7 @@ custom_types:
         - name: GetIdpAreaMappingsOutput
         - name: ExportIdpAreaMappingOutput
         - name: IdpAreaMappingError
+        - name: IdpAreaMappingChanges
         - name: IdpAreaMappingImport
         - name: CreateKeysCeremonyOutput
         - name: GetPrivateKeyOutput

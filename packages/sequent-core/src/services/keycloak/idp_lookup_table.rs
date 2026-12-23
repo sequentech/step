@@ -12,7 +12,10 @@
 use super::validate_keycloak_path_segment;
 use crate::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use anyhow::{anyhow, Result};
-use keycloak::types::IdentityProviderMapperRepresentation;
+use keycloak::types::{
+    IdentityProviderMapperRepresentation,
+    IdentityProviderMapperTypeRepresentation,
+};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -417,6 +420,23 @@ pub fn remove_unused_lookup_tables(
 pub struct RealmLookupMappers {
     pub mappers: Vec<IdentityProviderMapperRepresentation>,
     pub attributes: HashMap<String, String>,
+    /// Whether the Keycloak nodes that answered can read tables stored in the
+    /// realm. An older one ignores the table's name and stores the raw key.
+    pub realm_tables_supported: bool,
+}
+
+/// Whether the lookup mapper has the setting that names a table in the realm.
+fn supports_realm_tables(
+    mapper_types: &HashMap<String, IdentityProviderMapperTypeRepresentation>,
+) -> bool {
+    mapper_types
+        .get(LOOKUP_MAPPER)
+        .and_then(|mapper_type| mapper_type.properties.as_ref())
+        .is_some_and(|properties| {
+            properties.iter().any(|property| {
+                property.name.as_deref() == Some(LOOKUP_TABLE_NAME)
+            })
+        })
 }
 
 #[instrument(err)]
@@ -439,6 +459,7 @@ pub async fn get_lookup_mappers(
         .await
         .map_err(|err| anyhow!("Error listing identity providers: {err:?}"))?;
     let mut mappers = vec![];
+    let mut realm_tables_supported = true;
     for alias in providers.into_iter().filter_map(|provider| provider.alias) {
         validate_keycloak_path_segment(&alias)?;
         let provider_mappers: Vec<IdentityProviderMapperRepresentation> = admin
@@ -450,15 +471,34 @@ pub async fn get_lookup_mappers(
             .map_err(|err| {
                 anyhow!("Error listing identity provider mappers: {err:?}")
             })?;
-        mappers.extend(provider_mappers.into_iter().filter(|mapper| {
-            mapper.identity_provider_mapper.as_deref() == Some(LOOKUP_MAPPER)
-        }));
+        let lookup_mappers: Vec<_> = provider_mappers
+            .into_iter()
+            .filter(|mapper| {
+                mapper.identity_provider_mapper.as_deref()
+                    == Some(LOOKUP_MAPPER)
+            })
+            .collect();
+        if lookup_mappers.is_empty() {
+            continue;
+        }
+        mappers.extend(lookup_mappers);
+        let mapper_types = admin
+            .client
+            .realm_identity_provider_instances_with_alias_mapper_types_get(
+                &realm, &alias,
+            )
+            .await
+            .map_err(|err| {
+                anyhow!("Error listing identity provider mapper types: {err:?}")
+            })?;
+        realm_tables_supported &= supports_realm_tables(&mapper_types);
     }
     let mut attributes = admin.get_realm_attributes(&realm).await?;
     attributes.retain(|name, _| is_lookup_table_attribute(name));
     Ok(RealmLookupMappers {
         mappers,
         attributes,
+        realm_tables_supported,
     })
 }
 
@@ -597,6 +637,29 @@ mod tests {
         assert_eq!(name(&[("b", " areas ")], "areas"), "own");
         let unused = name(&[("b", "areas"), ("c", "own")], "areas");
         assert!(!["areas", "own"].contains(&unused.as_str()));
+    }
+
+    #[test]
+    fn detects_a_keycloak_that_cannot_read_tables_in_the_realm() {
+        let supported = |mapper: &str, settings: &[&str]| {
+            let properties: Vec<Value> = settings
+                .iter()
+                .map(|name| serde_json::json!({ "name": name }))
+                .collect();
+            supports_realm_tables(
+                &serde_json::from_value(serde_json::json!({
+                    mapper: { "id": mapper, "properties": properties }
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(supported(
+            LOOKUP_MAPPER,
+            &["sources", "lookup.table", "lookup.table.name"]
+        ));
+        assert!(!supported(LOOKUP_MAPPER, &["sources", "lookup.table"]));
+        assert!(!supported("another-mapper", &["lookup.table.name"]));
+        assert!(!supports_realm_tables(&HashMap::new()));
     }
 
     #[test]

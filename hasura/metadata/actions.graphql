@@ -199,6 +199,7 @@ type Mutation {
         election_event_id: String!
         idp_alias: String!
         mapper_id: String!
+        content: IdpAreaMappingExportContent!
     ): ExportIdpAreaMappingOutput
 }
 
@@ -896,6 +897,11 @@ enum ReportEncryptionPolicy {
 enum IdpAreaMappingStorage {
     MAPPER
     REALM
+}
+
+enum IdpAreaMappingExportContent {
+    MAPPING
+    UNMAPPED_AREAS
 }
 
 enum IdpAreaMappingImportMode {
@@ -2011,9 +2017,11 @@ type IdpAreaMapping {
     sources: [String!]!
     separator: String!
     storage: IdpAreaMappingStorage!
+    realm_tables_supported: Boolean!
     key_count: Int!
     mapped_area_count: Int!
     unmapped_area_count: Int!
+    unmapped_areas: [String!]!
     unknown_area_count: Int!
     error: String
 }
@@ -2032,8 +2040,15 @@ type IdpAreaMappingError {
     value: String!
 }
 
+type IdpAreaMappingChanges {
+    added_key_count: Int!
+    removed_key_count: Int!
+    moved_key_count: Int!
+}
+
 type IdpAreaMappingImport {
     applied: Boolean!
+    changes: IdpAreaMappingChanges
     key_count: Int!
     mapped_area_count: Int!
     unmapped_area_count: Int!
