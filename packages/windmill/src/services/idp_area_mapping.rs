@@ -27,7 +27,6 @@ use sequent_core::util::integrity_check::integrity_check;
 use sequent_core::util::temp_path::write_into_named_temp_file;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use tracing::{info, instrument};
 
 const KEY_COLUMN: &str = "key";
@@ -214,6 +213,19 @@ fn to_csv(table: &LookupTable, areas: &[Area]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow!("Error writing the CSV file: {error}"))
 }
 
+/// Line where a record starts. The reader's position is before the line
+/// breaks that separate it from the previous one.
+fn record_line(data: &[u8], position: Option<&csv::Position>) -> Option<u64> {
+    let position = position?;
+    let line_breaks = data
+        .get(usize::try_from(position.byte()).ok()?..)?
+        .iter()
+        .take_while(|byte| matches!(byte, b'\r' | b'\n'))
+        .filter(|byte| **byte == b'\n')
+        .count();
+    Some(position.line() + u64::try_from(line_breaks).ok()?)
+}
+
 /// An unclosed quote takes the next rows into the field.
 fn has_unclosed_quote(record: &csv::StringRecord) -> bool {
     record.iter().any(|field| field.contains(LINE_BREAKS))
@@ -221,13 +233,13 @@ fn has_unclosed_quote(record: &csv::StringRecord) -> bool {
 
 /// Reads a CSV file with the columns `key` and `area_id`. Others are ignored.
 fn read_csv(
-    file: impl Read,
+    data: &[u8],
     areas: &[Area],
     case: LookupKeyCase,
 ) -> (LookupTable, Vec<IdpAreaMappingError>) {
     let mut table = LookupTable::new(case);
     let mut errors = vec![];
-    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(file);
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(data);
     let headers = reader.headers().cloned().unwrap_or_default();
     if has_unclosed_quote(&headers) {
         errors.push(IdpAreaMappingError {
@@ -259,14 +271,14 @@ fn read_csv(
             Ok(record) => record,
             Err(error) => {
                 errors.push(IdpAreaMappingError {
-                    line: error.position().map(csv::Position::line),
+                    line: record_line(data, error.position()),
                     kind: IdpAreaMappingErrorKind::MALFORMED_ROW,
                     value: String::new(),
                 });
                 continue;
             }
         };
-        let line = record.position().map(csv::Position::line);
+        let line = record_line(data, record.position());
         if has_unclosed_quote(&record) {
             errors.push(IdpAreaMappingError {
                 line,
@@ -429,7 +441,7 @@ pub async fn import_idp_area_mapping(
         .map(LookupKeyCase::of)
         .transpose()?
         .unwrap_or_default();
-    let (table, mut errors) = read_csv(file.reopen()?, &areas, case);
+    let (table, mut errors) = read_csv(&std::fs::read(file.path())?, &areas, case);
 
     let apply = mode == IdpAreaMappingImportMode::APPLY && errors.is_empty();
     if apply {
@@ -586,7 +598,7 @@ mod tests {
 
     #[test]
     fn reports_every_wrong_row_with_its_line() {
-        let (_, errors) = read(&format!(
+        let csv = format!(
             "key,area_id,area_name\n\
              1,{FOREIGN},\n\
              2,,South\n\
@@ -598,7 +610,7 @@ mod tests {
              10..20,{SOUTH},\n\
              15..30,{NORTH},\n\
              a..b,{SOUTH},\n"
-        ));
+        );
         let expected: Vec<(Option<u64>, IdpAreaMappingErrorKind, String)> = [
             (2, UNKNOWN_AREA, FOREIGN),
             (3, MALFORMED_ROW, "2"),
@@ -612,7 +624,23 @@ mod tests {
         .into_iter()
         .map(|(line, kind, value)| (Some(line), kind, value.to_string()))
         .collect();
-        assert_eq!(errors, expected);
+        assert_eq!(read(&csv).1, expected);
+        assert_eq!(read(&csv.replace('\n', "\r\n")).1, expected);
+    }
+
+    #[test]
+    fn counts_blank_lines_and_rows_that_are_not_text() {
+        for line_break in ["\n", "\r\n"] {
+            let csv = format!("key,area_id\n1,{NORTH}\n\n\n5,{FOREIGN}\n?,{NORTH}\n7,\n")
+                .replace('\n', line_break)
+                .into_bytes()
+                .into_iter()
+                .map(|byte| if byte == b'?' { 0xff } else { byte })
+                .collect::<Vec<_>>();
+            let (_, errors) = read_csv(&csv, &areas(), LookupKeyCase::NONE);
+            let lines: Vec<_> = errors.iter().map(|error| error.line).collect();
+            assert_eq!(lines, [Some(5), Some(6), Some(7)], "{line_break:?}");
+        }
     }
 
     #[test]
