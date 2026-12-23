@@ -34,6 +34,10 @@ use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::datafix;
 use windmill::services::datafix::types::SoapRequest;
 use windmill::services::datafix::utils::is_datafix_election_event;
+use windmill::services::electoral_log::{
+    enqueue_log_event, voter_delete_event, voter_edit_event, ElectoralLogUser,
+    VoterChanges, VoterEdit,
+};
 use windmill::services::export::export_users::{
     ExportBody, ExportTenantUsersBody, ExportUsersBody,
 };
@@ -53,6 +57,55 @@ pub struct DeleteUserBody {
     tenant_id: String,
     election_event_id: Option<String>,
     user_id: String,
+}
+
+/// The admin a voter edit or delete entry names.
+fn electoral_log_admin(claims: &jwt::JwtClaims) -> ElectoralLogUser<'_> {
+    ElectoralLogUser {
+        user_id: &claims.hasura_claims.user_id,
+        username: claims.preferred_username.as_deref(),
+    }
+}
+
+/// Records an Admin Portal voter edit in the electoral log, if it changed
+/// anything.
+async fn record_voter_edit(
+    claims: &jwt::JwtClaims,
+    tenant_id: &str,
+    election_event_id: &str,
+    voter: ElectoralLogUser<'_>,
+    changes: &VoterChanges,
+) -> anyhow::Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let event = voter_edit_event(
+        tenant_id,
+        election_event_id,
+        voter,
+        electoral_log_admin(claims),
+        changes,
+    )?;
+    enqueue_log_event(event).await
+}
+
+/// Records an Admin Portal voter delete in the electoral log.
+async fn record_voter_delete(
+    claims: &jwt::JwtClaims,
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+) -> anyhow::Result<()> {
+    let event = voter_delete_event(
+        tenant_id,
+        election_event_id,
+        ElectoralLogUser {
+            user_id: voter_id,
+            username: None,
+        },
+        electoral_log_admin(claims),
+    )?;
+    enqueue_log_event(event).await
 }
 
 #[instrument(skip(claims))]
@@ -78,9 +131,9 @@ pub async fn delete_user(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
-    let realm = match input.election_event_id {
+    let realm = match input.election_event_id.as_deref() {
         Some(election_event_id) => {
-            get_event_realm(&input.tenant_id, &election_event_id)
+            get_event_realm(&input.tenant_id, election_event_id)
         }
         None => get_tenant_realm(&input.tenant_id),
     };
@@ -99,6 +152,23 @@ pub async fn delete_user(
                 format!("Error deleting the user: {:?}", e),
             )
         })?;
+    if let Some(election_event_id) = input.election_event_id.as_deref() {
+        record_voter_delete(
+            &claims,
+            &input.tenant_id,
+            election_event_id,
+            &input.user_id,
+        )
+        .await
+        .map_err(|error| {
+            (
+                Status::InternalServerError,
+                format!(
+                    "Voter deleted, but its electoral-log entry failed: {error:#}"
+                ),
+            )
+        })?;
+    }
     Ok(Json(Default::default()))
 }
 
@@ -132,9 +202,9 @@ pub async fn delete_users(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
-    let realm = match input.election_event_id {
+    let realm = match input.election_event_id.as_deref() {
         Some(election_event_id) => {
-            get_event_realm(&input.tenant_id, &election_event_id)
+            get_event_realm(&input.tenant_id, election_event_id)
         }
         None => get_tenant_realm(&input.tenant_id),
     };
@@ -142,13 +212,59 @@ pub async fn delete_users(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
+    // Each voter's entry is queued as soon as it is deleted, so a later
+    // failure leaves no deleted voter without one. A failed entry does not
+    // stop the remaining deletes; it is reported at the end, or with the
+    // error of a later delete that fails.
+    let mut unlogged_deletes = Vec::new();
     for id in input.users_id {
-        client
-            .delete_user(&realm, &id)
+        if let Err(e) = client.delete_user(&realm, &id).await {
+            return Err((
+                Status::InternalServerError,
+                delete_failure_message(format!("{:?}", e), &unlogged_deletes),
+            ));
+        }
+        if let Some(election_event_id) = input.election_event_id.as_deref() {
+            if let Err(error) = record_voter_delete(
+                &claims,
+                &input.tenant_id,
+                election_event_id,
+                &id,
+            )
             .await
-            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+            {
+                unlogged_deletes.push(format!("{id}: {error:#}"));
+            }
+        }
+    }
+    if !unlogged_deletes.is_empty() {
+        return Err((
+            Status::InternalServerError,
+            unlogged_deletes_message(&unlogged_deletes),
+        ));
     }
     Ok(Json(Default::default()))
+}
+
+/// Names the deleted voters whose electoral-log entry failed.
+fn unlogged_deletes_message(unlogged_deletes: &[String]) -> String {
+    format!(
+        "Voters deleted, but their electoral-log entries failed: {}",
+        unlogged_deletes.join("; ")
+    )
+}
+
+/// The error of a failed delete, with the voters deleted before it whose
+/// entry failed: they stay deleted, so the response still names them.
+fn delete_failure_message(
+    error: String,
+    unlogged_deletes: &[String],
+) -> String {
+    if unlogged_deletes.is_empty() {
+        error
+    } else {
+        format!("{error}. {}", unlogged_deletes_message(unlogged_deletes))
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -810,6 +926,9 @@ pub async fn edit_user(
         ));
     }
 
+    // The voter before the edit, read once for the email/tlf scope check
+    // and for the electoral-log entry of the edit.
+    let mut previous_user: Option<User> = None;
     if edit_scope == VoterEditScope::EmailTlfOnly {
         let current_user = KeycloakAdminClient::new()
             .await
@@ -830,7 +949,32 @@ pub async fn edit_user(
             ));
         }
         keep_only_email_tlf(&mut input, &mut new_attributes);
+        previous_user = Some(current_user);
     }
+
+    // What the edit changes, for its electoral-log entry. A password-only
+    // edit records nothing, so the voter is not read for it.
+    let edit = VoterEdit {
+        enabled: input.enabled,
+        attributes: Some(&new_attributes),
+        email: input.email.as_deref(),
+        first_name: input.first_name.as_deref(),
+        last_name: input.last_name.as_deref(),
+        username: input.username.as_deref(),
+    };
+    let changes = match previous_user {
+        Some(user) => Some(VoterChanges::from_edit(&user, &edit)),
+        None if input.election_event_id.is_some()
+            && edit.writes_recorded_fields() =>
+        {
+            let user =
+                client.get_user(&realm, &input.user_id).await.map_err(|e| {
+                    (Status::InternalServerError, format!("{:?}", e))
+                })?;
+            Some(VoterChanges::from_edit(&user, &edit))
+        }
+        None => None,
+    };
 
     let user = client
         .edit_user(
@@ -847,6 +991,30 @@ pub async fn edit_user(
         )
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+
+    if let (Some(election_event_id), Some(changes)) =
+        (input.election_event_id.as_deref(), changes.as_ref())
+    {
+        record_voter_edit(
+            &claims,
+            &input.tenant_id,
+            election_event_id,
+            ElectoralLogUser {
+                user_id: &input.user_id,
+                username: user.username.as_deref(),
+            },
+            changes,
+        )
+        .await
+        .map_err(|error| {
+            (
+                Status::InternalServerError,
+                format!(
+                    "Voter edited, but its electoral-log entry failed: {error:#}"
+                ),
+            )
+        })?;
+    }
 
     // If the user is disabled via EDIT: send a SetNotVoted request to
     // VoterView, it is a Datafix requirement
@@ -1312,6 +1480,25 @@ mod tests {
             }));
             assert!(reject_tenant_id_attribute(&body.user).is_ok());
         }
+    }
+
+    /// A delete that fails after earlier voters' entries failed still names
+    /// those voters, as the end of the loop would have.
+    #[test]
+    fn a_failed_delete_reports_the_earlier_failed_entries() {
+        let unlogged = vec!["voter-a: queue down".to_string()];
+        assert_eq!(
+            delete_failure_message(
+                "delete of voter-b failed".into(),
+                &unlogged
+            ),
+            "delete of voter-b failed. Voters deleted, but their \
+             electoral-log entries failed: voter-a: queue down"
+        );
+        assert_eq!(
+            delete_failure_message("delete of voter-b failed".into(), &[]),
+            "delete of voter-b failed"
+        );
     }
 }
 
