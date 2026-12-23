@@ -42,6 +42,7 @@ insert_permissions:
               - id
               - labels
               - logs
+              - progress
               - name
               - start_at
               - execution_status
@@ -54,6 +55,7 @@ select_permissions:
           allow_aggregations: true
           columns:
               - logs
+              - progress
               - annotations
               - labels
               - name
@@ -84,6 +86,7 @@ select_permissions:
       permission:
           columns:
               - logs
+              - progress
               - annotations
               - executed_by_user
               - execution_status
@@ -115,6 +118,7 @@ select_permissions:
       permission:
           columns:
               - logs
+              - progress
               - annotations
               - executed_by_user
               - execution_status
@@ -151,6 +155,7 @@ select_permissions:
               - id
               - labels
               - logs
+              - progress
               - name
               - start_at
               - execution_status
@@ -163,6 +168,7 @@ select_permissions:
           allow_aggregations: true
           columns:
               - logs
+              - progress
               - annotations
               - labels
               - executed_by_user
@@ -194,6 +200,7 @@ select_permissions:
           allow_aggregations: true
           columns:
               - logs
+              - progress
               - annotations
               - labels
               - executed_by_user
