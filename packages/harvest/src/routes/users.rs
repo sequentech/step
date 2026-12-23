@@ -46,6 +46,7 @@ use sequent_core::types::keycloak::{
     MOBILE_PHONE_ATTR_NAME, TENANT_ID_ATTR_NAME,
 };
 use sequent_core::types::permissions::Permissions;
+use sequent_core::types::secret::SecretString;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -2282,7 +2283,7 @@ pub async fn edit_user(
                 first_name: input.first_name.clone(),
                 last_name: input.last_name.clone(),
                 username: input.username.clone(),
-                password: input.password.clone(),
+                password: input.password.clone().map(SecretString::from),
                 temporary: input.temporary,
                 initiator: Some(ElectoralLogAdminContext::from_claims(&claims)),
             };

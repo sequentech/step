@@ -13,6 +13,7 @@ use crate::services::import::import_users::ImportUsersPrivileges;
 use crate::services::import::rejection::problems_of;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
 use crate::services::task_audit;
+use crate::services::task_password::load_task_password;
 use crate::services::tasks_execution::{update_complete, update_fail, update_fail_with_problems};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::tasks::insert_election_event::ELECTION_EVENT;
@@ -27,6 +28,7 @@ use celery::error::TaskError;
 use deadpool_postgres::Transaction;
 use sequent_core::services::translations::Name;
 use sequent_core::types::hasura::core::{ElectionEvent, TasksExecution};
+use sequent_core::types::secret::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{event, info, instrument, Level};
@@ -36,7 +38,11 @@ use tracing::{event, info, instrument, Level};
 pub struct ImportElectionEventBody {
     pub tenant_id: String,
     pub document_id: String,
-    pub password: Option<String>,
+    /// The import password, as the request sends it. Never serialized, so it
+    /// can't reach a task message: harvest stores it in the vault and sends
+    /// its secret id as the task's `password_secret_id` instead.
+    #[serde(default, skip_serializing)]
+    pub password: Option<SecretString>,
     pub check_only: Option<bool>,
     pub sha256: Option<String>,
     #[serde(default)]
@@ -126,7 +132,19 @@ pub async fn import_election_event(
     election_event_id: String,
     tenant_id: String,
     task_execution: TasksExecution,
+    password_secret_id: Option<String>,
 ) -> Result<()> {
+    let mut object = object;
+    if let Some(secret_id) = password_secret_id {
+        match load_task_password(&tenant_id, &task_execution.id, &secret_id).await {
+            Ok(password) => object.password = Some(password),
+            Err(error) => {
+                let err_str = format!("Error reading the import password: {error:#}");
+                let _ = update_fail(&task_execution, &err_str).await;
+                return Err(err_str.into());
+            }
+        }
+    }
     execute(object, election_event_id, tenant_id, task_execution).await
 }
 
@@ -306,6 +324,30 @@ mod tests {
         let formatted = format!("{object:?}");
         assert!(!formatted.contains(synthetic), "{formatted}");
         assert!(formatted.contains("<redacted>"));
+    }
+
+    #[test]
+    fn the_request_password_never_reaches_a_task_message() {
+        let synthetic = "synthetic-archive-password-91c2";
+        let object = body(json!({
+            "tenant_id": TENANT_ID,
+            "document_id": "document",
+            "password": synthetic,
+        }));
+        assert_eq!(
+            Some(synthetic),
+            object
+                .password
+                .as_ref()
+                .map(|password| password.expose_secret())
+        );
+
+        let message = serde_json::to_string(&object).expect("the body serializes");
+        assert!(!message.contains(synthetic), "{message}");
+        assert!(!message.contains("\"password\""), "{message}");
+        let parsed: ImportElectionEventBody =
+            serde_json::from_str(&message).expect("the task parses its message");
+        assert!(parsed.password.is_none());
     }
 
     /// The name is read from the presentation, in the default language: the

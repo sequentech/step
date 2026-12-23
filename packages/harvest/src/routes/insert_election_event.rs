@@ -33,6 +33,7 @@ use windmill::services::import::import_election_event::{
 };
 use windmill::services::import::rejection::problems_of;
 use windmill::services::messaging::config::MessagingConfigPermission;
+use windmill::services::task_password::store_task_password;
 use windmill::services::tasks_execution::*;
 use windmill::services::tasks_execution::{
     update_complete, update_fail, update_fail_with_problems,
@@ -469,6 +470,37 @@ pub async fn import_election_event_f(
         }));
     }
 
+    // The task message carries only the vault secret id of the password:
+    // `ImportElectionEventBody` never serializes it.
+    let password_secret_id = match input
+        .password
+        .as_ref()
+        .filter(|password| !password.is_empty())
+    {
+        Some(password) => match store_task_password(
+            &input.tenant_id,
+            &task_execution.id,
+            password,
+        )
+        .await
+        {
+            Ok(secret_id) => Some(secret_id),
+            Err(err) => {
+                let message =
+                    format!("Failed to store the import password: {err:?}");
+                let _res = update_fail(&task_execution, &message).await;
+                return Ok(Json(ImportElectionEventOutput {
+                    id: Some(id),
+                    message: None,
+                    error: Some(message),
+                    task_execution: Some(task_execution),
+                    problems: None,
+                }));
+            }
+        },
+        None => None,
+    };
+
     let celery_app = get_celery_app().await;
     let _celery_task = match celery_app
         .send_task(import_election_event::import_election_event::new(
@@ -476,6 +508,7 @@ pub async fn import_election_event_f(
             id.clone(),
             input.tenant_id.clone(),
             task_execution.clone(),
+            password_secret_id,
         ))
         .await
     {
