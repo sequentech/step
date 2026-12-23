@@ -6,18 +6,17 @@ use crate::routes::ballot_checks::{ensure_checks_open, voter_check_scope};
 use anyhow::Result;
 use rocket::http::Status;
 use rocket::serde::json::Json;
-use sequent_core::ballot_receipt::normalize_ballot_id;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::uuid_validation::parse_uuid_v4_field;
+use sequent_core::types::date_time::TimeZone;
 use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::permissions::VoterPermissions;
 use serde::{Deserialize, Serialize};
 use tracing::{event, instrument, Level};
-use windmill::services::ballot_receipt_tasks::{
-    claim_ballot_receipt_task, BallotReceiptKey,
-};
+use uuid::Uuid;
 use windmill::services::celery_app::try_get_celery_app;
-use windmill::services::reports::ballot_receipt::voter_cast_ballot;
-use windmill::services::tasks_execution::update_fail;
+use windmill::services::tasks_execution::post;
+use windmill::types::tasks::ETasksExecution;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CreateBallotReceiptInput {
@@ -65,16 +64,8 @@ fn authorize_receipt(
     })
 }
 
-fn unavailable() -> (Status, String) {
-    (
-        Status::InternalServerError,
-        "Receipt unavailable".to_string(),
-    )
-}
-
-/// Queues a ballot receipt for a ballot the voter cast in an election of
-/// their own election event. A receipt is rendered once per ballot: repeated
-/// requests get the render in progress or the finished document.
+/// Queues a ballot receipt for an election of the voter's own election
+/// event.
 #[instrument(skip_all)]
 #[post("/create-ballot-receipt", format = "json", data = "<body>")]
 pub async fn create_ballot_receipt(
@@ -87,6 +78,47 @@ pub async fn create_ballot_receipt(
 
     let scope = authorize_receipt(&claims, &input)?;
     ensure_checks_open(&tenant_id, &scope.election_event_id).await?;
+
+    // Resolve before enqueueing: a durable task must not pair a real voter
+    // identifier with the ballot or its receipt document.
+    let voter_id = {
+        let mut client = windmill::services::database::get_hasura_pool()
+            .await
+            .get()
+            .await
+            .map_err(|_| {
+                (
+                    Status::InternalServerError,
+                    "Receipt unavailable".to_string(),
+                )
+            })?;
+        let tx = client.transaction().await.map_err(|_| {
+            (
+                Status::InternalServerError,
+                "Receipt unavailable".to_string(),
+            )
+        })?;
+        let event =
+            windmill::postgres::election_event::get_election_event_by_id(
+                &tx,
+                &tenant_id,
+                &scope.election_event_id,
+            )
+            .await
+            .map_err(|_| {
+                (
+                    Status::InternalServerError,
+                    "Receipt unavailable".to_string(),
+                )
+            })?;
+        windmill::services::vote_privacy::ballot_identity(
+            &event,
+            &claims.hasura_claims.user_id,
+        )
+        .await
+        .map_err(|_| (Status::Forbidden, "Receipt unavailable".to_string()))?
+    };
+    let document_id: String = Uuid::new_v4().to_string();
     let celery_app = try_get_celery_app().await.map_err(|error| {
         (
             Status::InternalServerError,
@@ -94,110 +126,77 @@ pub async fn create_ballot_receipt(
         )
     })?;
 
-    let mut client = windmill::services::database::get_hasura_pool()
-        .await
-        .get()
-        .await
-        .map_err(|_| unavailable())?;
-    let tx = client.transaction().await.map_err(|_| unavailable())?;
-    // Resolve before enqueueing: a durable task must not pair a real voter
-    // identifier with the ballot or its receipt document.
-    let event = windmill::postgres::election_event::get_election_event_by_id(
-        &tx,
-        &tenant_id,
+    windmill::services::electoral_log_board::get_event_store(
         &scope.election_event_id,
     )
     .await
-    .map_err(|_| unavailable())?;
-    let voter_id = windmill::services::vote_privacy::ballot_identity(
-        &event,
-        &claims.hasura_claims.user_id,
-    )
-    .await
-    .map_err(|_| (Status::Forbidden, "Receipt unavailable".to_string()))?;
-    let ballot_cast = voter_cast_ballot(
-        &tx,
-        &tenant_id,
+    .map_err(|_| {
+        (
+            Status::InternalServerError,
+            "Receipt unavailable".to_string(),
+        )
+    })?
+    .register_receipt_document(
         &scope.election_event_id,
-        &scope.election_id,
+        &document_id,
         &voter_id,
-        &scope.area_id,
-        &input.ballot_id,
     )
     .await
-    .map_err(|_| unavailable())?;
-    if !ballot_cast {
-        return Err((Status::NotFound, "Receipt unavailable".to_string()));
-    }
-    // Spellings of one receipt Ballot ID are one receipt.
-    let receipt_ballot_id = normalize_ballot_id(&input.ballot_id)
-        .unwrap_or_else(|| input.ballot_id.clone());
-    let claim = claim_ballot_receipt_task(
-        &tx,
-        &BallotReceiptKey {
-            tenant_id: &tenant_id,
-            election_event_id: &scope.election_event_id,
-            election_id: &scope.election_id,
-            voter_id: &voter_id,
-            ballot_id: &receipt_ballot_id,
-            is_kiosk: false,
-        },
+    .map_err(|_| {
+        (
+            Status::InternalServerError,
+            "Receipt unavailable".to_string(),
+        )
+    })?;
+
+    // Insert the task execution record
+    let task_execution = post(
+        &tenant_id,
+        Some(&scope.election_event_id),
+        ETasksExecution::CREATE_BALLOT_RECEIPT,
         &executer_name,
     )
     .await
-    .map_err(|_| unavailable())?;
-    tx.commit().await.map_err(|_| unavailable())?;
+    .map_err(|error| {
+        (
+            Status::InternalServerError,
+            format!("Failed to insert task execution record: {error:?}"),
+        )
+    })?;
 
-    if claim.queue_render {
-        let queued = async {
-            windmill::services::electoral_log_board::get_event_store(
-                &scope.election_event_id,
-            )
-            .await?
-            .register_receipt_document(
-                &scope.election_event_id,
-                &claim.document_id,
-                &voter_id,
-            )
-            .await?;
-            celery_app
-                .send_task(
-                    windmill::tasks::create_ballot_receipt::create_ballot_receipt::new(
-                        claim.document_id.clone(),
-                        input.ballot_id.clone(),
-                        input.ballot_tracker_url,
-                        tenant_id.clone(),
-                        scope.election_event_id,
-                        scope.election_id,
-                        scope.area_id,
-                        voter_id,
-                        claim.task_execution.clone(),
-                    ),
-                )
-                .await?;
-            anyhow::Ok(())
-        }
+    let celery_task_result = celery_app
+        .send_task(
+            windmill::tasks::create_ballot_receipt::create_ballot_receipt::new(
+                document_id.clone(),
+                input.ballot_id.clone(),
+                input.ballot_tracker_url,
+                tenant_id.clone(),
+                scope.election_event_id,
+                scope.election_id,
+                scope.area_id,
+                voter_id,
+                task_execution.clone(),
+            ),
+        )
         .await;
-        if let Err(error) = queued {
-            // Let the next request claim the receipt again.
-            if let Err(fail_error) =
-                update_fail(&claim.task_execution, "Receipt not queued").await
-            {
-                event!(
-                    Level::ERROR,
-                    "Error marking the receipt task as failed: {fail_error:?}"
-                );
-            }
-            event!(Level::ERROR, "Error queueing the receipt: {error:?}");
-            return Err(unavailable());
+
+    let task = match celery_task_result {
+        Ok(task) => task,
+        Err(error) => {
+            return Err((
+                Status::InternalServerError,
+                format!("Error sending create_ballot_receipt task: {error:?}"),
+            ));
         }
-    }
+    };
+
+    let _ = task;
 
     Ok(Json(CreateBallotReceiptOutput {
-        id: claim.document_id,
+        id: document_id,
         ballot_id: input.ballot_id,
         status: "pending".to_string(),
-        task_execution: claim.task_execution,
+        task_execution: task_execution,
     }))
 }
 
