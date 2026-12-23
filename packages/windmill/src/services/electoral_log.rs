@@ -5,13 +5,13 @@
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
-use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
 use crate::services::insert_cast_vote::hash_voter_id;
-use crate::services::users::DELEGATE_TO_ATTR_NAME;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
 use crate::services::protocol_manager::{create_named_param, get_board_client, get_immudb_client};
+use crate::services::users::DELEGATE_TO_ATTR_NAME;
 use crate::services::vault;
 use crate::tasks::electoral_log::{
     enqueue_electoral_log_event, LogEventBody, LogEventInput, LogMessageType,
@@ -698,7 +698,8 @@ pub async fn record_log_events(
         .context("Failed to start the electoral-log outbox transaction")?;
     let mut pending = Vec::with_capacity(events.len());
     for event in events {
-        pending.push(store_log_event(&transaction, &tenant_uuid, &election_event_uuid, event).await?);
+        pending
+            .push(store_log_event(&transaction, &tenant_uuid, &election_event_uuid, event).await?);
     }
     transaction
         .commit()

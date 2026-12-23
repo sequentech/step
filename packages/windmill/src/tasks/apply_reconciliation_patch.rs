@@ -782,7 +782,10 @@ mod tests {
         ]);
 
         assert_eq!(
-            changes.area_name.as_ref().map(|area| (&*area.previous, &*area.new)),
+            changes
+                .area_name
+                .as_ref()
+                .map(|area| (&*area.previous, &*area.new)),
             Some(("WARD1", "WARD2"))
         );
         assert_eq!(changes.changed_fields, vec!["date-of-birth".to_string()]);

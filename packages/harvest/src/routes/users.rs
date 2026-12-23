@@ -1833,21 +1833,22 @@ pub async fn edit_user(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
-    // A password-only edit has its own electoral-log entry.
-    let previous_user = match (input.election_event_id.as_deref(), password_only)
-    {
-        (Some(_), false) => match previous_user {
-            Some(user) => Some(user),
-            None => Some(client.get_user(&realm, &input.user_id).await.map_err(
+    // The voter before the edit, for its electoral-log entry. A password-only
+    // edit has its own entry.
+    let previous_user = match previous_user {
+        Some(user) => Some(user),
+        None if input.election_event_id.is_some() && !password_only => {
+            let user = client.get_user(&realm, &input.user_id).await.map_err(
                 |error| {
                     EditUserError::from_keycloak(
                         error,
                         "Error reading user in Keycloak",
                     )
                 },
-            )?),
-        },
-        _ => None,
+            )?;
+            Some(user)
+        }
+        None => None,
     };
     let changes = previous_user.as_ref().map(|previous_user| {
         VoterChanges::from_edit(
