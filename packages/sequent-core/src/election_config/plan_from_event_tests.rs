@@ -306,6 +306,7 @@ fn admin_export() -> Value {
                     "default_language_code": "en"
                 },
                 "audio_instructions_policy": "recorded-or-synthesized",
+                "screen_capture_policy": "warn",
                 "batch_anonymity_policy": "enabled",
                 "receipts": {"checks_period_policy": "enabled"},
                 "voter_accessibility_settings_policy": "enabled",
@@ -853,6 +854,8 @@ fn an_admin_export_rebuilds_with_what_it_carried() {
     );
     for (path, value) in [
         ("audio_instructions_policy", "recorded-or-synthesized"),
+        // The event's own value, not the template's default.
+        ("screen_capture_policy", "warn"),
         ("batch_anonymity_policy", "enabled"),
         ("receipts/checks_period_policy", "enabled"),
         ("voter_accessibility_settings_policy", "enabled"),
@@ -1225,6 +1228,63 @@ fn a_reopened_event_keeps_its_ballot_identity() {
             serde_json::json!(expected),
             "{named:?}"
         );
+    }
+}
+
+/// A reopened event keeps its screen-capture deterrents, and one that names
+/// none predates them and stays without: the template's default is only for
+/// new configurations.
+#[test]
+fn a_reopened_event_keeps_its_screen_capture_policy() {
+    use crate::election_config::build::{build, BuildOptions};
+    use crate::election_config::render::TemplateSet;
+    use crate::election_config::sources::Sources;
+
+    for (named, expected) in [
+        (Some(serde_json::json!("warn")), "warn"),
+        (Some(serde_json::json!("warn-and-mask")), "warn-and-mask"),
+        (Some(serde_json::json!("disabled")), "disabled"),
+        (Some(serde_json::json!(null)), "disabled"),
+        (Some(serde_json::json!("  ")), "disabled"),
+        (None, "disabled"),
+    ] {
+        let mut export = admin_export();
+        let presentation = export["election_event"]["presentation"]
+            .as_object_mut()
+            .expect("the export's presentation");
+        presentation.remove("screen_capture_policy");
+        if let Some(named) = named.clone() {
+            presentation.insert("screen_capture_policy".to_string(), named);
+        }
+        let plan = plan_from_event(&export).expect("a readable export").plan;
+        assert_eq!(
+            plan.columns["presentation.screen_capture_policy"],
+            serde_json::json!(expected),
+            "{named:?}"
+        );
+        for base_export in [plan.base_export.clone(), None] {
+            let sources = Sources::from_plan(&plan);
+            let workbook =
+                super::super::architect::to_workbook(&plan, &sources)
+                    .expect("the plan compiles to rows");
+            let options = BuildOptions {
+                base_export,
+                ..BuildOptions::default()
+            };
+            let bundle = build(
+                &workbook,
+                &TemplateSet::builtin().unwrap(),
+                &options,
+                &sources,
+            )
+            .unwrap_or_else(|report| panic!("a clean build:\n{report}"));
+            assert_eq!(
+                bundle.export["election_event"]["presentation"]
+                    ["screen_capture_policy"],
+                serde_json::json!(expected),
+                "{named:?}"
+            );
+        }
     }
 }
 

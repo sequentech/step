@@ -17,23 +17,21 @@ use sequent_core::{
     services::uuid_validation::parse_uuid_v4,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 use super::browser_package_policy::{BrowserPolicy, REQUIRED_APPROVALS};
 
 pub const MODE: &str = "portal-managed";
 pub const EXPECTED_RP_ID: &str = "WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_RP_ID";
 pub const EXPECTED_ORIGIN: &str = "WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_ORIGIN";
-pub const ADMIN_SUBJECTS: &str = "WINDMILL_WEBAUTHN_PACKAGES_ROSTER_ADMIN_SUBJECTS";
 pub const MAX_ROSTER_BYTES: usize = 256 * 1024;
-pub const MANAGED_VARS: [&str; 3] = [EXPECTED_RP_ID, EXPECTED_ORIGIN, ADMIN_SUBJECTS];
+// The former roster administrator allowlist is deliberately ignored.
+pub const MANAGED_VARS: [&str; 2] = [EXPECTED_RP_ID, EXPECTED_ORIGIN];
 
 #[derive(Debug, Clone)]
 pub struct Config {
     tenant_id: String,
     rp_id: String,
     origin: String,
-    subjects: BTreeSet<String>,
     pub required: usize,
 }
 
@@ -114,16 +112,6 @@ impl Config {
         let origin = var(EXPECTED_ORIGIN)
             .filter(|value| exact_https_origin(value))
             .ok_or_else(|| format!("{EXPECTED_ORIGIN} must be one exact HTTPS origin"))?;
-        let subjects =
-            var(ADMIN_SUBJECTS).ok_or_else(|| format!("{ADMIN_SUBJECTS} is required"))?;
-        let mut unique = BTreeSet::new();
-        for subject in subjects.split(',') {
-            if !valid_subject(subject) || !unique.insert(subject.to_owned()) {
-                return Err(format!(
-                    "{ADMIN_SUBJECTS} must contain distinct nonempty exact subjects"
-                ));
-            }
-        }
         let required = match var(REQUIRED_APPROVALS) {
             None => 2,
             Some(value) => value.parse::<usize>().ok()
@@ -134,13 +122,8 @@ impl Config {
             tenant_id,
             rp_id,
             origin,
-            subjects: unique,
             required,
         })
-    }
-
-    pub fn authorize_subject(&self, subject: &str) -> bool {
-        self.subjects.contains(subject)
     }
 
     pub fn candidate(&self, bytes: &[u8]) -> std::result::Result<Candidate, String> {
@@ -201,6 +184,39 @@ impl Config {
         })
     }
 
+    /// An intact roster from another RP/origin can be replaced, but must not
+    /// grant package admission. Corrupt or cross-tenant state is not recoverable
+    /// through this path.
+    pub fn can_replace_previous_origin(&self, installed: &Installed) -> bool {
+        if installed.generation <= 0
+            || installed.generation == i64::MAX
+            || installed.raw.len() > MAX_ROSTER_BYTES
+            || Roster::sha256(&installed.raw) != installed.sha256
+        {
+            return false;
+        }
+        let Ok(previous) = Roster::read(&installed.raw) else {
+            return false;
+        };
+        let [origin] = previous.origins.as_slice() else {
+            return false;
+        };
+        if previous.tenant != self.tenant_id
+            || !host_name(&previous.rp_id)
+            || !exact_https_origin(origin)
+            || (previous.rp_id == self.rp_id && origin == &self.origin)
+        {
+            return false;
+        }
+        let old_scope = Self {
+            tenant_id: self.tenant_id.clone(),
+            rp_id: previous.rp_id,
+            origin: origin.clone(),
+            required: self.required,
+        };
+        old_scope.candidate(installed.raw.as_bytes()).is_ok()
+    }
+
     pub(super) fn active(
         &self,
         installed: Installed,
@@ -252,8 +268,8 @@ pub async fn install(
     actor_subject: &str,
 ) -> Result<Option<Installed>> {
     ensure!(
-        config.authorize_subject(actor_subject),
-        "Roster actor is not authorized"
+        valid_subject(actor_subject),
+        "Roster actor subject is invalid"
     );
     let next = config
         .candidate(candidate.raw.as_bytes())
@@ -321,7 +337,6 @@ mod tests {
         Config::from_sources(TENANT.into(), |name| match name {
             EXPECTED_RP_ID => Some(HOST.into()),
             EXPECTED_ORIGIN => Some(ORIGIN.into()),
-            ADMIN_SUBJECTS => Some("custodian-reader".into()),
             _ => None,
         })
         .unwrap()
@@ -386,6 +401,43 @@ mod tests {
         wrong = roster();
         wrong["keys"].as_array_mut().unwrap().remove(1);
         assert!(cfg().candidate(wrong.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn previous_origin_can_be_replaced_but_cannot_admit_packages() {
+        let installed = |value: Value| {
+            let raw = value.to_string();
+            Installed {
+                sha256: Roster::sha256(&raw),
+                raw,
+                generation: 1,
+                activated_by: "custodian".into(),
+                activated_at: Utc::now(),
+            }
+        };
+        assert!(!cfg().can_replace_previous_origin(&installed(roster())));
+        let mut previous = roster();
+        previous["rp_id"] = json!("architect.old.example");
+        previous["origins"] = json!(["https://architect.old.example:15176"]);
+        let old = installed(previous.clone());
+        assert!(cfg().can_replace_previous_origin(&old));
+        assert!(cfg().active(old).is_err());
+
+        let mut corrupt = installed(previous.clone());
+        corrupt.sha256 = "f".repeat(64);
+        assert!(!cfg().can_replace_previous_origin(&corrupt));
+        let mut corrupt = installed(previous.clone());
+        corrupt.generation = 0;
+        assert!(!cfg().can_replace_previous_origin(&corrupt));
+
+        let mut wrong_tenant = previous.clone();
+        wrong_tenant["tenant"] = json!("00000000-0000-4000-8000-00000000000b");
+        assert!(!cfg().can_replace_previous_origin(&installed(wrong_tenant)));
+        let mut weak = previous.clone();
+        weak["keys"].as_array_mut().unwrap().remove(1);
+        assert!(!cfg().can_replace_previous_origin(&installed(weak)));
+        previous["origins"] = json!(["http://architect.old.example"]);
+        assert!(!cfg().can_replace_previous_origin(&installed(previous)));
     }
 
     #[test]

@@ -25,16 +25,23 @@ All publications and their respective changes can be viewed in the table using t
 - **Stop Election**: End the Election.
 - **Publish Changes**: Apply any changes to this Election.  
 
+What each status means for ballots, including the grace period: [When Ballots Are Accepted](./07-election_management_election_ballot-acceptance.md).
+
 ---
 
 ## Publish Changes / Preview
 
 Changing settings in the Admin Portal will not apply them until they have been published. Publishing changes is done by selecting **Publish Changes** in the Publish tab.
 
+Publishing an Election's own changes needs `publish-write` or
+`publish-election-write`. `publish-election-write` covers only an Election's own
+publication: it doesn't publish the whole Election Event, and doesn't export a
+publication.
+
 ### Steps to Publish Changes
 
 1. Select **Publish Changes**.
-2. Enter your password (sensitive operations are password protected).
+2. Confirm with your second factor, the code from your authenticator app or your passkey (sensitive operations ask for it again).
 3. Review the changes.
 4. (Optional) Select **Preview** to open the Voting Portal changes in a separate tab (per Area).
 5. Select **Publish Changes** again to apply the changes.

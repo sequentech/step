@@ -18,7 +18,7 @@
 use super::super::guard::{
     effective_rule, GuardOutcome, GuardRequest, RequestScope, SigningDocument,
 };
-use super::super::operational_policy::{signing_mode, OperationalSigningMode};
+use super::super::operational_policy::{signing_mode_for_event, OperationalSigningMode};
 use super::super::operational_quorum::has_operational_quorum;
 use super::super::{SigningCaller, SigningError, SigningResult};
 use super::{gate, refuse, EffectProgress};
@@ -161,9 +161,13 @@ pub async fn guard_transmission_package(
             false => Ok(None),
         };
     };
-    let mode = signing_mode(hasura_transaction, package.tenant_id)
-        .await
-        .context("Operational signing policy unavailable")?;
+    let mode = signing_mode_for_event(
+        hasura_transaction,
+        package.tenant_id,
+        package.election_event_id,
+    )
+    .await
+    .context("Operational signing policy unavailable")?;
     let outcome = gate(
         hasura_transaction,
         requester,
@@ -238,11 +242,12 @@ pub fn normalise_fingerprint(fingerprint: &str) -> String {
 
 /// Why a signer can't sign the Post's transmission, if they can't: they
 /// are not in its transmission configuration, or a 2025 signature pinned
-/// another certificate to them.
+/// another certificate to them than `fingerprint_sha256`, their
+/// certificate's (`None` for a signer who has none yet).
 pub fn sbei_refusal(
     sbeis: Option<&PostSbeis>,
     username: &str,
-    fingerprint_sha256: &str,
+    fingerprint_sha256: Option<&str>,
 ) -> Option<&'static str> {
     let sbeis = sbeis?;
     let Some(identity) = sbeis.get(username) else {
@@ -250,13 +255,14 @@ pub fn sbei_refusal(
             "Only the Post's members in its transmission configuration sign its transmission.",
         );
     };
-    match &identity.certificate_fingerprint {
-        Some(pinned)
-            if normalise_fingerprint(pinned) != normalise_fingerprint(fingerprint_sha256) =>
+    match (&identity.certificate_fingerprint, fingerprint_sha256) {
+        (Some(pinned), Some(fingerprint))
+            if normalise_fingerprint(pinned) == normalise_fingerprint(fingerprint) =>
         {
-            Some("The transmission configuration pins another certificate to you.")
+            None
         }
-        _ => None,
+        (Some(_), _) => Some("The transmission configuration pins another certificate to you."),
+        (None, _) => None,
     }
 }
 
@@ -296,7 +302,12 @@ pub fn package_members(
             )
         })?;
         let signature = BASE64.encode(document_signature);
-        let publickey = public_key_pem(&approval.certificate_pem)?;
+        let publickey = public_key_pem(
+            approval
+                .certificate_pem
+                .as_deref()
+                .context("EML approval has no certificate")?,
+        )?;
         let (id, name) = match sbeis {
             Some(sbeis) => {
                 let identity = sbeis.get(&approval.username).ok_or_else(|| {
@@ -328,7 +339,10 @@ pub fn package_members(
             sbei_miru_id: id,
             pub_key: publickey,
             signature,
-            certificate_fingerprint: approval.fingerprint_sha256.clone(),
+            certificate_fingerprint: approval
+                .fingerprint_sha256
+                .clone()
+                .context("EML approval has no certificate fingerprint")?,
         });
     }
     Ok((members, signatures))
@@ -430,7 +444,12 @@ pub async fn sign_package(
     }
     let destination_sha256 = destination_configuration_hash(&loaded.package.servers)?;
     if destination_names(&loaded.package.servers) != subject.destinations()
-        || (signing_mode(hasura_transaction, request.tenant_id).await?
+        || (signing_mode_for_event(
+            hasura_transaction,
+            request.tenant_id,
+            request.election_event_id,
+        )
+        .await?
             == OperationalSigningMode::HsmRequired
             && request
                 .subject
@@ -447,6 +466,15 @@ pub async fn sign_package(
         return Err(refuse(
             "signatures-missing",
             format!("Signing request {} lacks signatures", request.code),
+        ));
+    }
+    // The approval binds the frozen EML/package/destination digests. The
+    // existing MIRU archive format still requires its independently trusted
+    // member document signatures. Never reinterpret a raw receipt as one.
+    if approvals.iter().any(|a| a.action_direct_proof.is_some()) {
+        return Err(refuse(
+            "official-artifact-certification-unavailable",
+            "Demo HSM approvals were recorded, but certified MIRU member signatures are unavailable; no package was sent.",
         ));
     }
     let (members, signatures) = package_members(approvals, loaded.sbeis.as_ref())?;
@@ -569,7 +597,7 @@ pub async fn transmission_send_check_bound(
     package: &MiruTransmissionPackageData,
     observed_archive_sha256: Option<&str>,
 ) -> Result<std::result::Result<TransmissionSendCheck, TransmissionRefusal>> {
-    let mode = signing_mode(hasura_transaction, tenant_id).await?;
+    let mode = signing_mode_for_event(hasura_transaction, tenant_id, election_event_id).await?;
     let request = match &package.signing_request {
         Some(signing) => {
             let id = Uuid::parse_str(&signing.id).context("Error reading the request id")?;
@@ -711,7 +739,12 @@ pub async fn transmission_send_check_bound(
             };
             expected.push((
                 BASE64.encode(signature),
-                public_key_pem(&approval.certificate_pem)?,
+                public_key_pem(
+                    approval
+                        .certificate_pem
+                        .as_deref()
+                        .context("EML approval has no certificate")?,
+                )?,
             ));
         }
         expected.sort();

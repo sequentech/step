@@ -44,10 +44,22 @@ pub enum ApplicationRejectReason {
     ALREADY_APPROVED,
     #[strum(to_string = "identity-not-verified")]
     IDENTITY_NOT_VERIFIED,
+    /// A registry voter matched, but some of the compared details differ,
+    /// so an officer reviews the enrollment.
+    #[strum(to_string = "details-differ")]
+    DETAILS_DIFFER,
     /// The applicant's email belongs to another voter, and Keycloak keeps
     /// emails unique.
     #[strum(to_string = "email-in-use")]
     EMAIL_IN_USE,
+    /// The applicant's mobile phone number belongs to another voter, and the
+    /// realm's duplicate identity policy rejects repeated phone numbers.
+    #[strum(to_string = "phone-in-use")]
+    PHONE_IN_USE,
+    /// The applicant's passport (ID card) number belongs to another voter,
+    /// and the realm's duplicate identity policy rejects repeated ones.
+    #[strum(to_string = "passport-in-use")]
+    PASSPORT_IN_USE,
     #[default]
     #[strum(to_string = "other")]
     OTHER, //mandatory comment

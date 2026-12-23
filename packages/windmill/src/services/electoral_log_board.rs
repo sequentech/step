@@ -14,9 +14,11 @@ use electoral_log::adapters::postgres::PostgresStore;
 use electoral_log::signer::{software, SharedSigner};
 use electoral_log::BoardClient;
 use sequent_core::ballot::ElectoralLogSignerPolicy;
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
-use tracing::instrument;
+use tracing::{instrument, warn};
 use voting_crypto::signing::{SigningKey, VerificationKey};
 
 pub fn get_protocol_manager_secret_path(board_name: &str) -> String {
@@ -104,18 +106,19 @@ pub async fn get_board_identity(
     election_event_id: Option<&str>,
     board_name: &str,
 ) -> Result<BoardIdentity> {
+    // A tenant log (no event) has the key it was made with.
+    let Some(event) = election_event_id else {
+        return tenant_log_identity(hasura_transaction, tenant_id, board_name)
+            .await?
+            .ok_or_else(|| anyhow!("audit board signing key not found"));
+    };
     let software_key = vault::read_secret(
         hasura_transaction,
         tenant_id,
-        election_event_id,
+        Some(event),
         &get_protocol_manager_secret_path(board_name),
     )
     .await?;
-    // Tenant logs (no event) are always the platform's own key.
-    let Some(event) = election_event_id else {
-        let contents = software_key.ok_or_else(|| anyhow!("audit board signing key not found"))?;
-        return Ok(BoardIdentity::Software(parse_signing_identity(&contents)?));
-    };
     let external: Option<electoral_log_signers::BoardKey> = vault::read_secret(
         hasura_transaction,
         tenant_id,
@@ -171,19 +174,35 @@ pub async fn get_board_signer(
 ) -> Result<SharedSigner> {
     match get_board_identity(hasura_transaction, tenant_id, election_event_id, board_name).await? {
         BoardIdentity::Software(key) => Ok(software(key)),
-        BoardIdentity::External(key) => {
-            let event =
-                election_event_id.ok_or_else(|| anyhow!("an external board needs its event"))?;
-            let signer = electoral_log_signers::installed()?
-                .board_signer(tenant_id, event, board_name, &key)?;
-            if signer.public_key()? != key.verification_key()? {
-                return Err(anyhow!(
-                    "the external signer's public key is not the board's recorded key (refused)"
-                ));
-            }
-            Ok(signer)
-        }
+        BoardIdentity::External(key) => external_signer(
+            tenant_id,
+            election_event_id.unwrap_or_default(),
+            board_name,
+            &key,
+        ),
     }
+}
+
+/// The installed external signer for exactly the recorded key of a board,
+/// whose event is empty for a tenant log.
+fn external_signer(
+    tenant_id: &str,
+    election_event_id: &str,
+    board_name: &str,
+    key: &electoral_log_signers::BoardKey,
+) -> Result<SharedSigner> {
+    let signer = electoral_log_signers::installed()?.board_signer(
+        tenant_id,
+        election_event_id,
+        board_name,
+        key,
+    )?;
+    if signer.public_key()? != key.verification_key()? {
+        return Err(anyhow!(
+            "the external signer's public key is not the board's recorded key (refused)"
+        ));
+    }
+    Ok(signer)
 }
 
 /// The board's public key, for verification: from the software key, or from
@@ -450,23 +469,69 @@ pub fn tenant_board(tenant_id: &str) -> Result<String> {
     Ok(get_tenant_board(tenant_id, &slug))
 }
 
-/// A tenant's log: its board and the system key that signs its entries.
+/// The environment variable that says who signs a tenant log when it is
+/// made: `software` (the default) or `external`
+/// ([`ElectoralLogSignerPolicy`]). A tenant log keeps the key it was made
+/// with.
+pub const TENANT_LOG_SIGNER_POLICY_ENV: &str = "ELECTORAL_LOG_TENANT_SIGNER_POLICY";
+
+/// The tenant logs' setting, read from `value`, the environment variable's:
+/// unset or empty is software, and anything but `software` or `external`
+/// is refused.
+pub fn tenant_log_signer_policy(value: Option<&str>) -> Result<ElectoralLogSignerPolicy> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(ElectoralLogSignerPolicy::SOFTWARE),
+        Some(value) => ElectoralLogSignerPolicy::from_str(value).map_err(|_| {
+            anyhow!("{TENANT_LOG_SIGNER_POLICY_ENV} is neither software nor external (refused)")
+        }),
+    }
+}
+
+/// The tenant logs' setting in this environment.
+pub fn configured_tenant_log_signer_policy() -> Result<ElectoralLogSignerPolicy> {
+    match std::env::var(TENANT_LOG_SIGNER_POLICY_ENV) {
+        Ok(value) => tenant_log_signer_policy(Some(&value)),
+        Err(std::env::VarError::NotPresent) => tenant_log_signer_policy(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(anyhow!(
+            "{TENANT_LOG_SIGNER_POLICY_ENV} is neither software nor external (refused)"
+        )),
+    }
+}
+
+/// A tenant's log: its board and the system signer of its entries, with that
+/// signer's public key.
 pub struct TenantLog {
     pub board: String,
-    pub system_key: SigningKey,
+    pub system: SharedSigner,
+    pub system_public_key: VerificationKey,
 }
 
 /// The tenant's log, created with its database, board and system key the
-/// first time. The key is saved in `hasura_transaction`: a caller that rolls
-/// back makes the next call generate it again, for a log that holds no entry
-/// signed with the lost one.
+/// first time, under the environment's setting
+/// ([`configured_tenant_log_signer_policy`]).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn ensure_tenant_log(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
 ) -> Result<TenantLog> {
+    let policy = configured_tenant_log_signer_policy()?;
+    ensure_tenant_log_as(hasura_transaction, tenant_id, policy).await
+}
+
+/// [`ensure_tenant_log`] under the setting `policy`, which only a log made
+/// now follows: a log keeps the key it was made with, since that key
+/// verifies all its entries. A software key is saved in
+/// `hasura_transaction`: a caller that rolls back makes the next call
+/// generate it again, for a log that holds no entry signed with the lost
+/// one. An external key is made by the installed signer, which returns the
+/// same key when asked again, and only its record is saved.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn ensure_tenant_log_as(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    policy: ElectoralLogSignerPolicy,
+) -> Result<TenantLog> {
     let board = tenant_board(tenant_id)?;
-    let path = get_protocol_manager_secret_path(&board);
     // Callers creating the same log take turns, so one key is saved.
     hasura_transaction
         .execute(
@@ -475,27 +540,131 @@ pub async fn ensure_tenant_log(
         )
         .await
         .context("Error taking the tenant log lock")?;
-    if let Some(contents) = vault::read_secret(hasura_transaction, tenant_id, None, &path).await? {
-        return Ok(TenantLog {
-            board,
-            system_key: parse_signing_identity(&contents)?,
-        });
+    if let Some(identity) = tenant_log_identity(hasura_transaction, tenant_id, &board).await? {
+        if policy == ElectoralLogSignerPolicy::EXTERNAL
+            && matches!(identity, BoardIdentity::Software(_))
+        {
+            warn_kept_software_key(tenant_id);
+        }
+        return tenant_log(tenant_id, board, identity);
     }
     get_event_databases()
         .await?
         .create_tenant(tenant_id)
         .await?;
     get_board_client().await?.create_board(&board).await?;
-    let system_key = SigningKey::generate()?;
-    #[derive(serde::Serialize)]
-    struct SigningIdentity {
-        signing_key: String,
+    let identity = match policy {
+        ElectoralLogSignerPolicy::SOFTWARE => {
+            let system_key = SigningKey::generate()?;
+            #[derive(serde::Serialize)]
+            struct SigningIdentity {
+                signing_key: String,
+            }
+            let identity = toml::to_string(&SigningIdentity {
+                signing_key: system_key.to_b64_string()?,
+            })?;
+            vault::save_secret(
+                hasura_transaction,
+                tenant_id,
+                None,
+                &get_protocol_manager_secret_path(&board),
+                &identity,
+            )
+            .await?;
+            BoardIdentity::Software(system_key)
+        }
+        ElectoralLogSignerPolicy::EXTERNAL => {
+            let key =
+                electoral_log_signers::installed()?.create_board_signer(tenant_id, "", &board)?;
+            key.verification_key()
+                .context("the external signer returned an unreadable public key")?;
+            key.check_origin(tenant_id, "", &board)
+                .context("the external signer returned a key made for another board")?;
+            vault::save_secret(
+                hasura_transaction,
+                tenant_id,
+                None,
+                &electoral_log_signers::board_key_path(&board),
+                &serde_json::to_string(&key)?,
+            )
+            .await?;
+            BoardIdentity::External(key)
+        }
+    };
+    tenant_log(tenant_id, board, identity)
+}
+
+/// A tenant log's key as it was recorded when the log was made: the
+/// software key, or the external key's record; `None` before then.
+async fn tenant_log_identity(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    board: &str,
+) -> Result<Option<BoardIdentity>> {
+    let software_key = vault::read_secret(
+        hasura_transaction,
+        tenant_id,
+        None,
+        &get_protocol_manager_secret_path(board),
+    )
+    .await?;
+    let external = vault::read_secret(
+        hasura_transaction,
+        tenant_id,
+        None,
+        &electoral_log_signers::board_key_path(board),
+    )
+    .await?;
+    match (software_key, external) {
+        (None, None) => Ok(None),
+        (Some(contents), None) => Ok(Some(BoardIdentity::Software(parse_signing_identity(
+            &contents,
+        )?))),
+        (None, Some(record)) => {
+            let key: electoral_log_signers::BoardKey = serde_json::from_str(&record)
+                .context("the tenant log's external key record is unreadable")?;
+            key.check_origin(tenant_id, "", board)?;
+            Ok(Some(BoardIdentity::External(key)))
+        }
+        (Some(_), Some(_)) => Err(anyhow!(
+            "the tenant log has both a software key and an external key's record (refused)"
+        )),
     }
-    let identity = toml::to_string(&SigningIdentity {
-        signing_key: system_key.to_b64_string()?,
-    })?;
-    vault::save_secret(hasura_transaction, tenant_id, None, &path, &identity).await?;
-    Ok(TenantLog { board, system_key })
+}
+
+/// The tenant log over its recorded key.
+fn tenant_log(tenant_id: &str, board: String, identity: BoardIdentity) -> Result<TenantLog> {
+    let (system, system_public_key) = match identity {
+        BoardIdentity::Software(key) => {
+            let public_key = VerificationKey::from_sk(&key)?;
+            (software(key), public_key)
+        }
+        BoardIdentity::External(key) => (
+            external_signer(tenant_id, "", &board, &key)?,
+            key.verification_key()?,
+        ),
+    };
+    Ok(TenantLog {
+        board,
+        system,
+        system_public_key,
+    })
+}
+
+/// Says once per process and tenant that the tenant's log keeps the software
+/// key it was made with although the setting is now external.
+fn warn_kept_software_key(tenant_id: &str) {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let first = WARNED
+        .lock()
+        .map(|mut warned| warned.insert(tenant_id.to_string()))
+        .unwrap_or(false);
+    if first {
+        warn!(
+            tenant_id,
+            "the tenant log keeps the software key it was made with: {TENANT_LOG_SIGNER_POLICY_ENV} is external, and a log's key is never replaced"
+        );
+    }
 }
 
 pub fn get_election_board(tenant_id: &str, election_id: &str, slug: &str) -> String {
@@ -509,4 +678,38 @@ pub fn get_election_board(tenant_id: &str, election_id: &str, slug: &str) -> Str
         .chars()
         .filter(|&c| c != '-')
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tenant_log_is_software_unless_the_setting_says_external() {
+        for value in [None, Some(""), Some(" \n"), Some("software")] {
+            assert_eq!(
+                tenant_log_signer_policy(value).unwrap(),
+                ElectoralLogSignerPolicy::SOFTWARE,
+                "{value:?}"
+            );
+        }
+        for value in ["external", " external\n"] {
+            assert_eq!(
+                tenant_log_signer_policy(Some(value)).unwrap(),
+                ElectoralLogSignerPolicy::EXTERNAL,
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_tenant_log_setting_is_refused() {
+        for value in ["External", "SOFTWARE", "hsm", "none", "software,external"] {
+            let error = tenant_log_signer_policy(Some(value))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("(refused)"), "{value}: {error}");
+            assert!(error.contains(TENANT_LOG_SIGNER_POLICY_ENV), "{error}");
+        }
+    }
 }

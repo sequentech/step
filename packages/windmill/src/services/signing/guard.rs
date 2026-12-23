@@ -13,7 +13,8 @@
 //! the trustee's route consumes the completed request ([`consume_gate`]).
 
 use super::log::SystemOutcome;
-use super::operational_policy::{signing_mode, OperationalSigningMode};
+use super::operational_policy::local_scope::{for_target, Target};
+use super::operational_policy::OperationalSigningMode;
 use super::operational_quorum::has_operational_quorum;
 use super::requests::{
     cancel_request, expire_request, is_overdue, is_the_trustee, read_request, relock,
@@ -65,8 +66,20 @@ impl RequestScope {
     /// Refuses a scope that doesn't fit the action's.
     fn check(&self, action: SigningAction) -> SigningResult<()> {
         let fits = match action.scope() {
+            // Opening voting event-wide is one request of the event: its
+            // subject lists the Posts it opens.
+            SigningScope::Post if action == SigningAction::OpenVoting => self.area_id.is_none(),
             SigningScope::Post | SigningScope::PostAndCountry => self.election_id.is_some(),
-            SigningScope::Event => self.election_id.is_none() && self.area_id.is_none(),
+            // A Post's own publication is a configuration version of that
+            // Post: its request carries the Post, so its permission label
+            // limits who signs it to the Post's officials. The same holds for
+            // the Design Publish of a Post's publication, which applies
+            // Publish's rule ([`SigningAction::rule_action`]).
+            SigningScope::Event => {
+                self.area_id.is_none()
+                    && (self.election_id.is_none()
+                        || action.rule_action() == SigningAction::ApproveConfiguration)
+            }
             SigningScope::Trustee => self.trustee_id.is_some(),
         };
         if fits {
@@ -100,7 +113,7 @@ pub struct GuardRequest {
 }
 
 /// What a guarded route answers instead of running the action.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SigningRequestSummary {
     pub id: Uuid,
     pub code: String,
@@ -164,19 +177,55 @@ pub async fn effective_rule(
     election_event_id: Uuid,
     action: SigningAction,
 ) -> anyhow::Result<SigningRule> {
-    let mode = signing_mode(hasura_transaction, tenant_id).await?;
-    let effective = get_signing_rule(hasura_transaction, tenant_id, election_event_id, action)
-        .await?
-        .map(|row| row.rule);
-    if mode == OperationalSigningMode::HsmRequired {
+    let mode = super::operational_policy::local_scope::event_action_mode(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+    )
+    .await?;
+    effective_rule_in_mode(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        action,
+        mode,
+    )
+    .await
+}
+
+// The rule remains event-wide; only its enforcement mode can be narrower.
+pub(super) async fn effective_rule_in_mode(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    action: SigningAction,
+    mode: OperationalSigningMode,
+) -> anyhow::Result<SigningRule> {
+    // Design Publish applies Publish's rule (requirement, signatures,
+    // requester signing, expiry) under its own action.
+    let rule_action = action.rule_action();
+    let effective = get_signing_rule(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        rule_action,
+    )
+    .await?
+    .map(|row| row.rule);
+    let mut rule = if mode == OperationalSigningMode::HsmRequired {
         let rule = effective
             .filter(SigningRule::is_required)
-            .with_context(|| format!("Hardware signing needs a required rule for {action}."))?;
+            .with_context(|| {
+                format!("Server-managed signing needs a required rule for {rule_action}.")
+            })?;
         rule.validate()
-            .context("Invalid required hardware signing rule")?;
-        return Ok(rule);
-    }
-    Ok(effective.unwrap_or_else(|| SigningRule::default_for(action)))
+            .context("Invalid required server-managed signing rule")?;
+        rule
+    } else {
+        effective.unwrap_or_else(|| SigningRule::default_for(rule_action))
+    };
+    rule.action = action;
+    Ok(rule)
 }
 
 /// [`guard_at`] now.
@@ -204,23 +253,34 @@ pub async fn guard_at(
 ) -> SigningResult<GuardOutcome> {
     let scope = &request.scope;
     scope.check(request.action)?;
-    // Most actions need no signatures: read the rule without the lock.
-    let rule = effective_rule(
+    // Hold policy through this guard AND the enclosing route's direct effect.
+    let (mode, _latch) = for_target(
         hasura_transaction,
         scope.tenant_id,
         scope.election_event_id,
         request.action,
+        Target::Intent(scope.election_id, scope.area_id, &request.subject),
+    )
+    .await
+    .context("Resolve action signing policy")?;
+    let rule = effective_rule_in_mode(
+        hasura_transaction,
+        scope.tenant_id,
+        scope.election_event_id,
+        request.action,
+        mode,
     )
     .await?;
     if !rule.is_required() {
         return Ok(GuardOutcome::Proceed);
     }
     lock_signing_event(hasura_transaction, scope.tenant_id, scope.election_event_id).await?;
-    let rule = effective_rule(
+    let rule = effective_rule_in_mode(
         hasura_transaction,
         scope.tenant_id,
         scope.election_event_id,
         request.action,
+        mode,
     )
     .await?;
     if !rule.is_required() {
@@ -420,6 +480,9 @@ pub async fn guard_at(
             &waiting,
         )));
     };
+    #[cfg(feature = "comelec-demo-direct-hsm")]
+    super::direct_multi_event::bind(hasura_transaction, &created, _latch).await?;
+
     stage_request_step(
         hasura_transaction,
         &created,
@@ -460,10 +523,10 @@ pub async fn consume_gate(
     request_id: Uuid,
     expected_subject: &Value,
 ) -> SigningResult<SigningRequestRow> {
-    let mode = signing_mode(hasura_transaction, tenant_id)
+    let found = read_request(hasura_transaction, tenant_id, request_id).await?;
+    let mode = super::operational_policy::request_signing_mode(hasura_transaction, &found)
         .await
         .context("Operational signing policy unavailable")?;
-    let found = read_request(hasura_transaction, tenant_id, request_id).await?;
     if found.election_event_id != election_event_id || found.action != action {
         return Err(SigningError::NotFound(
             "There is no such signing request.".into(),
@@ -487,6 +550,13 @@ pub async fn consume_gate(
         request.id,
     )
     .await?;
+    if mode == OperationalSigningMode::LegacyP12
+        && approvals.iter().any(SigningApprovalRow::is_direct_demo)
+    {
+        return Err(SigningError::Forbidden(
+            "This trustee proof has no active direct HSM scope.".into(),
+        ));
+    }
     if !approvals
         .iter()
         .any(|approval| approval.user_id == caller.user_id)
@@ -516,7 +586,7 @@ pub async fn consume_gate(
         .await?
         {
             return Err(SigningError::Forbidden(
-                "This trustee request lacks an applied hardware signing quorum.".into(),
+                "This trustee request lacks an applied server-managed signing quorum.".into(),
             ));
         }
     }
@@ -550,4 +620,66 @@ pub async fn consume_gate(
     )
     .await?;
     Ok(executed)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn scope(election_id: Option<Uuid>, area_id: Option<Uuid>) -> RequestScope {
+        RequestScope {
+            tenant_id: Uuid::nil(),
+            election_event_id: Uuid::nil(),
+            election_id,
+            area_id,
+            trustee_id: None,
+            subject_key: None,
+        }
+    }
+
+    #[test]
+    fn a_configuration_version_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None)
+            .check(SigningAction::ApproveConfiguration)
+            .is_ok());
+        assert!(scope(post, None)
+            .check(SigningAction::ApproveConfiguration)
+            .is_ok());
+        assert!(scope(post, Some(Uuid::new_v4()))
+            .check(SigningAction::ApproveConfiguration)
+            .is_err());
+    }
+
+    #[test]
+    fn a_design_publication_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, Some(Uuid::new_v4()))
+            .check(SigningAction::PublishDesign)
+            .is_err());
+    }
+
+    #[test]
+    fn opening_voting_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None).check(SigningAction::OpenVoting).is_ok());
+        assert!(scope(post, None).check(SigningAction::OpenVoting).is_ok());
+        assert!(scope(None, Some(Uuid::new_v4()))
+            .check(SigningAction::OpenVoting)
+            .is_err());
+    }
+
+    #[test]
+    fn a_post_action_still_needs_its_post() {
+        assert!(scope(None, None).check(SigningAction::CloseVoting).is_err());
+        assert!(scope(Some(Uuid::new_v4()), None)
+            .check(SigningAction::CloseVoting)
+            .is_ok());
+    }
 }

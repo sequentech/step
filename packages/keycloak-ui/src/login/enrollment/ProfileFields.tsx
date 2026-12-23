@@ -11,6 +11,7 @@ import type {I18n} from "../i18n"
 import type {KcContext} from "../KcContext"
 import {ScriptKind, loadScript} from "./assets"
 import PhoneField from "./PhoneField"
+import {keepRequiredVisible} from "./requiredVisibility"
 import {
     annotation,
     fieldToggles,
@@ -105,6 +106,15 @@ export function useProfileForm(params: {
         [attributes, setValues]
     )
     return {kcContext, i18n, attributes, locked, values, toggles, filters, setValues, setFilter}
+}
+
+/** The form with a field, and its confirmation, required by the voter's other choices. */
+export function withRequired(form: ProfileForm, name: string): ProfileForm {
+    const toggles = {...form.toggles}
+    for (const id of [name, `${name}-confirm`]) {
+        toggles[id] = {...toggles[id], required: true}
+    }
+    return {...form, toggles}
 }
 
 export function optionLabel(attribute: Attribute, option: string, i18n: I18n): string {
@@ -391,8 +401,15 @@ function ProfileField({
     const required = form.toggles[name]?.required ?? attribute.required
     const input = {attribute, name, form, required, invalid, describedBy}
     const values = form.values[name] ?? []
+    // A required field never depends on the realm's CSS to be on screen.
+    const keepVisible = useCallback(
+        (block: HTMLDivElement | null) => {
+            if (block !== null) keepRequiredVisible(block, required)
+        },
+        [required]
+    )
     return (
-        <div>
+        <div ref={keepVisible} data-field={name}>
             {choices ? (
                 <span id={`${name}-label`} className="auth-field-label">
                     {label}

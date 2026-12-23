@@ -70,6 +70,7 @@ use deadpool_postgres::{Client, Transaction};
 use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::{PublicKeyDerB64, TenantIdString};
 use electoral_log::messages::statement::StatementBody;
+use electoral_log::signer::SharedSigner;
 use electoral_log::{ElectoralLogMessage, LogEntry};
 use tokio_postgres::GenericClient;
 use tracing::{error, info, warn};
@@ -212,13 +213,13 @@ pub async fn unrelayed_rows<C: GenericClient + Sync>(
 /// The announcement of an administrator's key, signed with the tenant log's
 /// system key, as `ElectoralLog::post_admin_pk` makes it: its record bytes.
 pub fn admin_key_announcement(
-    tenant_log_key: &voting_crypto::signing::SigningKey,
+    tenant_log_signer: &SharedSigner,
     tenant_id: &str,
     user_id: &str,
     username: Option<String>,
     public_key: &str,
 ) -> Result<Vec<u8>> {
-    let sd = SigningData::new(tenant_log_key.clone(), "", tenant_log_key.clone());
+    let sd = SigningData::with_signers(tenant_log_signer.clone(), "", tenant_log_signer.clone());
     let message = Message::admin_public_key_message(
         TenantIdString(tenant_id.to_string()),
         Some(user_id.to_string()),
@@ -520,7 +521,7 @@ async fn forward_announcement(
         tx.commit().await.context("Error keeping the tenant log")?;
         tenant_log
     };
-    let system_pk = VerificationKey::from_sk(&tenant_log.system_key)?;
+    let system_pk = tenant_log.system_public_key;
     let message = checked_announcement(
         announcement,
         &statement.tenant_id,
@@ -770,7 +771,14 @@ mod tests {
         let system = SigningKey::generate().unwrap();
         let other = SigningKey::generate().unwrap();
         let system_pk = VerificationKey::from_sk(&system).unwrap();
-        let bytes = admin_key_announcement(&system, TENANT, "admin-id", None, "QUJD").unwrap();
+        let bytes = admin_key_announcement(
+            &electoral_log::signer::software(system),
+            TENANT,
+            "admin-id",
+            None,
+            "QUJD",
+        )
+        .unwrap();
         checked_announcement(&bytes, TENANT, "admin-id", "QUJD", &system_pk).unwrap();
         // Another user, key or tenant than the entry's.
         assert!(checked_announcement(&bytes, TENANT, "other", "QUJD", &system_pk).is_err());
@@ -779,7 +787,14 @@ mod tests {
             checked_announcement(&bytes, "another-tenant", "admin-id", "QUJD", &system_pk).is_err()
         );
         // Signed by another key than the tenant log's.
-        let foreign = admin_key_announcement(&other, TENANT, "admin-id", None, "QUJD").unwrap();
+        let foreign = admin_key_announcement(
+            &electoral_log::signer::software(other),
+            TENANT,
+            "admin-id",
+            None,
+            "QUJD",
+        )
+        .unwrap();
         assert!(checked_announcement(&foreign, TENANT, "admin-id", "QUJD", &system_pk).is_err());
         assert!(checked_announcement(b"junk", TENANT, "admin-id", "QUJD", &system_pk).is_err());
     }
@@ -1300,8 +1315,14 @@ mod db_tests {
         let board = format!("test-relay-{}", uuid::Uuid::new_v4());
         store.create_board(&board).await.unwrap();
         let key = SigningKey::generate().unwrap();
-        let bytes =
-            admin_key_announcement(&key, TENANT_FOR_BOARD, "admin-id", None, "QUJD").unwrap();
+        let bytes = admin_key_announcement(
+            &electoral_log::signer::software(key),
+            TENANT_FOR_BOARD,
+            "admin-id",
+            None,
+            "QUJD",
+        )
+        .unwrap();
         let message = Message::record_deserialize(&bytes).unwrap();
         let entry = LogEntry {
             delivery_id: "pending:enrollment-windows:once".to_string(),

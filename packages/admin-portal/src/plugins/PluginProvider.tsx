@@ -13,13 +13,26 @@ import {ApolloError, useApolloClient} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
-import {EXECUTE_PLUGIN, SET_PLUGIN_STATE, TENANT_PLUGINS} from "@/queries/PluginPlatform"
+import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
 import {
+    EXECUTE_PLUGIN,
+    IMPORT_PROJECT_SCHEDULE,
+    LATEST_APPLIED_PACKAGE,
+    PREVIEW_PROJECT_SCHEDULE_IMPORT,
+    SET_PLUGIN_STATE,
+    TENANT_PLUGINS,
+} from "@/queries/PluginPlatform"
+import {
+    AppliedPackage,
+    AppliedPackageRow,
+    PackageScheduleMode,
+    PackageScheduleRequest,
     PluginErrorCode,
     PluginRequestError,
     PluginState,
     TenantPlugin,
     errorMessage,
+    latestApplied,
 } from "./contracts"
 
 interface PluginContextValue {
@@ -30,6 +43,9 @@ interface PluginContextValue {
     refresh: () => Promise<void>
     setState: (plugin: TenantPlugin, state: PluginState) => Promise<void>
     execute: <T>(id: string, operation: string, data: Record<string, unknown>) => Promise<T>
+    uploadDocument: (file: File) => Promise<string>
+    packageSchedule: <T>(mode: PackageScheduleMode, request: PackageScheduleRequest) => Promise<T>
+    appliedPackage: () => Promise<AppliedPackage | null>
 }
 
 const unavailable = async (): Promise<never> => {
@@ -43,6 +59,9 @@ const PluginContext = createContext<PluginContextValue>({
     refresh: unavailable,
     setState: unavailable,
     execute: unavailable,
+    uploadDocument: unavailable,
+    packageSchedule: unavailable,
+    appliedPackage: unavailable,
 })
 export const usePlugins = (): PluginContextValue => useContext(PluginContext)
 
@@ -131,6 +150,80 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
         [client, scope, t]
     )
 
+    const uploadDocument = useCallback(
+        async (file: File): Promise<string> => {
+            if (!scope) throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+            let upload
+            try {
+                const response = await client.mutate<{
+                    get_upload_url: {url: string; document_id: string}
+                }>({
+                    mutation: GET_UPLOAD_URL,
+                    variables: {
+                        name: file.name,
+                        media_type: file.type || "application/zip",
+                        size: file.size,
+                        is_public: false,
+                    },
+                })
+                upload = response.data?.get_upload_url
+            } catch (cause) {
+                throw pluginError(cause)
+            }
+            if (!upload?.url)
+                throw new PluginRequestError("Missing upload URL", PluginErrorCode.Unavailable)
+            const stored = await fetch(upload.url, {
+                method: "PUT",
+                headers: {"Content-Type": file.type || "application/zip"},
+                body: file,
+            })
+            if (!stored.ok) {
+                throw new PluginRequestError(
+                    t("projects.package.uploadFailed"),
+                    PluginErrorCode.Unavailable
+                )
+            }
+            if (scope !== currentScope.current) {
+                throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+            }
+            return upload.document_id
+        },
+        [client, scope, t]
+    )
+
+    const packageSchedule = useCallback(
+        async <T,>(mode: PackageScheduleMode, request: PackageScheduleRequest): Promise<T> => {
+            if (!scope) throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+            const preview = mode === PackageScheduleMode.Preview
+            let response
+            try {
+                response = await client.mutate<Record<string, {data: T}>>({
+                    mutation: preview ? PREVIEW_PROJECT_SCHEDULE_IMPORT : IMPORT_PROJECT_SCHEDULE,
+                    // Only these fields: an upload's document or an applied
+                    // package's receipt; the server reads everything else
+                    // from the verified package.
+                    variables: {
+                        document_id: request.document_id,
+                        applied_task_id: request.applied_task_id,
+                        name: request.name,
+                        timezone: request.timezone,
+                    },
+                })
+            } catch (cause) {
+                throw pluginError(cause)
+            }
+            if (scope !== currentScope.current) {
+                throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+            }
+            const field = preview ? "preview_project_schedule_import" : "import_project_schedule"
+            const data = response.data?.[field]
+            if (!data)
+                throw new PluginRequestError("Empty plugin response", PluginErrorCode.Unavailable)
+            return data.data
+        },
+        [client, scope, t]
+    )
+
     const setState = useCallback(
         async (plugin: TenantPlugin, next: PluginState): Promise<void> => {
             if (!scope) throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
@@ -153,6 +246,27 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
         [client, refresh, scope, t, updateTokenAndPermissionLabels]
     )
 
+    const appliedPackage = useCallback(async (): Promise<AppliedPackage | null> => {
+        if (!scope) throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+        let rows: AppliedPackageRow[]
+        try {
+            const response = await client.query<{
+                sequent_backend_tasks_execution: AppliedPackageRow[]
+            }>({
+                query: LATEST_APPLIED_PACKAGE,
+                variables: {tenantId: scope},
+                fetchPolicy: "network-only",
+            })
+            rows = response.data?.sequent_backend_tasks_execution ?? []
+        } catch (cause) {
+            throw pluginError(cause)
+        }
+        if (scope !== currentScope.current) {
+            throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+        }
+        return latestApplied(rows)
+    }, [client, scope, t])
+
     const can = useCallback(
         (permission: string) => Boolean(scope) && hasRole(permission),
         [hasRole, scope]
@@ -166,9 +280,25 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
             can,
             refresh,
             execute,
+            uploadDocument,
+            packageSchedule,
+            appliedPackage,
             setState,
         }),
-        [can, error, execute, loading, refresh, result, scope, setState, t]
+        [
+            appliedPackage,
+            can,
+            error,
+            execute,
+            loading,
+            packageSchedule,
+            refresh,
+            result,
+            scope,
+            setState,
+            t,
+            uploadDocument,
+        ]
     )
     return <PluginContext.Provider value={value}>{children}</PluginContext.Provider>
 }

@@ -194,6 +194,15 @@ impl ElectoralLogAdminContext {
             area_id: claims.hasura_claims.area_id.clone(),
         }
     }
+
+    /// The admin as the actor of the audit entries their request writes.
+    pub fn audit_actor(&self) -> crate::services::audit_log::AuditActor {
+        crate::services::audit_log::AuditActor {
+            user_id: Some(self.user_id.clone()),
+            username: self.username.clone(),
+            role: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -245,6 +254,29 @@ fn voter_password_change_body(
         },
     })
     .context("Failed to serialize voter password-change electoral-log details")
+}
+
+/// Event type of the entry naming the ballots discarded when an admin disables a
+/// voter.
+const VOTER_BALLOTS_DISCARD_EVENT_TYPE: &str = "DISCARD_BALLOTS: VOTER_DISABLED";
+/// Prefix of the delivery IDs of ballot-discard entries.
+const VOTER_BALLOTS_DISCARD_DELIVERY_PREFIX: &str = "voter-ballots-discard:";
+
+/// The details of a ballot-discard entry: the voter, the admin who disabled the
+/// voter and every discarded ballot.
+fn voter_ballots_discard_body(
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    cast_vote_ids: &[String],
+) -> String {
+    serde_json::json!({
+        "action": "voter_ballots_discarded",
+        "voter": {"user_id": voter_id, "username": voter_username},
+        "initiated_by": {"user_id": admin.user_id, "username": admin.username},
+        "cast_vote_ids": cast_vote_ids,
+    })
+    .to_string()
 }
 
 /// A signed voter password-change log entry that can be persisted after the
@@ -1208,8 +1240,8 @@ impl ElectoralLog {
         // after any failed announcement).
         let scope = crate::services::electoral_log_deferral::scope_key(tenant_id, "");
         let admission = ScopeAdmission::admit(&scope).await?;
-        let system_sk = tenant_log.system_key.clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let system = tenant_log.system.clone();
+        let sd = SigningData::with_signers(system.clone(), "", system);
 
         let message = Message::admin_public_key_message(
             TenantIdString(tenant_id.to_string()),
@@ -2102,6 +2134,32 @@ impl ElectoralLog {
         Ok(board_message)
     }
 
+    /// The entry naming the ballots discarded when `admin` disabled the voter,
+    /// signed by this log's sender. The caller appends it in the transaction of the
+    /// discard, so that both commit or roll back together.
+    pub fn voter_ballots_discard_entry(
+        &self,
+        election_event_id: &str,
+        voter_id: &str,
+        voter_username: Option<&str>,
+        admin: &ElectoralLogAdminContext,
+        cast_vote_ids: &[String],
+    ) -> Result<LogEntry> {
+        self.build_keycloak_event_message(
+            election_event_id.to_string(),
+            VOTER_BALLOTS_DISCARD_EVENT_TYPE.to_string(),
+            voter_ballots_discard_body(voter_id, voter_username, admin, cast_vote_ids),
+            Some(voter_id.to_string()),
+            voter_username.map(str::to_string),
+            None,
+        )
+        .map(|message| LogEntry {
+            delivery_id: format!("{VOTER_BALLOTS_DISCARD_DELIVERY_PREFIX}{}", Uuid::new_v4()),
+            message,
+        })
+        .context("Failed to build the voter ballot-discard electoral-log entry")
+    }
+
     /// Builds a send-template message and returns the resulting ElectoralLogMessage.
     pub fn build_send_template_message(
         &self,
@@ -2183,6 +2241,9 @@ pub enum OrderField {
     Channel,
     /// Filter only: messages sent to voters with this attempt outcome.
     Outcome,
+    /// Filter only: entries whose message holds this reference code, such
+    /// as the Scanovate attempt id a voter's error page shows.
+    Reference,
 }
 
 impl OrderField {
@@ -2196,8 +2257,29 @@ impl OrderField {
                 | OrderField::StatementTimestampTo
                 | OrderField::Channel
                 | OrderField::Outcome
+                | OrderField::Reference
         )
     }
+}
+
+/// The longest reference code the Logs tab searches for.
+pub const MAX_REFERENCE_LENGTH: usize = 64;
+
+/// A reference code to search the messages for, trimmed: letters, digits
+/// and `-`, at most `MAX_REFERENCE_LENGTH` long. `None` when empty.
+pub fn normalize_reference_filter(value: &str) -> Result<Option<String>> {
+    let reference = value.trim();
+    if reference.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        reference.len() <= MAX_REFERENCE_LENGTH
+            && reference
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        "Incorrect reference code: it must be letters, digits and '-', at most {MAX_REFERENCE_LENGTH}"
+    );
+    Ok(Some(reference.to_string()))
 }
 
 /// The start of the minute of a Unix time in seconds. Every zone's offset is
@@ -2428,6 +2510,11 @@ impl GetElectoralLogBody {
                                 SqlCompOperators::Equal,
                                 wanted,
                             ));
+                        }
+                    }
+                    OrderField::Reference => {
+                        if let Some(reference) = normalize_reference_filter(value)? {
+                            query.filters.push(Filter::MessageContains(reference));
                         }
                     }
                     OrderField::Description | OrderField::Message => {}
@@ -2997,6 +3084,65 @@ mod password_change_tests {
 }
 
 #[cfg(test)]
+mod voter_ballots_discard_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: Some("admin".to_string()),
+            authorized_election_ids: None,
+            area_id: None,
+        }
+    }
+
+    #[test]
+    fn the_discard_body_names_the_voter_the_admin_and_every_discarded_ballot() {
+        let ids = vec!["ballot-1".to_string(), "ballot-2".to_string()];
+        let body = voter_ballots_discard_body("voter-id", Some("voter"), &admin(), &ids);
+        let body: serde_json::Value = serde_json::from_str(&body).expect("JSON body");
+
+        assert_eq!(
+            body,
+            json!({
+                "action": "voter_ballots_discarded",
+                "voter": {"user_id": "voter-id", "username": "voter"},
+                "initiated_by": {"user_id": "admin-id", "username": "admin"},
+                "cast_vote_ids": ["ballot-1", "ballot-2"],
+            })
+        );
+    }
+
+    #[test]
+    fn the_discard_entry_is_a_signed_keycloak_event_about_the_voter() {
+        let key = SigningKey::generate().expect("signing key");
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let ids = vec!["ballot-1".to_string()];
+        let entry = log
+            .voter_ballots_discard_entry("event-id", "voter-id", Some("voter"), &admin(), &ids)
+            .expect("entry");
+
+        assert!(entry
+            .delivery_id
+            .starts_with(VOTER_BALLOTS_DISCARD_DELIVERY_PREFIX));
+        assert_eq!(entry.message.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(entry.message.username.as_deref(), Some("voter"));
+        let message = Message::record_deserialize(&entry.message.message).expect("message");
+        message
+            .verify(&VerificationKey::from_sk(&key).expect("verification key"))
+            .expect("signature");
+        let StatementBody::KeycloakUserEvent(details, event_type) = &message.statement.body else {
+            panic!("not a Keycloak user event: {:?}", message.statement.body);
+        };
+        assert_eq!(event_type.0, VOTER_BALLOTS_DISCARD_EVENT_TYPE);
+        let details: serde_json::Value = serde_json::from_str(&details.0).expect("details");
+        assert_eq!(details["cast_vote_ids"], json!(["ballot-1"]));
+        assert_eq!(details["initiated_by"]["user_id"], "admin-id");
+    }
+}
+
+#[cfg(test)]
 mod voter_secret_attribute_audit_tests {
     use super::*;
 
@@ -3452,7 +3598,10 @@ mod range_filter_tests {
                 Filter::Number(column, comparison, value) => {
                     Some((column.to_string(), comparison.to_string(), value))
                 }
-                Filter::Text(..) | Filter::ElectionScope(..) => None,
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::ElectionScope(..)
+                | Filter::MessageContains(..) => None,
             })
             .collect();
         filters.sort();
@@ -3809,7 +3958,10 @@ mod permitted_election_tests {
             .into_iter()
             .filter_map(|filter| match filter {
                 Filter::ElectionScope(elections) => Some(elections),
-                Filter::Text(..) | Filter::Number(..) => None,
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::Number(..)
+                | Filter::MessageContains(..) => None,
             })
             .collect()
     }
@@ -4045,5 +4197,94 @@ mod ordering_gate_tests {
             Some("tenant-1/event-1"),
             "an existing scope is kept"
         );
+    }
+}
+
+#[cfg(test)]
+mod reference_filter_tests {
+    use super::*;
+
+    const REFERENCE: &str = "f49664d6-28b0-47ef-a9b4-88f9899bb469";
+
+    fn body(reference: &str) -> GetElectoralLogBody {
+        GetElectoralLogBody {
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            filter: Some(HashMap::from([(
+                OrderField::Reference,
+                reference.to_string(),
+            )])),
+            ..Default::default()
+        }
+    }
+
+    fn message_filters(body: &GetElectoralLogBody) -> Vec<String> {
+        body.as_query_within(&PgConfig::default())
+            .unwrap()
+            .filters
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Filter::MessageContains(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reference_becomes_a_message_filter() {
+        let parsed: GetElectoralLogBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "election_event_id": "event",
+            "filter": {"reference": format!("  {REFERENCE} ")},
+        }))
+        .unwrap();
+        assert_eq!(message_filters(&parsed), [REFERENCE]);
+        assert!(!OrderField::Reference.is_column());
+    }
+
+    #[test]
+    fn an_empty_reference_filters_nothing() {
+        assert!(message_filters(&body("  ")).is_empty());
+    }
+
+    #[test]
+    fn a_reference_with_other_characters_or_too_long_is_refused() {
+        for bad in ["a%b", "a_b", "x' OR 1=1 --", "ref code", &"a".repeat(65)] {
+            assert!(
+                body(bad).as_query_within(&PgConfig::default()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(body(&"a".repeat(64))
+            .as_query_within(&PgConfig::default())
+            .is_ok());
+    }
+
+    /// The Scanovate failure is logged as a KeycloakUserEvent whose stored
+    /// message holds the attempt id, which the filter searches for.
+    #[test]
+    fn a_keycloak_user_event_stores_the_reference_in_its_message() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let error = serde_json::json!({
+            "error": "scanovate_verification_failed",
+            "scanovate_attempt_id": REFERENCE,
+        })
+        .to_string();
+        let stored = log
+            .build_keycloak_event_message(
+                "event".into(),
+                "REGISTER_ERROR".into(),
+                error,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let needle = REFERENCE.as_bytes();
+        assert!(stored
+            .message
+            .windows(needle.len())
+            .any(|window| window == needle));
     }
 }

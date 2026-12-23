@@ -121,6 +121,15 @@
         "attributes": {}
       },
       {
+        "id": "78f0f232-34af-484b-afb4-f4d404148a7b",
+        "name": "monitoring-helpdesk-write",
+        "description": "Record helpdesk issues and change their status",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "7ef827ec-e625-4199-a8c0-c964b853ad72",
         "name": "readiness-check",
         "description": "Verify election readiness",
@@ -139,6 +148,13 @@
       {
         "name": "voter-pseudonym-resolve",
         "description": "Resolve a voter pseudonym with an audited reason",
+        "composite": false,
+        "clientRole": false,
+        "attributes": {}
+      },
+      {
+        "name": "tenant-reset",
+        "description": "Reset the tenant to before its first configuration package",
         "composite": false,
         "clientRole": false,
         "attributes": {}
@@ -1361,6 +1377,15 @@
         "attributes": {}
       },
       {
+        "id": "f53ccd27-af29-47ae-ae3a-dd5fb297f6d8",
+        "name": "publish-election-write",
+        "description": "Publish an Election",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "ee80dcde-cda1-4019-9ce6-409fa40cac01",
         "name": "publish-results-write",
         "description": "",
@@ -1793,6 +1818,15 @@
         "attributes": {}
       },
       {
+        "id": "a15ca9ce-e9e6-4b79-8dd6-bb4c84b2ae8f",
+        "name": "trustee-keys-register",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "e83ea1a6-dd74-4e8c-91ce-44c601d86db3",
         "name": "trustee-read",
         "description": "",
@@ -2189,6 +2223,15 @@
         "attributes": {}
       },
       {
+        "id": "7fca47e2-2788-4303-b5cb-35c9c4c65452",
+        "name": "sign-generate-vvpat",
+        "description": "Sign: generate the VVPAT",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "616bc880-482d-4931-a7fc-c423e23c9e20",
         "name": "sign-transmit-results",
         "description": "Sign: transmit results",
@@ -2200,7 +2243,16 @@
       {
         "id": "ae185642-2645-44bf-aa8f-760f1aeb761b",
         "name": "sign-approve-voter",
-        "description": "Sign: approve a voter manually",
+        "description": "Sign: approve an enrollment application",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
+        "id": "0843453f-d335-5e54-ac40-47c511bafdda",
+        "name": "sign-authorize-manual-verification",
+        "description": "Sign: authorize manual identity verification",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
@@ -2210,6 +2262,15 @@
         "id": "54f02edf-d913-4b1c-906f-8a49d3b558b3",
         "name": "sign-approve-configuration",
         "description": "Sign: approve a configuration version",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
+        "id": "e6f3597f-805c-5270-b9be-b1309b1c33f1",
+        "name": "sign-change-signing-rules",
+        "description": "Sign: change the protected actions settings",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
@@ -2689,8 +2750,10 @@
         "admin-dashboard-view",
         "monitoring-view",
         "monitoring-configure",
+        "monitoring-helpdesk-write",
         "approval-matrix-write",
         "readiness-check",
+        "tenant-reset",
         "messaging-account-read",
         "messaging-account-write",
         "messaging-config-write",
@@ -2764,6 +2827,7 @@
         "election-event-scheduled-tab",
         "election-type-write",
         "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "tasks-read",
         "support-material-read",
@@ -2862,9 +2926,12 @@
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
+        "sign-authorize-manual-verification",
         "sign-approve-configuration",
+        "sign-change-signing-rules",
         "sign-key-ceremony",
         "sign-tally-key"
       ],
@@ -2880,7 +2947,7 @@
         "document-download",
         "document-read",
         "election-event-publish-tab",
-        "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "election-event-read",
         "publish-read",
@@ -2896,6 +2963,8 @@
       "attributes": {},
       "realmRoles": [
         "default-roles-electoral-process",
+        "admin-dashboard-view",
+        "miru-create",
         "election-dashboard-tab",
         "communication-template-write",
         "miru-download",
@@ -2915,6 +2984,7 @@
         "tenant-read",
         "report-read",
         "election-event-tally-tab",
+        "election-event-tally-back-button",
         "election-event-reports-tab",
         "tally-start",
         "admin-user",
@@ -2931,7 +3001,7 @@
         "election-voters-tab",
         "notification-write",
         "keys-read",
-        "publish-write",
+        "publish-election-write",
         "communication-template-read",
         "election-publish-tab",
         "document-read",
@@ -2953,8 +3023,10 @@
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
+        "sign-approve-configuration",
         "publish-start-voting",
         "publish-stop-voting"
       ],
@@ -3029,7 +3101,7 @@
         "voter-secret-attribute-write",
         "tenant-create",
         "election-type-write",
-        "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "support-material-read",
         "communication-template-read",
@@ -3881,7 +3953,8 @@
         "address",
         "phone",
         "offline_access",
-        "microprofile-jwt"
+        "microprofile-jwt",
+        "trustee-keys"
       ]
     },
     {
@@ -5111,6 +5184,49 @@
           }
         }
       ]
+    },
+    {
+      "id": "5c1267f3-b6a8-4232-9802-b7e55390980f",
+      "name": "trustee-keys",
+      "description": "Step-up sign-in of a trustee's member that opens the trustee's sealed keys",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "fbed819b-83ad-4086-90d1-cbd23794c352",
+          "name": "sequent-trustee-keys audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "sequent-trustee-keys",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "id": "06168ebd-e2a6-4ab8-a4e8-1a8f62384429",
+          "name": "tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "user.attribute": "tenant-id",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "tenant-id",
+            "jsonType.label": "String"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -5799,7 +5915,42 @@
           "userSetupAllowed": false
         },
         {
-          "authenticator": "auth-password-form",
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "id": "62189a81-7af5-40b4-846b-734318531988",
+      "alias": "advanced / gold-mfa condition",
+      "description": "",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorConfig": "gold-mfa",
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 0,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
           "requirement": "REQUIRED",
           "priority": 1,
@@ -6340,6 +6491,14 @@
           "autheticatorFlow": true,
           "flowAlias": "advanced / gold condition",
           "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 22,
+          "autheticatorFlow": true,
+          "flowAlias": "advanced / gold-mfa condition",
+          "userSetupAllowed": false
         }
       ]
     },
@@ -6451,6 +6610,14 @@
       "alias": "gold",
       "config": {
         "loa-condition-level": "2",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "id": "ff9fe402-4d70-4dbd-afcb-539077aefe68",
+      "alias": "gold-mfa",
+      "config": {
+        "loa-condition-level": "3",
         "loa-max-age": "0"
       }
     },
@@ -6713,7 +6880,7 @@
     "parRequestUriLifespan": "60",
     "clientSessionMaxLifespan": "0",
     "frontendUrl": "",
-    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\"}"
+    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\",\"gold-mfa\":\"2\"}"
   },
   "keycloakVersion": "24.0.5",
   "userManagedAccessAllowed": false,

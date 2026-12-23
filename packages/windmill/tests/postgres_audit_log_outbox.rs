@@ -200,7 +200,7 @@ fn a_tenant_change_is_signed_and_posted_once_to_the_tenant_log() {
             .await
             .unwrap();
         transaction.commit().await.unwrap();
-        let system = VerificationKey::from_sk(&log.system_key).unwrap();
+        let system = log.system_public_key;
         message.verify(&system).unwrap();
         assert_ne!(
             message.sender.pk.to_b64_string().unwrap(),

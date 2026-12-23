@@ -123,6 +123,7 @@ fn signed_package(reports: Vec<ReportSetting>) -> Vec<u8> {
         ballot_design_digest_algorithm: Default::default(),
         ballot_designs: Vec::new(),
         reports,
+        companion_events: Vec::new(),
     };
     let mut manifest = Manifest {
         format: ManifestFormat::V1,
@@ -255,6 +256,7 @@ fn setting(
         copies,
         template: Some("design".to_string()),
         template_sha256: Some(sha256_hex(template.as_bytes())),
+        election: None,
     }
 }
 
@@ -776,6 +778,7 @@ async fn the_tally_refuses_a_template_the_configuration_did_not_approve() {
             &tally_session,
             tally_type,
             HashMap::new(),
+            None,
         )
         .await
         .err()

@@ -241,6 +241,13 @@ pub fn check_request(
             "the binding names another configuration or revision",
         ));
     }
+    for problem in super::companion::companion_problems(
+        &request.configuration.external_id,
+        &request.content.companion_events,
+        "content.companion_events",
+    ) {
+        report.push(problem);
+    }
     match approval_code_v2(&request.binding) {
         Ok(code) if code == request.code => {}
         Ok(_) => report.push(request_problem(

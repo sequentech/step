@@ -128,6 +128,7 @@ fn ballot(seed: &str) -> (String, String) {
         ballot_style_hash: seed.to_string(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     })
     .unwrap();
     let ballot_id = computed_ballot_id(&content, event_database::FORMAT).unwrap();
@@ -369,7 +370,12 @@ fn a_closed_box_is_sealed_published_verified_and_counted_from_its_seal() {
                 .1
                 .clone()
         };
-        let mut ballot_contents = counted.merge_result.ballot_contents.clone();
+        let mut ballot_contents: Vec<(String, u64)> = counted
+            .merge_result
+            .ballot_contents
+            .iter()
+            .map(|(content, multiplicity, _)| (content.clone(), *multiplicity))
+            .collect();
         ballot_contents.sort();
         let mut expected = vec![(content("a2"), 1), (content("b1"), 1)];
         expected.sort();

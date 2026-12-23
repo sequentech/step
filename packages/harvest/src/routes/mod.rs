@@ -13,6 +13,8 @@ pub mod ballot_checks;
 pub mod ballot_publication;
 pub mod ballot_publication_prepare_preview;
 pub mod cast_ballot;
+pub mod configuration_package_intake;
+mod configuration_package_seal;
 pub mod configuration_signing;
 pub mod create_ballot_receipt;
 pub mod custom_urls;
@@ -60,10 +62,13 @@ pub mod miru_plugin;
 pub mod monitoring;
 pub mod monitoring_config;
 pub mod monitoring_export;
+pub mod monitoring_helpdesk;
 #[cfg(feature = "operational-signing-candidate")]
 pub(crate) mod operational_initialize;
 #[cfg(feature = "operational-signing-candidate")]
 pub(crate) mod operational_initialize_broker;
+#[cfg(feature = "operational-signing-candidate")]
+pub(crate) mod operational_initialize_setup;
 #[cfg(feature = "operational-signing-candidate")]
 pub(crate) mod operational_setup;
 pub mod permissions;
@@ -76,12 +81,14 @@ pub mod realm_attributes;
 pub mod realm_password_policy;
 pub mod receive_ballot;
 pub mod reports;
+pub mod reset_tenant;
 pub mod results_publication;
 pub mod roles;
 pub mod scheduled_event;
 pub mod set_voter_authentication;
 pub mod support_materials;
 pub mod tally_ceremony;
+pub mod tally_public_verification;
 pub mod tally_sheets;
 pub mod templates;
 pub mod trustee_boards;
@@ -90,6 +97,7 @@ pub mod trustees;
 pub mod upload_document;
 pub mod users;
 pub mod voter_cast_votes;
+pub mod voter_credential;
 pub mod voter_electoral_log;
 pub mod voter_information_letter;
 pub mod voting_status;

@@ -12,6 +12,7 @@
 //! uploads the seal record: a private event document, or a public one, by
 //! the event's Seal Record Publication policy.
 
+pub mod database;
 pub mod deadline;
 pub mod publish;
 pub mod record;
@@ -98,8 +99,8 @@ impl From<CloseProvenance> for ClosedBy {
 }
 
 /// The event's Ballot Box Seal Policy, read from its presentation like the
-/// SQL `ballot_box_seal_policy()`: only `seal-at-close` seals; a missing or
-/// unknown value, or a presentation that doesn't parse, doesn't.
+/// SQL `ballot_box_seal_policy()`: only `do-not-seal` doesn't seal; a missing
+/// or unknown value, or a presentation that doesn't parse, seals.
 pub fn seal_policy(election_event: &ElectionEvent) -> BallotBoxSealPolicy {
     election_event
         .presentation

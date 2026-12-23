@@ -41,3 +41,27 @@ export function isElectionOpenForVoting({
             eventStatus?.early_voting_status === EVotingStatus.OPEN)
     )
 }
+
+/**
+ * Whether voting on the channel is paused rather than closed: the election is
+ * paused, or it is open while the whole event is paused.
+ */
+export function isElectionPaused({
+    electionStatus,
+    eventStatus,
+    channels,
+    isKiosk,
+}: {
+    electionStatus?: Partial<IElectionStatus> | null
+    eventStatus?: Partial<IElectionEventStatus> | null
+    channels?: Partial<IVotingChannelsConfig> | null
+    isKiosk: boolean
+}): boolean {
+    if ((isKiosk ? channels?.kiosk : channels?.online) === false) return false
+    const field = isKiosk ? "kiosk_voting_status" : "voting_status"
+    const election = electionStatus?.[field]
+    return (
+        election === EVotingStatus.PAUSED ||
+        (election === EVotingStatus.OPEN && eventStatus?.[field] === EVotingStatus.PAUSED)
+    )
+}

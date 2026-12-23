@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {useEffect, type ReactNode} from "react"
+import {useEffect, useLayoutEffect, useRef, type ReactNode} from "react"
 import {kcSanitize} from "keycloakify/lib/kcSanitize"
 import type {TemplateProps} from "keycloakify/login/TemplateProps"
 import Alert, {type AlertColor} from "@mui/material/Alert"
@@ -16,7 +16,9 @@ import {BackIcon, GlobeIcon, MessageIcon, ShieldIcon} from "./icons"
 import {authTheme} from "./theme"
 import {getAuthCopy} from "./authCopy"
 import {buildDetail} from "./buildDetail"
+import {watchBrandReach} from "./fullscreenBrand"
 import {messageLanguage, type I18n} from "./i18n"
+import {HtmlText} from "./stableMessages"
 import {EVoterAccessibilitySettingsPolicy, type KcContext} from "./KcContext"
 import {AccessibilitySettings} from "./accessibility/AccessibilitySettings"
 import {AudioInstructions} from "./accessibility/AudioInstructions"
@@ -103,6 +105,14 @@ export default function Template(props: SequentTemplateProps) {
         document.title = documentTitle ?? msgStr("loginTitle", realm.displayName || realm.name)
     }, [documentTitle, msgStr, realm.displayName, realm.name])
 
+    // The fullscreen layout lays the camera's controls out clear of the mark, as it is drawn.
+    const fullscreenRef = useRef<HTMLDivElement | null>(null)
+    const brandRef = useRef<HTMLDivElement | null>(null)
+    useLayoutEffect(() => {
+        if (fullscreenRef.current === null || brandRef.current === null) return
+        return watchBrandReach(brandRef.current, fullscreenRef.current)
+    }, [layout])
+
     useEffect(() => {
         const previousLang = document.documentElement.lang
         const previousDir = document.documentElement.dir
@@ -126,11 +136,7 @@ export default function Template(props: SequentTemplateProps) {
             severity={MESSAGE_SEVERITY[message.type]}
             role={message.type === "error" ? "alert" : "status"}
         >
-            <span
-                dangerouslySetInnerHTML={{
-                    __html: kcSanitize(message.summary),
-                }}
-            />
+            <HtmlText html={kcSanitize(message.summary)} />
         </Alert>
     )
 
@@ -138,7 +144,12 @@ export default function Template(props: SequentTemplateProps) {
         return (
             <ThemeProvider theme={authTheme}>
                 <CssBaseline />
-                <Box className="sequent-auth" lang={currentLanguage.languageTag} dir={direction}>
+                <Box
+                    ref={fullscreenRef}
+                    className="sequent-auth"
+                    lang={currentLanguage.languageTag}
+                    dir={direction}
+                >
                     {customCss}
                     <Box
                         component="main"
@@ -147,10 +158,12 @@ export default function Template(props: SequentTemplateProps) {
                     >
                         {children}
                         {/* Whose page this is, over the camera: realms restyle it as the header. */}
-                        <Box className="auth-fullscreen-brand">
+                        <Box ref={brandRef} className="auth-fullscreen-brand">
                             <img src={logo} alt="Sequent" width={106} height={20} />
                             <span className="auth-fullscreen-brand-context" lang={copy.languageTag}>
-                                {voting ? copy.votingPortal : copy.adminPortal}
+                                {/* In a box of its own, so that a realm that hides the text and
+                                    lays the mark out as a grid gets no empty row for it. */}
+                                <span>{voting ? copy.votingPortal : copy.adminPortal}</span>
                             </span>
                         </Box>
                     </Box>

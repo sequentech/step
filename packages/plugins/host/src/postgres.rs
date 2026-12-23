@@ -3,7 +3,7 @@
 //! Transactional host adapter. Every statement binds the authenticated tenant
 //! and registered plugin. None of these selectors are supplied by plugin code.
 
-use crate::{authorize, Identity, ADMIN_USER, TENANT_WRITE};
+use crate::{authorize, authorize_host, Identity, ADMIN_USER, TENANT_WRITE};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sequent_plugin_api::{
@@ -99,7 +99,15 @@ fn valid_manifest(manifest: &Manifest) -> bool {
             .operations
             .iter()
             .all(|op| manifest.permissions.contains(&op.permission))
-        && manifest.operations.iter().all(|op| names.insert(op.name))
+        && manifest
+            .host_operations
+            .iter()
+            .all(|op| manifest.permissions.contains(&op.permission))
+        && manifest
+            .operations
+            .iter()
+            .chain(manifest.host_operations)
+            .all(|op| names.insert(op.name))
 }
 
 /// Only code-bundled plugins can enter this registry.
@@ -240,6 +248,116 @@ impl Registry {
         .await
     }
 
+    /// The tenant's lifecycle state of plugin `id`, read without a lock, and
+    /// whether its stored data matches the bundled plugin. A plugin the
+    /// tenant never turned on is disabled and compatible.
+    pub async fn state(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+    ) -> Result<(PluginState, Compatibility), PluginError> {
+        identity.require(ADMIN_USER)?;
+        let manifest = self.plugin(id)?.manifest();
+        let row = tx
+            .query_opt(
+                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+                 WHERE tenant_id=$1 AND plugin_id=$2",
+                &[&identity.tenant_id, &manifest.id],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(match row {
+            None => (PluginState::Disabled, Compatibility::Compatible),
+            Some(row) => (
+                PluginState::from_stored(&row.get::<_, String>("state")),
+                if row.get::<_, i32>("data_version") == manifest.data_version {
+                    Compatibility::Compatible
+                } else {
+                    Compatibility::Incompatible
+                },
+            ),
+        })
+    }
+
+    /// Turns plugin `id` on so that trusted host code can run its host-only
+    /// `operation` in the same transaction (a verified configuration
+    /// package's schedule import). Returns whether the state changed.
+    ///
+    /// Unlike [`Registry::set_state`] this never provisions roles or group
+    /// mappings: the caller must already hold `tenant-write` and the
+    /// operation's own permission, so the plugin's roles already exist and
+    /// nobody gains a permission by it. The row lock serializes it with
+    /// `set_state` and every execution; the caller commits only on success,
+    /// so a failure afterwards leaves the plugin as it was.
+    pub async fn enable_for_host_operation(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+        reason: &str,
+    ) -> Result<bool, PluginError> {
+        identity.require(TENANT_WRITE)?;
+        let manifest = self.plugin(id)?.manifest();
+        authorize_host(manifest, operation, identity)?;
+        tx.execute(
+            "INSERT INTO sequent_backend.plugin_tenant \
+             (tenant_id, plugin_id, data_version, updated_by) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            &[
+                &identity.tenant_id,
+                &id,
+                &manifest.data_version,
+                &identity.user_id,
+            ],
+        )
+        .await
+        .map_err(storage)?;
+        let row = tx
+            .query_one(
+                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+                 WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
+                &[&identity.tenant_id, &id],
+            )
+            .await
+            .map_err(storage)?;
+        if row.get::<_, i32>("data_version") != manifest.data_version {
+            return Err(PluginError::Incompatible);
+        }
+        let previous = row.get::<_, String>("state");
+        if PluginState::from_stored(&previous) == PluginState::Enabled {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE sequent_backend.plugin_tenant \
+             SET state=$3, version=version+1, updated_at=now(), updated_by=$4 \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[
+                &identity.tenant_id,
+                &id,
+                &PluginState::Enabled.as_str(),
+                &identity.user_id,
+            ],
+        )
+        .await
+        .map_err(storage)?;
+        ScopedStore {
+            tx,
+            identity,
+            manifest,
+        }
+        .event(
+            PluginState::Enabled.as_str(),
+            None,
+            None,
+            Some(json!({ "state": previous })),
+            Some(json!({ "state": PluginState::Enabled, "reason": reason })),
+        )
+        .await?;
+        Ok(true)
+    }
+
     /// Checks that `identity` may run `operation` of plugin `id`. Transports
     /// call it before contacting any backend; `execute` checks it again.
     pub fn authorize(
@@ -253,6 +371,7 @@ impl Registry {
 
     /// Executes one operation in the caller's transaction. Any error must cause
     /// the caller to drop/roll back the transaction, including validation errors.
+    /// Host-only operations are not found here.
     pub async fn execute(
         &self,
         tx: &Transaction<'_>,
@@ -262,38 +381,229 @@ impl Registry {
         input: Value,
     ) -> Result<Value, PluginError> {
         let plugin = self.plugin(id)?;
-        let manifest = plugin.manifest();
-        authorize(manifest, operation, identity)?;
-        if serde_json::to_vec(&input).map_err(storage)?.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("Plugin request exceeds 1 MiB"));
-        }
-        let row = tx
-            .query_opt(
-                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
-                 WHERE tenant_id=$1 AND plugin_id=$2 FOR SHARE",
-                &[&identity.tenant_id, &id],
-            )
-            .await
-            .map_err(storage)?
-            .ok_or(PluginError::Disabled)?;
-        if PluginState::from_stored(&row.get::<_, String>("state")) != PluginState::Enabled {
-            return Err(PluginError::Disabled);
-        }
-        if row.get::<_, i32>("data_version") != manifest.data_version {
-            return Err(PluginError::Incompatible);
-        }
-        plugin
-            .execute(
-                operation,
-                input,
-                &ScopedStore {
-                    tx,
-                    identity,
-                    manifest,
-                },
-            )
-            .await
+        authorize(plugin.manifest(), operation, identity)?;
+        run(plugin, tx, identity, operation, input).await
     }
+
+    /// Checks that `identity` may run host-only `operation` of plugin `id`.
+    pub fn authorize_host(
+        &self,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+    ) -> Result<(), PluginError> {
+        authorize_host(self.plugin(id)?.manifest(), operation, identity)
+    }
+
+    /// Executes a host-only operation, with the same tenant scope, permission,
+    /// lifecycle, size limit and transaction as [`Registry::execute`]. Only
+    /// trusted host code calls it, with input it built and verified itself;
+    /// it must never forward a client's input as is.
+    pub async fn execute_host(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+        input: Value,
+    ) -> Result<Value, PluginError> {
+        let plugin = self.plugin(id)?;
+        authorize_host(plugin.manifest(), operation, identity)?;
+        run(plugin, tx, identity, operation, input).await
+    }
+}
+
+/// What [`reset_tenant_plugin`] changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PluginReset {
+    /// Records (for Projects: projects and tasks, with the schedule source
+    /// each import linked them to) deleted.
+    pub records_deleted: u64,
+    /// Whether the plugin was on before the reset.
+    pub was_enabled: bool,
+}
+
+/// The history action a tenant reset leaves in the plugin's own history.
+pub const ACTION_TENANT_RESET: &str = "tenant-reset";
+
+/// Returns one tenant's use of plugin `manifest` to its never-used state for
+/// a tenant reset: deletes the tenant's records of that plugin and turns it
+/// off. Its history (`plugin_record_event`) is kept and gains an entry for
+/// the reset; other plugins and other tenants are not touched.
+///
+/// Only the reset's own transaction calls it, after it allowed the reset.
+/// Idempotent: a second call changes nothing and records nothing.
+pub async fn reset_tenant_plugin(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    manifest: &'static Manifest,
+    actor: &str,
+) -> Result<PluginReset, PluginError> {
+    require_reset_transaction(tx, tenant).await?;
+    let Some(row) = tx
+        .query_opt(
+            "SELECT state, settings, data_version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
+            &[&tenant, &manifest.id],
+        )
+        .await
+        .map_err(storage)?
+    else {
+        // Never turned on: it can have no record (they reference this row).
+        return Ok(PluginReset::default());
+    };
+    let previous = row.get::<_, String>("state");
+    let settings = row.get::<_, Value>("settings");
+    let data_version = row.get::<_, i32>("data_version");
+    // One statement, so tasks and the projects they belong to go together.
+    let records_deleted = tx
+        .execute(
+            "DELETE FROM sequent_backend.plugin_record WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&tenant, &manifest.id],
+        )
+        .await
+        .map_err(storage)?;
+    let was_enabled = PluginState::from_stored(&previous) == PluginState::Enabled;
+    // The row itself, not only its on/off flag: settings or a stale data
+    // version left by an earlier use would survive into the next one (or
+    // refuse its re-enable as incompatible), so they return to the defaults
+    // a never-used tenant gets.
+    let stale_row = settings != json!({}) || data_version != manifest.data_version;
+    if records_deleted == 0 && !was_enabled && !stale_row {
+        return Ok(PluginReset::default());
+    }
+    tx.execute(
+        "UPDATE sequent_backend.plugin_tenant \
+         SET state=$3, settings='{}'::jsonb, data_version=$5, version=version+1, \
+             updated_at=now(), updated_by=$4 \
+         WHERE tenant_id=$1 AND plugin_id=$2",
+        &[
+            &tenant,
+            &manifest.id,
+            &PluginState::Disabled.as_str(),
+            &actor,
+            &manifest.data_version,
+        ],
+    )
+    .await
+    .map_err(storage)?;
+    let identity = Identity {
+        tenant_id: tenant,
+        user_id: actor.to_owned(),
+        username: actor.to_owned(),
+        roles: Vec::new(),
+    };
+    ScopedStore {
+        tx,
+        identity: &identity,
+        manifest,
+    }
+    .event(
+        ACTION_TENANT_RESET,
+        None,
+        None,
+        Some(json!({
+            "state": previous,
+            "records": records_deleted,
+            "settings_reset": settings != json!({}),
+            "data_version": data_version,
+        })),
+        Some(json!({
+            "state": PluginState::Disabled,
+            "records": 0,
+            "data_version": manifest.data_version,
+        })),
+    )
+    .await?;
+    Ok(PluginReset {
+        records_deleted,
+        was_enabled,
+    })
+}
+
+/// Host-reserved history actions: a plugin's own audit entries can never
+/// impersonate a lifecycle change, a record's creation (a history boundary)
+/// or a reset.
+const RESERVED_ACTIONS: [&str; 6] = [
+    ACTION_CREATE,
+    ACTION_UPDATE,
+    ACTION_DELETE,
+    ACTION_TENANT_RESET,
+    "enabled",
+    "disabled",
+];
+
+/// The reset helper runs only inside the transaction a tenant reset approved
+/// for exactly this tenant (`allow_tenant_reset` sets this transaction-local
+/// setting after taking the reset claim); any other caller is refused before
+/// anything is read or changed.
+async fn require_reset_transaction(tx: &Transaction<'_>, tenant: Uuid) -> Result<(), PluginError> {
+    let allowed: bool = tx
+        .query_one(
+            "SELECT coalesce(current_setting('sequent.tenant_reset', true), '') = $1",
+            &[&tenant.to_string()],
+        )
+        .await
+        .map_err(storage)?
+        .get(0);
+    if allowed {
+        Ok(())
+    } else {
+        Err(PluginError::Forbidden)
+    }
+}
+
+/// The history a scope may show: only what happened since its record was
+/// (re)created and since the tenant's last reset of the plugin. Records keep
+/// stable ids (a project planned from a package is derived from its source),
+/// so a deleted or reset project created again must not show the history of
+/// its earlier life; that history stays in the table, append-only.
+const HISTORY_BOUNDARY: &str = "GREATEST( \
+     COALESCE((SELECT max(b.id) FROM sequent_backend.plugin_record_event b \
+               WHERE b.tenant_id=$1 AND b.plugin_id=$2 AND b.action='tenant-reset' \
+                 AND b.record_id IS NULL), 0), \
+     COALESCE((SELECT max(c.id) FROM sequent_backend.plugin_record_event c \
+               WHERE c.tenant_id=$1 AND c.plugin_id=$2 AND c.action='create' \
+                 AND c.record_id=$3), 0))";
+
+/// Runs an authorized operation for an enabled, compatible plugin.
+async fn run(
+    plugin: &dyn Plugin,
+    tx: &Transaction<'_>,
+    identity: &Identity,
+    operation: &str,
+    input: Value,
+) -> Result<Value, PluginError> {
+    let manifest = plugin.manifest();
+    if serde_json::to_vec(&input).map_err(storage)?.len() > MAX_REQUEST_BYTES {
+        return Err(invalid("Plugin request exceeds 1 MiB"));
+    }
+    let row = tx
+        .query_opt(
+            "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2 FOR SHARE",
+            &[&identity.tenant_id, &manifest.id],
+        )
+        .await
+        .map_err(storage)?
+        .ok_or(PluginError::Disabled)?;
+    if PluginState::from_stored(&row.get::<_, String>("state")) != PluginState::Enabled {
+        return Err(PluginError::Disabled);
+    }
+    if row.get::<_, i32>("data_version") != manifest.data_version {
+        return Err(PluginError::Incompatible);
+    }
+    plugin
+        .execute(
+            operation,
+            input,
+            &ScopedStore {
+                tx,
+                identity,
+                manifest,
+            },
+        )
+        .await
 }
 
 /// Private fields prevent a plugin from choosing a different tenant/plugin.
@@ -577,6 +887,9 @@ impl Audit for ScopedStore<'_, '_> {
         before: Option<Value>,
         after: Option<Value>,
     ) -> Result<(), PluginError> {
+        if RESERVED_ACTIONS.contains(&action) {
+            return Err(invalid("That audit action is reserved for the host"));
+        }
         let parent_id = match record_id {
             Some(id) => self
                 .tx
@@ -613,6 +926,7 @@ impl Audit for ScopedStore<'_, '_> {
         let query = format!(
             "SELECT * FROM sequent_backend.plugin_record_event \
              WHERE tenant_id=$1 AND plugin_id=$2 AND {condition} \
+             AND id >= {HISTORY_BOUNDARY} \
              AND ($5::bigint IS NULL OR id<$5) ORDER BY id DESC LIMIT $6"
         );
         let rows = self

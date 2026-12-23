@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Server-built PAdES signed attributes for an enrolled P-256 device key.
-//! The physical key signs the returned DER SET bytes, not the document
-//! digest or the context-specific wrapper. No private key is loaded here.
+//! Server-built PAdES signed attributes for a certified P-256 signing key.
+//! The signing service or device signs the returned DER SET bytes, not the
+//! document digest or the context-specific wrapper. No private key is loaded here.
 
 use cms::cert::{CertificateChoices, IssuerAndSerialNumber};
 use cms::content_info::{CmsVersion, ContentInfo};

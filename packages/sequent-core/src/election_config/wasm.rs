@@ -45,10 +45,51 @@ use crate::election_config::validate;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+// These exports also ship in the lightweight Admin Portal WASM build. They
+// unwrap bytes only; they do not decide whether a signed delivery is trusted.
+#[cfg(target_arch = "wasm32")]
+use crate::election_config::encrypted_delivery as delivery_encryption;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = isEncryptedSignedDelivery)]
+pub fn is_encrypted_signed_delivery_js(bytes: &[u8]) -> bool {
+    delivery_encryption::is_encrypted_signed_delivery(bytes)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = encryptedSignedDeliveryFileLimit)]
+pub fn encrypted_signed_delivery_file_limit_js() -> u32 {
+    delivery_encryption::MAX_ENCRYPTED_SIGNED_DELIVERY_BYTES as u32
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = encryptSignedDelivery)]
+pub fn encrypt_signed_delivery_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsError> {
+    delivery_encryption::encrypt_signed_delivery(bytes, password)
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = decryptSignedDelivery)]
+pub fn decrypt_signed_delivery_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsError> {
+    delivery_encryption::decrypt_signed_delivery(bytes, password)
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
 #[cfg(feature = "election_config_archive")]
 use crate::election_config::render::TemplateSet;
 #[cfg(feature = "election_config_xlsx")]
 use crate::election_config::xlsx::read_xlsx;
+#[cfg(feature = "election_config_xlsx")]
+use crate::election_config::xlsx_password::{
+    decrypt_workbook, workbook_encryption,
+};
 #[cfg(feature = "election_config_archive")]
 use crate::election_config::{
     architect, archive, build, presets, preview, profile, BuildOptions,
@@ -346,6 +387,41 @@ fn presets_for(
         })
 }
 
+/// Classify a picked workbook without opening, serialising or exposing values.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = isOrdinaryWorkbook)]
+pub fn is_ordinary_workbook(bytes: &[u8]) -> bool {
+    crate::election_config::demo_credentials::is_ordinary_workbook(bytes)
+}
+
+/// How a picked file is protected: `"none"`, `"agile"`, `"standard"` or
+/// `"unsupported"`. Reads the file's structure only, never the workbook, so it
+/// is cheap to ask about every file before deciding whether to ask for a
+/// password.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = workbookEncryption)]
+pub fn workbook_encryption_js(bytes: &[u8]) -> String {
+    workbook_encryption(bytes).as_str().to_owned()
+}
+
+/// The `.xlsx` inside a workbook saved with a password; a file that is not
+/// encrypted comes back unchanged.
+///
+/// Throws a `Problem` rather than an `Error`, so a page can tell a mistyped
+/// password (`wrong_password`) from a file it cannot open
+/// (`unsupported_encryption`, `unreadable`, `integrity_mismatch`). The password
+/// is used for this call only, and is in nothing it returns or throws.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = decryptWorkbook)]
+pub fn decrypt_workbook_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsValue> {
+    decrypt_workbook(bytes, password).map_err(|error| {
+        to_js(&error.problem()).unwrap_or_else(|failed| failed.into())
+    })
+}
+
 /// Build an importable bundle from a workbook the user picked.
 ///
 /// `workbook` is the bytes of an `.xlsx` — what a file input hands over. The
@@ -517,9 +593,10 @@ pub fn build_from_historical(
     // Optional `{ tenantPackage?, requirements? }`. Given, the output also
     // carries the delivery and its coverage.
     package_request: JsValue,
+    column_credentials: Option<JsValue>,
 ) -> Result<JsValue, JsError> {
     use crate::election_config::historical::{
-        adapt, HistoricalOptions, Summary,
+        adapt_with_sql_column_credentials, HistoricalOptions, Summary,
     };
     use crate::election_config::package_contract::{Coverage, Requirements};
     use crate::election_config::tenant_package;
@@ -557,7 +634,13 @@ pub fn build_from_historical(
                 |error| JsError::new(&format!("bad package request: {error}")),
             )?)
         };
-    let adapted = match adapt(sql, workbook, &decisions) {
+    let credentials = historical_sql_column_credentials(column_credentials)?;
+    let adapted = match adapt_with_sql_column_credentials(
+        sql,
+        workbook,
+        &decisions,
+        credentials.as_ref(),
+    ) {
         Ok(adapted) => adapted,
         Err(refused) => {
             return to_js(&HistoricalOutput {
@@ -955,7 +1038,7 @@ pub fn compile_plan_js(
     let mut delivered = compiled.layout.clone();
     if let Some(tenant) = &tenant {
         if let Err(problem) =
-            crate::election_config::tenant_package::add_to_layout(
+            crate::election_config::tenant_package::add_profile_to_layout(
                 &mut delivered,
                 tenant,
                 &compiled.bundle.tenant_id,
@@ -1270,6 +1353,8 @@ pub fn plan_in_delivery_js(bytes: &[u8]) -> Result<JsValue, JsError> {
             ))
         })?;
 
+    architect::read_plan_value(value.clone())
+        .map_err(|_| JsError::new("the plan is invalid or contains administrator or trustee credentials"))?;
     to_js_plan(&value)
 }
 
@@ -1659,6 +1744,24 @@ pub fn open_file(
 
 /// A historical source, converted and opened in the wizard rather than built.
 ///
+#[cfg(all(
+    feature = "election_config_xlsx",
+    feature = "election_config_archive"
+))]
+fn historical_sql_column_credentials(
+    value: Option<JsValue>,
+) -> Result<
+    Option<crate::election_config::historical::SqlColumnCredentials>,
+    JsError,
+> {
+    value
+        .map(serde_wasm_bindgen::from_value)
+        .transpose()
+        .map_err(|_| {
+            JsError::new("historical SQL column credentials are invalid")
+        })
+}
+
 /// The same conversion `buildFromHistorical` runs, read back as a plan the way
 /// a dropped workbook is, so every screen can review and change it before the
 /// wizard builds the delivery. A refused conversion answers like an unreadable
@@ -1672,8 +1775,11 @@ pub fn open_from_historical(
     sql: &[u8],
     workbook: &[u8],
     decisions: JsValue,
+    column_credentials: Option<JsValue>,
 ) -> Result<OpenedConfiguration, JsError> {
-    use crate::election_config::historical::{adapt, HistoricalOptions};
+    use crate::election_config::historical::{
+        adapt_with_sql_column_credentials, HistoricalOptions,
+    };
     use crate::election_config::plan_from_workbook::plan_from_workbook;
     let decisions: HistoricalOptions =
         serde_wasm_bindgen::from_value(decisions)
@@ -1685,14 +1791,26 @@ pub fn open_from_historical(
         sources: None,
         record: None,
     };
-    let adapted = match adapt(sql, workbook, &decisions) {
+    let credentials = historical_sql_column_credentials(column_credentials)?;
+    let adapted = match adapt_with_sql_column_credentials(
+        sql,
+        workbook,
+        &decisions,
+        credentials.as_ref(),
+    ) {
         Ok(adapted) => adapted,
         Err(refusal) => return Ok(refused(refusal.report)),
     };
-    let read = match plan_from_workbook(&adapted.workbook) {
+    let mut read = match plan_from_workbook(&adapted.workbook) {
         Ok(read) => read,
         Err(report) => return Ok(refused(report)),
     };
+    // A profile that always rehearses (COMELEC) makes the ERT event from its
+    // decision, never from the Voters `ert` column.
+    if decisions.ert_test_elections {
+        read.plan.companion_events =
+            read.plan.companion_events.with_rehearsal();
+    }
     Ok(OpenedConfiguration {
         plan: Some(serde_json::to_value(&read.plan).map_err(|error| {
             JsError::new(&format!("this plan could not be read: {error}"))
@@ -2429,7 +2547,7 @@ pub fn approval_request_js(
     };
     if let Some(tenant) = &tenant {
         if let Err(problem) =
-            crate::election_config::tenant_package::add_to_layout(
+            crate::election_config::tenant_package::add_profile_to_layout(
                 &mut compiled.layout,
                 tenant,
                 &compiled.bundle.tenant_id,
@@ -2443,7 +2561,10 @@ pub fn approval_request_js(
         &[],
         super::design::DesignDigestAlgorithm::V2,
     ) {
-        Ok(revision) => revision,
+        Ok(revision) => revision.with_companion_events(
+            plan.companion_events,
+            &configuration.external_id,
+        ),
         Err(report) => return to_js(&refused(report)),
     };
     let request = match approval_request(

@@ -145,6 +145,9 @@ const spanishTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convirtiendo bytes de opción de voto escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Voto más grande de lo esperado",
+                duplicatedSelection: "La misma opción se ha seleccionado más de una vez",
+                blankBallotWithSelections:
+                    "Voto marcado como en blanco pero la pregunta tiene selecciones",
             },
             implicit: {
                 selectedMax_one: "Desmarque {{count}} candidato.",
@@ -170,6 +173,8 @@ const spanishTranslation: TranslationType = {
                     "¡Voto inválido! El orden de preferencia tiene uno o más huecos.",
                 duplicatedPosition:
                     "¡Voto inválido! La misma posición fue seleccionada para dos o más candidatos.",
+                selectedDisabledCandidate:
+                    "¡Voto inválido! Se ha seleccionado un candidato deshabilitado.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const spanishTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "No se puede copiar aquí. El hash está seleccionado: cópielo con el teclado.",
         },
         logout: {
             buttonText: "Cerrar sesión",
@@ -217,6 +226,8 @@ const spanishTranslation: TranslationType = {
                 "La elección comienza en {{years}} años, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Abierta",
             closedElection: "Cerrada",
+            pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votado",
             notVoted: "No votado",
             resultsButton: "Resultados de Votación",
@@ -322,6 +333,18 @@ const spanishTranslation: TranslationType = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Foto de candidato no válida",
+                        text: "Foto de candidato no válida — Usa un único PNG o JPEG estático por candidatura, salvo en las opciones de voto por escrito. Comprueba los límites del archivo y del libro.",
+                    },
+                    "sql-photo": {
+                        lead: "Foto SQL no válida",
+                        text: "Foto SQL no válida — PICTURE debe ser un BLOB con una imagen estática PNG, JPEG, WebP o AVIF dentro de los límites de importación. Expórtala sin rotación EXIF ni transformaciones de visualización AVIF.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Dos fuentes para la foto",
+                        text: "Dos fuentes para la foto — Deja la foto en PICTURE de SQL o en image_data_url de Excel, pero no en ambos.",
+                    },
                     "contest-missing": {
                         lead: "Falta la pregunta de la candidatura",
                         text: "Falta la pregunta de la candidatura — la candidatura pertenece a una pregunta que no está en este archivo.",
@@ -612,6 +635,10 @@ const spanishTranslation: TranslationType = {
                         lead: "Secreto de integración enmascarado",
                         text: "Secreto de integración enmascarado — la configuración de Scanovate «{{config}}» contiene el marcador de Keycloak (**********) en lugar de su secreto de liveness, así que importarla instalaría el marcador. Exporta el evento de nuevo incluyendo los secretos de integración; una configuración que Scanovate comparte con otro autenticador necesita antes una propia.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Ajustes de Scanovate omitidos",
+                        text: "Ajustes de Scanovate omitidos — la configuración de Scanovate «{{config}}» contiene el marcador de Keycloak (**********) en lugar de estos ajustes: {{settings}}. El servidor que exportó el evento no los usa, así que sus valores no viajaron; se omiten y se aplican los valores por defecto de este servidor. Revisa la configuración tras la importación.",
+                    },
                     "not-a-bundle": {
                         lead: "No es una exportación de evento electoral",
                         text: "No es una exportación de evento electoral — el archivo se ha leído pero no tiene la forma de una: {{reason}}",
@@ -635,6 +662,12 @@ const spanishTranslation: TranslationType = {
                     "version-major-mismatch": {
                         lead: "Otra versión principal",
                         text: "Otra versión principal — el archivo viene de la versión {{found}}, de una versión principal distinta de la {{current}} de esta plataforma. Esa diferencia no bloquea la importación y el resto de comprobaciones del archivo siguen aplicándose; los ajustes que esta versión no admite pueden no importarse.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta la contraseña de las columnas SQL",
+                        text: "Falta la contraseña de las columnas SQL — la hoja EncryptedSqlColumns indica columnas SQL cifradas, y para leerlas hacen falta la contraseña de las columnas SQL y el IV compartido. Introduce ambos.",
                     },
                 },
                 "identifier": {
@@ -747,6 +780,18 @@ const spanishTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Una prueba final con un evento acompañante",
+                        text: "Una prueba final con un evento acompañante — {{external_id}} tiene nombre de prueba final, así que no puede declarar un evento acompañante.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Acompañante declarado dos veces",
+                        text: "Acompañante declarado dos veces — la configuración declara más de un evento acompañante {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID externo del acompañante incorrecto",
+                        text: "ID externo del acompañante incorrecto — el evento acompañante debe ser {{expected}}, y la configuración dice {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Archivo de firma ambiguo",
                         text: "Archivo de firma ambiguo — {{file}} debe usar el nombre exacto del archivo de firma y estar en la raíz del paquete.",
@@ -971,6 +1016,48 @@ const spanishTranslation: TranslationType = {
                         lead: "Paquete de formato 1 rechazado",
                         text: "Paquete de formato 1 rechazado — este tenant solo importa paquetes de formato 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufijo de nombre incorrecto",
+                        text: "Sufijo de nombre incorrecto — el nombre de un evento ERT termina en ERT, y el de una prueba final no lleva sufijo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "El evento ERT no tiene censo",
+                        text: "El evento ERT no tiene censo — el evento ERT necesita su propio censo sintético en el paquete; nunca se importa con los votantes oficiales.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prueba final nombra un censo",
+                        text: "La prueba final nombra un censo — un evento de prueba final usa el censo oficial, así que no puede nombrar uno propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del censo ERT no válida",
+                        text: "Ruta del censo ERT no válida — el censo ERT debe ser una ruta relativa a un archivo dentro del paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Huella del censo ERT no válida",
+                        text: "Huella del censo ERT no válida — la huella del censo ERT debe tener 64 dígitos hexadecimales en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "La huella del censo ERT no coincide",
+                        text: "La huella del censo ERT no coincide — el censo ERT del paquete tiene otra huella que la firmada para el evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente del paquete",
+                        text: "Censo ERT ausente del paquete — el censo del evento ERT no es un archivo firmado del paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nombrado dos veces",
+                        text: "Censo ERT nombrado dos veces — el censo del evento ERT coincide con más de un archivo firmado del paquete.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sin votantes ERT sintéticos",
+                        text: "Sin votantes ERT sintéticos — el evento ERT necesita sus votantes de prueba: filas de Voters con ert = TRUE, area_name y authorized-election-ids. Los votantes reales nunca son su censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sin evento ERT",
+                        text: "Votantes ERT sin evento ERT — el plan incluye votantes ERT sintéticos pero no declara un evento ERT; se rechazan en lugar de importarse con el evento oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -986,6 +1073,40 @@ const spanishTranslation: TranslationType = {
                         text: "Plan ilegible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarea desconocido",
+                        text: "Tipo de tarea desconocido — el tipo es task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Archivo de tareas del proyecto rechazado",
+                        text: "Archivo de tareas del proyecto rechazado — las tareas del proyecto del paquete no superaron sus comprobaciones: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tareas ausente o repetida",
+                        text: "Columna de tareas ausente o repetida — la pestaña ProjectTasks necesita cada una de id, kind, title, start, end exactamente una vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarea que no es texto",
+                        text: "Valor de tarea que no es texto — las celdas de ProjectTasks deben ser texto. Escribe las fechas como marcas de tiempo ISO 8601 con desfase, como 2027-03-01T09:00:00+01:00, para que la hoja de cálculo no las convierta en fechas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tareas del proyecto",
+                        text: "Demasiadas tareas del proyecto — {{message}}. Reparte el trabajo en menos tareas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tareas sin encabezado",
+                        text: "Datos de tareas sin encabezado — {{message}}. Pon un encabezado a esa columna o vacíala.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconocida",
+                        text: "Columna de ProjectTasks desconocida — la pestaña ProjectTasks solo tiene las columnas id, kind, title, start, end. Renómbrala o elimínala.",
+                    },
+                    "unreadable": {
+                        lead: "Tareas del proyecto ilegibles",
+                        text: "Tareas del proyecto ilegibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dos veces",
@@ -995,9 +1116,17 @@ const spanishTranslation: TranslationType = {
                         lead: "Sin copias",
                         text: "Sin copias — el informe {{report}} está configurado para no imprimir ninguna copia. Indique al menos una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla de otro tipo",
+                        text: "Plantilla de otro tipo — el informe {{report}} usa la plantilla «{{template}}», que es una plantilla de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección desconocida",
                         text: "Elección desconocida — el informe {{report}} trata de la elección «{{election}}», que este plan no tiene.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconocida",
+                        text: "Plantilla desconocida — el informe {{report}} usa la plantilla «{{template}}», que la hoja Templates del libro no tiene.",
                     },
                     "unsupported-format": {
                         lead: "Formato no disponible",
@@ -1077,9 +1206,13 @@ const spanishTranslation: TranslationType = {
                         lead: "Confianza de certificados no conservada",
                         text: "Confianza de certificados no conservada — el archivo abierto tenía '{{member}}', que el Architect no conserva. Las firmas que dependan de ello pueden fallar hasta que se restaure con la configuración de certificados autorizada de la plataforma.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "El libro necesita un Architect actual",
-                        text: "El libro necesita un Architect actual — el libro guarda esta política de firmas en hojas que un Architect anterior ignora. Reábrelo desde blueprint.json o el zip de entrega para conservarla.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Perfil de firma en conflicto",
+                        text: "Perfil de firma en conflicto — este perfil sustituiría «{{action}}». La regla no se ha modificado. Abre el plan sin el perfil en conflicto para seguir editándolo.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Se necesita un receptor compatible",
+                        text: "Se necesita un receptor compatible — este receptor no puede aplicar «{{action}}». La regla se conserva en el libro y en el plan. Para generar una entrega, usa un Architect y un receptor que admitan la firma de la verificación manual.",
                     },
                 },
                 "threshold": {

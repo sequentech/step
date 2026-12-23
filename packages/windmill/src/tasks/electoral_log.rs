@@ -21,12 +21,13 @@ use crate::services::electoral_log_deferral::{
 use crate::services::monitoring::login_counter::{
     count_login_attempts_apart, login_attempt, LoginAttempt,
 };
+use crate::services::privacy_signin::SigninLogIdentity;
 use crate::services::tenant_log::{
     names_no_election_event, tenant_activity_message, TenantActivity,
 };
 use crate::services::users::get_user_area_id;
 use crate::types::error::{Error, Result};
-use anyhow::{anyhow, Context};
+use anyhow::{anyhow, bail, ensure, Context};
 use celery::error::TaskError;
 use celery::task::Task;
 use deadpool_postgres::{Client as DbClient, Transaction};
@@ -34,18 +35,22 @@ use electoral_log::adapters::events::{owner_of_board, BoardOwner};
 use electoral_log::messages::message::Message;
 use electoral_log::messages::newtypes::{
     AuditLogEntry, AuditStatementKind, ErrorMessageString, EventIdString, KeycloakEventTypeString,
+    PseudonymHash,
 };
-use electoral_log::messages::statement::{StatementEventType, StatementLogType};
+use electoral_log::messages::statement::{StatementBody, StatementEventType, StatementLogType};
 use electoral_log::signer::{is_signer_unavailable, SignerUnavailable};
 use electoral_log::{ElectoralLogMessage, LogEntry};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::keycloak::get_event_realm;
+use sequent_core::types::vote_privacy::BallotIdentity;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use tracing::{event, info, instrument};
 use uuid::Uuid;
+use voting_crypto::hash::{hash_to_array, HashWrapper};
+use voting_crypto::signing::VerificationKey;
 use voting_crypto::RecordDeserialize;
 use voting_crypto::RistrettoCtx;
 
@@ -951,6 +956,29 @@ trait BatchLookups {
         user_id: &str,
     ) -> anyhow::Result<Option<String>>;
 
+    /// Whether an election event's ballots are cast under voter IDs or pseudonyms.
+    async fn ballot_identity(
+        &mut self,
+        tenant_id: &str,
+        election_event_id: &str,
+    ) -> anyhow::Result<BallotIdentity>;
+
+    /// A voter's pseudonym in an election event, if they have one. Never allocates.
+    async fn voter_pseudonym(
+        &mut self,
+        election_event_id: &str,
+        user_id: &str,
+    ) -> anyhow::Result<Option<String>>;
+
+    /// Whether an account of the election event's realm is a voter, or `None`
+    /// if the realm has no such account.
+    async fn event_account(
+        &mut self,
+        tenant_id: &str,
+        election_event_id: &str,
+        user_id: &str,
+    ) -> anyhow::Result<Option<bool>>;
+
     /// The system signer of a board, or `None` if the event has no protocol-manager key.
     async fn signer(
         &mut self,
@@ -1033,6 +1061,47 @@ impl BatchLookups for DbLookups<'_, '_> {
             .context("Error getting user area id")
     }
 
+    async fn ballot_identity(
+        &mut self,
+        tenant_id: &str,
+        election_event_id: &str,
+    ) -> anyhow::Result<BallotIdentity> {
+        match get_election_event_by_id_if_exist(self.hasura, tenant_id, election_event_id)
+            .await
+            .context("Error getting election event")?
+        {
+            Some(event) => crate::services::vote_privacy::identity_mode(&event),
+            None => Ok(BallotIdentity::VoterId),
+        }
+    }
+
+    async fn voter_pseudonym(
+        &mut self,
+        election_event_id: &str,
+        user_id: &str,
+    ) -> anyhow::Result<Option<String>> {
+        crate::services::electoral_log_board::get_event_store(election_event_id)
+            .await?
+            .voter_pseudonym(election_event_id, user_id)
+            .await
+            .context("Error getting the voter's pseudonym")
+    }
+
+    async fn event_account(
+        &mut self,
+        tenant_id: &str,
+        election_event_id: &str,
+        user_id: &str,
+    ) -> anyhow::Result<Option<bool>> {
+        crate::services::privacy_signin::registered_voter(
+            self.keycloak,
+            tenant_id,
+            election_event_id,
+            user_id,
+        )
+        .await
+    }
+
     async fn signer(
         &mut self,
         tenant_id: &str,
@@ -1070,7 +1139,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let signer = ElectoralLog::for_system_with_signing_key(&log.board, &log.system_key);
+        let signer = ElectoralLog::for_system_with_signer(&log.board, log.system.clone());
         Ok(Some((log.board, signer)))
     }
 
@@ -1115,7 +1184,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let system_pk = voting_crypto::signing::VerificationKey::from_sk(&log.system_key)?;
+        let system_pk = log.system_public_key;
         let mut query = LogQuery::default();
         query.filters.push(Filter::Text(
             TextColumn::StatementKind,
@@ -1172,6 +1241,7 @@ struct BatchCache {
     /// only unavailable.
     failed_signers: HashMap<(String, String), (String, bool)>,
     tenant_logs: HashMap<String, Option<(String, ElectoralLog)>>,
+    ballot_identities: HashMap<(String, String), BallotIdentity>,
 }
 
 #[cfg(test)]
@@ -1366,6 +1436,54 @@ fn bounded_head(
     });
 }
 
+/// Whom the entry of an election event's Keycloak event names. The event's
+/// ballot identity is looked up once per batch; in a pseudonymous event the
+/// voter's pseudonym is read, never allocated.
+async fn signin_identity<L: BatchLookups + Send>(
+    lookups: &mut L,
+    cache: &mut BatchCache,
+    input: &LogEventInput,
+) -> std::result::Result<SigninLogIdentity, EventFailure> {
+    let key = (input.tenant_id.clone(), input.election_event_id.clone());
+    let identity = match cache.ballot_identities.get(&key) {
+        Some(identity) => *identity,
+        None => {
+            let identity = lookups
+                .ballot_identity(&input.tenant_id, &input.election_event_id)
+                .await
+                .map_err(EventFailure::Transient)?;
+            cache.ballot_identities.insert(key, identity);
+            identity
+        }
+    };
+    if identity != BallotIdentity::Pseudonym {
+        return Ok(SigninLogIdentity::Account);
+    }
+    let Some(user_id) = input
+        .user_id
+        .as_deref()
+        .filter(|id| !id.is_empty() && *id != "null")
+    else {
+        return Ok(SigninLogIdentity::Unknown);
+    };
+    if let Some(pseudonym) = lookups
+        .voter_pseudonym(&input.election_event_id, user_id)
+        .await
+        .map_err(EventFailure::Transient)?
+    {
+        return Ok(SigninLogIdentity::Pseudonym(pseudonym));
+    }
+    let account = lookups
+        .event_account(&input.tenant_id, &input.election_event_id, user_id)
+        .await
+        .map_err(EventFailure::Transient)?;
+    Ok(match account {
+        None => SigninLogIdentity::Unknown,
+        Some(true) => SigninLogIdentity::Withheld,
+        Some(false) => SigninLogIdentity::Account,
+    })
+}
+
 async fn build_event<L: BatchLookups + Send>(
     lookups: &mut L,
     cache: &mut BatchCache,
@@ -1526,27 +1644,55 @@ async fn build_event<L: BatchLookups + Send>(
                 login_attempt: None,
             });
         }
-        LogMessageType::Internal => deserialize_str::<ElectoralLogMessage>(&input.body.as_raw())
-            .context("Error parsing the body as an ElectoralLogMessage")
-            .map_err(failure)?,
+        LogMessageType::Internal => {
+            let row = deserialize_str::<ElectoralLogMessage>(&input.body.as_raw())
+                .context("Error parsing the body as an ElectoralLogMessage")
+                .map_err(failure)?;
+            load_signer(lookups, cache, input, &board).await?;
+            let signer = cache
+                .signers
+                .get(&key)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| {
+                    Permanent(anyhow!(
+                        "Election event {} has no protocol-manager key to verify an internal record",
+                        input.election_event_id
+                    ))
+                })?;
+            let system_pk = signer.sd.system_public_key().map_err(failure)?;
+            verified_internal_record(&row, &input.election_event_id, &system_pk)
+                .map_err(Permanent)?
+        }
         LogMessageType::KeycloakEvent(event_type) => {
             let user_id = input
                 .user_id
                 .clone()
-                .unwrap_or_else(|| "unknown_user".into());
+                .unwrap_or_else(|| crate::services::privacy_signin::UNKNOWN_USER.into());
             let user_area_id = lookups
                 .user_area(&input.tenant_id, &input.election_event_id, &user_id)
                 .await
                 .map_err(Transient)?;
             attempt = login_attempt(input, user_area_id.as_deref(), chrono::Utc::now());
             load_signer(lookups, cache, input, &board).await?;
+            // The area and the sign-in count above use the account; the
+            // entries name whom `SigninLogIdentity` says, in the event's log
+            // or, without a protocol-manager key, in the tenant's.
+            let identity = signin_identity(lookups, cache, input).await?;
+            // A message's text could name the voter next to their pseudonym:
+            // a pseudonymous event records that a message was sent, not what.
+            let pseudonymous =
+                cache.ballot_identities.get(&key) == Some(&BallotIdentity::Pseudonym);
             if cache.signers.get(&key).is_some_and(Option::is_none) {
                 let reason = format!(
                     "Election event {} has no protocol-manager key",
                     input.election_event_id
                 );
-                return build_tenant_event(lookups, cache, input, delivery_id, Some(reason)).await;
+                let logged = identity.applied_to(input);
+                return build_tenant_event(lookups, cache, &logged, delivery_id, Some(reason))
+                    .await;
             }
+            let (logged_user_id, logged_username) =
+                identity.logged(user_id, input.username.clone());
             let signer = cache
                 .signers
                 .get(&key)
@@ -1559,10 +1705,10 @@ async fn build_event<L: BatchLookups + Send>(
             if let LogEventBody::Communications(ref template_body) = input.body {
                 let send_template_msg = electoral_log::with_timestamp(at, || {
                     signer.build_send_template_message(
-                        Some(template_body.clone()),
+                        Some(template_body.clone()).filter(|_| !pseudonymous),
                         input.election_event_id.clone(),
-                        Some(user_id.clone()),
-                        input.username.clone(),
+                        logged_user_id.clone(),
+                        logged_username.clone(),
                         None,
                         user_area_id.clone(),
                     )
@@ -1583,8 +1729,8 @@ async fn build_event<L: BatchLookups + Send>(
                     input.election_event_id.clone(),
                     event_type.clone(),
                     input.body.as_raw(),
-                    Some(user_id),
-                    input.username.clone(),
+                    logged_user_id,
+                    logged_username,
                     user_area_id,
                 )
             })
@@ -1603,6 +1749,97 @@ async fn build_event<L: BatchLookups + Send>(
         entries,
         login_attempt: attempt,
     })
+}
+
+/// The record an internal producer queued, rebuilt from the signed message it
+/// carries once both of the message's signatures verify with the election
+/// event's system key, the message was sent by that key and its statement
+/// belongs to `election_event_id`. Every column is taken from that message,
+/// none from the queued row, after its unsigned metadata is bound to the
+/// statement ([`bind_metadata_to_statement`]).
+fn verified_internal_record(
+    row: &ElectoralLogMessage,
+    election_event_id: &str,
+    system_pk: &VerificationKey,
+) -> anyhow::Result<ElectoralLogMessage> {
+    let mut message = Message::record_deserialize(&row.message)
+        .context("The internal record carries no signed message")?;
+    message
+        .verify(system_pk)
+        .context("The internal record is not signed with its election event's key")?;
+    ensure!(
+        message.sender.pk.to_b64_string()? == system_pk.to_b64_string()?,
+        "The internal record was not sent by its election event's key"
+    );
+    ensure!(
+        message.statement.head.event.0 == election_event_id,
+        "The internal record is for election event {}, not {}",
+        message.statement.head.event.0,
+        election_event_id
+    );
+    bind_metadata_to_statement(&mut message)?;
+    ElectoralLogMessage::try_from(&message)
+}
+
+/// Makes the unsigned metadata of a verified internal message agree with its
+/// signed statement. `Message::verify` only covers the statement, so the
+/// columns taken from the statement are overwritten with it, and the ones that
+/// can be checked against it are rejected when they disagree. Only the
+/// statements internal producers queue as signed records are accepted (a cast
+/// vote error, a voter's public key, an external API request and a
+/// communication's outcome); any other statement is rejected, since its
+/// unsigned `user_id` and `username` could not be checked. A voter's statement
+/// must name its voter. The sender name is set to the empty one every producer
+/// gives these statements.
+///
+/// The `username` and `area_id`, and the `user_id` of a communication's
+/// outcome, have no source in the statement and are kept as queued,
+/// unverified.
+fn bind_metadata_to_statement(message: &mut Message) -> anyhow::Result<()> {
+    message.ballot_id = None;
+    match &message.statement.body {
+        StatementBody::CastVoteError(election, pseudonym, _, _, _) => {
+            message.election_id = election.0.clone();
+            ensure_user_has_pseudonym(message, pseudonym)?;
+        }
+        StatementBody::VoterPublicKey(_, _, pseudonym, _) => {
+            message.election_id = None;
+            message.username = None;
+            ensure_user_has_pseudonym(message, pseudonym)?;
+        }
+        StatementBody::ExternalApiRequest(_, subject, _, _, _) => {
+            message.election_id = None;
+            message.user_id = subject.user_id.clone();
+            message.username = subject.username.clone();
+        }
+        StatementBody::SendCommunications(_) => {
+            message.election_id = None;
+        }
+        _ => bail!(
+            "{} statements are not queued as signed internal records",
+            message.statement.head.kind
+        ),
+    }
+    message.artifact = None;
+    message.sender.name = String::new();
+    Ok(())
+}
+
+/// A voter is recorded under the hash of their serialized ID, or of its bytes
+/// when the election's ballots are private.
+fn ensure_user_has_pseudonym(message: &Message, pseudonym: &PseudonymHash) -> anyhow::Result<()> {
+    let Some(user_id) = &message.user_id else {
+        bail!("The message names no voter for its statement");
+    };
+    let hashed = PseudonymHash(HashWrapper::new(
+        crate::services::insert_cast_vote::hash_voter_id(user_id)?,
+    ));
+    let private = PseudonymHash(HashWrapper::new(hash_to_array(user_id.as_bytes())?));
+    ensure!(
+        &hashed == pseudonym || &private == pseudonym,
+        "The user of the message is not the voter of its statement"
+    );
+    Ok(())
 }
 
 /// Who made a Keycloak admin event.
@@ -1744,7 +1981,13 @@ async fn build_tenant_event<L: BatchLookups + Send>(
         let log = lookups
             .tenant_log(&input.tenant_id)
             .await
-            .map_err(Transient)?;
+            .map_err(|error| {
+                if is_signer_unavailable(&error) {
+                    EventFailure::Unavailable(error)
+                } else {
+                    Transient(error)
+                }
+            })?;
         cache.tenant_logs.insert(input.tenant_id.clone(), log);
     }
     let (board, signer) = cache
@@ -2332,12 +2575,16 @@ mod batch_build_tests {
     use crate::services::electoral_log_dead_letter::event_message;
     use crate::services::electoral_log_deferral::{plan, WaitKey};
     use crate::services::electoral_log_pending::StoredPending;
-    use electoral_log::messages::statement::{Statement, StatementBody};
+    use electoral_log::messages::message::SigningData;
+    use electoral_log::messages::newtypes::{
+        CastVoteErrorString, ElectionIdString, ExtApiName, ExtApiRequestDirection,
+        VoterCountryString, VoterIpString,
+    };
+    use electoral_log::messages::statement::Statement;
     use electoral_log::signer::{MessageSigner, SharedSigner, SignerUnavailable};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use voting_crypto::signing::{Signature, SigningKey, VerificationKey};
-    use voting_crypto::RecordDeserialize;
+    use voting_crypto::signing::{Signature, SigningKey};
 
     const TENANT: &str = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
     const EVENT: &str = "fdd21db2-dd68-4974-90eb-7f2750b2b5df";
@@ -2424,9 +2671,18 @@ mod batch_build_tests {
         announced: HashSet<(String, String)>,
         /// Delivery IDs the boards already hold.
         stored_deliveries: HashSet<String>,
+        /// Election events whose ballots are cast under pseudonyms.
+        pseudonym_events: HashSet<&'static str>,
+        /// Voters' pseudonyms, by user ID.
+        pseudonyms: HashMap<&'static str, &'static str>,
+        /// The events' accounts, by user ID: whether each is a voter.
+        accounts: HashMap<&'static str, bool>,
+        /// The user IDs whose area was looked up.
+        area_lookups: Vec<String>,
         board_calls: usize,
         signer_calls: usize,
         tenant_log_calls: usize,
+        ballot_identity_calls: usize,
     }
 
     impl FakeLookups {
@@ -2442,9 +2698,14 @@ mod batch_build_tests {
                 pending: HashMap::new(),
                 announced: HashSet::new(),
                 stored_deliveries: HashSet::new(),
+                pseudonym_events: HashSet::new(),
+                pseudonyms: HashMap::new(),
+                accounts: HashMap::new(),
+                area_lookups: Vec::new(),
                 board_calls: 0,
                 signer_calls: 0,
                 tenant_log_calls: 0,
+                ballot_identity_calls: 0,
             }
         }
 
@@ -2478,9 +2739,40 @@ mod batch_build_tests {
             &mut self,
             _tenant_id: &str,
             _election_event_id: &str,
-            _user_id: &str,
+            user_id: &str,
         ) -> anyhow::Result<Option<String>> {
+            self.area_lookups.push(user_id.to_string());
             Ok(None)
+        }
+
+        async fn ballot_identity(
+            &mut self,
+            _tenant_id: &str,
+            election_event_id: &str,
+        ) -> anyhow::Result<BallotIdentity> {
+            self.ballot_identity_calls += 1;
+            Ok(if self.pseudonym_events.contains(election_event_id) {
+                BallotIdentity::Pseudonym
+            } else {
+                BallotIdentity::VoterId
+            })
+        }
+
+        async fn voter_pseudonym(
+            &mut self,
+            _election_event_id: &str,
+            user_id: &str,
+        ) -> anyhow::Result<Option<String>> {
+            Ok(self.pseudonyms.get(user_id).map(|p| p.to_string()))
+        }
+
+        async fn event_account(
+            &mut self,
+            _tenant_id: &str,
+            _election_event_id: &str,
+            user_id: &str,
+        ) -> anyhow::Result<Option<bool>> {
+            Ok(self.accounts.get(user_id).copied())
         }
 
         async fn signer(
@@ -2515,6 +2807,12 @@ mod batch_build_tests {
             self.tenant_log_calls += 1;
             if self.unreachable_tenant == Some(tenant_id) {
                 return Err(anyhow!("connection reset"));
+            }
+            if self.unavailable_lookups.contains(tenant_id) {
+                return Err(anyhow::Error::new(SignerUnavailable::new(
+                    "the key service is unreachable: error sending request",
+                ))
+                .context("Error making the tenant log's signer"));
             }
             let board = format!("tenant-board-{tenant_id}");
             let signer = match self.failing_signer(tenant_id) {
@@ -2586,7 +2884,37 @@ mod batch_build_tests {
         }
     }
 
-    fn internal_message() -> String {
+    /// The row an internal producer queues for `election_event_id`: a
+    /// communication's outcome signed with `system_key`.
+    fn signed_internal_row(
+        system_key: &SigningKey,
+        election_event_id: &str,
+    ) -> ElectoralLogMessage {
+        ElectoralLog::for_system_with_signing_key("board", system_key)
+            .build_send_template_message(
+                Some("sent".into()),
+                election_event_id.into(),
+                Some("voter".into()),
+                Some("voter".into()),
+                None,
+                Some("area".into()),
+            )
+            .unwrap()
+    }
+
+    /// An internal record of `EVENT`, signed with `system_key`.
+    fn internal_message(system_key: &SigningKey) -> String {
+        serde_json::to_string(&signed_internal_row(system_key, EVENT)).unwrap()
+    }
+
+    /// The row of a signed `message`, queued as an internal record of `EVENT`.
+    fn internal_message_of(message: &Message) -> String {
+        let row: ElectoralLogMessage = message.try_into().unwrap();
+        serde_json::to_string(&row).unwrap()
+    }
+
+    /// A queued row whose message is not a signed message.
+    fn unsigned_internal_message() -> String {
         serde_json::to_string(&ElectoralLogMessage {
             id: 0,
             created: 0,
@@ -2617,6 +2945,300 @@ mod batch_build_tests {
             .iter()
             .map(|(event, _)| event.delivery_id.as_deref())
             .collect()
+    }
+
+    fn system_signing_data(key: &SigningKey) -> SigningData {
+        SigningData::new(key.clone(), "", key.clone())
+    }
+
+    fn pseudonym_of(user_id: &str) -> PseudonymHash {
+        PseudonymHash(HashWrapper::new(
+            crate::services::insert_cast_vote::hash_voter_id(user_id).unwrap(),
+        ))
+    }
+
+    /// A cast vote error of `EVENT` for `voter-id`, signed with `system_key`.
+    fn cast_vote_error(system_key: &SigningKey, pseudonym: PseudonymHash) -> Message {
+        Message::cast_vote_error_message(
+            EventIdString(EVENT.into()),
+            ElectionIdString(Some("election-id".into())),
+            pseudonym,
+            CastVoteErrorString("refused".into()),
+            &system_signing_data(system_key),
+            VoterIpString(String::new()),
+            VoterCountryString(String::new()),
+            Some("voter-id".into()),
+            "area-id".into(),
+        )
+        .unwrap()
+    }
+
+    /// `message` with its unsigned metadata edited after signing.
+    fn edited(mut message: Message, edit: impl FnOnce(&mut Message)) -> Message {
+        edit(&mut message);
+        message
+    }
+
+    fn stored_message(built: &BuiltBatch) -> Message {
+        let entry = &built.by_board[&format!("board-{EVENT}")][0];
+        Message::record_deserialize(&entry.message.message).unwrap()
+    }
+
+    #[tokio::test]
+    async fn internal_records_are_stored_only_when_signed_for_their_election_event() {
+        const OTHER_EVENT: &str = "0c4f9a2e-5b7d-4e31-8a6c-9d2e1f3b4a58";
+        let mut lookups = FakeLookups::new();
+        let other_key = SigningKey::generate().unwrap();
+        let for_other_event = signed_internal_row(&lookups.signing_key, OTHER_EVENT);
+        let mut keyless = internal_event("d5", internal_message(&lookups.signing_key));
+        keyless.election_event_id = KEYLESS_EVENT.into();
+        let events = vec![
+            internal_event("d1", internal_message(&lookups.signing_key)),
+            internal_event("d2", unsigned_internal_message()),
+            internal_event("d3", internal_message(&other_key)),
+            internal_event("d4", serde_json::to_string(&for_other_event).unwrap()),
+            keyless,
+        ];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert_eq!(
+            delivery_ids(&built.by_board[&format!("board-{EVENT}")]),
+            vec!["d1:event"]
+        );
+        assert_eq!(built.by_board.len(), 1);
+        assert_eq!(
+            dead_letter_ids(&built),
+            vec![Some("d2"), Some("d3"), Some("d4"), Some("d5")]
+        );
+        let reasons: Vec<&str> = built
+            .dead_letters
+            .iter()
+            .map(|(_, reason)| reason.as_str())
+            .collect();
+        assert!(reasons[0].contains("no signed message"), "{}", reasons[0]);
+        assert!(reasons[1].contains("not signed with"), "{}", reasons[1]);
+        assert!(reasons[2].contains(OTHER_EVENT), "{}", reasons[2]);
+        assert!(
+            reasons[3].contains("protocol-manager key"),
+            "{}",
+            reasons[3]
+        );
+        // The key of each election event is read once.
+        assert_eq!(lookups.signer_calls, 2);
+    }
+
+    #[tokio::test]
+    async fn an_internal_record_waits_while_its_signer_cannot_be_loaded() {
+        let mut lookups = FakeLookups::new();
+        lookups.unavailable_lookups.insert(EVENT);
+        let events = vec![internal_event("d1", internal_message(&lookups.signing_key))];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert!(built.by_board.is_empty());
+        assert!(built.dead_letters.is_empty());
+        assert_eq!(
+            waiting_ids(&built),
+            vec![("d1", WaitReason::SignerUnavailable)]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_internal_record_is_stored_with_the_columns_of_its_signed_message() {
+        let mut lookups = FakeLookups::new();
+        let signed = signed_internal_row(&lookups.signing_key, EVENT);
+        let outer_edited = ElectoralLogMessage {
+            id: 7,
+            sender_pk: "sender-pk".into(),
+            statement_timestamp: 0,
+            statement_kind: "CastVote".into(),
+            version: "0".into(),
+            user_id: Some("other-voter".into()),
+            username: Some("other-voter".into()),
+            election_id: Some("other-election".into()),
+            area_id: Some("other-area".into()),
+            ballot_id: Some("ff".repeat(32)),
+            ..signed.clone()
+        };
+        let events = vec![internal_event(
+            "d1",
+            serde_json::to_string(&outer_edited).unwrap(),
+        )];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        let stored = &built.by_board[&format!("board-{EVENT}")][0].message;
+        assert_eq!(
+            ElectoralLogMessage {
+                created: signed.created,
+                ..stored.clone()
+            },
+            signed
+        );
+    }
+
+    #[tokio::test]
+    async fn an_internal_record_from_another_sender_is_dead_lettered() {
+        let mut lookups = FakeLookups::new();
+        let sender_key = SigningKey::generate().unwrap();
+        let message = Message::send_template(
+            EventIdString(EVENT.into()),
+            ElectionIdString(None),
+            &SigningData::new(sender_key, "", lookups.signing_key.clone()),
+            None,
+            None,
+            Some("sent".into()),
+            None,
+        )
+        .unwrap();
+        let events = vec![internal_event("d1", internal_message_of(&message))];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert!(built.by_board.is_empty());
+        assert!(
+            built.dead_letters[0].1.contains("not sent by"),
+            "{}",
+            built.dead_letters[0].1
+        );
+    }
+
+    #[tokio::test]
+    async fn an_internal_statement_no_producer_queues_signed_is_dead_lettered() {
+        let mut lookups = FakeLookups::new();
+        let message = Message::keycloak_user_event(
+            EventIdString(EVENT.into()),
+            KeycloakEventTypeString("LOGIN".into()),
+            ErrorMessageString("{}".into()),
+            Some("admin-id".into()),
+            Some("admin".into()),
+            &system_signing_data(&lookups.signing_key),
+            None,
+        )
+        .unwrap();
+        let events = vec![internal_event(
+            "d1",
+            internal_message_of(&edited(message, |m| m.user_id = Some("voter-id".into()))),
+        )];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert!(built.by_board.is_empty());
+        assert!(
+            built.dead_letters[0]
+                .1
+                .contains("not queued as signed internal records"),
+            "{}",
+            built.dead_letters[0].1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cast_vote_error_is_stored_only_for_the_voter_of_its_pseudonym() {
+        let mut lookups = FakeLookups::new();
+        let key = lookups.signing_key.clone();
+        let private = PseudonymHash(HashWrapper::new(hash_to_array(b"voter-id").unwrap()));
+        let events = vec![
+            internal_event(
+                "d1",
+                internal_message_of(&edited(
+                    cast_vote_error(&key, pseudonym_of("voter-id")),
+                    |m| {
+                        m.election_id = Some("other-election".into());
+                        m.ballot_id = Some("ff".into());
+                        m.sender.name = "admin".into();
+                    },
+                )),
+            ),
+            internal_event("d2", internal_message_of(&cast_vote_error(&key, private))),
+            internal_event(
+                "d3",
+                internal_message_of(&edited(
+                    cast_vote_error(&key, pseudonym_of("voter-id")),
+                    |m| m.user_id = Some("other-voter-id".into()),
+                )),
+            ),
+            internal_event(
+                "d4",
+                internal_message_of(&edited(
+                    cast_vote_error(&key, pseudonym_of("voter-id")),
+                    |m| m.user_id = None,
+                )),
+            ),
+        ];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        let stored = &built.by_board[&format!("board-{EVENT}")];
+        assert_eq!(delivery_ids(stored), vec!["d1:event", "d2:event"]);
+        assert_eq!(
+            stored[0].message.election_id.as_deref(),
+            Some("election-id")
+        );
+        assert_eq!(stored[0].message.ballot_id, None);
+        assert_eq!(stored[0].message.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(stored_message(&built).sender.name, "");
+        assert_eq!(dead_letter_ids(&built), vec![Some("d3"), Some("d4")]);
+        assert!(
+            built.dead_letters[0].1.contains("not the voter"),
+            "{}",
+            built.dead_letters[0].1
+        );
+        assert!(
+            built.dead_letters[1].1.contains("names no voter"),
+            "{}",
+            built.dead_letters[1].1
+        );
+    }
+
+    #[tokio::test]
+    async fn an_internal_record_keeps_its_queued_username_and_area() {
+        let mut lookups = FakeLookups::new();
+        let message = edited(
+            cast_vote_error(&lookups.signing_key, pseudonym_of("voter-id")),
+            |m| {
+                m.username = Some("other-voter".into());
+                m.area_id = Some("other-area".into());
+            },
+        );
+        let events = vec![internal_event("d1", internal_message_of(&message))];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        let stored = &built.by_board[&format!("board-{EVENT}")][0].message;
+        assert_eq!(stored.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(stored.username.as_deref(), Some("other-voter"));
+        assert_eq!(stored.area_id.as_deref(), Some("other-area"));
+    }
+
+    #[tokio::test]
+    async fn an_external_api_request_takes_its_subject_from_the_statement() {
+        let mut lookups = FakeLookups::new();
+        let message = Message::external_api_request_message(
+            EventIdString(EVENT.into()),
+            ElectionIdString(None),
+            &system_signing_data(&lookups.signing_key),
+            Some("voter-id".into()),
+            Some("voter".into()),
+            ExtApiRequestDirection::Outbound,
+            ExtApiName::Datafix,
+            "operation".into(),
+        )
+        .unwrap();
+        let message = edited(message, |m| {
+            m.user_id = Some("other-voter-id".into());
+            m.username = Some("other-voter".into());
+            m.election_id = Some("other-election".into());
+        });
+        let events = vec![internal_event("d1", internal_message_of(&message))];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        let stored = &built.by_board[&format!("board-{EVENT}")][0].message;
+        assert_eq!(stored.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(stored.username.as_deref(), Some("voter"));
+        assert_eq!(stored.election_id, None);
     }
 
     #[tokio::test]
@@ -2677,10 +3299,11 @@ mod batch_build_tests {
         communication.body = LogEventBody::Communications("hello".into());
         let mut invalid_tenant = keycloak_event(Some("d6"), EVENT);
         invalid_tenant.tenant_id = "not-a-uuid".into();
+        let mut lookups = FakeLookups::new();
         let events = vec![
             keycloak_event(Some("d1"), EVENT),
             communication,
-            internal_event("d3", internal_message()),
+            internal_event("d3", internal_message(&lookups.signing_key)),
             internal_event("d4", "not a log message".into()),
             keycloak_event(Some("d5"), DELETED_EVENT),
             invalid_tenant,
@@ -2690,7 +3313,6 @@ mod batch_build_tests {
             keycloak_event(Some("d8"), EVENT),
         ];
 
-        let mut lookups = FakeLookups::new();
         let built = build_batch(&mut lookups, &events).await.unwrap();
 
         assert_eq!(built.by_board.len(), 2);
@@ -2874,6 +3496,183 @@ mod batch_build_tests {
             "{}",
             built.waiting[0].error
         );
+    }
+
+    const PSEUDONYM_EVENT: &str = "3f6b2d8e-1a4c-4e7f-9b2d-6c8e0a1f3b5d";
+
+    fn sign_in(
+        delivery_id: &str,
+        election_event_id: &str,
+        user_id: Option<&str>,
+        username: &str,
+    ) -> LogEventInput {
+        LogEventInput {
+            user_id: user_id.map(str::to_string),
+            username: Some(username.into()),
+            ..keycloak_event(Some(delivery_id), election_event_id)
+        }
+    }
+
+    /// Each entry's delivery ID, user ID and username.
+    fn identities(entries: &[LogEntry]) -> Vec<(&str, Option<&str>, Option<&str>)> {
+        entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.delivery_id.as_str(),
+                    entry.message.user_id.as_deref(),
+                    entry.message.username.as_deref(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_pseudonymous_events_sign_ins_name_the_voters_pseudonym_not_their_account() {
+        let mut lookups = FakeLookups::new();
+        lookups.pseudonym_events.insert(PSEUDONYM_EVENT);
+        lookups.pseudonyms.insert("voter-a", "3D34-23D1");
+        lookups
+            .accounts
+            .extend([("voter-a", true), ("voter-b", true), ("officer", false)]);
+        let mut code_sent = sign_in("p2", PSEUDONYM_EVENT, Some("voter-a"), "ov-dhaka-05");
+        code_sent.message_type = LogMessageType::KeycloakEvent("CODE_TO_TOKEN".into());
+        code_sent.body = LogEventBody::Communications("Your code is 123456".into());
+        let mut voter_id_code_sent = sign_in("v2", EVENT, Some("voter-a"), "ov-dhaka-05");
+        voter_id_code_sent.message_type = LogMessageType::KeycloakEvent("CODE_TO_TOKEN".into());
+        voter_id_code_sent.body = LogEventBody::Communications("Your code is 654321".into());
+        let mut mistyped = sign_in("p5", PSEUDONYM_EVENT, None, "typed-name");
+        mistyped.message_type = LogMessageType::KeycloakEvent("LOGIN_ERROR".into());
+        let events = vec![
+            sign_in("p1", PSEUDONYM_EVENT, Some("voter-a"), "ov-dhaka-05"),
+            code_sent,
+            // A voter without a pseudonym yet.
+            sign_in("p3", PSEUDONYM_EVENT, Some("voter-b"), "ov-dhaka-06"),
+            sign_in("p4", PSEUDONYM_EVENT, Some("officer"), "officer-1"),
+            mistyped,
+            // An account the event's realm does not have.
+            sign_in("p6", PSEUDONYM_EVENT, Some("gone"), "gone-name"),
+            sign_in("v1", EVENT, Some("voter-a"), "ov-dhaka-05"),
+            voter_id_code_sent,
+        ];
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        let pseudonymous = &built.by_board[&format!("board-{PSEUDONYM_EVENT}")];
+        assert_eq!(
+            identities(pseudonymous),
+            vec![
+                ("p1:event", None, Some("3D34-23D1")),
+                ("p2:communication", None, Some("3D34-23D1")),
+                ("p2:event", None, Some("3D34-23D1")),
+                ("p3:event", None, None),
+                ("p4:event", Some("officer"), Some("officer-1")),
+                ("p5:event", Some("unknown_user"), None),
+                ("p6:event", Some("unknown_user"), None),
+            ]
+        );
+        // Neither the record nor the signed message names a voter's account.
+        for entry in &pseudonymous[..4] {
+            let record = String::from_utf8_lossy(&entry.message.message);
+            for account in ["voter-a", "voter-b", "ov-dhaka", "typed-name", "gone"] {
+                assert!(
+                    !record.contains(account),
+                    "{}: {account}",
+                    entry.delivery_id
+                );
+            }
+        }
+        // A voter-ID event names the account, as before.
+        assert_eq!(
+            identities(&built.by_board[&format!("board-{EVENT}")]),
+            vec![
+                ("v1:event", Some("voter-a"), Some("ov-dhaka-05")),
+                ("v2:communication", Some("voter-a"), Some("ov-dhaka-05")),
+                ("v2:event", Some("voter-a"), Some("ov-dhaka-05")),
+            ]
+        );
+        // A message sent in a pseudonymous event is recorded without its
+        // text, which could name the voter; a voter-ID event keeps it.
+        let sent_text = |entry: &LogEntry| {
+            let message = Message::record_deserialize(&entry.message.message).unwrap();
+            let StatementBody::SendCommunications(text) = message.statement.body else {
+                panic!("not a sent message");
+            };
+            text
+        };
+        assert_eq!(sent_text(&pseudonymous[1]), None);
+        assert_eq!(
+            sent_text(&built.by_board[&format!("board-{EVENT}")][1]).as_deref(),
+            Some("Your code is 654321")
+        );
+        // The area lookup still uses the account.
+        assert!(lookups.area_lookups.iter().any(|id| id == "voter-a"));
+        // One identity lookup per event and batch.
+        assert_eq!(lookups.ballot_identity_calls, 2);
+        assert!(built.dead_letters.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pseudonymous_event_without_a_key_names_the_pseudonym_in_the_tenants_log() {
+        let mut lookups = FakeLookups::new();
+        lookups.pseudonym_events.insert(KEYLESS_EVENT);
+        lookups.pseudonyms.insert("voter-a", "3D34-23D1");
+        lookups
+            .accounts
+            .extend([("voter-a", true), ("officer", false)]);
+        let details = json!({"client_id": "voting-portal", "error": null,
+            "auth_method": "openid-connect",
+            "details": {"username": "ov-dhaka-05", "email": "ov-dhaka-05@example.org"}});
+        let mut voter = sign_in("k1", KEYLESS_EVENT, Some("voter-a"), "ov-dhaka-05");
+        voter.details = Some(details.clone());
+        let mut officer = sign_in("k2", KEYLESS_EVENT, Some("officer"), "officer-1");
+        officer.details = Some(json!({"client_id": "admin-portal",
+            "details": {"username": "officer-1"}}));
+        // A step of the voter's sign-in (a code sent): an authenticator, no consent.
+        let mut step = sign_in("k3", KEYLESS_EVENT, Some("voter-a"), "ov-dhaka-05");
+        step.details = Some(json!({"client_id": "voting-portal",
+            "details": {"username": "ov-dhaka-05",
+                "authenticator_class_name": "sequent.MessageOTPAuthenticator"}}));
+
+        let built = build_batch(&mut lookups, &[voter, officer, step])
+            .await
+            .unwrap();
+
+        let stored = &built.by_board[&format!("tenant-board-{TENANT}")];
+        assert_eq!(
+            identities(stored),
+            vec![
+                ("k1:event", None, Some("3D34-23D1")),
+                ("k2:event", Some("officer"), Some("officer-1")),
+                ("k3:event", None, Some("3D34-23D1")),
+            ]
+        );
+        let (_, voter_details) = keycloak_statement(&stored[0]);
+        assert_eq!(voter_details["auth_method"], "openid-connect");
+        assert_eq!(voter_details["details"], json!({}), "{voter_details}");
+        for entry in [&stored[0], &stored[2]] {
+            let record = String::from_utf8_lossy(&entry.message.message);
+            for account in ["voter-a", "ov-dhaka"] {
+                assert!(
+                    !record.contains(account),
+                    "{}: {account}",
+                    entry.delivery_id
+                );
+            }
+        }
+        // A step keeps what tells it from a completed sign-in.
+        let event_type = |entry: &LogEntry| {
+            let (statement, _) = keycloak_statement(entry);
+            let StatementBody::KeycloakUserEvent(_, event_type) = statement.body else {
+                unreachable!()
+            };
+            event_type.0
+        };
+        assert_eq!(event_type(&stored[0]), "LOGIN");
+        assert_eq!(event_type(&stored[2]), "LOGIN_STEP");
+        // A staff account keeps its details.
+        let (_, officer_details) = keycloak_statement(&stored[1]);
+        assert_eq!(officer_details["details"]["username"], "officer-1");
     }
 
     fn unknown_tenant_activity(delivery_id: &str) -> LogEventInput {
@@ -4189,6 +4988,23 @@ mod batch_build_tests {
         assert!(error.contains("connection reset"), "{error}");
     }
 
+    #[tokio::test]
+    async fn a_tenant_log_whose_signer_cannot_be_reached_now_waits() {
+        let events = vec![tenant_activity("t1", DELETED_AN_EVENT)];
+        let mut lookups = FakeLookups::new();
+        lookups.unavailable_lookups.insert(TENANT);
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert_eq!(
+            waiting_ids(&built),
+            vec![("t1", WaitReason::SignerUnavailable)]
+        );
+        assert!(built.waiting[0]
+            .error
+            .contains("the key service is unreachable"));
+    }
+
     #[test]
     fn tenant_activity_has_a_wire_name_no_keycloak_event_takes() {
         assert_eq!(
@@ -4227,7 +5043,7 @@ mod batch_build_tests {
                 "USER_DISABLED_BY_TEMPORARY_LOCKOUT",
                 json!({"error": null}),
             ),
-            internal_event("d4", internal_message()),
+            internal_event("d4", internal_message(&SigningKey::generate().unwrap())),
         ];
         let mut events = events;
         events[3].election_event_id = String::new();
@@ -4408,14 +5224,14 @@ mod batch_build_tests {
     async fn the_sign_in_attempts_of_stored_events_count_under_hashed_delivery_ids() {
         let mut timed = keycloak_event(Some("d1"), EVENT);
         timed.event_time_ms = Some(1_778_511_600_123);
+        let mut lookups = FakeLookups::new();
         let events = vec![
             timed,
-            internal_event("d2", internal_message()),
+            internal_event("d2", internal_message(&lookups.signing_key)),
             keycloak_event(Some("d3"), KEYLESS_EVENT),
             keycloak_event(Some("d4"), DELETED_EVENT),
         ];
 
-        let mut lookups = FakeLookups::new();
         let built = build_batch(&mut lookups, &events).await.unwrap();
 
         assert_eq!(built.login_attempts.len(), 1);

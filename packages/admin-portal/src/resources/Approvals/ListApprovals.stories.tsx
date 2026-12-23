@@ -11,10 +11,11 @@ import type {Mock} from "storybook/test"
 import {EVENT_ID, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import {documentUrl, recordDownloads, type RecordedDownload} from "@/__stories__/downloads"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {FIXED_TIME, eventRecord, storyId} from "@/__stories__/fixtures"
+import {FIXED_TIME, STORY_IDS, eventRecord, storyId} from "@/__stories__/fixtures"
 import type {Sequent_Backend_Applications, Sequent_Backend_Election_Event} from "@/gql/graphql"
 import {EStoryPermissions} from "../../../../ui-essentials/.storybook/globals"
 import {ListApprovals} from "./ListApprovals"
+import {BOB_VOTER_ID, REGISTRY_VOTERS} from "./__stories__/ApprovalsFixture"
 import {
     ADMIN_ID,
     APPLICATION_ID,
@@ -37,6 +38,8 @@ interface Scenario extends ApprovalServices {
     onViewApproval: Mock<(id: string | number) => void>
     onViewMatrix: Mock<() => void>
     onViewRule: Mock<(application: Sequent_Backend_Applications) => void>
+    /** The signed-in administrator's Post labels; none for an unrestricted one. */
+    userLabels?: string[]
 }
 
 let downloads: RecordedDownload[]
@@ -93,8 +96,8 @@ const meta = {
         downloads = recorder.downloads
         return recorder.restore
     },
-    render: ({withEvent, onViewApproval, onViewMatrix, onViewRule}) => (
-        <ApprovalsScreen>
+    render: ({withEvent, onViewApproval, onViewMatrix, onViewRule, userLabels}) => (
+        <ApprovalsScreen permissionLabels={userLabels}>
             <ListApprovals
                 electionEventId={EVENT_ID}
                 onViewApproval={onViewApproval}
@@ -129,7 +132,7 @@ const rowAction = async (canvasElement: HTMLElement, applicant: string, action: 
 }
 
 export const Populated: Story = {
-    parameters: {widgets: ["ApprovalsList", "PostCell"]},
+    parameters: {widgets: ["ApprovalsList", "PostCell", "ReferenceLine"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Approvals")).toBeVisible()
@@ -143,6 +146,8 @@ export const Populated: Story = {
             await row(canvasElement, "Carol Sample"),
         ])
         await expect(within(alice).getByText("alice@example.test")).toBeVisible()
+        // The code the voter was given to quote to support.
+        await expect(await within(alice).findByText("Reference FHYM-ZSN0")).toBeVisible()
         await expect(
             within(alice).getByText("Date of birth differs from the registry")
         ).toBeVisible()
@@ -187,6 +192,55 @@ export const ApprovedEnrollments: Story = {
             "election_event_id": EVENT_ID,
             "status@_ilike": "accepted",
         })
+    },
+}
+
+/** Bob's registry voter, with the middle name his enrollment left out. */
+const votersWithBobsMiddleName = REGISTRY_VOTERS.map((voter) =>
+    voter.id === BOB_VOTER_ID
+        ? {...voter, attributes: {...voter.attributes, middleName: ["Santos"]}}
+        : voter
+)
+/** The registry lookups of the matched voters that the Voter column made. */
+const voterLookups = () => listFilters("user").filter((filter) => Array.isArray(filter?.user_ids))
+
+/**
+ * An enrollment without a middle name shows its matched voter's from the
+ * registry, which approval keeps, and says where it came from.
+ */
+export const MiddleNameFromTheRegistry: Story = {
+    args: {storedStatus: "accepted", voters: votersWithBobsMiddleName},
+    parameters: {widgets: ["ApprovalsList"]},
+    play: async ({canvasElement}) => {
+        const bob = within(await row(canvasElement, "Bob Santos Example"))
+        await expect(bob.getByText("Bob Santos Example")).toBeVisible()
+        await expect(bob.getByText("Middle name from voter list")).toBeVisible()
+        expect(voterLookups()).toContainEqual(
+            expect.objectContaining({user_ids: [BOB_VOTER_ID], election_event_id: EVENT_ID})
+        )
+    },
+}
+
+/**
+ * A Post-limited administrator looks the matched voters up in the elections of
+ * the enrollments' Posts their labels reach, the only lookup harvest answers
+ * them (sequentech/meta#15728).
+ */
+export const PostLimitedLooksUpTheirPosts: Story = {
+    args: {storedStatus: "accepted", voters: votersWithBobsMiddleName, userLabels: ["post-1"]},
+    parameters: {widgets: ["ApprovalsList"]},
+    play: async ({canvasElement}) => {
+        const bob = within(await row(canvasElement, "Bob Santos Example"))
+        await expect(bob.getByText("Middle name from voter list")).toBeVisible()
+        expect(voterLookups()).toContainEqual(
+            expect.objectContaining({user_ids: [BOB_VOTER_ID], election_id: STORY_IDS.election})
+        )
+        for (const lookup of voterLookups()) {
+            expect(lookup).toMatchObject({
+                election_id: STORY_IDS.election,
+                authorized_to_election_alias: STORY_IDS.election,
+            })
+        }
     },
 }
 

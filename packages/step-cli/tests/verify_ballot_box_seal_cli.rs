@@ -10,7 +10,7 @@ use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::seal::{
     ballot_hash, build, fingerprint, BallotBoxSealManifest, SealDisposition, SealEntry, SealRecord,
     SealRecordCloseRequest, SealRecordLogEntry, SealRecordNames, SealRecordSigner,
-    DEFAULT_SEAL_CHANNEL, SEAL_FORMAT_V2,
+    SealRecordSignerKey, DEFAULT_SEAL_CHANNEL, SEAL_FORMAT_V2,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -111,11 +111,15 @@ fn sealed_manifest(
             signers: vec![
                 SealRecordSigner {
                     name: "Signer 1".to_string(),
-                    certificate_sha256: "3B:9C".to_string(),
+                    key: SealRecordSignerKey::Certificate {
+                        certificate_sha256: "3B:9C".to_string(),
+                    },
                 },
                 SealRecordSigner {
                     name: "Signer 2".to_string(),
-                    certificate_sha256: "4D:1E".to_string(),
+                    key: SealRecordSignerKey::Certificate {
+                        certificate_sha256: "4D:1E".to_string(),
+                    },
                 },
             ],
         }),

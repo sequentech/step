@@ -16,6 +16,16 @@ use windmill::services::{
     probe::{setup_probe, AppName},
 };
 
+// Opt-in typed installation, absent from all ordinary Harvest entrypoints.
+#[cfg(feature = "operational-signing-demo-fixture")]
+pub mod operational_demo_composition;
+
+#[cfg(all(
+    feature = "felix3-local-initialize-ca",
+    not(feature = "operational-signing-demo-fixture")
+))]
+pub mod local_initialize_ca;
+
 mod adapters;
 mod ports;
 mod routes;
@@ -65,7 +75,15 @@ pub async fn rocket() -> rocket::Rocket<rocket::Build> {
         services::request_logging::enabled,
     );
 
+    let dispatcher = windmill::services::messaging::dispatch::Dispatcher::global()
+        .await
+        .expect("Verify messaging provider configuration before starting Harvest");
+
     let services = HarvestServices::production();
+    routes::fake_provider::warn_if_unmounted(
+        services.messaging_fake_provider_routes,
+        dispatcher.endpoints.fake_provider.as_deref(),
+    );
     let policy =
         services.databases.hasura().await.get().await.expect(
             "The shared operational signing database must be available",
@@ -91,7 +109,20 @@ pub async fn rocket() -> rocket::Rocket<rocket::Build> {
         }
     });
 
-    build_application_with(services)
+    let application = build_application_with(services);
+    #[cfg(all(
+        feature = "felix3-local-initialize",
+        not(feature = "operational-signing-demo-fixture")
+    ))]
+    let application = routes::operational_initialize::local::mount(application)
+        .await
+        .expect(
+            "Verify the installed local Harvest registration before launch",
+        );
+    #[cfg(feature = "comelec-demo-direct-hsm")]
+    let application = routes::signing::mount_direct_initialize(application)
+        .expect("Verify the registered private direct HSM peer before starting this demo build");
+    application
 }
 
 /// Register the same routes and managed state for production and local HTTP
@@ -144,6 +175,8 @@ fn build_application_with(
             "/",
             routes![
                 routes::ballot_publication::get_ballot_publication_changes,
+                routes::ballot_publication::check_ballot_publication_design,
+                routes::ballot_publication::design_publish_ballot,
                 routes::ballot_publication::generate_ballot_publication,
                 routes::ballot_publication::publish_ballot,
                 routes::receipt_document::receipt_document,
@@ -162,6 +195,7 @@ fn build_application_with(
                 routes::ballot_checks::locate_ballot,
                 routes::insert_cast_vote::insert_cast_vote,
                 routes::receive_ballot::receive_ballot,
+                routes::voter_credential::issue_voter_credential,
                 routes::audit_ballot::audit_ballot,
                 routes::cast_ballot::cast_ballot,
                 routes::fetch_document::fetch_document,
@@ -169,6 +203,7 @@ fn build_application_with(
                 routes::elections::create_election,
                 routes::areas::upsert_area,
                 routes::election_event_stats::get_election_event_stats,
+                routes::election_event_stats::get_election_event_dashboard_scope,
                 routes::election_stats::get_election_stats,
                 routes::scheduled_event::create_scheduled_event,
                 routes::import_areas::import_areas_route,
@@ -195,12 +230,15 @@ fn build_application_with(
                 routes::insert_election_event::import_election_event_f,
                 routes::delete_election_event::delete_election_event_f,
                 routes::delete_tenant::delete_tenant_f,
+                routes::reset_tenant::tenant_reset_preview,
+                routes::reset_tenant::reset_tenant_f,
                 routes::import_tenant_config::import_tenant_config_route,
                 routes::apply_configuration_package::apply_configuration_package_route,
                 routes::export_tenant_config::export_tenant_config_route,
                 routes::export_tenant_logs::export_tenant_logs_route,
                 routes::insert_tenant::insert_tenant,
                 routes::users::create_user,
+                routes::users::get_election_event_voter_list_scope,
                 routes::users::import_users_f,
                 routes::users::export_users_f,
                 routes::users::export_tenant_users_f,
@@ -254,6 +292,8 @@ fn build_application_with(
                 routes::messaging_insights::messaging_monthly_volumes,
                 routes::messaging_insights::find_by_support_reference,
                 routes::upload_document::get_upload_url,
+                routes::configuration_package_intake::unwrap_configuration_package,
+                routes::configuration_package_intake::unwrap_configuration_package_action,
                 routes::keys_ceremony::create_keys_ceremony,
                 routes::keys_ceremony::get_custody_request,
                 routes::keys_ceremony::confirm_key_custody,
@@ -261,6 +301,7 @@ fn build_application_with(
                 routes::trustee_boards::list_trustee_boards,
                 routes::trustee_updates::trustee_event_updates,
                 routes::trustee_updates::request_server_custody,
+                routes::trustee_updates::register_trustee_keys,
                 routes::trustee_updates::submit_trustee_action_result,
                 routes::trustee_boards::report_trustee_board,
                 routes::b4::board_messages,
@@ -307,12 +348,16 @@ fn build_application_with(
                 routes::monitoring_config::list_config,
                 routes::monitoring_config::get_config,
                 routes::monitoring_export::export_monitoring,
+                routes::monitoring_helpdesk::list_issues,
+                routes::monitoring_helpdesk::record_issues,
+                routes::monitoring_helpdesk::set_issue_status,
                 routes::export_ballot_publication::export_ballot_publication_route,
                 routes::reports::render_document_pdf,
                 routes::reports::generate_template,
                 routes::reports::generate_report,
                 routes::reports::generate_transmission_report,
                 routes::manual_verification_pdf::get_manual_verification_pdf,
+                routes::manual_verification_pdf::manual_verification_authority,
                 routes::reports::encrypt_report_route,
                 routes::results_publication::configure_results_website_policy,
                 routes::results_publication::publish_results_website,
@@ -334,6 +379,9 @@ fn build_application_with(
                 routes::voter_information_letter::generate_voter_information_letter,
                 routes::set_voter_authentication::set_voter_authentication,
                 routes::export_tally_results::export_tally_results_route,
+                routes::tally_public_verification::tally_public_verification_boards,
+                routes::tally_public_verification::tally_public_verification_transcript,
+                routes::tally_public_verification::tally_ballot_inclusion_route,
                 routes::google_meet::generate_google_meeting,
                 routes::google_meet::set_google_service_account_key,
                 routes::architect_approval_policy::get_architect_approval_policy,
@@ -349,9 +397,13 @@ fn build_application_with(
                 routes::get_certificate_authorities_pem::get_cas_pem,
                 routes::signing::get_signing_request,
                 routes::signing::approve_signing_request,
+                routes::signing::approve_signing_request_server_held,
+                routes::signing::server_held_signing,
+                routes::signing::waiting_signing_requests,
                 routes::signing::report_signing_open_failure,
                 routes::signing::handover_signing_request,
                 routes::signing::cancel_signing_request,
+                routes::signing::archive_signing_request,
                 routes::signing::export_signing_requests,
                 routes::signing::save_signing_rule,
                 routes::signing::signing_rule_capacity,
@@ -363,6 +415,7 @@ fn build_application_with(
                 routes::signing_certificates::put_signing_checks,
                 routes::signing_certificates::register_staff_certificate_route,
                 routes::signing_certificates::revoke_staff_certificate_route,
+                routes::signing_certificates::disable_member_key_route,
                 routes::signing_certificates::check_signing_certificate,
                 routes::signing::prepare_signing_pdf,
                 routes::election_dates::apply_schedule_recompute,
@@ -380,6 +433,8 @@ fn build_application_with(
             routes::plugin_platform::tenant_plugins,
             routes::plugin_platform::set_tenant_plugin_state,
             routes::plugin_platform::execute_plugin_operation,
+            routes::plugin_platform::preview_project_schedule_import,
+            routes::plugin_platform::import_project_schedule,
         ])
         .attach(routes::plugin_platform::registry_fairing())
         .manage(LastDatafixAccessToken::init())

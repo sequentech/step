@@ -13,6 +13,7 @@ import {DownloadDocument} from "@/resources/User/DownloadDocument"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import {ETasksExecution} from "@/types/tasksExecution"
 import {WidgetProps} from "../Widget"
+import {useSignedAction} from "@/hooks/useSignedAction"
 
 interface GenerateReportProps {
     electionEventId: string
@@ -21,6 +22,10 @@ interface GenerateReportProps {
     reportType: ETemplateType
     handleClose: () => void
 }
+
+/** The generate-template input type of each kind of ballot images. */
+const templateInputType = (reportType: ETemplateType): "BallotImages" | "Vvpat" =>
+    reportType === ETemplateType.VVPAT ? "Vvpat" : "BallotImages"
 
 export const GenerateReport: React.FC<GenerateReportProps> = ({
     electionEventId,
@@ -40,23 +45,31 @@ export const GenerateReport: React.FC<GenerateReportProps> = ({
         },
     })
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
+    const openSigning = useSignedAction()
 
     const onClick = async (e: React.MouseEvent<HTMLElement>) => {
         e.preventDefault()
         e.stopPropagation()
         setDocumentId(null)
         handleClose()
-        const currWidget: WidgetProps = addWidget(ETasksExecution.GENERATE_REPORT, undefined)
+        let currWidget: WidgetProps | null = null
         try {
             let {data} = await generateTemplate({
                 variables: {
                     tallySessionId: tallySessionId,
                     electionId: electionId,
                     electionEventId: electionEventId,
-                    type: "BallotImages",
+                    type: templateInputType(reportType),
                 },
             })
             let response = data?.generate_template
+            // The VVPAT is a protected action (meta#15669): while it waits for
+            // signatures the route answers its signing request instead of a
+            // task, and the signing panel says so, with its code.
+            if (openSigning(response, {eventId: electionEventId})) {
+                return
+            }
+            currWidget = addWidget(ETasksExecution.GENERATE_REPORT, undefined)
             let taskId = response?.task_execution?.id
             let generatedDocumentId = response?.document_id
 
@@ -68,6 +81,9 @@ export const GenerateReport: React.FC<GenerateReportProps> = ({
             setDocumentId(generatedDocumentId)
             setWidgetTaskId(currWidget.identifier, taskId)
         } catch (e) {
+            if (!currWidget) {
+                currWidget = addWidget(ETasksExecution.GENERATE_REPORT, undefined)
+            }
             updateWidgetFail(currWidget.identifier)
         }
     }
@@ -82,9 +98,11 @@ export const GenerateReport: React.FC<GenerateReportProps> = ({
                 }}
             >
                 <span>
-                    {t("tally.generateReport", {
-                        name: t(`template.type.${reportType}`),
-                    })}
+                    {reportType === ETemplateType.VVPAT
+                        ? t("tally.downloadVvpat")
+                        : t("tally.generateReport", {
+                              name: t(`template.type.${reportType}`),
+                          })}
                     {documentId ? (
                         <DownloadDocument
                             documentId={documentId}

@@ -21,10 +21,12 @@ import {IPermissions} from "@/types/keycloak"
 import {
     EMessageAttemptState,
     EMessagePurpose,
+    EMessageChannel,
     EMessagingProvider,
     IMessagingAccount,
     MESSAGE_PURPOSES,
 } from "@/types/messaging"
+import {AccountLocalProviderBadge} from "@/components/LocalProviderBadge"
 import {recipientKind} from "@/services/messaging"
 import {TEST_MESSAGING_ACCOUNT} from "@/queries/TestMessagingAccount"
 
@@ -56,14 +58,14 @@ export const testStateSeverity = (state: EMessageAttemptState): AlertColor => {
 }
 
 /**
- * Whether a test names the approved template to send. WhatsApp needs one;
- * Infobip's Viber accounts list their own.
+ * Whether a test names the approved template to send. WhatsApp needs one,
+ * through Meta or Infobip; Infobip's Viber accounts list their own.
  */
 export const testTemplateField = (
     account: IMessagingAccount,
     _purpose: EMessagePurpose
 ): {offered: boolean; required: boolean} =>
-    account.provider === EMessagingProvider.WHATSAPP_CLOUD_API
+    account.channel === EMessageChannel.WHATSAPP
         ? {offered: true, required: true}
         : {offered: false, required: false}
 
@@ -125,8 +127,12 @@ export const MessagingTestDialog: React.FC<IMessagingTestDialogProps> = ({
             maxWidth="sm"
             aria-labelledby="messaging-test-title"
         >
-            <DialogTitle id="messaging-test-title">
+            <DialogTitle
+                id="messaging-test-title"
+                sx={{display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1}}
+            >
                 {t("messagingAccounts.test.title", {name: account.name})}
+                <AccountLocalProviderBadge account={account} />
             </DialogTitle>
             <DialogContent sx={{display: "flex", flexDirection: "column", gap: 2, paddingTop: 1}}>
                 <Typography variant="body2" color="text.secondary">

@@ -145,6 +145,9 @@ const frenchTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Erreur de conversion des octets de l'option de vote écrite en chaîne UTF-8 : {{errorMessage}}",
                 ballotTooLarge: "Bulletin plus grand que prévu",
+                duplicatedSelection: "La même option a été sélectionnée plus d'une fois",
+                blankBallotWithSelections:
+                    "Vote marqué comme blanc mais la question contient des sélections",
             },
             implicit: {
                 selectedMax_one: "Désélectionnez {{count}} candidat.",
@@ -172,6 +175,8 @@ const frenchTranslation: TranslationType = {
                     "Vote invalide! L'ordre de préférence comporte un ou plusieurs trous.",
                 duplicatedPosition:
                     "Vote invalide! La même position a été sélectionnée pour deux ou plusieurs candidats.",
+                selectedDisabledCandidate:
+                    "Vote invalide! Un candidat désactivé a été sélectionné.",
             },
             explicit: {
                 notAllowed:
@@ -193,6 +198,10 @@ const frenchTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copier le hash",
+            copied: "Hash copié",
+            copyUnavailable:
+                "La copie n’est pas disponible ici. Le hash est sélectionné : copiez-le avec le clavier.",
         },
         logout: {
             buttonText: "Fermer la session",
@@ -219,6 +228,8 @@ const frenchTranslation: TranslationType = {
                 "L’élection commence dans {{years}} ans, {{months}} mois, {{weeks}} semaines, {{days}} jours, {{hours}} heures, {{minutes}} minutes, {{seconds}} secondes",
             openElection: "Ouverte",
             closedElection: "Fermée",
+            pausedElection: "En pause",
+            notStartedElection: "Non commencée",
             voted: "Voté",
             notVoted: "Non voté",
             resultsButton: "Résultats de l'élection",
@@ -325,6 +336,18 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Photo de candidature invalide",
+                        text: "Photo de candidature invalide — Utilisez un seul PNG ou JPEG statique par candidature, sauf pour les choix à inscrire. Vérifiez les limites du fichier et du classeur.",
+                    },
+                    "sql-photo": {
+                        lead: "Photo SQL non valide",
+                        text: "Photo SQL non valide — PICTURE doit être un BLOB contenant une image statique PNG, JPEG, WebP ou AVIF qui respecte les limites d'importation. Exportez-la sans rotation EXIF ni transformation d'affichage AVIF.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Deux sources pour la photo",
+                        text: "Deux sources pour la photo — Conservez la photo dans PICTURE côté SQL ou dans image_data_url côté Excel, mais pas dans les deux.",
+                    },
                     "contest-missing": {
                         lead: "Scrutin du candidat manquant",
                         text: "Scrutin du candidat manquant — le candidat appartient à un scrutin qui ne figure pas dans ce fichier.",
@@ -615,6 +638,10 @@ const frenchTranslation: TranslationType = {
                         lead: "Secret d'intégration masqué",
                         text: "Secret d'intégration masqué — la configuration Scanovate « {{config}} » contient l'espace réservé de Keycloak (**********) au lieu de son secret de liveness ; l'importer installerait cet espace réservé. Exportez de nouveau l'événement en incluant les secrets d'intégration ; une configuration que Scanovate partage avec un autre authentificateur doit d'abord avoir la sienne.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Paramètres Scanovate omis",
+                        text: "Paramètres Scanovate omis — la configuration Scanovate « {{config}} » contient le marqueur de Keycloak (**********) à la place de ces paramètres : {{settings}}. Le serveur qui a exporté l'événement ne les utilise pas, leurs valeurs n'ont donc pas été transmises ; ils sont omis et les valeurs par défaut de ce serveur s'appliquent. Vérifiez la configuration après l'import.",
+                    },
                     "not-a-bundle": {
                         lead: "Pas un export d'événement électoral",
                         text: "Pas un export d'événement électoral — le fichier a été lu mais n'en a pas la structure : {{reason}}",
@@ -638,6 +665,12 @@ const frenchTranslation: TranslationType = {
                     "version-major-mismatch": {
                         lead: "Autre version majeure",
                         text: "Autre version majeure — le fichier provient de la version {{found}}, d'une version majeure différente de la {{current}} de cette plateforme. Cette différence ne bloque pas l'import, et les autres contrôles du fichier s'appliquent toujours ; les réglages que cette version ne prend pas en charge peuvent ne pas être importés.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Mot de passe des colonnes SQL manquant",
+                        text: "Mot de passe des colonnes SQL manquant — la feuille EncryptedSqlColumns liste des colonnes SQL chiffrées, et leur lecture nécessite le mot de passe des colonnes SQL et l'IV partagé. Saisissez les deux.",
                     },
                 },
                 "identifier": {
@@ -750,6 +783,18 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Un test final avec un événement compagnon",
+                        text: "Un test final avec un événement compagnon — {{external_id}} porte le nom d'un test final : il ne peut donc pas déclarer d'événement compagnon.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Compagnon déclaré deux fois",
+                        text: "Compagnon déclaré deux fois — la configuration déclare plus d'un événement compagnon {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID externe du compagnon incorrect",
+                        text: "ID externe du compagnon incorrect — l'événement compagnon doit être {{expected}}, et la configuration indique {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Fichier de signature ambigu",
                         text: "Fichier de signature ambigu — {{file}} doit porter le nom exact du fichier de signature et se trouver à la racine du paquet.",
@@ -974,6 +1019,48 @@ const frenchTranslation: TranslationType = {
                         lead: "Paquet au format 1 refusé",
                         text: "Paquet au format 1 refusé — ce tenant n'importe que des paquets au format 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Suffixe de nom incorrect",
+                        text: "Suffixe de nom incorrect — le nom d'un événement ERT se termine par ERT, et celui d'un test final n'a pas de suffixe.",
+                    },
+                    "companion-census-missing": {
+                        lead: "L'événement ERT n'a pas de liste",
+                        text: "L'événement ERT n'a pas de liste — l'événement ERT a besoin de sa propre liste électorale synthétique dans le paquet ; il n'est jamais importé avec les électeurs officiels.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Le test final nomme une liste",
+                        text: "Le test final nomme une liste — un événement de test final utilise la liste officielle, il ne peut donc pas en nommer une propre.",
+                    },
+                    "companion-census-member": {
+                        lead: "Chemin de la liste ERT invalide",
+                        text: "Chemin de la liste ERT invalide — la liste ERT doit être un chemin relatif vers un fichier du paquet.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Empreinte de la liste ERT invalide",
+                        text: "Empreinte de la liste ERT invalide — l'empreinte de la liste ERT doit compter 64 chiffres hexadécimaux en minuscules.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "L'empreinte de la liste ERT diffère",
+                        text: "L'empreinte de la liste ERT diffère — la liste ERT du paquet a une autre empreinte que celle signée pour l'événement ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Liste ERT absente du paquet",
+                        text: "Liste ERT absente du paquet — la liste de l'événement ERT n'est pas un fichier signé du paquet.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Liste ERT nommée deux fois",
+                        text: "Liste ERT nommée deux fois — la liste de l'événement ERT correspond à plus d'un fichier signé du paquet.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Aucun électeur ERT synthétique",
+                        text: "Aucun électeur ERT synthétique — l'événement ERT a besoin de ses électeurs de test : des lignes Voters avec ert = TRUE, area_name et authorized-election-ids. Les vrais électeurs ne sont jamais sa liste.",
+                    },
+                    "roster-without-event": {
+                        lead: "Électeurs ERT sans événement ERT",
+                        text: "Électeurs ERT sans événement ERT — le plan contient des électeurs ERT synthétiques mais ne déclare aucun événement ERT ; ils sont refusés plutôt qu'importés avec l'événement officiel.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -989,6 +1076,40 @@ const frenchTranslation: TranslationType = {
                         text: "Plan illisible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Type de tâche inconnu",
+                        text: "Type de tâche inconnu — le type est task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fichier des tâches de projet refusé",
+                        text: "Fichier des tâches de projet refusé — les tâches de projet du paquet n'ont pas passé leurs vérifications : {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Colonne de tâches absente ou répétée",
+                        text: "Colonne de tâches absente ou répétée — l'onglet ProjectTasks exige chacune des colonnes id, kind, title, start, end exactement une fois.",
+                    },
+                    "text-required": {
+                        lead: "Valeur de tâche non textuelle",
+                        text: "Valeur de tâche non textuelle — les cellules de ProjectTasks doivent être du texte. Écrivez les dates sous forme d'horodatages ISO 8601 avec décalage, par exemple 2027-03-01T09:00:00+01:00, pour que le tableur ne les convertisse pas en dates.",
+                    },
+                    "too-many": {
+                        lead: "Trop de tâches de projet",
+                        text: "Trop de tâches de projet — {{message}}. Répartissez le travail en moins de tâches.",
+                    },
+                    "unheaded-data": {
+                        lead: "Données de tâche sans en-tête",
+                        text: "Données de tâche sans en-tête — {{message}}. Donnez un en-tête à cette colonne ou videz-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Colonne ProjectTasks inconnue",
+                        text: "Colonne ProjectTasks inconnue — l'onglet ProjectTasks n'a que les colonnes id, kind, title, start, end. Renommez-la ou supprimez-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tâches de projet illisibles",
+                        text: "Tâches de projet illisibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Rapport configuré deux fois",
@@ -998,9 +1119,17 @@ const frenchTranslation: TranslationType = {
                         lead: "Aucun exemplaire",
                         text: "Aucun exemplaire — le rapport {{report}} est configuré pour n'imprimer aucun exemplaire. Indiquez-en au moins un.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modèle d'un autre type",
+                        text: "Modèle d'un autre type — le rapport {{report}} utilise le modèle '{{template}}', qui est un modèle de type {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Élection inconnue",
                         text: "Élection inconnue — le rapport {{report}} porte sur l'élection '{{election}}', que ce plan ne contient pas.",
+                    },
+                    "unknown-template": {
+                        lead: "Modèle inconnu",
+                        text: "Modèle inconnu — le rapport {{report}} utilise le modèle '{{template}}', que la feuille Templates du classeur ne contient pas.",
                     },
                     "unsupported-format": {
                         lead: "Format non disponible",
@@ -1080,9 +1209,13 @@ const frenchTranslation: TranslationType = {
                         lead: "Confiance de certificats non conservée",
                         text: "Confiance de certificats non conservée — l'archive ouverte contenait '{{member}}', que l'Architect ne conserve pas. Les signatures qui en dépendent peuvent échouer jusqu'à sa restauration par la configuration de certificats autorisée de la plateforme.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Classeur pour un Architect récent",
-                        text: "Classeur pour un Architect récent — le classeur garde cette politique de signature dans des feuilles qu'un Architect plus ancien ignore. Rouvrez-le depuis blueprint.json ou le zip de livraison pour la conserver.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Profil de signature en conflit",
+                        text: "Profil de signature en conflit — ce profil remplacerait « {{action}} ». La règle n’a pas été modifiée. Ouvrez le plan sans le profil en conflit pour continuer à le modifier.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Un récepteur compatible est requis",
+                        text: "Un récepteur compatible est requis — ce récepteur ne peut pas appliquer « {{action}} ». La règle reste dans le classeur et le plan. Pour générer une livraison, utilisez un Architect et un récepteur qui prennent en charge la signature de la vérification manuelle.",
                     },
                 },
                 "threshold": {

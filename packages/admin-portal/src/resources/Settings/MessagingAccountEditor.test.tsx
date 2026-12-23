@@ -3,12 +3,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {
     EMessageChannel,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
+    EProviderPolicy,
     EReadinessPolicy,
     IAccountCheck,
     IAccountCheckDetails,
@@ -100,7 +102,11 @@ const viber = (overrides: Partial<IMessagingAccount> = {}): IMessagingAccount =>
         ...overrides,
     })
 
-const renderEditor = (account?: IMessagingAccount, canWrite = true) => {
+const renderEditor = (
+    account?: IMessagingAccount,
+    canWrite = true,
+    deployment?: React.ComponentProps<typeof MessagingAccountEditor>["deployment"]
+) => {
     const onChanged = jest.fn()
     const onClose = jest.fn()
     const onCreated = jest.fn()
@@ -108,6 +114,7 @@ const renderEditor = (account?: IMessagingAccount, canWrite = true) => {
         <MessagingAccountEditor
             account={account}
             canWrite={canWrite}
+            deployment={deployment}
             onChanged={onChanged}
             onCreated={onCreated}
             onClose={onClose}
@@ -137,6 +144,117 @@ it("renders only the selected provider's identifiers", () => {
     )
     expect(screen.queryByLabelText(/messagingAccounts.field.from_address/)).toBeNull()
     expect(screen.queryByLabelText(/messagingAccounts.field.phone_number_id/)).toBeNull()
+})
+
+const localProviderSwitch = {name: "messaging.providerChoice.useLocal"}
+
+it.each([
+    [EProviderEndpoint.PROVIDER, EProviderEndpoint.FAKE_PROVIDER],
+    [EProviderEndpoint.FAKE_PROVIDER, undefined],
+])("switches from %s with the same address and no credential changes", async (from, to) => {
+    const account = viber({
+        sender: {
+            provider: EMessagingProvider.VIBER_INFOBIP,
+            base_url: "https://x.api.infobip.com",
+            sender: "Staff Association",
+            provider_endpoint: from,
+        },
+    })
+    mockUpsert.mockResolvedValue({data: {upsert_messaging_account: {id: account.id}}})
+    const {onClose} = renderEditor(account, true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveProperty("checked", from === EProviderEndpoint.FAKE_PROVIDER)
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    const variables = mockUpsert.mock.lastCall?.[0].variables
+    expect(variables).toMatchObject({
+        id: account.id,
+        sender: {base_url: "https://x.api.infobip.com"},
+        credentials: null,
+    })
+    expect(variables.sender.provider_endpoint).toBe(to)
+})
+
+it("keeps typed credentials when toggling the provider choice before saving", () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    fireEvent.click(
+        screen.getByRole("button", {name: "messagingAccounts.credentials.replaceNamed"})
+    )
+    fireEvent.change(screen.getByLabelText("messaging.credential.ACCESS_TOKEN"), {
+        target: {value: "typed-for-real"},
+    })
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(screen.getByLabelText("messaging.credential.ACCESS_TOKEN")).toHaveValue("typed-for-real")
+})
+
+it("shows forced simulation and locks the local-provider switch on", () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.FAKE_ONLY,
+    })
+    expect(screen.getByText("messaging.providerChoice.forced")).not.toBeVisible()
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription(
+        "messaging.providerChoice.local messaging.providerChoice.forced"
+    )
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+})
+
+it("keeps the saved local route visible while editing an unsaved switch", () => {
+    renderEditor(
+        viber({
+            sender: {
+                provider: EMessagingProvider.VIBER_INFOBIP,
+                base_url: "https://x.api.infobip.com",
+                sender: "Staff Association",
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+            },
+        }),
+        true,
+        {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
+    )
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
+})
+
+it("hides provider choices when this deployment has no local provider", () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: false,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    expect(screen.queryByRole("switch", localProviderSwitch)).toBeNull()
+    expect(screen.queryByText("messaging.providerChoice.local")).toBeNull()
+})
+
+it("keeps a saved local selection visible when deployment status is unavailable", () => {
+    renderEditor(
+        messenger({
+            sender: {
+                provider: EMessagingProvider.MESSENGER_SEND_API,
+                page_id: "1234",
+                api_version: "v23.0",
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+            },
+        })
+    )
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {
@@ -222,6 +340,68 @@ it("generates Viber's report credentials and shows them once with the steps", as
     expect(onChanged).toHaveBeenCalled()
 })
 
+it("switches a Viber account to free text, hiding and keeping its templates", async () => {
+    mockUpsert.mockResolvedValue({data: {upsert_messaging_account: {id: "account-1"}}})
+    const {onClose} = renderEditor(
+        messenger({
+            channel: EMessageChannel.VIBER,
+            provider: EMessagingProvider.VIBER_INFOBIP,
+            sender: {
+                provider: EMessagingProvider.VIBER_INFOBIP,
+                base_url: "https://x.api.infobip.com",
+                sender: "Staff Association",
+                approved_templates: {OTP: {en: "88213"}},
+            },
+            credentials: {API_KEY: {replaced_at: "2026-09-30T10:00:00Z"}},
+        })
+    )
+    expect(
+        screen.getByLabelText("messagingAccounts.viber.contentMode.APPROVED_TEMPLATES")
+    ).toBeChecked()
+    expect(screen.getByText("messagingAccounts.viber.title")).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText("messagingAccounts.viber.contentMode.FREE_TEXT"))
+    expect(screen.queryByText("messagingAccounts.viber.title")).toBeNull()
+    expect(screen.getByText("messagingAccounts.viber.freeTextWarning")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockUpsert.mock.calls[0][0].variables.sender).toEqual({
+        provider: EMessagingProvider.VIBER_INFOBIP,
+        base_url: "https://x.api.infobip.com",
+        sender: "Staff Association",
+        approved_templates: {OTP: {en: "88213"}},
+        content_mode: "FREE_TEXT",
+    })
+})
+
+it("gives a WhatsApp account through Infobip its number and Infobip's report credentials", () => {
+    renderEditor(
+        messenger({
+            channel: EMessageChannel.WHATSAPP,
+            provider: EMessagingProvider.WHATSAPP_INFOBIP,
+            sender: {
+                provider: EMessagingProvider.WHATSAPP_INFOBIP,
+                base_url: "https://x.api.infobip.com",
+                sender_number: "447796344125",
+                display_name: "Staff Association",
+            },
+            credentials: {API_KEY: {replaced_at: "2026-09-30T10:00:00Z"}},
+        })
+    )
+    expect(screen.getByLabelText(/messagingAccounts.field.sender_number/)).toHaveValue(
+        "447796344125"
+    )
+    expect(screen.getByLabelText(/messagingAccounts.field.display_name/)).toHaveValue(
+        "Staff Association"
+    )
+    expect(
+        screen.getByRole("button", {name: "messagingAccounts.reports.generate"})
+    ).toBeInTheDocument()
+    expect(screen.getByText("messagingAccounts.reports.step.subscription")).toBeInTheDocument()
+    expect(screen.queryByText("messagingAccounts.viber.title")).toBeNull()
+    expect(screen.queryByLabelText("messaging.credential.APP_SECRET")).toBeNull()
+    expect(screen.queryByRole("button", {name: "messagingAccounts.webhook.generate"})).toBeNull()
+})
+
 it("never shows a set credential, only when it was replaced", () => {
     renderEditor(messenger())
     expect(screen.getByText("messagingAccounts.credentials.set")).toBeInTheDocument()
@@ -296,6 +476,7 @@ it("saves the account with only the credentials that were typed, in one call", a
             providerApproval: null,
             isDefault: false,
             credentials: {APP_SECRET: "s3cret"},
+            credentialsCheck: "REQUIRED",
         },
     })
     expect(mockReplace).not.toHaveBeenCalled()
@@ -593,6 +774,39 @@ describe("an address change (R4-01)", () => {
             )
         )
         expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it("offers to save a key the provider refused anyway, without its check", async () => {
+        mockUpsert.mockRejectedValueOnce({
+            graphQLErrors: [
+                {
+                    message:
+                        "The provider couldn't be reached; The new credentials didn't connect: the previous ones are kept",
+                },
+            ],
+        })
+        renderEditor(messenger())
+        fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+        const anyway = await screen.findByRole("button", {
+            name: "messagingAccounts.editor.saveAnyway",
+        })
+        expect(mockUpsert.mock.calls[0][0].variables.credentialsCheck).toBe("REQUIRED")
+        mockUpsert.mockResolvedValueOnce({data: {upsert_messaging_account: {id: "acc-1"}}})
+        fireEvent.click(anyway)
+        await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(2))
+        expect(mockUpsert.mock.calls[1][0].variables.credentialsCheck).toBe("SKIPPED")
+    })
+
+    it("never offers to save anyway for other refusals", async () => {
+        mockUpsert.mockRejectedValue({
+            graphQLErrors: [{message: "Enter the credentials again for the new address"}],
+        })
+        renderEditor(messenger())
+        fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+        await screen.findByRole("alert")
+        expect(
+            screen.queryByRole("button", {name: "messagingAccounts.editor.saveAnyway"})
+        ).toBeNull()
     })
 
     it("shows a reason harvest answered as plain text", async () => {

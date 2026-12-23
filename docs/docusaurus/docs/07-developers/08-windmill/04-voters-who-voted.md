@@ -22,12 +22,20 @@ order. The type name is the one release/9.0 stored, so its report rows import.
 
 | Event identity mode | Source of the voters | Accepted means |
 | --- | --- | --- |
-| `voter-id` | `PostgresStore::accepted_voters`: distinct `voter_id` of the Post's ballots with status `valid` | `valid` |
+| `voter-id` | `first_accepted_ballots`: distinct `voter_id` of the Post's ballots with status `valid`, each with the earliest `accepted_at` of those ballots | `valid` |
 | `pseudonym` | `PostgresStore::participating_voters`: the private participation flags mapped to voter IDs | flags equal to the Post's valid ballots |
 
-Neither read selects a ballot time, channel, content or ballot ID. The
-pseudonymous path uses only the privacy adapter's participation reads; it does
-not join the pseudonym mapping to ballots.
+Neither read selects a ballot channel, content or ballot ID. The voter-id read
+gives each voter's date voted: the time of their first accepted ballot in the
+Post, as RFC 3339 in the Post's timezone (`election_time_zone`) in
+`date_voted`. A ballot in any other election, such as the Post's TEST
+election, never dates a voter. The pseudonymous path uses only the privacy
+adapter's participation reads, which carry no time, and does not join the
+pseudonym mapping to ballots: its voters' `date_voted` is `-` (`NO_DATE`).
+
+A list of every Post leaves out the TEST elections (ERT test twins,
+`annotations.test_copy_of`, by `is_test_copy`); a report that names one lists
+it.
 
 A participation flag is set by a `valid` or `pending` ballot and is never
 removed, and every valid ballot sets one. `check_population` therefore
@@ -46,6 +54,16 @@ a purge. `identity_mapping_purged` refuses a purged event up front.
   voters of the area authorized for the Post, as the tally's electorate.
   `not_voted` is `registered` minus the enabled voters listed; `total` adds the
   voters who voted with an account disabled since.
+- `voting_privilege_voted` per area is a proposed reading of the 2025
+  template's "No. of EBs with Voting Privilege who voted", pending
+  confirmation: voters whose account was found but carries none of the Post's
+  areas, who voted where they are not registered, as the electoral boards'
+  voting privilege allows (BP 881 section 169; RA 9189 section 26 as amended
+  by RA 10590). So the areas count none and the voters in none of them their
+  found accounts.
+- `time_zone` per area is the Post's IANA timezone, for printing the dates:
+  `{{datetime_zone date_voted ../time_zone output_format="%b %d, %Y" style="plain"}}`.
+  The 2025 line `{{datetime from_rfc3339=date_voted ...}}` still draws, in UTC.
 - Accounts are read with `fetch_voter_records` in batches of 1,000 IDs: names,
   username, `enabled`, `area-id`, `middleName` and `suffix`; no other attribute.
 - Order: Posts by title, areas by name, voters by name ignoring case, then by
@@ -57,8 +75,9 @@ a purge. `identity_mapping_purged` refuses a purged event up front.
 `max_items_per_report` voters (default 1,000; at least 1) and parts otherwise,
 delivered in a ZIP; each part keeps its areas' totals and says which rows it
 holds. The CSV (`write_format`) writes every row with `csv_export_writer`, so
-a signed configuration's stamp line comes first. Every cell goes through
-`defuse_formula`. Its columns are not COMELEC's schema, which is still an open
+a signed configuration's stamp line comes first. Every cell but the last goes
+through `defuse_formula`; the last, `date_voted`, is the list's own RFC 3339
+text or `-`, written as it is. Its columns are not COMELEC's schema, which is still an open
 decision (VOTE-REPORTS D3); SQL output is not offered.
 
 ## Access

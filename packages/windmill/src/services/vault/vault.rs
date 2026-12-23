@@ -39,7 +39,7 @@ pub enum VaultManagerType {
 
 static MASTER_SECRET: OnceCell<SymmetricKey> = OnceCell::const_new();
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn check_master_secret() -> Result<()> {
     let vault = get_vault()?;
 
@@ -50,7 +50,7 @@ pub async fn check_master_secret() -> Result<()> {
     Ok(())
 }
 
-#[instrument]
+#[instrument(skip_all)]
 async fn initialize_master_secret() -> Result<SymmetricKey> {
     let vault = get_vault().with_context(|| "Failed to initialize vault")?;
 
@@ -72,7 +72,7 @@ async fn initialize_master_secret() -> Result<SymmetricKey> {
         Err(e) => Err(e).with_context(|| "Failed to access vault for master secret"),
     }
 }
-#[instrument]
+#[instrument(skip_all)]
 pub async fn get_master_secret() -> Result<SymmetricKey> {
     MASTER_SECRET
         .get_or_try_init(initialize_master_secret)
@@ -196,7 +196,11 @@ pub async fn delete_secret(
 }
 
 async fn decrypt_stored_secret(secret: &Secret) -> Result<String> {
-    let encrypted_data = voting_crypto::envelope::read_encrypted_value(&secret.value)
+    decrypt_stored_secret_value(&secret.value).await
+}
+
+pub(crate) async fn decrypt_stored_secret_value(value: &[u8]) -> Result<String> {
+    let encrypted_data = voting_crypto::envelope::read_encrypted_value(value)
         .context("Error deserializing encrypted data")?;
     let master_secret = get_master_secret().await?;
     let decrypted_bytes = decrypt(&master_secret, &encrypted_data)

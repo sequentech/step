@@ -366,6 +366,7 @@ pub fn verify_browser_package(
         ),
         Err(problem) => report.push(problem),
     }
+    super::package_verify::check_companions(&manifest, &mut report);
     if report.has_errors() {
         return Err(report);
     }

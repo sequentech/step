@@ -516,6 +516,7 @@ pub fn encrypt_decoded_contest(
         config: config.clone(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     };
 
     let signed_hashable_ballot =
@@ -662,6 +663,7 @@ pub fn encrypt_multi_ballot(
         config: config.clone(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     };
 
     let hashable_ballot = HashableMultiBallot::try_from(&auditable_ballot)?;

@@ -1343,6 +1343,31 @@ fn a_cast_vote_logs_policy_the_platform_does_not_have_is_refused() {
 }
 
 #[test]
+fn a_screen_capture_policy_the_platform_does_not_have_is_refused() {
+    for value in [
+        serde_json::json!("mask"),
+        serde_json::json!("WARN"),
+        serde_json::json!(true),
+    ] {
+        let mut bundle = sound();
+        bundle.election_event.presentation =
+            Some(serde_json::json!({ "screen_capture_policy": value }));
+
+        let report = validate(&bundle);
+        assert!(report.has_errors(), "{value} was accepted");
+        assert!(report.problems.iter().any(|problem| problem
+            .message
+            .contains("is not a valid screen_capture_policy")));
+    }
+    for value in ["disabled", "warn", "warn-and-mask"] {
+        let mut bundle = sound();
+        bundle.election_event.presentation =
+            Some(serde_json::json!({ "screen_capture_policy": value }));
+        assert!(!validate(&bundle).has_errors(), "{value} was refused");
+    }
+}
+
+#[test]
 fn a_period_for_checking_ballots_needs_a_date_with_an_offset() {
     for receipts in [
         serde_json::json!({"checks_period_policy": "until-date"}),
@@ -1856,6 +1881,14 @@ fn a_known_ballot_identity_is_accepted() {
         let report = validate(&with_presentation(presentation.clone()));
         assert!(!report.has_errors(), "{presentation}:\n{report}");
     }
+}
+
+#[test]
+fn a_pseudonym_may_require_voter_credentials() {
+    let mut presentation = pseudonymous();
+    presentation["voter_signing_policy"] = serde_json::json!("with-credential");
+    let report = validate(&with_presentation(presentation));
+    assert!(!report.has_errors(), "{report}");
 }
 
 #[test]

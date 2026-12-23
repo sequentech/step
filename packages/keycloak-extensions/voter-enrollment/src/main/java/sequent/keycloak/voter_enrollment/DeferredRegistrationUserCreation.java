@@ -54,6 +54,7 @@ import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
 import org.keycloak.userprofile.ValidationException;
+import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
 import sequent.keycloak.authenticator.messaging.ContactDetails;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessagingAttributes;
@@ -116,6 +117,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
   public static final String CHANNEL_CHOICE_POLICY = "channel-choice-policy";
   public static final String POST_ELECTION_ATTRIBUTE = "post-election-attribute";
+  public static final String MESSAGING_CONSENT_PLACEMENT = "messaging-consent-placement";
 
   /**
    * Event details that the event listener reads to classify an event. They are set by
@@ -160,11 +162,30 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             CHANNEL_CHOICE_POLICY,
             "Channel Choice Policy",
             "OTP_CHANNELS asks the voter how to get the verification code, among the channels"
-                + " the voter's Post offers for codes (realm attribute sequent.messaging).",
+                + " the voter's Post offers for codes (realm attribute sequent.messaging)."
+                + " OTP_CHANNELS_AND_AUTHENTICATOR_APP also offers an authenticator app, where the"
+                + " Post offers Email: the code confirms the email address, and the app is set up"
+                + " before the lookup-and-update-user step sends the application.",
             ProviderConfigProperty.LIST_TYPE,
             EnrollmentChannels.ChannelChoicePolicy.NONE.name());
     channelChoicePolicy.setOptions(
         Stream.of(EnrollmentChannels.ChannelChoicePolicy.values()).map(Enum::name).toList());
+
+    ProviderConfigProperty consentPlacement =
+        new ProviderConfigProperty(
+            MESSAGING_CONSENT_PLACEMENT,
+            "Messaging Consent Placement",
+            "BEFORE_SUBMIT shows the Email channel's consent just before the submit button, with"
+                + " the approved notice of the realm attribute "
+                + ConsentPlacement.REALM_ATTRIBUTE
+                + ". Only with OTP_CHANNELS in REGISTRATION mode, without terms of service on the"
+                + " form, and when that attribute is valid for the current consent version;"
+                + " the configured label must also exactly match the active wording. Otherwise"
+                + " the consent stays with the channel choice.",
+            ProviderConfigProperty.LIST_TYPE,
+            ConsentPlacement.Placement.INLINE.name());
+    consentPlacement.setOptions(
+        Stream.of(ConsentPlacement.Placement.values()).map(Enum::name).toList());
 
     // Define configuration properties
     return List.of(
@@ -218,6 +239,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.STRING_TYPE,
             ""),
         channelChoicePolicy,
+        consentPlacement,
         prefillPolicy,
         formMode);
   }
@@ -257,6 +279,17 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // Get the form data
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     context.getEvent().detail(Details.REGISTER_METHOD, "form");
+
+    // Before any success path, including the existing already-verified roster shortcut.
+    if (ConsentPlacement.missingRequiredNotice(context, configMap)) {
+      context.error(Errors.INVALID_REGISTRATION);
+      reportValidationError(
+          context,
+          formData,
+          List.of(new FormMessage(FormMessage.GLOBAL, Messages.UNEXPECTED_ERROR_HANDLING_REQUEST)),
+          structuredCredentialLogin);
+      return;
+    }
 
     if (rejectModifiedLoginHints(context, configMap, formData)) {
       return;
@@ -466,6 +499,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       errors.addAll(
           EnrollmentChannels.validate(
               offeredChannels(context, configMap, formData),
+              formChannelChoice(configMap).secondFactors(),
               formData,
               PHONE_NUMBER,
               EnrollmentChannels.consentVersion(context.getRealm())));
@@ -678,6 +712,17 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();
     final String formMode = configMap.get(FORM_MODE);
+    if (!FormMode.LOGIN.getValue().equals(formMode)
+        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())) {
+      // Keycloak renders the page after FormActions and exposes no final Response here.
+      // The stock offline ingress and Keycloak do not set Permissions-Policy. Append without
+      // replacing unrelated transport fields; rendered authenticator pages are merged separately.
+      context
+          .getSession()
+          .getContext()
+          .getHttpResponse()
+          .addHeader(EnrollmentDocumentPolicy.HEADER, EnrollmentDocumentPolicy.NO_DISPLAY_CAPTURE);
+    }
     final boolean passwordRequired =
         Boolean.parseBoolean(Optional.ofNullable(configMap.get(PASSWORD_REQUIRED)).orElse("true"));
 
@@ -827,7 +872,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     EnrollmentChannels.ChannelChoicePolicy channelChoice = formChannelChoice(configMap);
     Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice);
 
-    if (channelChoice == EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (channelChoice.asksForChannel()) {
       EnrollmentChannels.recordConsent(
           context.getAuthenticationSession(),
           context.getHttpRequest().getDecodedFormParameters(),
@@ -847,20 +892,18 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   }
 
   /**
-   * Whether the submitted form asks for a channel: OTP_CHANNELS only when configured so and not in
-   * LOGIN mode (which never shows the choice). Otherwise the form's channel fields are ignored
-   * (R7-09).
+   * The channel choice the submitted form asks for: the configured one, except in LOGIN mode (which
+   * never shows the choice). Without one, the form's channel fields are ignored (R7-09).
    */
   static EnrollmentChannels.ChannelChoicePolicy formChannelChoice(Map<String, String> configMap) {
-    return asksForChannel(configMap) && !FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
-        ? EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        : EnrollmentChannels.ChannelChoicePolicy.NONE;
+    return FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
+        ? EnrollmentChannels.ChannelChoicePolicy.NONE
+        : EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY));
   }
 
   static boolean asksForChannel(Map<String, String> configMap) {
-    return EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        .name()
-        .equals(configMap.get(CHANNEL_CHOICE_POLICY));
+    return EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY))
+        .asksForChannel();
   }
 
   /** The channels the voter's Post offers, once the form names the Post's election. */
@@ -884,6 +927,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     RealmModel realm = context.getRealm();
     List<MessageChannel> offered = offeredChannels(context, configMap, formData);
     form.setAttribute("messagingChannels", VoterChannels.names(offered));
+    form.setAttribute(
+        "messagingSecondFactors",
+        formChannelChoice(configMap).secondFactors().stream().map(Enum::name).toList());
     // Each Post's channels, so the page shows the selected Post's and refreshes them when the Post
     // changes; the server checks the submitted Post again.
     String postAttribute = configMap.get(POST_ELECTION_ATTRIBUTE);
@@ -906,6 +952,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute(
         "messagingOrganization", sequent.keycloak.authenticator.Utils.getRealmName(realm));
     form.setAttribute("messagingConsentVersion", EnrollmentChannels.consentVersion(realm));
+    // Only where the approved opt-in holds; the consent's field, value and checks stay the same.
+    ConsentPlacement.forPage(context, configMap)
+        .ifPresent(json -> form.setAttribute(ConsentPlacement.FORM_ATTRIBUTE, json));
     if (offered.contains(MessageChannel.MESSENGER)) {
       PublicMessagingChannels.fromRealm(realm)
           .flatMap(PublicMessagingChannels::messengerPage)

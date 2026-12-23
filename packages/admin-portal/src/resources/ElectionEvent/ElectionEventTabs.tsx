@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {localOfficerSettings} from "@/lib/signing/localInitializeOfficerApi"
 import React, {
     useContext,
     useEffect,
@@ -12,16 +15,16 @@ import React, {
     useCallback,
 } from "react"
 import {useRecordContext, useSidebarState, RecordContextProvider} from "react-admin"
+import {useQuery} from "@apollo/client"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
+import {GET_ELECTION_EVENT_DASHBOARD_SCOPE} from "@/queries/GetElectionEventDashboardScope"
 import ElectionHeader from "@/components/ElectionHeader"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {useTranslation} from "react-i18next"
 import {EventTimeZoneProvider} from "@/providers/EventTimeZoneProvider"
-import {FailedSealsBanner} from "@/components/dashboard/FailedSealsBanner"
 import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider"
 import {v4 as uuidv4} from "uuid"
-import {EPublishType} from "../Publish/EPublishType"
 import {
     EElectionEventLockedDown,
     EVoterCertificatePolicy,
@@ -32,8 +35,18 @@ import {Tabs} from "@/components/Tabs"
 import {useNavigate, useLocation} from "react-router-dom"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
+import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
+import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
+import {
+    EEventDashboardScope,
+    IEventDashboardScopeQuery,
+    needsEventDashboardScope,
+    showEventDashboardTab,
+} from "./dashboardTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
+import {eventPublishTabComponent} from "./EventPublishTab"
+import {EEventPublishTab, eventPublishTab} from "./publishTabAccess"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
 import {ElectionEventDashboardTab as DashboardTab} from "./ElectionEventDashboardTab"
 import {EEventDataMode, useElectionEventDataMode} from "./useElectionEventDataMode"
@@ -75,9 +88,6 @@ const TallySheetImports = lazy(() =>
         default: m.TallySheetImports,
     }))
 )
-const Publish = lazy(() =>
-    import("@/resources/Publish/Publish").then((m) => ({default: m.Publish}))
-)
 const ElectoralLog = lazy(() => import("./ElectoralLog").then((m) => ({default: m.ElectoralLog})))
 const EditElectionEventTasks = lazy(() =>
     import("./EditElectionEventTasks").then((m) => ({default: m.EditElectionEventTasks}))
@@ -106,14 +116,17 @@ const LocalizationTab: React.FC = () => (
     </Suspense>
 )
 
-const VotersTab: React.FC = () => {
-    const record = useRecordContext<Sequent_Backend_Election_Event>()
-    return (
-        <Suspense fallback={<div>Loading Voters...</div>}>
-            <EditElectionEventUsers />
-        </Suspense>
-    )
-}
+const VotersTab: React.FC<{
+    linkedVoter?: string | null
+    onLinkedVoterHandled?: () => void
+}> = ({linkedVoter, onLinkedVoterHandled}) => (
+    <Suspense fallback={<div>Loading Voters...</div>}>
+        <EditElectionEventUsers
+            linkedVoter={linkedVoter}
+            onLinkedVoterHandled={onLinkedVoterHandled}
+        />
+    </Suspense>
+)
 
 const MessagingTab: React.FC = () => {
     const {t} = useTranslation()
@@ -178,16 +191,6 @@ const TallySheetImportsTab: React.FC<{
     </Suspense>
 )
 
-const PublishTab: React.FC<{showList: string | undefined}> = ({showList}) => {
-    const record = useRecordContext<Sequent_Backend_Election_Event>()
-    return (
-        <Suspense fallback={<div>Loading Publish...</div>}>
-            <FailedSealsBanner electionEventId={record?.id} presentation={record?.presentation} />
-            <Publish electionEventId={record?.id} type={EPublishType.Event} showList={showList} />
-        </Suspense>
-    )
-}
-
 const TasksTab: React.FC<{showList: string | undefined}> = ({showList}) => (
     <Suspense fallback={<div>Loading Tasks...</div>}>
         <EditElectionEventTasks showList={showList} />
@@ -230,9 +233,12 @@ const ApprovalsTab: React.FC<{showList: string | undefined}> = ({showList}) => {
 // ---------------------------------------------------------------------
 // Main Component
 // ---------------------------------------------------------------------
-export const ElectionEventTabs: React.FC = () => {
+const ElectionEventTabsContent: React.FC<{dashboardScope?: EEventDashboardScope}> = ({
+    dashboardScope,
+}) => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const authContext = useContext(AuthContext)
+    const {globalSettings: localSettings} = useContext(SettingsContext)
     const dataMode = useElectionEventDataMode(record)
     const {t} = useTranslation()
     const location = useLocation()
@@ -253,6 +259,10 @@ export const ElectionEventTabs: React.FC = () => {
             return baseUrl.searchParams.get("tallySheetImportId")
         }
     )
+    // A link to a voter (an approved enrollment's) names them; kept past the URL cleanup below.
+    const [pendingLinkedVoter, setPendingLinkedVoter] = useState<string | null>(() =>
+        voterInLink(window.location.search)
+    )
     const [selectedTab, setSelectedTab] = useState(() => {
         const baseUrl = new URL(window.location.href)
         return Number.parseInt(baseUrl.searchParams.get("tabIndex") ?? "0")
@@ -262,6 +272,19 @@ export const ElectionEventTabs: React.FC = () => {
         const searchParams = new URLSearchParams(location.search)
         if (searchParams.has("tallySheetImportId")) {
             searchParams.delete("tallySheetImportId")
+            const search = searchParams.toString()
+            navigate(
+                {pathname: location.pathname, search: search ? `?${search}` : ""},
+                {replace: true}
+            )
+        }
+    }, [location.pathname, location.search, navigate])
+
+    const clearPendingLinkedVoter = useCallback(() => {
+        setPendingLinkedVoter(null)
+        const searchParams = new URLSearchParams(location.search)
+        if (searchParams.has(VOTER_LINK_PARAM)) {
+            searchParams.delete(VOTER_LINK_PARAM)
             const search = searchParams.toString()
             navigate(
                 {pathname: location.pathname, search: search ? `?${search}` : ""},
@@ -284,21 +307,24 @@ export const ElectionEventTabs: React.FC = () => {
     }, [loadedChildren])
 
     // Clean URL on mount
+    const recordId = record?.id
     useEffect(() => {
-        if (record) {
+        if (recordId) {
             const basePath = location.pathname.split("/").slice(0, 3).join("/")
             navigate(basePath)
         }
-    }, [location.pathname, navigate, record])
+    }, [location.pathname, navigate, recordId])
 
-    // Permission checks
+    // Permission checks. Lockdown freezes the event's setup only (meta#15671):
+    // approvals, voters, keys, tally, tasks and the schedule stay available.
     const isElectionEventLocked =
         record?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
 
-    const showDashboard = authContext.isAuthorized(
-        true,
-        authContext.tenantId,
-        IPermissions.ADMIN_DASHBOARD_VIEW
+    // Post-limited users see the Dashboard of their own election only.
+    const showDashboard = showEventDashboardTab(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels,
+        dashboardScope
     )
     const showData = dataMode === EEventDataMode.EDIT || dataMode === EEventDataMode.LOCKED_DOWN
     const showTextData =
@@ -318,56 +344,52 @@ export const ElectionEventTabs: React.FC = () => {
         !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_AREAS_TAB)
     const showKeys =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.ADMIN_CEREMONY,
             IPermissions.TRUSTEE_CEREMONY,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_KEYS_TAB)
     const showTally =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.TALLY_READ,
             IPermissions.TALLY_START,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TALLY_TAB)
-    const showTallySheetImports =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.TALLY_SHEET_IMPORT_VIEW)
-    const showPublish =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_PUBLISH_TAB
-        )
+    const showTallySheetImports = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.TALLY_SHEET_IMPORT_VIEW
+    )
+    // Lock down now lives here; schedulers without the Publish tab get it alone (meta#15804).
+    const publishTab = eventPublishTab(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        {locked: isElectionEventLocked, archived: Boolean(record?.is_archived)}
+    )
     const showLogs = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_LOGS_TAB
     )
-    const showTasksExecution =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TASKS_TAB)
-    const showEvents =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_SCHEDULED_TAB
-        )
+    const showTasksExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_TASKS_TAB
+    )
+    const showEvents = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_SCHEDULED_TAB
+    )
     const showReports = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_REPORTS_TAB
     )
-    const showApprovalsExecution =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_APPROVALS_TAB
-        )
+    const showApprovalsExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_APPROVALS_TAB
+    )
     // The tab and at least one of its sub-tabs; each sub-tab checks its own read permission.
     const showSignatures =
         authContext.isAuthorized(
@@ -377,7 +399,7 @@ export const ElectionEventTabs: React.FC = () => {
         ) &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.SIGNING_RULES_READ,
-            IPermissions.SIGNING_CERTIFICATES_READ,
+            ...(directHsmApprovalBuild() ? [] : [IPermissions.SIGNING_CERTIFICATES_READ]),
             IPermissions.SIGNING_REQUESTS_READ,
         ])
     const showCAs =
@@ -434,7 +456,15 @@ export const ElectionEventTabs: React.FC = () => {
 
         // Voters
         if (showVoters) {
-            result.push({label: t("electionEventScreen.tabs.voters"), component: VotersTab})
+            result.push({
+                id: VOTERS_TAB_ID,
+                label: t("electionEventScreen.tabs.voters"),
+                component: VotersTab,
+                props: {
+                    linkedVoter: pendingLinkedVoter,
+                    onLinkedVoterHandled: clearPendingLinkedVoter,
+                },
+            })
         }
 
         // Messaging
@@ -450,6 +480,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Keys
         if (showKeys) {
             result.push({
+                id: KEYS_TAB_ID,
                 label: t("electionEventScreen.tabs.keys"),
                 component: KeysTab,
                 props: {showKeysList},
@@ -460,6 +491,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Signatures
         if (showSignatures) {
             result.push({
+                id: "signatures",
                 label: t("signing.tab.title"),
                 component: SignaturesTab,
             })
@@ -473,7 +505,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Tally
         if (showTally) {
             result.push({
-                id: "tally",
+                id: TALLY_TAB_ID,
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
                 action: () => setTallyId(null),
@@ -493,13 +525,17 @@ export const ElectionEventTabs: React.FC = () => {
         }
 
         // Publish
-        if (showPublish) {
+        const publishTabComponent = eventPublishTabComponent(publishTab)
+        if (publishTabComponent) {
             result.push({
                 id: "publish",
                 label: t("electionEventScreen.tabs.publish"),
-                component: PublishTab,
+                component: publishTabComponent,
                 props: {showList: showPublishList},
-                action: () => setShowPublishList(uuidv4()),
+                action:
+                    publishTab === EEventPublishTab.PUBLISH
+                        ? () => setShowPublishList(uuidv4())
+                        : undefined,
             })
         }
 
@@ -553,7 +589,7 @@ export const ElectionEventTabs: React.FC = () => {
         showKeys,
         showTally,
         showTallySheetImports,
-        showPublish,
+        publishTab,
         showLogs,
         showTasksExecution,
         showEvents,
@@ -572,7 +608,18 @@ export const ElectionEventTabs: React.FC = () => {
         setTallyId,
         pendingTallySheetImportId,
         clearPendingTallySheetImportId,
+        pendingLinkedVoter,
+        clearPendingLinkedVoter,
     ])
+
+    const localOfficerTabIndex = tabs.findIndex((tab) => tab.id === "signatures")
+    const localOfficerReturn =
+        new URLSearchParams(location.search).get("tabId") === "local-initialize-officer" &&
+        authContext.hasRole("signing-certificates-register") &&
+        Boolean(localOfficerSettings(window.location.origin, authContext.tenantId, localSettings))
+    useEffect(() => {
+        if (localOfficerReturn && localOfficerTabIndex >= 0) setSelectedTab(localOfficerTabIndex)
+    }, [localOfficerReturn, localOfficerTabIndex])
 
     const tallySheetImportsTabIndex = tabs.findIndex((tab) => tab.id === "tally-sheet-imports")
     const dataTabIndex = tabs.findIndex((tab) => tab.id === "data")
@@ -590,6 +637,21 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(logsTabIndex)
         }
     }, [location.search, logsTabIndex])
+    const votersTabIndex = tabs.findIndex((tab) => tab.id === VOTERS_TAB_ID)
+
+    // An approved enrollment links to its voter with `tabId=voters` and the voter.
+    useEffect(() => {
+        if (votersTabIndex < 0) {
+            return
+        }
+        const voter = voterInLink(location.search)
+        if (new URLSearchParams(location.search).get("tabId") === VOTERS_TAB_ID || voter) {
+            setSelectedTab(votersTabIndex)
+        }
+        if (voter) {
+            setPendingLinkedVoter(voter)
+        }
+    }, [location.search, votersTabIndex])
     const publishTabIndex = tabs.findIndex((tab) => tab.id === "publish")
 
     // Publish's re-authentication returns with `tabId=publish`: tab positions depend on permissions.
@@ -599,6 +661,19 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(publishTabIndex)
         }
     }, [location.search, publishTabIndex])
+
+    const keysTabIndex = tabs.findIndex((tab) => tab.id === KEYS_TAB_ID)
+    const tallyTabIndex = tabs.findIndex((tab) => tab.id === TALLY_TAB_ID)
+
+    // The trustee keys sign-in returns with `tabId=keys` or `tabId=tally`, where the upload resumes.
+    useEffect(() => {
+        const tabId = new URLSearchParams(location.search).get("tabId")
+        if (tabId === KEYS_TAB_ID && keysTabIndex >= 0) {
+            setSelectedTab(keysTabIndex)
+        } else if (tabId === TALLY_TAB_ID && tallyTabIndex >= 0) {
+            setSelectedTab(tallyTabIndex)
+        }
+    }, [location.search, keysTabIndex, tallyTabIndex])
 
     useEffect(() => {
         const searchParams = new URLSearchParams(location.search)
@@ -656,4 +731,36 @@ export const ElectionEventTabs: React.FC = () => {
             </Box>
         </Box>
     )
+}
+
+/**
+ * A user with permission labels sees the event's Dashboard only when harvest
+ * says their labels reach every election of the event. The tabs wait for its
+ * answer, so they don't shift when the Dashboard joins them.
+ */
+export const ElectionEventTabs: React.FC = () => {
+    const record = useRecordContext<Sequent_Backend_Election_Event>()
+    const authContext = useContext(AuthContext)
+    const needsScope = needsEventDashboardScope(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels
+    )
+    const {data, loading} = useQuery<IEventDashboardScopeQuery>(
+        GET_ELECTION_EVENT_DASHBOARD_SCOPE,
+        {
+            variables: {electionEventId: record?.id},
+            skip: !needsScope || !record?.id,
+            fetchPolicy: "network-only",
+        }
+    )
+
+    if (loading) {
+        return (
+            <Box>
+                <CircularProgress />
+            </Box>
+        )
+    }
+
+    return <ElectionEventTabsContent dashboardScope={data?.dashboardScope?.scope} />
 }

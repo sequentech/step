@@ -145,6 +145,9 @@ const galegoTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Erro ao converter a opción escrita de bytes a unha cadea UTF-8: {{errorMessage}}",
                 ballotTooLarge: "A papeleta é máis grande do esperado",
+                duplicatedSelection: "A mesma opción foi seleccionada máis dunha vez",
+                blankBallotWithSelections:
+                    "A papeleta está marcada como en branco, pero a pregunta ten seleccións",
             },
             implicit: {
                 selectedMax_one: "Desmarca {{count}} candidato.",
@@ -170,6 +173,8 @@ const galegoTranslation: TranslationType = {
                     "Voto non válido! A orde de preferencia ten un ou máis ocos.",
                 duplicatedPosition:
                     "Voto non válido! A mesma posición foi seleccionada para dous ou máis candidatos.",
+                selectedDisabledCandidate:
+                    "Voto non válido! Seleccionouse un candidato deshabilitado.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const galegoTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar o hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "Non se pode copiar aquí. O hash está seleccionado: cópieo co teclado.",
         },
         logout: {
             buttonText: "Pechar sesión",
@@ -217,6 +226,8 @@ const galegoTranslation: TranslationType = {
                 "A elección comeza en {{years}} anos, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Aberta",
             closedElection: "Pechada",
+            pausedElection: "En pausa",
+            notStartedElection: "Non iniciada",
             voted: "Votado",
             notVoted: "Non votado",
             resultsButton: "Resultados da Papeleta",
@@ -323,6 +334,18 @@ const galegoTranslation: TranslationType = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Foto de candidatura non válida",
+                        text: "Foto de candidatura non válida — Usa un único PNG ou JPEG estático por candidatura, agás nas opcións de voto por escrito. Comproba os límites do ficheiro e do libro.",
+                    },
+                    "sql-photo": {
+                        lead: "Foto SQL non válida",
+                        text: "Foto SQL non válida — PICTURE debe ser un BLOB cunha imaxe estática PNG, JPEG, WebP ou AVIF dentro dos límites de importación. Expórtaa sen rotación EXIF nin transformacións de visualización AVIF.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Dúas fontes para a foto",
+                        text: "Dúas fontes para a foto — Deixa a foto en PICTURE do SQL ou en image_data_url do Excel, pero non nos dous sitios.",
+                    },
                     "contest-missing": {
                         lead: "Falta a votación da candidatura",
                         text: "Falta a votación da candidatura — a candidatura pertence a unha votación que non está neste ficheiro.",
@@ -613,6 +636,10 @@ const galegoTranslation: TranslationType = {
                         lead: "Segredo de integración enmascarado",
                         text: "Segredo de integración enmascarado — a configuración de Scanovate «{{config}}» contén o marcador de Keycloak (**********) no canto do seu segredo de liveness, así que importala instalaría o marcador. Exporta de novo o evento incluíndo os segredos de integración; unha configuración que Scanovate comparte con outro autenticador precisa antes unha propia.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Axustes de Scanovate omitidos",
+                        text: "Axustes de Scanovate omitidos — a configuración de Scanovate «{{config}}» contén o marcador de Keycloak (**********) no canto destes axustes: {{settings}}. O servidor que exportou o evento non os usa, así que os seus valores non viaxaron; omítense e aplícanse os valores por defecto deste servidor. Revisa a configuración despois da importación.",
+                    },
                     "not-a-bundle": {
                         lead: "Non é unha exportación de evento electoral",
                         text: "Non é unha exportación de evento electoral — o ficheiro leuse pero non ten a súa forma: {{reason}}",
@@ -636,6 +663,12 @@ const galegoTranslation: TranslationType = {
                     "version-major-mismatch": {
                         lead: "Outra versión principal",
                         text: "Outra versión principal — o ficheiro vén da versión {{found}}, dunha versión principal distinta da {{current}} desta plataforma. Esa diferenza non bloquea a importación e as demais comprobacións do ficheiro seguen aplicándose; os axustes que esta versión non admite poden non importarse.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta o contrasinal das columnas SQL",
+                        text: "Falta o contrasinal das columnas SQL — a folla EncryptedSqlColumns indica columnas SQL cifradas, e para lelas cómpre o contrasinal das columnas SQL e o IV compartido. Introduza ambos.",
                     },
                 },
                 "identifier": {
@@ -748,6 +781,18 @@ const galegoTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Unha proba final cun evento acompañante",
+                        text: "Unha proba final cun evento acompañante — {{external_id}} ten nome de proba final, así que non pode declarar un evento acompañante.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Acompañante declarado dúas veces",
+                        text: "Acompañante declarado dúas veces — a configuración declara máis dun evento acompañante {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID externo do acompañante incorrecto",
+                        text: "ID externo do acompañante incorrecto — o evento acompañante debe ser {{expected}}, e a configuración di {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Ficheiro de sinatura ambiguo",
                         text: "Ficheiro de sinatura ambiguo — {{file}} debe ter o nome exacto do ficheiro de sinatura e estar na raíz do paquete.",
@@ -972,6 +1017,48 @@ const galegoTranslation: TranslationType = {
                         lead: "Paquete de formato 1 rexeitado",
                         text: "Paquete de formato 1 rexeitado — este tenant só importa paquetes de formato 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufixo do nome incorrecto",
+                        text: "Sufixo do nome incorrecto — o nome dun evento ERT remata en ERT, e o dunha proba final non leva sufixo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "O evento ERT non ten censo",
+                        text: "O evento ERT non ten censo — o evento ERT precisa o seu propio censo sintético no paquete; nunca se importa cos votantes oficiais.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "A proba final nomea un censo",
+                        text: "A proba final nomea un censo — un evento de proba final usa o censo oficial, así que non pode nomear un propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta do censo ERT non válida",
+                        text: "Ruta do censo ERT non válida — o censo ERT debe ser unha ruta relativa a un ficheiro dentro do paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Pegada do censo ERT non válida",
+                        text: "Pegada do censo ERT non válida — a pegada do censo ERT debe ter 64 díxitos hexadecimais en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "A pegada do censo ERT non coincide",
+                        text: "A pegada do censo ERT non coincide — o censo ERT do paquete ten outra pegada distinta da asinada para o evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente do paquete",
+                        text: "Censo ERT ausente do paquete — o censo do evento ERT non é un ficheiro asinado do paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nomeado dúas veces",
+                        text: "Censo ERT nomeado dúas veces — o censo do evento ERT coincide con máis dun ficheiro asinado do paquete.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sen votantes ERT sintéticos",
+                        text: "Sen votantes ERT sintéticos — o evento ERT precisa os seus votantes de proba: filas de Voters con ert = TRUE, area_name e authorized-election-ids. Os votantes reais nunca son o seu censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sen evento ERT",
+                        text: "Votantes ERT sen evento ERT — o plan inclúe votantes ERT sintéticos pero non declara ningún evento ERT; rexéitanse en lugar de importarse co evento oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -987,6 +1074,40 @@ const galegoTranslation: TranslationType = {
                         text: "Plan ilexible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarefa descoñecido",
+                        text: "Tipo de tarefa descoñecido — o tipo é task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Ficheiro de tarefas do proxecto rexeitado",
+                        text: "Ficheiro de tarefas do proxecto rexeitado — as tarefas do proxecto do paquete non superaron as súas comprobacións: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tarefas ausente ou repetida",
+                        text: "Columna de tarefas ausente ou repetida — a lapela ProjectTasks precisa cada unha de id, kind, title, start, end exactamente unha vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarefa que non é texto",
+                        text: "Valor de tarefa que non é texto — as celas de ProjectTasks deben ser texto. Escribe as datas como marcas de tempo ISO 8601 con desprazamento, como 2027-03-01T09:00:00+01:00, para que a folla de cálculo non as converta en datas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tarefas do proxecto",
+                        text: "Demasiadas tarefas do proxecto — {{message}}. Reparte o traballo en menos tarefas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tarefas sen cabeceira",
+                        text: "Datos de tarefas sen cabeceira — {{message}}. Pon unha cabeceira a esa columna ou baléiraa.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks descoñecida",
+                        text: "Columna de ProjectTasks descoñecida — a lapela ProjectTasks só ten as columnas id, kind, title, start, end. Renoméaa ou elimínaa.",
+                    },
+                    "unreadable": {
+                        lead: "Tarefas do proxecto ilexibles",
+                        text: "Tarefas do proxecto ilexibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dúas veces",
@@ -996,9 +1117,17 @@ const galegoTranslation: TranslationType = {
                         lead: "Sen copias",
                         text: "Sen copias — o informe {{report}} está configurado para non imprimir ningunha copia. Indique polo menos unha.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modelo doutro tipo",
+                        text: "Modelo doutro tipo — o informe {{report}} usa o modelo «{{template}}», que é un modelo de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección descoñecida",
                         text: "Elección descoñecida — o informe {{report}} trata da elección «{{election}}», que este plan non ten.",
+                    },
+                    "unknown-template": {
+                        lead: "Modelo descoñecido",
+                        text: "Modelo descoñecido — o informe {{report}} usa o modelo «{{template}}», que a folla Templates do libro non ten.",
                     },
                     "unsupported-format": {
                         lead: "Formato non dispoñible",
@@ -1078,9 +1207,13 @@ const galegoTranslation: TranslationType = {
                         lead: "Confianza de certificados non conservada",
                         text: "Confianza de certificados non conservada — o arquivo aberto tiña '{{member}}', que o Architect non conserva. As sinaturas que dependan diso poden fallar ata que se restaure coa configuración de certificados autorizada da plataforma.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "O libro precisa un Architect actual",
-                        text: "O libro precisa un Architect actual — o libro garda esta política de sinatura en follas que un Architect anterior ignora. Reábreo desde blueprint.json ou o zip de entrega para conservala.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Perfil de sinatura en conflito",
+                        text: "Perfil de sinatura en conflito — este perfil substituiría «{{action}}». A regra non se modificou. Abre o plan sen o perfil en conflito para seguir editándoo.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Precísase un receptor compatible",
+                        text: "Precísase un receptor compatible — este receptor non pode aplicar «{{action}}». A regra mantense no libro e no plan. Para xerar unha entrega, utiliza un Architect e un receptor que admitan a sinatura da verificación manual.",
                     },
                 },
                 "threshold": {

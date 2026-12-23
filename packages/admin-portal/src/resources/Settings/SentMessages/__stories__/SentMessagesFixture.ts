@@ -39,7 +39,7 @@ const noReceipts = report({
 })
 
 /**
- * What the fake provider received, in full (as `messaging_fake_provider_message`
+ * What the local provider received, in full (as `messaging_fake_provider_message`
  * answers one entry): each channel, and each report outcome.
  */
 export const fullMessages = (): IFakeProviderMessage[] => [

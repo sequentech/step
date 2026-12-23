@@ -167,10 +167,31 @@ export function CameraOffIcon() {
     )
 }
 
+export function SwitchCameraIcon() {
+    return (
+        <Icon>
+            <path d="M9.5 5.5h5l1.5 2h2.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V10a2.5 2.5 0 0 1 2.5-2.5H8z" />
+            <path d="M9 12.5a3 3 0 0 1 5.2-1.6M15 14.5a3 3 0 0 1-5.2 1.6" />
+            <path d="M14.5 9.5v1.6h-1.6M9.5 17.5v-1.6h1.6" />
+        </Icon>
+    )
+}
+
 export function CloseIcon() {
     return (
         <Icon>
             <path d="M5 5l14 14M19 5L5 19" />
+        </Icon>
+    )
+}
+
+// A phone with a shield on its screen: codes from an app, drawn as the channel icons are.
+export function AuthenticatorAppIcon() {
+    return (
+        <Icon>
+            <path d="M8 2.5h8A2.5 2.5 0 0 1 18.5 5v14a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 19V5A2.5 2.5 0 0 1 8 2.5Z" />
+            <path d="M10.5 18.5h3" />
+            <path d="M12 6.5 15 7.6v2.3c0 2-1.4 3.4-3 4.1-1.6-.7-3-2.1-3-4.1V7.6l3-1.1Z" />
         </Icon>
     )
 }

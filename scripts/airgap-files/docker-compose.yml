@@ -156,7 +156,7 @@ services:
       retries: 100
       start_period: 30s
     profiles: ["full", "base"]
-    image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
+    image: hasura/graphql-engine:v2.51.9.cli-migrations-v3
     pull_policy: never
     container_name: hasura
     ports:
@@ -206,7 +206,7 @@ services:
   data-connector-agent:
     profiles: ["full", "base"]
     container_name: data-connector-agent
-    image: hasura/graphql-data-connector:v2.31.0
+    image: hasura/graphql-data-connector:v2.51.9
     pull_policy: never
     restart: always
     ports:
@@ -718,6 +718,7 @@ services:
       # Role of the backups, granted read access to each election event's database.
       ELECTORAL_LOG_PG_BACKUP_USER: ${ELECTORAL_LOG_PG_BACKUP_USER:-}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_TENANT_SIGNER_POLICY: ${ELECTORAL_LOG_TENANT_SIGNER_POLICY:-software}
       ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
       AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
       AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}

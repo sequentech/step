@@ -15,12 +15,29 @@ license = "AGPL-3.0-only"
 name = "generate-logs"
 path = "external-bin/generate_logs.rs"
 
+# A distinct artifact: an isolated build never overwrites a normal worker.
+[[bin]]
+name = "windmill-operational-demo"
+path = "src/bin/windmill-operational-demo.rs"
+required-features = ["operational-signing-demo-fixture"]
+
 [features]
 # Compile-only, opt-in; no routes, provisioning or policy activation.
 operational-signing-candidate = []
+# A demo-capable binary must also have an immutable mount and matching private DB fixture.
+operational-signing-demo-fixture = ["operational-signing-candidate"]
+# The normal application's single operator-approved local Initialize installation.
+felix3-local-initialize = ["operational-signing-candidate", "dep:rustix"]
+comelec-demo-direct-hsm = ["dep:rustix"]
+# Builds the ignored test that contacts the signing service SIGNING_HSM_*
+# names (PKCS#11 via SoftHSM or a device). Opt-in only; no CI profile uses it.
+signing-service-integration-tests = []
 default = ["fips_full"]
 fips_core = ["dep:postgres-openssl", "dep:ecies"]
 fips_full = ["dep:postgres-openssl", "dep:ecies"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"], optional = true }
 
 [dependencies]
 wbraid-b4 = { workspace = true }
@@ -31,7 +48,7 @@ serde = { version = "1.0", features = ["derive"] }
 # Tally CSV records follow serialized struct field order.
 serde_json = { version = "1.0", features = ["raw_value", "preserve_order"] }
 serde_path_to_error = "0.1"
-reqwest = { version = "0.12", features = ["multipart", "blocking", "json"] }
+reqwest = { version = "0.12", features = ["multipart", "blocking", "json", "rustls-tls"] }
 handlebars = "6.1"
 anyhow = "1.0"
 tempfile = "3.15"
@@ -86,6 +103,11 @@ aws-smithy-types = { version = "1.3" }
 aws-sdk-secretsmanager = "1.66"
 
 wrap-map-err = { path = "../wrap-map-err" }
+# A configuration package application imports its schedule into Projects
+# through the same host boundary the authenticated gateway uses.
+sequent-plugin-api = { path = "../plugins/api" }
+sequent-plugin-host = { path = "../plugins/host" }
+sequent-plugin-projects = { path = "../plugins/projects" }
 electoral-log = { path = "../electoral-log" }
 messaging = { path = "../messaging" }
 sequent-core = { path = "../sequent-core", features = ["reports", "s3", "keycloak", "log", "probe", "areas", "default_features", "plugins_wit", "sqlite", "monitoring", "election_config_signing"] }
@@ -154,8 +176,10 @@ google-calendar3 = { version = "6.0.0", features = ["yup-oauth2"] }
 rustls = { version = "0.23.32", features = ["ring"] }
 
 [dev-dependencies]
+sequent-core = { path = "../sequent-core", features = ["election_config_xlsx"] }
 dhat = "0.3"
 messaging = { path = "../messaging", features = ["test-support"] }
+p256 = { version = "=0.14.0-rc.9", features = ["ecdsa"] }
 
 [package.metadata.component]
 

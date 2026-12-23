@@ -5,6 +5,7 @@
 
 python3 -m scripts.e2e.journeys bootstrap
 python3 -m scripts.e2e.journeys test [-k PATTERN]
+python3 -m scripts.e2e.journeys sealed
 """
 
 import argparse
@@ -79,6 +80,20 @@ def run_tests(pattern):
             print(f"No journey matches {pattern!r}", file=sys.stderr)
             return 2
         tests = tests[: matching[-1] + 1]
+    return run_suite(tests)
+
+
+def run_sealed():
+    """The sealed trustee keys journey, after the bootstrap journey it needs."""
+    return run_suite(
+        [
+            test_journeys.BackendJourneys("test_1_super_tenant_bootstrap"),
+            test_journeys.BackendJourneys("journey_sealed_trustee_keys"),
+        ]
+    )
+
+
+def run_suite(tests):
     suite = unittest.TestSuite(tests)
     runner = unittest.TextTestRunner(
         stream=sys.stdout, verbosity=2, resultclass=JourneyResult
@@ -114,10 +129,16 @@ def main():
         dest="pattern",
         help="Run through the last matching journey, including prerequisites",
     )
+    commands.add_parser(
+        "sealed",
+        help="Run the sealed trustee keys journey (needs the sealed overlay)",
+    )
     arguments = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     if arguments.command == "bootstrap":
         return bootstrap.main()
+    if arguments.command == "sealed":
+        return run_sealed()
     return run_tests(arguments.pattern)
 
 

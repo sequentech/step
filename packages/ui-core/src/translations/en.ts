@@ -146,6 +146,8 @@ const englishTranslation = {
                 bytesToUtf8Conversion:
                     "Error converting write-in from bytes to UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ballot larger than expected",
+                duplicatedSelection: "The same choice was selected more than once",
+                blankBallotWithSelections: "Ballot marked as blank but the contest has selections",
             },
             implicit: {
                 selectedMax_one: "Deselect {{count}} candidate.",
@@ -171,6 +173,7 @@ const englishTranslation = {
                     "Invalid vote! The order of preference has one or more gaps.",
                 duplicatedPosition:
                     "Invalid vote! The same position was selected for two or more candidates.",
+                selectedDisabledCandidate: "Invalid vote! A disabled candidate was selected.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but the contest doesn't allow it",
@@ -191,6 +194,10 @@ const englishTranslation = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copy hash",
+            copied: "Hash copied",
+            copyUnavailable:
+                "Copying is not available here. The hash is selected: copy it with your keyboard.",
         },
         logout: {
             buttonText: "Logout",
@@ -216,6 +223,8 @@ const englishTranslation = {
                 "Election Begins in {{years}} years, {{months}} months, {{weeks}} weeks, {{days}} days, {{hours}} hours, {{minutes}} minutes, {{seconds}} seconds",
             openElection: "Open",
             closedElection: "Closed",
+            pausedElection: "Paused",
+            notStartedElection: "Not started",
             voted: "Voted",
             notVoted: "Not voted",
             resultsButton: "Ballot Results",
@@ -322,6 +331,18 @@ const englishTranslation = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Invalid candidate photo",
+                        text: "Invalid candidate photo — Use one static PNG or JPEG per candidate, except for write-ins. Check the file and workbook limits.",
+                    },
+                    "sql-photo": {
+                        lead: "Invalid SQL photo",
+                        text: "Invalid SQL photo — PICTURE must be a BLOB with a static PNG, JPEG, WebP or AVIF within the import limits. Export it without EXIF rotation or AVIF display transforms.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Two candidate photo sources",
+                        text: "Two candidate photo sources — Keep the photo in SQL PICTURE or Excel image_data_url, not both.",
+                    },
                     "contest-missing": {
                         lead: "Candidate's contest missing",
                         text: "Candidate's contest missing — the candidate belongs to a contest that is not in this file.",
@@ -612,6 +633,10 @@ const englishTranslation = {
                         lead: "Masked integration secret",
                         text: "Masked integration secret — the Scanovate configuration '{{config}}' holds Keycloak's placeholder (**********) instead of its liveness secret, so importing it would install the placeholder. Export the event again with integration secrets included; a configuration Scanovate shares with another authenticator needs its own first.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Scanovate settings left out",
+                        text: "Scanovate settings left out — the Scanovate configuration '{{config}}' holds Keycloak's placeholder (**********) instead of these settings: {{settings}}. The server that exported the event does not use them, so their values did not travel; they are left out and this server's defaults apply. Check the configuration after the import.",
+                    },
                     "not-a-bundle": {
                         lead: "Not an election event export",
                         text: "Not an election event export — the file was read but does not have the shape of one: {{reason}}",
@@ -635,6 +660,12 @@ const englishTranslation = {
                     "version-major-mismatch": {
                         lead: "Different major version",
                         text: "Different major version — the file comes from version {{found}}, a different major version from this platform's {{current}}. That difference does not block the import, and the file's other checks still apply; settings this version does not support may not be imported.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "SQL column password missing",
+                        text: "SQL column password missing — the EncryptedSqlColumns sheet lists encrypted SQL columns, and reading them needs the SQL column password and the shared IV. Enter both.",
                     },
                 },
                 "identifier": {
@@ -747,6 +778,18 @@ const englishTranslation = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Final test with a companion",
+                        text: "Final test with a companion — {{external_id}} is named as a final test, so it can't declare a companion event.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Companion declared twice",
+                        text: "Companion declared twice — the configuration declares more than one {{role}} companion event.",
+                    },
+                    "companion-external-id": {
+                        lead: "Wrong companion external ID",
+                        text: "Wrong companion external ID — the companion event must be {{expected}}, and the configuration says {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Ambiguous signature file",
                         text: "Ambiguous signature file — {{file}} must use the exact signature file name and be at the root of the package.",
@@ -971,6 +1014,48 @@ const englishTranslation = {
                         lead: "Format-1 package refused",
                         text: "Format-1 package refused — this tenant imports format-2 packages only.",
                     },
+                    "companion-display-name": {
+                        lead: "Companion name suffix is wrong",
+                        text: "Companion name suffix is wrong — an ERT event's name is followed by ERT, and a final test's by nothing.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT event has no census",
+                        text: "ERT event has no census — the ERT event needs its own synthetic census in the package; it is never imported with the official voters.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Final test names a census",
+                        text: "Final test names a census — a final-test event uses the official census, so it can't name its own.",
+                    },
+                    "companion-census-member": {
+                        lead: "ERT census path is invalid",
+                        text: "ERT census path is invalid — the ERT census must be a relative path to a file inside the package.",
+                    },
+                    "companion-census-digest": {
+                        lead: "ERT census digest is invalid",
+                        text: "ERT census digest is invalid — the ERT census digest must be 64 lowercase hexadecimal digits.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "ERT census digest differs",
+                        text: "ERT census digest differs — the ERT census in the package has another digest than the one signed for the ERT event.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT census not in package",
+                        text: "ERT census not in package — the ERT event's census is not a signed file of the package.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT census named twice",
+                        text: "ERT census named twice — the ERT event's census matches more than one signed file of the package.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "No synthetic ERT voters",
+                        text: "No synthetic ERT voters — the ERT event needs its test voters: Voters rows marked ert = TRUE, with area_name and authorized-election-ids. Real voters are never its roster.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT voters without ERT event",
+                        text: "ERT voters without ERT event — the plan carries synthetic ERT voters but declares no ERT event; they are refused rather than imported with the official event.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -986,6 +1071,40 @@ const englishTranslation = {
                         text: "Plan unreadable — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Unknown task kind",
+                        text: "Unknown task kind — the kind is either task or milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Project tasks file refused",
+                        text: "Project tasks file refused — the package's project tasks did not pass their checks: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Task column missing or repeated",
+                        text: "Task column missing or repeated — the ProjectTasks tab needs each of id, kind, title, start, end exactly once.",
+                    },
+                    "text-required": {
+                        lead: "Task value not text",
+                        text: "Task value not text — ProjectTasks cells must be text. Write dates as ISO 8601 timestamps with an offset, such as 2027-03-01T09:00:00+01:00, so the spreadsheet does not turn them into dates.",
+                    },
+                    "too-many": {
+                        lead: "Too many project tasks",
+                        text: "Too many project tasks — {{message}}. Split the work into fewer tasks.",
+                    },
+                    "unheaded-data": {
+                        lead: "Task data without a header",
+                        text: "Task data without a header — {{message}}. Give that column a header or clear it.",
+                    },
+                    "unknown-column": {
+                        lead: "Unknown ProjectTasks column",
+                        text: "Unknown ProjectTasks column — the ProjectTasks tab only has the columns id, kind, title, start, end. Rename or delete this one.",
+                    },
+                    "unreadable": {
+                        lead: "Project tasks unreadable",
+                        text: "Project tasks unreadable — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Report set twice",
@@ -995,9 +1114,17 @@ const englishTranslation = {
                         lead: "No copies",
                         text: "No copies — the {{report}} report is set to print no copies. Set at least one.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template of another type",
+                        text: "Template of another type — the {{report}} report uses template '{{template}}', which is a {{template_type}} template.",
+                    },
                     "unknown-election": {
                         lead: "Unknown election",
                         text: "Unknown election — the {{report}} report is about election '{{election}}', which this plan doesn't have.",
+                    },
+                    "unknown-template": {
+                        lead: "Unknown template",
+                        text: "Unknown template — the {{report}} report uses template '{{template}}', which the workbook's Templates sheet doesn't have.",
                     },
                     "unsupported-format": {
                         lead: "Format not available",
@@ -1077,9 +1204,13 @@ const englishTranslation = {
                         lead: "Certificate trust not carried",
                         text: "Certificate trust not carried — the opened archive had '{{member}}', which the Architect does not carry. Signatures relying on it may fail until it is restored through the platform's authorized certificate setup.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Workbook needs current Architect",
-                        text: "Workbook needs current Architect — the workbook keeps this signing policy in sheets an older Architect ignores. Reopen it from blueprint.json or the delivery zip to keep it.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Conflicting signing profile",
+                        text: "Conflicting signing profile — this profile would replace '{{action}}'. The rule was not changed. Open without the conflicting profile to keep editing.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Compatible receiver required",
+                        text: "Compatible receiver required — this receiver cannot enforce '{{action}}'. The rule stays in the workbook and plan. Use an Architect and receiver with manual-verification signing to build a delivery.",
                     },
                 },
                 "threshold": {

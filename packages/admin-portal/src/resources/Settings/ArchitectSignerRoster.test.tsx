@@ -14,6 +14,7 @@ import {
     ArchitectSignerRoster,
     computeRosterFingerprint,
     readExactRoster,
+    rosterStateAllowsImport,
     RosterStatus,
 } from "./ArchitectSignerRoster"
 
@@ -142,7 +143,12 @@ beforeEach(() => {
 
 it("shows a locked site-pinned roster even if a caller erroneously claims can_manage", () => {
     render(mode({...active, mode: "site_pinned"}))
-    expect(screen.getByText(name("active"))).toBeTruthy()
+    expect(screen.getByText(name("activeSummary"))).toBeTruthy()
+    // The active fingerprint stays on the page, behind a keyboard-reachable disclosure.
+    const fingerprint = screen.getByTestId("signer-roster-fingerprint")
+    expect(fingerprint.tagName).toBe("DETAILS")
+    expect(fingerprint.querySelector("summary")?.textContent).toBe(name("fingerprint"))
+    expect(fingerprint.textContent).toContain(sha)
     expect(screen.getByText(name("sitePinned"))).toBeTruthy()
     expect(screen.queryByRole("button", {name: name("manage")})).toBeNull()
 })
@@ -150,19 +156,57 @@ it("shows a locked site-pinned roster even if a caller erroneously claims can_ma
 it("never claims absent, unavailable, or pending trust is active", () => {
     const view = render(mode(null))
     expect(screen.getByText(name("unavailable"))).toBeTruthy()
+    expect(screen.queryByText(name("activeSummary"))).toBeNull()
+    expect(screen.queryByTestId("signer-roster-fingerprint")).toBeNull()
     view.rerender(mode({...pending, can_manage: false}))
     expect(screen.getByText(name("noRoster"))).toBeTruthy()
     expect(screen.getByText(name("locked"))).toBeTruthy()
-    expect(screen.queryByText(name("active"))).toBeNull()
+    expect(screen.queryByText(name("activeSummary"))).toBeNull()
+    expect(screen.queryByTestId("signer-roster-fingerprint")).toBeNull()
     expect(screen.queryByRole("button", {name: name("manage")})).toBeNull()
+})
+
+it("allows an authorized manager to replace the previous-origin roster without opening imports", async () => {
+    const previous = {...pending, generation: "1"}
+    const replacement = {...active, generation: "2"}
+    mockQuery.mockResolvedValueOnce(response("1"))
+    mockActivate.mockResolvedValueOnce({data: {activate_architect_signer_roster: replacement}})
+    mockRefresh.mockResolvedValueOnce(replacement)
+    expect(rosterStateAllowsImport(previous)).toBe(false)
+    expect(rosterStateAllowsImport(replacement)).toBe(true)
+
+    const view = render(mode({...previous, can_manage: false}))
+    expect(screen.queryByRole("button", {name: name("replace")})).toBeNull()
+    view.rerender(mode(previous))
+    expect(screen.getByText(name("replacementRequired"))).toBeTruthy()
+    fireEvent.click(button("replace"))
+    await select()
+    fireEvent.click(button("review"))
+    await screen.findByText(name("candidate"))
+    expect(mockActivate).not.toHaveBeenCalled()
+    fireEvent.click(button("confirm"))
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1))
+    expect(mockActivate).toHaveBeenCalledWith({
+        variables: {tenantId: "tenant", roster: source, sha, generation: "1"},
+    })
 })
 
 it("sends exact bytes and activates only on an explicit fresh confirmation, once", async () => {
     render(mode(pending))
     fireEvent.click(button("manage"))
+    const current = () =>
+        screen.getByTestId("signer-roster-steps").querySelector('[aria-current="step"]')
+            ?.textContent
+    expect(current()).toContain("configurationPackage.roster.steps.choose")
     await select()
     fireEvent.click(button("review"))
     await screen.findByText(name("candidate"))
+    // Verification done: Activate is the current step and Verify is marked done.
+    expect(current()).toContain("configurationPackage.roster.steps.activate")
+    const verify = Array.from(
+        screen.getByTestId("signer-roster-steps").querySelectorAll("li")
+    ).find((step) => step.textContent?.includes("configurationPackage.roster.steps.verify"))
+    expect(verify?.textContent?.startsWith("✓")).toBe(true)
     expect(mockQuery).toHaveBeenCalledWith(
         expect.objectContaining({
             variables: {tenantId: "tenant", roster: source, sha},

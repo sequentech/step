@@ -8,6 +8,7 @@ use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
 use serde_json::Value;
 use std::future::Future;
+use windmill::postgres::election::ElectionAreaLink;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::export::export_users::ExportBody;
 use windmill::tasks::import_users::ImportUsersBody;
@@ -28,6 +29,11 @@ pub trait UserTaskLedger: Sync {
         executed_by: &str,
         annotations: Value,
     ) -> impl Future<Output = anyhow::Result<TasksExecution>> + Send;
+    fn fail_import_if_in_progress(
+        &self,
+        task: &TasksExecution,
+        message: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
     fn fail(
         &self,
         task: &TasksExecution,
@@ -41,6 +47,14 @@ pub trait UserTaskAuthorization: Sync {
         claims: &JwtClaims,
         event_id: &str,
     ) -> impl Future<Output = UserTaskResult<Vec<String>>> + Send;
+
+    /// The elections of the caller's tenant's event and their areas, which
+    /// scope the voters a caller limited to Posts lists.
+    fn election_area_links(
+        &self,
+        claims: &JwtClaims,
+        event_id: &str,
+    ) -> impl Future<Output = UserTaskResult<Vec<ElectionAreaLink>>> + Send;
 
     fn authorize(
         &self,

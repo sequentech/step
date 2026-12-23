@@ -179,7 +179,7 @@ async fn record_certificate_action(
     let admin_public_key =
         voting_crypto::signing::VerificationKey::from_sk(&admin_key)?.to_b64_string()?;
     let announcement = crate::services::electoral_log_outbox::admin_key_announcement(
-        &tenant_log.system_key,
+        &tenant_log.system,
         tenant_id,
         user_id,
         None,

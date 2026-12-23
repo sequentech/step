@@ -29,7 +29,19 @@
 pub mod build;
 
 #[cfg(feature = "election_config_templates")]
+pub mod demo_credentials;
+
+#[cfg(feature = "election_config_templates")]
 mod messaging_config;
+
+#[cfg(feature = "election_config_templates")]
+pub mod portable_messaging;
+
+/// Messaging credentials (AWS key pairs, Infobip API keys) beside, never
+/// inside, a signed delivery: the sidecar, its signed commitment and the
+/// installation record seal.
+#[cfg(feature = "election_config_signing")]
+pub mod messaging_credentials;
 
 /// What a bundle becomes as files. Needs the builder, so it shares its feature;
 /// the zip writer itself is behind `election_config_archive`.
@@ -41,9 +53,19 @@ pub mod archive;
 #[cfg(feature = "election_config_templates")]
 pub mod architect;
 
+/// The tenant's message templates: the workbook's MessageTemplates tab, the
+/// plan's field, and the platform templates they become.
+#[cfg(feature = "election_config_templates")]
+pub mod message_templates;
+
 pub mod branding;
 pub mod canonical;
 pub mod census_csv;
+
+/// Companion events a signed configuration declares beside its own: the
+/// final test of the official event. Ungated: the plan, the manifest and
+/// the importer share the value space.
+pub mod companion;
 
 /// A ballot design's digest, the same before and after an import. Needs
 /// `sha2`, which `default_features` brings; windmill computes it at
@@ -66,6 +88,15 @@ pub mod policy;
 pub mod profile;
 
 pub mod emit;
+
+/// Password transport for existing signed packages. Available in every
+/// portal WASM build and in native binaries with signed package support.
+#[cfg(any(
+    feature = "election_config_signing",
+    all(target_arch = "wasm32", feature = "wasm")
+))]
+pub mod encrypted_delivery;
+
 pub mod ids;
 
 /// A signed configuration package: its manifest, how one is assembled and
@@ -77,6 +108,10 @@ pub mod manifest;
 /// contains.
 #[cfg(feature = "election_config_archive")]
 pub mod package_contract;
+
+/// The message templates a package carries, as the platform stores them.
+#[cfg(feature = "election_config_archive")]
+pub mod package_templates;
 
 /// Tenant settings, role mappings, administrators and trustees' public keys,
 /// written for the Admin Portal settings zip.
@@ -114,6 +149,10 @@ pub mod import_problems;
 /// IVR's own rule, shared by the wizard, the bundle validator and the importer.
 pub mod ivr;
 pub mod legacy_names;
+/// Images a page names by an Internet address: the build's warning, and
+/// embedding one in a workbook as a `data:` address.
+pub mod page_images;
+pub mod parameter_scope;
 pub mod paths;
 pub mod scanovate;
 
@@ -154,7 +193,16 @@ pub mod render;
     feature = "election_config_archive"
 ))]
 pub mod historical;
+
+#[cfg(feature = "election_config_templates")]
+mod historical_locations;
+/// The optional `ProjectTasks` sheet: a delivery project plan carried as the
+/// plan field `project_tasks` and the record-only root `projects_tasks.json`.
+/// Never an election schedule. Ungated: the plan, the workbook and the
+/// package contract share the value space.
+pub mod project_tasks;
 pub mod report;
+pub mod schedule_scope;
 pub mod schema;
 pub mod sheet;
 /// An event's signing rules and certificate checks as workbook sheets and as
@@ -201,9 +249,16 @@ pub mod xlsx;
 #[cfg(feature = "election_config_xlsx")]
 pub mod xlsx_write;
 
+/// Opening an `.xlsx` saved with a password, before it is read.
+#[cfg(feature = "election_config_xlsx")]
+pub mod xlsx_password;
+
 /// Reading a workbook back as a plan — the inverse of `architect::to_workbook`.
 #[cfg(feature = "election_config_templates")]
 pub mod plan_from_workbook;
+
+#[cfg(feature = "election_config_templates")]
+mod workbook_photo;
 
 /// Reading an election event exported from the Admin Portal back as a plan — the
 /// inverse of what `build` writes. Gated with the emitter it inverts, and no

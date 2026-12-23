@@ -49,6 +49,9 @@ pub struct Project {
     pub name: String,
     pub timezone: String,
     pub state: ProjectState,
+    /// Set only by a schedule import: the configuration this project plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::schedule::ScheduleSource>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -62,6 +65,10 @@ pub struct Task {
     pub status: TaskStatus,
     pub notes: String,
     pub order: i32,
+    /// Set only by a schedule import: the schedule key this task plans. It is
+    /// kept when the task is edited and cannot be set or changed by a client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl Project {

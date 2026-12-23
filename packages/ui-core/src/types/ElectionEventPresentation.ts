@@ -31,6 +31,7 @@ export interface ICustomUrls {
 export enum EVoterSigningPolicy {
     NO_SIGNATURE = "no-signature",
     WITH_SIGNATURE = "with-signature",
+    WITH_CREDENTIAL = "with-credential",
 }
 
 export enum EReceiptsPolicy {
@@ -80,7 +81,7 @@ export enum EFileIntegrityPolicy {
     REQUIRED_SHA256 = "REQUIRED_SHA256",
 }
 
-/** Whether each ballot box is sealed when voting closes (VOTE-FREEZE). Locked once voting has opened. */
+/** Whether each ballot box is sealed when voting closes (VOTE-FREEZE). Sealing is the default. Locked once voting has opened. */
 export enum EBallotBoxSealPolicy {
     DO_NOT_SEAL = "do-not-seal",
     SEAL_AT_CLOSE = "seal-at-close",
@@ -162,6 +163,19 @@ export enum EAudioInstructionsPolicy {
     DISABLED = "disabled",
     RECORDED = "recorded",
     RECORDED_OR_SYNTHESIZED = "recorded-or-synthesized",
+}
+
+/**
+ * Screen-capture deterrents on the ballot and review screens. Unset means
+ * `disabled`, as for events made before the policy existed.
+ */
+export enum EScreenCapturePolicy {
+    /** No deterrents. */
+    DISABLED = "disabled",
+    /** A notice, reminders and a watermark that says the ballot is secret. */
+    WARN = "warn",
+    /** As `warn`, and the ballot is covered while the page is hidden or unfocused and doesn't print. */
+    WARN_AND_MASK = "warn-and-mask",
 }
 
 export enum EResultsWebsiteStatus {
@@ -303,13 +317,15 @@ export interface IElectionEventPresentation {
     receipts?: IReceiptsPresentation
     voter_accessibility_settings_policy?: EVoterAccessibilitySettingsPolicy
     audio_instructions_policy?: EAudioInstructionsPolicy
+    /** Unset means disabled. */
+    screen_capture_policy?: EScreenCapturePolicy
     /** Configured timezones and the primary one (VOTE-LIFECYCLE). */
     timezones?: IElectionEventTimeZones
     /** Lifecycle decisions that are part of the (signed) configuration. */
     lifecycle_policies?: ILifecyclePolicies
     /** Unset preserves optional integrity checks for legacy imports. */
     file_integrity_policy?: EFileIntegrityPolicy
-    /** Unset means do-not-seal (VOTE-FREEZE). */
+    /** Unset means seal-at-close (VOTE-FREEZE). */
     ballot_box_seal_policy?: EBallotBoxSealPolicy
     /** Unset means restricted (VOTE-FREEZE). */
     ballot_box_seal_record_policy?: EBallotBoxSealRecordPolicy

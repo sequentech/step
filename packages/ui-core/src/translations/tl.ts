@@ -145,6 +145,9 @@ const tagalogTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error sa pag-convert ng write-in mula bytes patungong UTF-8 na string: {{errorMessage}}",
                 ballotTooLarge: "Ang balota ay mas malaki kaysa sa inaasahan",
+                duplicatedSelection: "Ang parehong pagpipilian ay napili nang higit sa isang beses",
+                blankBallotWithSelections:
+                    "Ang balota ay minarkahang blangko ngunit may mga napili sa tanong",
             },
             implicit: {
                 selectedMax_one: "Alisin ang {{count}} kandidato.",
@@ -170,6 +173,8 @@ const tagalogTranslation: TranslationType = {
                     "Di-wastong boto! Ang pagkakasunod-sunod ng kagustuhan ay may isa o higit pang puwang.",
                 duplicatedPosition:
                     "Di-wastong boto! Ang parehong posisyon ay napili para sa dalawa o higit pang kandidato.",
+                selectedDisabledCandidate:
+                    "Di-wastong boto! May napiling kandidatong hindi pinagana.",
             },
             explicit: {
                 notAllowed:
@@ -191,6 +196,10 @@ const tagalogTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Kopyahin ang hash",
+            copied: "Nakopya ang hash",
+            copyUnavailable:
+                "Hindi available ang pagkopya rito. Naka-select ang hash: kopyahin ito gamit ang keyboard.",
         },
         logout: {
             buttonText: "Mag-logout",
@@ -217,6 +226,8 @@ const tagalogTranslation: TranslationType = {
                 "Magsisimula ang halalan sa loob ng {{years}} taon, {{months}} buwan, {{weeks}} linggo, {{days}} araw, {{hours}} oras, {{minutes}} minuto, {{seconds}} segundo",
             openElection: "Bukas na",
             closedElection: "Sarado",
+            pausedElection: "Naka-pause",
+            notStartedElection: "Hindi pa nagsisimula",
             voted: "Nakaboto",
             notVoted: "Hindi pa nakaboto",
             resultsButton: "Mga Resulta ng Balota",
@@ -321,6 +332,18 @@ const tagalogTranslation: TranslationType = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Hindi wastong larawan ng kandidato",
+                        text: "Hindi wastong larawan ng kandidato — Gumamit ng isang static na PNG o JPEG bawat kandidato, maliban sa opsiyong isusulat ng botante. Suriin ang mga limitasyon ng file at workbook.",
+                    },
+                    "sql-photo": {
+                        lead: "Hindi wastong larawan sa SQL",
+                        text: "Hindi wastong larawan sa SQL — Ang PICTURE ay dapat na BLOB na may static na PNG, JPEG, WebP o AVIF na pasok sa mga limitasyon ng import. I-export ito nang walang EXIF rotation o AVIF display transform.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Dalawang pinagmulan ng larawan",
+                        text: "Dalawang pinagmulan ng larawan — Ilagay ang larawan sa SQL PICTURE o sa Excel image_data_url, huwag sa pareho.",
+                    },
                     "contest-missing": {
                         lead: "Nawawala ang contest ng kandidato",
                         text: "Nawawala ang contest ng kandidato — kabilang ang kandidato sa contest na wala sa file na ito.",
@@ -611,6 +634,10 @@ const tagalogTranslation: TranslationType = {
                         lead: "Naka-mask na integration secret",
                         text: "Naka-mask na integration secret — ang Scanovate configuration na '{{config}}' ay may placeholder ng Keycloak (**********) sa halip na ang liveness secret nito, kaya ang pag-import nito ay mag-i-install ng placeholder. I-export muli ang event nang kasama ang integration secrets; ang configuration na ibinabahagi ng Scanovate sa ibang authenticator ay kailangan munang magkaroon ng sarili.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Mga setting ng Scanovate na hindi isinama",
+                        text: "Mga setting ng Scanovate na hindi isinama — ang Scanovate configuration na '{{config}}' ay may placeholder ng Keycloak (**********) sa halip na ang mga setting na ito: {{settings}}. Hindi ginagamit ang mga ito ng server na nag-export ng event, kaya hindi nakasama ang mga value nito; hindi isinama ang mga ito at ang mga default ng server na ito ang gagamitin. Suriin ang configuration pagkatapos ng pag-import.",
+                    },
                     "not-a-bundle": {
                         lead: "Hindi export ng election event",
                         text: "Hindi export ng election event — nabasa ang file pero wala itong hugis ng isang export: {{reason}}",
@@ -634,6 +661,12 @@ const tagalogTranslation: TranslationType = {
                     "version-major-mismatch": {
                         lead: "Ibang major version",
                         text: "Ibang major version — galing ang file sa version {{found}}, ibang major version kaysa sa {{current}} ng platform na ito. Hindi hinaharangan ng pagkakaibang iyon ang import, at nalalapat pa rin ang iba pang check ng file; maaaring hindi ma-import ang mga setting na hindi suportado ng version na ito.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Walang password ng mga SQL column",
+                        text: "Walang password ng mga SQL column — may mga naka-encrypt na SQL column sa sheet na EncryptedSqlColumns, at kailangan ang password ng mga SQL column at ang shared IV para mabasa ang mga ito. Ilagay ang dalawa.",
                     },
                 },
                 "identifier": {
@@ -749,6 +782,18 @@ const tagalogTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Final test na may kasamang event",
+                        text: "Final test na may kasamang event — {{external_id}} ay pangalan ng final test, kaya hindi ito maaaring magdeklara ng kasamang event.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Kasamang event na dalawang beses idineklara",
+                        text: "Kasamang event na dalawang beses idineklara — nagdedeklara ang configuration ng higit sa isang {{role}} na kasamang event.",
+                    },
+                    "companion-external-id": {
+                        lead: "Maling external ID ng kasamang event",
+                        text: "Maling external ID ng kasamang event — ang kasamang event ay dapat {{expected}}, at ang sinasabi ng configuration ay {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Hindi malinaw na file ng lagda",
                         text: "Hindi malinaw na file ng lagda — Dapat eksakto ang pangalan ng file ng lagda na {{file}} at nasa pinakapangunahing folder ito ng pakete.",
@@ -973,6 +1018,48 @@ const tagalogTranslation: TranslationType = {
                         lead: "Tinanggihan ang format-1 package",
                         text: "Tinanggihan ang format-1 package — format-2 package lang ang ini-import ng tenant na ito.",
                     },
+                    "companion-display-name": {
+                        lead: "Mali ang hulapi ng pangalan",
+                        text: "Mali ang hulapi ng pangalan — ang pangalan ng ERT event ay nagtatapos sa ERT, at ang sa final test ay walang hulapi.",
+                    },
+                    "companion-census-missing": {
+                        lead: "Walang census ang ERT event",
+                        text: "Walang census ang ERT event — kailangan ng ERT event ang sarili nitong synthetic na census sa package; hindi ito kailanman ini-import kasama ang mga opisyal na botante.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "May census ang final test",
+                        text: "May census ang final test — ginagamit ng final test event ang opisyal na census, kaya hindi ito maaaring magtakda ng sariling census.",
+                    },
+                    "companion-census-member": {
+                        lead: "Mali ang path ng ERT census",
+                        text: "Mali ang path ng ERT census — ang ERT census ay dapat relative path sa isang file sa loob ng package.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Mali ang digest ng ERT census",
+                        text: "Mali ang digest ng ERT census — ang digest ng ERT census ay dapat 64 na maliliit na hexadecimal digit.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "Iba ang digest ng ERT census",
+                        text: "Iba ang digest ng ERT census — iba ang digest ng ERT census sa package kaysa sa nilagdaan para sa ERT event.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Wala sa package ang ERT census",
+                        text: "Wala sa package ang ERT census — ang census ng ERT event ay hindi isang nilagdaang file ng package.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Dalawang beses ang ERT census",
+                        text: "Dalawang beses ang ERT census — tumutugma ang census ng ERT event sa higit sa isang nilagdaang file ng package.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Walang synthetic na ERT voter",
+                        text: "Walang synthetic na ERT voter — kailangan ng ERT event ang mga test voter nito: mga Voters row na may ert = TRUE, area_name at authorized-election-ids. Hindi kailanman ang mga totoong botante ang roster nito.",
+                    },
+                    "roster-without-event": {
+                        lead: "May ERT voter pero walang ERT event",
+                        text: "May ERT voter pero walang ERT event — may mga synthetic na ERT voter ang plano pero walang idinedeklarang ERT event; tinatanggihan sila sa halip na i-import kasama ang opisyal na event.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -988,6 +1075,40 @@ const tagalogTranslation: TranslationType = {
                         text: "Hindi mabasa ang plan — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Hindi kilalang uri ng gawain",
+                        text: "Hindi kilalang uri ng gawain — ang uri ay task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Tinanggihan ang file ng mga gawain",
+                        text: "Tinanggihan ang file ng mga gawain — hindi pumasa sa mga pagsusuri ang mga gawain ng proyekto sa package: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Kulang o umuulit na column ng gawain",
+                        text: "Kulang o umuulit na column ng gawain — kailangan ng tab na ProjectTasks ang bawat isa sa id, kind, title, start, end nang eksaktong isang beses.",
+                    },
+                    "text-required": {
+                        lead: "Halaga ng gawain na hindi teksto",
+                        text: "Halaga ng gawain na hindi teksto — dapat teksto ang mga cell ng ProjectTasks. Isulat ang mga petsa bilang ISO 8601 timestamp na may offset, tulad ng 2027-03-01T09:00:00+01:00, para hindi ito gawing petsa ng spreadsheet.",
+                    },
+                    "too-many": {
+                        lead: "Sobrang dami ng gawain ng proyekto",
+                        text: "Sobrang dami ng gawain ng proyekto — {{message}}. Hatiin ang trabaho sa mas kaunting gawain.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos ng gawain na walang header",
+                        text: "Datos ng gawain na walang header — {{message}}. Lagyan ng header ang column na iyon o burahin ang laman.",
+                    },
+                    "unknown-column": {
+                        lead: "Hindi kilalang column ng ProjectTasks",
+                        text: "Hindi kilalang column ng ProjectTasks — ang tab na ProjectTasks ay may mga column na id, kind, title, start, end lamang. Palitan ang pangalan nito o burahin.",
+                    },
+                    "unreadable": {
+                        lead: "Hindi mabasa ang mga gawain ng proyekto",
+                        text: "Hindi mabasa ang mga gawain ng proyekto — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Dalawang beses itinakda ang report",
@@ -997,9 +1118,17 @@ const tagalogTranslation: TranslationType = {
                         lead: "Walang kopya",
                         text: "Walang kopya — nakatakdang walang kopyang i-print ang report na {{report}}. Magtakda ng kahit isa.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template na ibang uri",
+                        text: "Template na ibang uri — ginagamit ng report na {{report}} ang template na '{{template}}', na isang template na {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Hindi kilalang halalan",
                         text: "Hindi kilalang halalan — tungkol sa halalang '{{election}}' ang report na {{report}}, na wala sa plan na ito.",
+                    },
+                    "unknown-template": {
+                        lead: "Hindi kilalang template",
+                        text: "Hindi kilalang template — ginagamit ng report na {{report}} ang template na '{{template}}', na wala sa Templates sheet ng workbook.",
                     },
                     "unsupported-format": {
                         lead: "Hindi available ang format",
@@ -1079,9 +1208,13 @@ const tagalogTranslation: TranslationType = {
                         lead: "Hindi dinala ang certificate trust",
                         text: "Hindi dinala ang certificate trust — may '{{member}}' ang binuksang archive, na hindi dinadala ng Architect. Maaaring pumalya ang mga pirmang umaasa rito hanggang maibalik ito sa awtorisadong certificate setup ng platform.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Kailangan ng bagong Architect ang workbook",
-                        text: "Kailangan ng bagong Architect ang workbook — itinatago ng workbook ang signing policy na ito sa mga sheet na binabalewala ng mas lumang Architect. Buksan muli mula sa blueprint.json o sa delivery zip para mapanatili ito.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Salungat na signing profile",
+                        text: "Salungat na signing profile — papalitan ng profile na ito ang ‘{{action}}’. Hindi binago ang patakaran. Buksan ang plano nang walang salungat na profile para magpatuloy sa pag-edit.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Kailangan ang katugmang receiver",
+                        text: "Kailangan ang katugmang receiver — hindi maipapatupad ng receiver na ito ang ‘{{action}}’. Nananatili ang patakaran sa workbook at plano. Para gumawa ng delivery, gumamit ng Architect at receiver na sumusuporta sa pagpirma para sa manual na beripikasyon.",
                     },
                 },
                 "threshold": {

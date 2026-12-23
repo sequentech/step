@@ -144,6 +144,8 @@ const catalanTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convertint bytes d'opció de vot escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Vot més gran de l'esperat",
+                duplicatedSelection: "La mateixa opció s'ha seleccionat més d'una vegada",
+                blankBallotWithSelections: "Vot marcat com en blanc però la pregunta té seleccions",
             },
             implicit: {
                 selectedMax_one: "Desmarqueu {{count}} candidat.",
@@ -168,6 +170,8 @@ const catalanTranslation: TranslationType = {
                 preferenceOrderWithGaps: "Vot invàlid! L'ordre de preferència té un o més buits.",
                 duplicatedPosition:
                     "Vot invàlid! La mateixa posició va ser seleccionada per a dos o més candidats.",
+                selectedDisabledCandidate:
+                    "Vot invàlid! S'ha seleccionat un candidat deshabilitat.",
             },
             explicit: {
                 notAllowed: "Vot marcat explícitament com a invàlid però la pregunta no ho permet",
@@ -188,6 +192,10 @@ const catalanTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copia el hash",
+            copied: "Hash copiat",
+            copyUnavailable:
+                "No es pot copiar aquí. El hash està seleccionat: copieu-lo amb el teclat.",
         },
         logout: {
             buttonText: "Tanqueu la sessió",
@@ -214,6 +222,8 @@ const catalanTranslation: TranslationType = {
                 "L’elecció comença en {{years}} anys, {{months}} mesos, {{weeks}} setmanes, {{days}} dies, {{hours}} hores, {{minutes}} minuts, {{seconds}} segons",
             openElection: "Oberta",
             closedElection: "Tancada",
+            pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votat",
             notVoted: "No votat",
             resultsButton: "Resultats de la Votació",
@@ -320,6 +330,18 @@ const catalanTranslation: TranslationType = {
                     },
                 },
                 "candidate": {
+                    "inline-photo": {
+                        lead: "Foto de candidat no vàlida",
+                        text: "Foto de candidat no vàlida — Fes servir un sol PNG o JPEG estàtic per candidatura, excepte a les opcions de vot per escrit. Comprova els límits del fitxer i del llibre.",
+                    },
+                    "sql-photo": {
+                        lead: "Foto SQL no vàlida",
+                        text: "Foto SQL no vàlida — PICTURE ha de ser un BLOB amb una imatge estàtica PNG, JPEG, WebP o AVIF dins dels límits d'importació. Exporta-la sense rotació EXIF ni transformacions de visualització AVIF.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Dues fonts per a la foto",
+                        text: "Dues fonts per a la foto — Deixa la foto a PICTURE de l'SQL o a image_data_url de l'Excel, però no a tots dos llocs.",
+                    },
                     "contest-missing": {
                         lead: "Falta la votació de la candidatura",
                         text: "Falta la votació de la candidatura — la candidatura pertany a una votació que no és en aquest fitxer.",
@@ -610,6 +632,10 @@ const catalanTranslation: TranslationType = {
                         lead: "Secret d'integració emmascarat",
                         text: "Secret d'integració emmascarat — la configuració d'Scanovate «{{config}}» conté el marcador de Keycloak (**********) en lloc del seu secret de liveness, de manera que importar-la instal·laria el marcador. Exporta l'esdeveniment de nou incloent-hi els secrets d'integració; una configuració que Scanovate comparteix amb un altre autenticador primer en necessita una de pròpia.",
                     },
+                    "masked-scanovate-settings": {
+                        lead: "Paràmetres de Scanovate omesos",
+                        text: "Paràmetres de Scanovate omesos — la configuració de Scanovate «{{config}}» conté el marcador de Keycloak (**********) en lloc d'aquests paràmetres: {{settings}}. El servidor que va exportar l'esdeveniment no els fa servir, de manera que els seus valors no han viatjat; s'ometen i s'apliquen els valors per defecte d'aquest servidor. Revisa la configuració després de la importació.",
+                    },
                     "not-a-bundle": {
                         lead: "No és una exportació d'esdeveniment electoral",
                         text: "No és una exportació d'esdeveniment electoral — el fitxer s'ha llegit però no en té la forma: {{reason}}",
@@ -633,6 +659,12 @@ const catalanTranslation: TranslationType = {
                     "version-major-mismatch": {
                         lead: "Una altra versió principal",
                         text: "Una altra versió principal — el fitxer prové de la versió {{found}}, d'una versió principal diferent de la {{current}} d'aquesta plataforma. Aquesta diferència no bloqueja la importació i la resta de comprovacions del fitxer continuen aplicant-se; els ajustos que aquesta versió no admet poden no importar-se.",
+                    },
+                },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta la contrasenya de les columnes SQL",
+                        text: "Falta la contrasenya de les columnes SQL — el full EncryptedSqlColumns indica columnes SQL xifrades, i per llegir-les calen la contrasenya de les columnes SQL i l'IV compartit. Introduïu tots dos valors.",
                     },
                 },
                 "identifier": {
@@ -745,6 +777,18 @@ const catalanTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Una prova final amb un esdeveniment acompanyant",
+                        text: "Una prova final amb un esdeveniment acompanyant — {{external_id}} té nom de prova final, per tant no pot declarar un esdeveniment acompanyant.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Acompanyant declarat dues vegades",
+                        text: "Acompanyant declarat dues vegades — la configuració declara més d'un esdeveniment acompanyant {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID extern de l'acompanyant incorrecte",
+                        text: "ID extern de l'acompanyant incorrecte — l'esdeveniment acompanyant ha de ser {{expected}}, i la configuració diu {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Fitxer de signatura ambigu",
                         text: "Fitxer de signatura ambigu — {{file}} ha de tenir el nom exacte del fitxer de signatura i estar a l'arrel del paquet.",
@@ -969,6 +1013,48 @@ const catalanTranslation: TranslationType = {
                         lead: "Paquet de format 1 rebutjat",
                         text: "Paquet de format 1 rebutjat — aquest tenant només importa paquets de format 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufix del nom incorrecte",
+                        text: "Sufix del nom incorrecte — el nom d'un esdeveniment ERT acaba en ERT, i el d'una prova final no porta sufix.",
+                    },
+                    "companion-census-missing": {
+                        lead: "L'esdeveniment ERT no té cens",
+                        text: "L'esdeveniment ERT no té cens — l'esdeveniment ERT necessita el seu propi cens sintètic al paquet; mai no s'importa amb els votants oficials.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prova final indica un cens",
+                        text: "La prova final indica un cens — un esdeveniment de prova final fa servir el cens oficial, així que no en pot indicar un de propi.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del cens ERT no vàlida",
+                        text: "Ruta del cens ERT no vàlida — el cens ERT ha de ser una ruta relativa a un fitxer dins del paquet.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Empremta del cens ERT no vàlida",
+                        text: "Empremta del cens ERT no vàlida — l'empremta del cens ERT ha de tenir 64 dígits hexadecimals en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "L'empremta del cens ERT no coincideix",
+                        text: "L'empremta del cens ERT no coincideix — el cens ERT del paquet té una empremta diferent de la signada per a l'esdeveniment ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Cens ERT absent del paquet",
+                        text: "Cens ERT absent del paquet — el cens de l'esdeveniment ERT no és un fitxer signat del paquet.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Cens ERT indicat dues vegades",
+                        text: "Cens ERT indicat dues vegades — el cens de l'esdeveniment ERT coincideix amb més d'un fitxer signat del paquet.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sense votants ERT sintètics",
+                        text: "Sense votants ERT sintètics — l'esdeveniment ERT necessita els seus votants de prova: files de Voters amb ert = TRUE, area_name i authorized-election-ids. Els votants reals mai no són el seu cens.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votants ERT sense esdeveniment ERT",
+                        text: "Votants ERT sense esdeveniment ERT — el pla inclou votants ERT sintètics però no declara cap esdeveniment ERT; es rebutgen en lloc d'importar-se amb l'esdeveniment oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -984,6 +1070,40 @@ const catalanTranslation: TranslationType = {
                         text: "Pla il·legible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipus de tasca desconegut",
+                        text: "Tipus de tasca desconegut — el tipus és task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fitxer de tasques del projecte rebutjat",
+                        text: "Fitxer de tasques del projecte rebutjat — les tasques del projecte del paquet no han superat les comprovacions: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tasques absent o repetida",
+                        text: "Columna de tasques absent o repetida — la pestanya ProjectTasks necessita cadascuna de id, kind, title, start, end exactament una vegada.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tasca que no és text",
+                        text: "Valor de tasca que no és text — les cel·les de ProjectTasks han de ser text. Escriu les dates com a marques de temps ISO 8601 amb desplaçament, com ara 2027-03-01T09:00:00+01:00, perquè el full de càlcul no les converteixi en dates.",
+                    },
+                    "too-many": {
+                        lead: "Massa tasques del projecte",
+                        text: "Massa tasques del projecte — {{message}}. Reparteix la feina en menys tasques.",
+                    },
+                    "unheaded-data": {
+                        lead: "Dades de tasques sense capçalera",
+                        text: "Dades de tasques sense capçalera — {{message}}. Posa una capçalera a aquesta columna o buida-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconeguda",
+                        text: "Columna de ProjectTasks desconeguda — la pestanya ProjectTasks només té les columnes id, kind, title, start, end. Canvia-li el nom o elimina-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tasques del projecte il·legibles",
+                        text: "Tasques del projecte il·legibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurat dues vegades",
@@ -993,9 +1113,17 @@ const catalanTranslation: TranslationType = {
                         lead: "Sense còpies",
                         text: "Sense còpies — l'informe {{report}} està configurat per no imprimir cap còpia. Indiqueu-ne almenys una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla d'un altre tipus",
+                        text: "Plantilla d'un altre tipus — l'informe {{report}} fa servir la plantilla «{{template}}», que és una plantilla de tipus {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elecció desconeguda",
                         text: "Elecció desconeguda — l'informe {{report}} tracta de l'elecció «{{election}}», que aquest pla no té.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconeguda",
+                        text: "Plantilla desconeguda — l'informe {{report}} fa servir la plantilla «{{template}}», que el full Templates del llibre no té.",
                     },
                     "unsupported-format": {
                         lead: "Format no disponible",
@@ -1075,9 +1203,13 @@ const catalanTranslation: TranslationType = {
                         lead: "Confiança de certificats no conservada",
                         text: "Confiança de certificats no conservada — l'arxiu obert tenia '{{member}}', que l'Architect no conserva. Les signatures que en depenguin poden fallar fins que es restauri amb la configuració de certificats autoritzada de la plataforma.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "El llibre necessita un Architect actual",
-                        text: "El llibre necessita un Architect actual — el llibre desa aquesta política de signatura en fulls que un Architect anterior ignora. Torneu-lo a obrir des de blueprint.json o el zip de lliurament per conservar-la.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Perfil de signatura en conflicte",
+                        text: "Perfil de signatura en conflicte — aquest perfil substituiria «{{action}}». La regla no s’ha modificat. Obre el pla sense el perfil en conflicte per continuar editant-lo.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Cal un receptor compatible",
+                        text: "Cal un receptor compatible — aquest receptor no pot aplicar «{{action}}». La regla es conserva al llibre i al pla. Per generar un lliurament, fes servir un Architect i un receptor que admetin la signatura de la verificació manual.",
                     },
                 },
                 "threshold": {

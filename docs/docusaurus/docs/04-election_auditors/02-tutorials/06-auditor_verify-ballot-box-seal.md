@@ -306,6 +306,29 @@ Know where the CSV comes from:
 
 Investigate any non-zero count before drawing a conclusion.
 
+## Check the ballot database seal
+
+Once every ballot box of the event is published, the event also has one record
+for its whole ballot database, `ballot-box-seals/ballot-database.json`, next to
+the box records (under the Public policy, at
+`tenant-<tenant id>/event-<event id>/ballot-box-seals/ballot-database.json`).
+Check it, with every box record of the event:
+
+```bash
+step-cli step verify-ballot-database-seal <ballot-database.json> \
+  [<box record.json>...] \
+  [--expected-key <base64-key|fingerprint>]
+```
+
+The check rebuilds the manifest from the record and compares it with the
+signed bytes; checks that its boxes are in order, none twice, and that their
+ballots add up to the database's; checks that the hash and the counts are the
+ones the signed `BallotDatabaseSealed` entry states, that both signatures hold
+and that the key is the one you trust. With box records, it checks each one as
+`verify-ballot-box-seal` does, and that they are exactly the boxes of the
+database record, with the same hashes and counts. A box whose ballots changed
+after the close, or a box record left out or added, makes the check fail.
+
 ## Privacy: what the record reveals
 
 The record pairs each Ballot ID with how it counts, its weight and its channel.

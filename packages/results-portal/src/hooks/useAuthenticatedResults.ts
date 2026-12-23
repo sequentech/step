@@ -6,6 +6,7 @@ import {useEffect, useMemo, useState} from "react"
 import Keycloak, {KeycloakProfile} from "keycloak-js"
 import {GlobalSettings} from "@/providers/SettingsContextProvider"
 import {ResultsUserProfile} from "@/providers/ResultsAuthContextProvider"
+import {cleanAddressBarBeforeInit, getCleanHref} from "@/services/cleanHref"
 
 interface AuthState {
     sessionKey?: string
@@ -50,8 +51,11 @@ const tokenClaim = (keycloak: Keycloak, name: string): string | undefined => {
     return typeof value === "string" && value ? value : undefined
 }
 
+// The current page without its hash, to send Keycloak as a return address.
+const returnUrl = (): string => getCleanHref(window.location.href.split("#")[0])
+
 const openAccountManagement = (keycloak: Keycloak) => {
-    void keycloak.accountManagement()
+    window.location.assign(keycloak.createAccountUrl({redirectUri: returnUrl()}))
 }
 
 const userProfileFromClaims = (keycloak: Keycloak): ResultsUserProfile => ({
@@ -89,7 +93,7 @@ const loadUserProfile = async (keycloak: Keycloak): Promise<ResultsUserProfile> 
 
 const logoutSession = (keycloak: Keycloak) => {
     void keycloak.logout({
-        redirectUri: window.location.href.split("#")[0],
+        redirectUri: returnUrl(),
     })
 }
 
@@ -122,12 +126,13 @@ const authenticateSession = async (
     try {
         if (!session.initPromise) {
             session.initPromise = (async () => {
+                cleanAddressBarBeforeInit()
                 const authenticated = await session.keycloak.init({
                     onLoad: "login-required",
                     checkLoginIframe: false,
                     flow: "standard",
                     responseMode: "fragment",
-                    redirectUri: window.location.href.split("#")[0],
+                    redirectUri: returnUrl(),
                 })
 
                 if (!authenticated || !session.keycloak.token) {

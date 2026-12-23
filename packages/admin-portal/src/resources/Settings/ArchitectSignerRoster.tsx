@@ -180,7 +180,8 @@ const parseStatus = (status: RosterStatus | null | undefined): RosterStatus | nu
             return rosterStateAllowsImport(status) && !status.can_manage ? status : null
         case "portal_managed":
             return status.required_approvals > 0 &&
-                ((status.generation === "0" && status.active_sha256 === null) ||
+                ((status.active_sha256 === null &&
+                    (status.generation === "0" || status.can_manage)) ||
                     rosterStateAllowsImport(status))
                 ? status
                 : null
@@ -222,6 +223,12 @@ export const useArchitectSignerRoster = (
     }
 }
 
+const rosterNeedsReplacement = (status: RosterStatus | null) =>
+    status?.mode === "portal_managed" &&
+    status.generation !== "0" &&
+    status.active_sha256 === null &&
+    status.can_manage
+
 const RosterSetup: React.FC<{
     tenantId: string
     status: RosterStatus
@@ -247,6 +254,7 @@ const RosterSetup: React.FC<{
     const fileInput = useRef<HTMLInputElement>(null)
     const reviewedHeading = useRef<HTMLHeadingElement>(null)
     const mounted = useRef(true)
+    const manageLabel = rosterNeedsReplacement(status) ? "replace" : "manage"
     const current = useRef(status)
     current.current = status
     useEffect(() => {
@@ -477,7 +485,7 @@ const RosterSetup: React.FC<{
                     setOpen(true)
                 }}
             >
-                {t("configurationPackage.roster.manage")}
+                {t(`configurationPackage.roster.${manageLabel}`)}
             </Button>
             {confirmedSha !== null && confirmedSha === status.active_sha256 && (
                 <Alert severity="success" sx={{mt: 1}}>
@@ -493,8 +501,48 @@ const RosterSetup: React.FC<{
             >
                 <Box sx={{p: 2}} data-testid="signer-roster-drawer">
                     <Typography component="h2" variant="h5" id={dialogId} sx={{mb: 2}}>
-                        {t("configurationPackage.roster.manage")}
+                        {t(`configurationPackage.roster.${manageLabel}`)}
                     </Typography>
+                    {/* Choose file, Verify, Activate: where this drawer is, never a gate. */}
+                    <Box
+                        component="ol"
+                        aria-label={String(t("configurationPackage.roster.steps.label"))}
+                        data-testid="signer-roster-steps"
+                        sx={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: 2,
+                            listStyle: "none",
+                            m: 0,
+                            mb: 2,
+                            p: 0,
+                        }}
+                    >
+                        {(["choose", "verify", "activate"] as const).map((step, index) => {
+                            // Verified: the receiver returned the candidate, so Activate is next.
+                            const current = candidate
+                                ? 2
+                                : busy && operation.current === "review"
+                                  ? 1
+                                  : 0
+                            return (
+                                <Box
+                                    component="li"
+                                    key={step}
+                                    aria-current={index === current ? "step" : undefined}
+                                    sx={{
+                                        typography: "body2",
+                                        fontWeight: index === current ? 500 : 400,
+                                        color:
+                                            index === current ? "text.primary" : "text.secondary",
+                                    }}
+                                >
+                                    {index < current ? "✓ " : `${index + 1}. `}
+                                    {t(`configurationPackage.roster.steps.${step}`)}
+                                </Box>
+                            )
+                        })}
+                    </Box>
                     <Typography variant="body2" paragraph>
                         {t("configurationPackage.roster.independent")}
                     </Typography>
@@ -659,25 +707,46 @@ export const ArchitectSignerRoster: React.FC<{
             <Typography component="h3" variant="subtitle1">
                 {t("configurationPackage.roster.title")}
             </Typography>
-            <Typography
-                id={statusTextId}
-                variant="body2"
-                sx={{overflowWrap: "anywhere"}}
-                aria-live="polite"
-            >
+            <Typography id={statusTextId} variant="body2" aria-live="polite">
                 {ready
-                    ? t("configurationPackage.roster.active", {
-                          hash: status.active_sha256,
+                    ? t("configurationPackage.roster.activeSummary", {
                           approvals: status.required_approvals,
                       })
                     : t(
                           loading && status === null
                               ? "configurationPackage.roster.loading"
-                              : status?.mode === "portal_managed"
-                                ? "configurationPackage.roster.noRoster"
-                                : "configurationPackage.roster.unavailable"
+                              : rosterNeedsReplacement(status)
+                                ? "configurationPackage.roster.replacementRequired"
+                                : status?.mode === "portal_managed"
+                                  ? "configurationPackage.roster.noRoster"
+                                  : "configurationPackage.roster.unavailable"
                       )}
             </Typography>
+            {ready && (
+                <Box component="details" sx={{mt: 0.5}} data-testid="signer-roster-fingerprint">
+                    <Typography
+                        component="summary"
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{cursor: "pointer"}}
+                    >
+                        {t("configurationPackage.roster.fingerprint")}
+                    </Typography>
+                    <Typography
+                        component="code"
+                        variant="caption"
+                        sx={{
+                            display: "block",
+                            mt: 0.5,
+                            fontFamily: "monospace",
+                            overflowWrap: "anywhere",
+                            userSelect: "all",
+                        }}
+                    >
+                        {status.active_sha256}
+                    </Typography>
+                </Box>
+            )}
             {!loading && (!status || status.mode === "unavailable") && (
                 <Button variant="text" onClick={() => void refresh()}>
                     {t("configurationPackage.roster.retry")}

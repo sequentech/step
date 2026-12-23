@@ -136,6 +136,97 @@ fn a_system_row_drops_a_stray_user() {
     assert_eq!(message.username, None);
 }
 
+fn voter() -> StepSubject {
+    StepSubject {
+        user_id: "user-ramon".to_string(),
+        username: Some("ov-madrid-0042".to_string()),
+    }
+}
+
+fn step() -> LogStep {
+    LogStep {
+        kind: SigningStatementKind::SigningRequestCompleted,
+        user: Actor {
+            user_id: "user-maria".to_string(),
+            username: "sbei-madrid-1".to_string(),
+        },
+        system: SystemOutcome::Info,
+        scope: LogScope {
+            tenant_id: Uuid::new_v4(),
+            election_event_id: Uuid::new_v4(),
+            election_id: None,
+            area_id: None,
+        },
+        description: "Required approvals collected".to_string(),
+        details: json!({"code": "7F3A-91C2"}),
+    }
+}
+
+/// The voter an enrollment approval admits: the SYSTEM entries of its steps
+/// name them, so the steps show in the voter's own logs; the USER entries
+/// still name who acted.
+#[test]
+fn a_system_row_names_the_person_its_step_is_about() {
+    let keys = Keys::new();
+    for event_type in [StatementEventType::USER, StatementEventType::SYSTEM] {
+        let mut row = row(event_type.clone(), StatementLogType::INFO);
+        if event_type == StatementEventType::SYSTEM {
+            row.user_id = None;
+            row.username = None;
+        }
+        row.body = step_body(&step(), Some(&voter()));
+        let message = outbox_message(&row, &keys.signing_data()).unwrap();
+        let held = outbox_board_message(&row, &keys.signing_data()).unwrap();
+        let expected = match event_type {
+            StatementEventType::USER => ("user-maria", "sbei-madrid-1"),
+            StatementEventType::SYSTEM => ("user-ramon", "ov-madrid-0042"),
+        };
+        assert_eq!(message.user_id.as_deref(), Some(expected.0));
+        assert_eq!(message.username.as_deref(), Some(expected.1));
+        assert_eq!(held.user_id.as_deref(), Some(expected.0));
+        assert_eq!(held.username.as_deref(), Some(expected.1));
+        // The person isn't part of the entry's details.
+        let details: Value = serde_json::from_str(&entry_of(&message).details_json).unwrap();
+        assert_eq!(details, json!({"code": "7F3A-91C2"}));
+        assert_eq!(
+            stored_payload_hash(&held).unwrap(),
+            payload_hash(&row).unwrap()
+        );
+    }
+
+    // A voter whose username couldn't be read is still named by account.
+    let mut row = row(StatementEventType::SYSTEM, StatementLogType::INFO);
+    let nameless = StepSubject {
+        username: None,
+        ..voter()
+    };
+    row.body = step_body(&step(), Some(&nameless));
+    let message = outbox_message(&row, &keys.signing_data()).unwrap();
+    assert_eq!(message.user_id.as_deref(), Some("user-ramon"));
+    assert_eq!(message.username, None);
+
+    // Who the entry names is part of what it says.
+    let mut other = row.clone();
+    other.body[SUBJECT]["user_id"] = json!("user-rosa");
+    assert_ne!(payload_hash(&other).unwrap(), payload_hash(&row).unwrap());
+}
+
+#[test]
+fn a_step_body_holds_a_subject_only_when_the_step_has_one() {
+    assert_eq!(
+        step_body(&step(), None),
+        json!({"description": "Required approvals collected", "details": {"code": "7F3A-91C2"}})
+    );
+    assert_eq!(
+        step_body(&step(), Some(&voter())),
+        json!({
+            "description": "Required approvals collected",
+            "details": {"code": "7F3A-91C2"},
+            "subject": {"user_id": "user-ramon", "username": "ov-madrid-0042"},
+        })
+    );
+}
+
 #[test]
 fn an_error_row_is_an_error_entry() {
     let keys = Keys::new();
@@ -540,4 +631,31 @@ async fn a_refused_admission_appends_nothing_and_a_later_one_does() {
             "end".to_string()
         ]
     );
+}
+
+#[test]
+fn unavailable_actor_key_is_not_a_system_key_or_a_different_actors_failure() {
+    let event = row(StatementEventType::USER, StatementLogType::INFO);
+    let mut keys = ElectoralLogKeys::new();
+    keys.unavailable_admins
+        .insert(event.user_id.clone().unwrap());
+    assert!(SigningLogKeys::signing_data(&keys, &event)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("Could not prepare the actor's key"));
+    let mut other = event.clone();
+    other.user_id = Some("different-person".to_string());
+    assert!(SigningLogKeys::signing_data(&keys, &other)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("No signing key loaded"));
+    let mut system = event;
+    system.event_type = StatementEventType::SYSTEM;
+    assert!(SigningLogKeys::signing_data(&keys, &system)
+        .err()
+        .expect("an unavailable key must never sign")
+        .to_string()
+        .contains("No signing key loaded"));
 }

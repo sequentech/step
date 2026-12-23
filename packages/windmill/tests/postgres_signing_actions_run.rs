@@ -162,7 +162,7 @@ async fn closing_runs_once_with_its_last_signature_and_seals_the_closing_signatu
         assert_eq!(signatures.len(), usize::from(required));
         let mut fingerprints: Vec<&str> = signatures
             .iter()
-            .map(|s| s["certificate_fingerprint"].as_str().unwrap())
+            .map(|s| s["certificate_sha256"].as_str().unwrap())
             .collect();
         fingerprints.sort();
         let mut expected: Vec<&str> = signers

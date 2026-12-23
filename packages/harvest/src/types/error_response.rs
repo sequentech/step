@@ -35,6 +35,7 @@ pub enum ErrorCode {
     UuidParseFailed,
     UnknownError,
     InvalidEventProcessor,
+    InvalidSchedule,
     InvalidPasswordPolicy,
     PasswordPolicyNotConfigured,
     PasswordPolicyMinimumLengthMissing,
@@ -47,6 +48,8 @@ pub enum ErrorCode {
     ConfirmPolicyShowCastVoteLogsFailed,
     BallotChecksEnded,
     BallotIdMismatch,
+    /// The ballot was made with a demo publication's key: never stored.
+    DemoPublication,
     BallotPublicationValidation,
     TallyValidation,
     VotingStatusValidation,
@@ -67,11 +70,27 @@ pub enum ErrorCode {
     ElectoralLogRecordNotFound,
     InvalidTaskQueuesRequest,
     InvalidReadinessCheck,
+    /// Refused before any lock or write: the caller's permission labels
+    /// don't reach every election of both events.
+    #[strum(serialize = "readiness-outside-permission-labels")]
+    ReadinessOutsidePermissionLabels,
     InvalidTrusteeAction,
+    #[strum(serialize = "trustee-keys-step-up-required")]
+    TrusteeKeysStepUpRequired,
+    #[strum(serialize = "trustee-keys-wrong-file")]
+    TrusteeKeysWrongFile,
+    #[strum(serialize = "trustee-keys-custody-mismatch")]
+    TrusteeKeysCustodyMismatch,
+    #[strum(serialize = "sealed-keys-pending")]
+    SealedKeysPending,
     TaskQueuesUnavailable,
     /// An enrollment's application that can't be rejected as its email
     /// being in use: the server's own checks didn't confirm it.
     ApplicationNotRejectable,
+    #[strum(serialize = "manual-verification-delivery-failed")]
+    ManualVerificationDeliveryFailed,
+    #[strum(serialize = "manual-verification-unavailable")]
+    ManualVerificationUnavailable,
     #[strum(serialize = "architect-roster-fresh-auth-required")]
     ArchitectRosterFreshAuthRequired,
     #[strum(serialize = "architect-roster-management-forbidden")]
@@ -127,7 +146,7 @@ pub struct ErrorResponse {
 }
 
 impl ErrorResponse {
-    #[instrument]
+    #[instrument(skip_all)]
     pub fn new(status: Status, message: &str, code: ErrorCode) -> JsonError {
         return Custom(
             status,

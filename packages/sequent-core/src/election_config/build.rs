@@ -42,6 +42,7 @@ mod realm;
 mod tables;
 
 pub use realm::PARAM_LOGIN_CUSTOM_CSS;
+pub use realm::PARAM_MAX_RECEIVER_REUSE;
 pub use tables::{
     CommunicationTemplate, JsonTable, PlainTable, VOTER_LEADING_COLUMNS,
 };
@@ -114,11 +115,16 @@ pub fn control_columns(sheet_key: &str) -> &'static [&'static str] {
         ],
         SHEET_ELECTIONS => &[IVR_I18N_COLUMN],
         SHEET_CONTESTS => &["election.external_id", IVR_I18N_COLUMN],
-        SHEET_CANDIDATES => &["contest.external_id", IVR_I18N_COLUMN],
+        SHEET_CANDIDATES => &[
+            "contest.external_id",
+            IVR_I18N_COLUMN,
+            super::workbook_photo::COLUMN,
+        ],
         SHEET_AREAS => &["parent.external_id"],
         SHEET_AREA_CONTESTS => &["area.external_id", "contest.external_id"],
         SHEET_SCHEDULED_EVENTS => &[
             "event_name",
+            super::schedule_scope::COLUMN,
             "event_type",
             "election.external_id",
             "scheduled_datetime",
@@ -146,13 +152,17 @@ pub const PARAMETER_PREFIXES: &[&str] = &[
     "election_event.",
 ];
 
+pub(super) const WORKBOOK_TENANT_PARAMETER: &str = "tenant_package";
+
 /// Parameters the builder acts on directly rather than carrying as metadata.
 pub const HANDLED_PARAMETERS: &[&str] = &[
+    WORKBOOK_TENANT_PARAMETER,
     "tenant_id",
     super::messaging_config::PARAMETER,
     realm::PARAM_LOGIN_CUSTOM_CSS,
     realm::PARAM_EVENT_REALM,
     realm::PARAM_EVENT_REALM_SOURCE_ID,
+    realm::PARAM_MAX_RECEIVER_REUSE,
 ];
 
 /// Fields of a base entity that describe *that* event rather than the platform's
@@ -396,11 +406,19 @@ pub struct Bundle {
     /// `export_voters-<id>.csv`.
     pub voters: PlainTable,
 
+    /// The ERT event's census, `ert_census-<id>.csv`, from the synthetic
+    /// voters of the `ErtVoters` sheet; `None` without any. Never part of
+    /// `voters`, and named so the official import never reads it.
+    pub ert_voters: Option<PlainTable>,
+
     /// `export_scheduled_events-<id>.csv`, the JSON-in-CSV member.
     ///
     /// Where the voting window actually lives: `scheduled_events` in the JSON
     /// document is not read by the importer.
     pub scheduled_events: JsonTable,
+    /// Present only for explicit workbook scopes. The primary table is then Live.
+    pub companion_schedules: Option<CompanionSchedules>,
+    pub scoped_parameters: Vec<super::parameter_scope::ScopedParameter>,
 
     /// `export_reports-<id>.csv`, or nothing when the source names no reports.
     pub reports: Option<PlainTable>,
@@ -435,6 +453,14 @@ pub struct Bundle {
     /// event import.
     pub admin_realm_patch: Map<String, Value>,
 
+    /// Noncredential tenant sections from the workbook, for deliveries only.
+    #[cfg(feature = "election_config_archive")]
+    pub(super) workbook_tenant_artifacts: Vec<super::archive::Artifact>,
+
+    /// The `ProjectTasks` tab, validated: `None` without the tab, `Some([])`
+    /// for a header-only one. Written as the root `projects_tasks.json`.
+    pub project_tasks: Option<Vec<super::project_tasks::ProjectTask>>,
+
     /// The preset that was applied, if any.
     pub auth_preset: Option<&'static str>,
 
@@ -453,7 +479,26 @@ pub fn build(
     options: &BuildOptions,
     sources: &Sources,
 ) -> Result<Bundle, Report> {
-    Builder::new(workbook, templates, options, sources)?.build()
+    super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
+    super::portable_messaging::validate_workbook_sheets(
+        workbook.sheets(),
+        options.base_export.as_ref(),
+    )
+    .map_err(Report::from_problem)?;
+    let scoped = super::parameter_scope::from_rows(
+        workbook.rows(SHEET_PARAMETERS),
+        None,
+    )?;
+    let mut bundle =
+        Builder::new(workbook, templates, options, sources)?.build()?;
+    super::parameter_scope::check_document(&bundle.export, &scoped)
+        .map_err(|e| Problem::error(Code::InvalidValue, "Parameters", e))?;
+    bundle.scoped_parameters = scoped;
+    // A site with no Internet would show an empty space for these.
+    for problem in super::page_images::check(workbook) {
+        bundle.warnings.push(problem);
+    }
+    Ok(bundle)
 }
 
 struct Builder<'a> {
@@ -597,7 +642,7 @@ impl<'a> Builder<'a> {
         let event = self.build_election_event(&elections);
         // After the event, because a stale base event id is swapped out of the
         // realm's URLs and that id comes from the base export.
-        let realm = self.build_realm();
+        let realm = self.build_realm(&event, &areas);
         let admin_realm_patch = self.admin_realm_patch();
         // Validate the effective realm after explicit overrides; a standalone
         // patch is checked too, before any artifact can carry a placeholder.
@@ -853,14 +898,59 @@ impl<'a> Builder<'a> {
             }
         }
 
+        if let Err(problem) =
+            super::signing_sheet::require_signing_receiver(&export)
+        {
+            self.report.push(problem);
+            return Err(self.report);
+        }
+
         // Built after the entities, because every one of these resolves an
         // external_id against them.
         let voters = self.build_voters();
-        let scheduled_events = self.build_scheduled_events();
+        let ert_voters = self.build_ert_voters();
+        let (scheduled_events, companion_schedules) =
+            self.build_scheduled_events();
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
-        let templates = self.build_templates();
+        let mut templates = self.build_templates();
+        self.add_message_templates(&mut templates);
+        #[cfg(feature = "election_config_archive")]
+        let workbook_tenant_artifacts =
+            match super::tenant_package::workbook_artifacts(
+                self.workbook.rows(SHEET_PARAMETERS),
+                &self.tenant_id,
+            ) {
+                Ok(artifacts) => artifacts,
+                Err(problem) => {
+                    self.report.push(problem);
+                    Vec::new()
+                }
+            };
+
+        // The delivery project plan. Not part of the event: it reaches the
+        // delivery root as `projects_tasks.json` through `archive::layout`,
+        // and a bad row refuses the build here, with its cell, rather than
+        // signing a member a reader would refuse.
+        let project_tasks =
+            match super::project_tasks::from_workbook(self.workbook) {
+                Ok(tasks) => tasks,
+                Err(problems) => {
+                    for problem in problems {
+                        self.report.push(problem);
+                    }
+                    None
+                }
+            };
+
+        #[cfg(not(feature = "election_config_archive"))]
+        if self.parameter(WORKBOOK_TENANT_PARAMETER).is_some() {
+            self.warn(
+                WORKBOOK_TENANT_PARAMETER,
+                "tenant settings are omitted because this build does not support delivery archives",
+            );
+        }
 
         if self.report.has_errors() {
             return Err(self.report);
@@ -874,7 +964,10 @@ impl<'a> Builder<'a> {
             event_external_id: self.event_external_id,
             export,
             voters,
+            ert_voters,
             scheduled_events,
+            companion_schedules,
+            scoped_parameters: Vec::new(),
             reports,
             admin_users,
             role_permissions,
@@ -883,6 +976,9 @@ impl<'a> Builder<'a> {
             materials: material_files,
             realm_patch: self.realm_patch,
             admin_realm_patch,
+            #[cfg(feature = "election_config_archive")]
+            workbook_tenant_artifacts,
+            project_tasks,
             auth_preset: self.auth_preset.map(|preset| preset.name),
             warnings: self.report,
         })
@@ -921,6 +1017,9 @@ impl<'a> Builder<'a> {
         let mut warnings = Vec::new();
 
         for row in self.workbook.rows(SHEET_PARAMETERS) {
+            if super::schedule_scope::has_scope(row) {
+                continue;
+            }
             let Some(key) = row.get("key") else {
                 // A row with a comment but no key is a note to the author.
                 continue;
@@ -1208,6 +1307,7 @@ impl<'a> Builder<'a> {
                 self.report.push(problem);
             }
         }
+        default_screen_capture_policy(&mut event, &origin);
         if default_ballot_identity(&mut event, origin, elections)
             == IdentityDefault::LegacyVoterId
         {
@@ -1486,6 +1586,7 @@ impl<'a> Builder<'a> {
         let rows: Vec<Row> = self.workbook.rows(SHEET_CANDIDATES).to_vec();
         let mut candidates = Vec::new();
         let mut seen: Vec<(String, usize)> = Vec::new();
+        let mut photos = super::workbook_photo::Budget::default();
 
         for row in &rows {
             let Some(external_id) =
@@ -1526,6 +1627,35 @@ impl<'a> Builder<'a> {
                 ],
             );
             candidate.insert("external_id".to_string(), json!(external_id));
+
+            // An inline photo is converted to the same attached public image
+            // as one chosen in the wizard. Never emit its data URL into JSON.
+            match photos.read(row) {
+                Ok(Some(photo)) => {
+                    let document_id = super::architect::image_document_id(
+                        &self.ids,
+                        &external_id,
+                    );
+                    if self.image_for(&document_id).is_some() {
+                        self.report.push(super::workbook_photo::problem(
+                            row,
+                            "provide only one photo for a candidate",
+                        ));
+                    } else {
+                        candidate.insert(
+                            "image_document_id".to_string(),
+                            json!(document_id),
+                        );
+                        self.images.push(ImageFile {
+                            document_id,
+                            file_name: photo.file_name,
+                            bytes: photo.bytes,
+                        });
+                    }
+                }
+                Ok(None) => (),
+                Err(problem) => self.report.push(problem),
+            }
 
             // The photograph's other half. `image_document_id` came from the row;
             // the url is composed here because it embeds the tenant, and this is
@@ -1879,11 +2009,19 @@ impl EventOrigin {
     }
 }
 
-const BALLOT_IDENTITY_KEY: &str = "ballot_identity";
+pub(super) const BALLOT_IDENTITY_KEY: &str = "ballot_identity";
 
 /// The presentation's identity mode, unless absent, null or blank.
 fn named_ballot_identity(presentation: &Map<String, Value>) -> Option<&Value> {
-    match presentation.get(BALLOT_IDENTITY_KEY)? {
+    named_presentation_value(presentation, BALLOT_IDENTITY_KEY)
+}
+
+/// The presentation's value for `key`, unless absent, null or blank.
+pub(super) fn named_presentation_value<'a>(
+    presentation: &'a Map<String, Value>,
+    key: &str,
+) -> Option<&'a Value> {
+    match presentation.get(key)? {
         Value::Null => None,
         Value::String(text) if text.trim().is_empty() => None,
         named => Some(named),
@@ -1955,6 +2093,42 @@ enum IdentityDefault {
     Kept,
     /// An existing event named none and was written out as voter-id.
     LegacyVoterId,
+}
+
+/// The screen-capture deterrents an event gets when nothing names them.
+///
+/// A new configuration gets all of them. An existing event keeps what its
+/// base row names; one that names nothing predates the setting, and stays
+/// without it, which the platform reads as disabled.
+///
+/// Applied after the event row, the base export and the `election_event.*`
+/// parameters, so a value any of them names wins. Absent, null or blank names
+/// none. Not a template default, because the template outranks the base and
+/// would turn the deterrents on for a reopened event.
+fn default_screen_capture_policy(
+    event: &mut Map<String, Value>,
+    origin: &EventOrigin,
+) {
+    if *origin != EventOrigin::New {
+        return;
+    }
+    let presentation = event
+        .entry("presentation".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if presentation.is_null() {
+        *presentation = Value::Object(Map::new());
+    }
+    // Another shape is the validator's to report, not ours to replace.
+    let Some(presentation) = presentation.as_object_mut() else {
+        return;
+    };
+    let key = crate::ballot::SCREEN_CAPTURE_POLICY_KEY;
+    if named_presentation_value(presentation, key).is_none() {
+        presentation.insert(
+            key.to_string(),
+            json!(crate::ballot::ScreenCapturePolicy::WarnAndMask),
+        );
+    }
 }
 
 /// The annotation that turns on reconciliation with an external voter list.
@@ -2077,6 +2251,12 @@ impl std::fmt::Debug for BuildOptions {
             .debug_struct("BuildOptions")
             .finish_non_exhaustive()
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompanionSchedules {
+    pub ert: JsonTable,
+    pub ftl: JsonTable,
 }
 
 impl std::fmt::Debug for Bundle {

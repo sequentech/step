@@ -331,6 +331,7 @@ export const PseudonymousEventKeepsItsSettings: Story = {
             show_cast_vote_logs: "hide-logs-tab",
             voter_accessibility_settings_policy: "disabled",
             audio_instructions_policy: "disabled",
+            screen_capture_policy: "disabled",
             automatic_recount_policy: "disabled",
             materials: {policy: "off"},
             contest_encryption_policy: "single-contest",

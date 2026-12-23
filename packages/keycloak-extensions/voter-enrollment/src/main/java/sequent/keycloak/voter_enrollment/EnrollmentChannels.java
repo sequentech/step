@@ -6,6 +6,7 @@ package sequent.keycloak.voter_enrollment;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,10 +34,36 @@ import sequent.keycloak.authenticator.messaging.VoterChannels;
 @UtilityClass
 public class EnrollmentChannels {
 
-  /** Whether the registration form asks the voter how to get codes. */
+  /**
+   * Whether the registration form asks the voter how to get codes, and whether an authenticator app
+   * is one of the choices.
+   */
   public enum ChannelChoicePolicy {
     NONE,
-    OTP_CHANNELS
+    OTP_CHANNELS,
+    OTP_CHANNELS_AND_AUTHENTICATOR_APP;
+
+    /** The configured policy; a missing or unknown value asks nothing. */
+    public static ChannelChoicePolicy fromConfig(String value) {
+      return Arrays.stream(values())
+          .filter(policy -> policy.name().equals(value))
+          .findFirst()
+          .orElse(NONE);
+    }
+
+    public boolean asksForChannel() {
+      return this != NONE;
+    }
+
+    /** The second factors the form lets the voter choose. */
+    public List<SecondFactor> secondFactors() {
+      return switch (this) {
+        case NONE -> List.of();
+        case OTP_CHANNELS -> List.of(SecondFactor.MESSAGE_CODE);
+        case OTP_CHANNELS_AND_AUTHENTICATOR_APP ->
+            List.of(SecondFactor.MESSAGE_CODE, SecondFactor.AUTHENTICATOR_APP);
+      };
+    }
   }
 
   /**
@@ -65,9 +92,13 @@ public class EnrollmentChannels {
     return VerifiedContacts.consentValue(consentVersion, channel);
   }
 
-  /** Errors of the submitted channel choice, its contact and the consent it needs. */
+  /**
+   * Errors of the submitted channel choice, its contact and the consent it needs. An authenticator
+   * app must be offered, and goes with the Email channel: its code confirms the email address.
+   */
   public List<FormMessage> validate(
       List<MessageChannel> offered,
+      List<SecondFactor> offeredFactors,
       MultivaluedMap<String, String> formData,
       String mobileAttribute,
       String consentVersion) {
@@ -80,7 +111,17 @@ public class EnrollmentChannels {
               MessagingAttributes.FORM_OTP_CHANNEL, "messaging.channelChoice.required"));
       return errors;
     }
-    if (!offered.contains(channel.get())) {
+    String submittedFactor = trimmed(formData.getFirst(SecondFactor.FORM_FIELD));
+    Optional<SecondFactor> factor =
+        submittedFactor == null
+            ? Optional.of(SecondFactor.MESSAGE_CODE)
+            : SecondFactor.parse(submittedFactor);
+    boolean factorAllowed =
+        factor.isPresent()
+            && offeredFactors.contains(factor.get())
+            && (factor.get() != SecondFactor.AUTHENTICATOR_APP
+                || channel.get() == MessageChannel.EMAIL);
+    if (!offered.contains(channel.get()) || !factorAllowed) {
       errors.add(
           new FormMessage(
               MessagingAttributes.FORM_OTP_CHANNEL, "messaging.channelChoice.notAvailable"));

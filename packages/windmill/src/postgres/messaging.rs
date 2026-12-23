@@ -4,6 +4,7 @@
 
 //! Sending accounts, the message ledger and Messenger links.
 
+use crate::services::users::ElectionArea;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -12,7 +13,7 @@ use sequent_core::types::messaging::{
     AccountCheck, AccountIdentity, AccountLimits, AccountSender, BillingCategory, CredentialName,
     CredentialRecord, MessageAttemptState, MessageChannel, MessageDirection, MessagePurpose,
     MessageReason, MessagingProvider, MessengerLinkState, ProviderApproval, ProviderSupport,
-    ReadinessPolicy,
+    ReadinessPolicy, REASON_SEPARATOR,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -119,28 +120,34 @@ pub fn account_endpoint(sender: &AccountSender) -> Option<&str> {
             .as_deref()
             .map(str::trim)
             .filter(|url| !url.is_empty()),
-        AccountSender::VIBER_INFOBIP { base_url, .. } => Some(base_url.trim()),
+        AccountSender::VIBER_INFOBIP { base_url, .. }
+        | AccountSender::WHATSAPP_INFOBIP { base_url, .. } => Some(base_url.trim()),
         AccountSender::SMTP { server_url, .. } => Some(server_url.trim()),
         _ => None,
     }
 }
 
-/// Whether moving an account from `current` to `next` sends its stored
-/// credentials somewhere new without them being entered again. Every
-/// credential the provider needs to send must be among `reentered`.
+/// Whether the address used with the account's saved credentials changed.
+pub fn endpoint_changed(current: &AccountSender, next: &AccountSender) -> bool {
+    account_endpoint(current).map(|url| url.trim_end_matches('/'))
+        != account_endpoint(next).map(|url| url.trim_end_matches('/'))
+}
+
+/// Whether the account moves to a new destination without the credentials
+/// it needs there.
 pub fn endpoint_change_refusal(
     current: &AccountSender,
     next: &AccountSender,
     reentered: &BTreeSet<CredentialName>,
 ) -> Option<&'static str> {
-    let changed = account_endpoint(current).map(|url| url.trim_end_matches('/'))
-        != account_endpoint(next).map(|url| url.trim_end_matches('/'));
-    let all_reentered = next
-        .provider()
+    if !endpoint_changed(current, next) {
+        return None;
+    }
+    next.provider()
         .required_credentials()
         .iter()
-        .all(|name| reentered.contains(name));
-    (changed && !all_reentered).then_some(ENDPOINT_CREDENTIALS_REASON)
+        .any(|name| !reentered.contains(name))
+        .then_some(ENDPOINT_CREDENTIALS_REASON)
 }
 
 /// Whether moving an account from `current` to `next` changes who it
@@ -157,7 +164,7 @@ pub const IDENTITY_CHANGED_REASON: &str =
     "The account's sending identity changed: it is checked again";
 
 impl AccountSettings {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let provider = self.sender.provider();
         if provider.support() == ProviderSupport::UNSUPPORTED {
             return Err(anyhow!(MessageReason::UNSUPPORTED_PROVIDER.as_str()));
@@ -206,8 +213,17 @@ pub async fn insert_messaging_account(
     settings: &AccountSettings,
     webhook_key: &str,
 ) -> Result<MessagingAccount> {
+    insert_messaging_account_with_id(tx, tenant_id, Uuid::new_v4(), settings, webhook_key).await
+}
+
+pub(crate) async fn insert_messaging_account_with_id(
+    tx: &Transaction<'_>,
+    tenant_id: &Uuid,
+    id: Uuid,
+    settings: &AccountSettings,
+    webhook_key: &str,
+) -> Result<MessagingAccount> {
     settings.validate()?;
-    let id = Uuid::new_v4();
     if settings.is_default {
         clear_other_defaults(tx, tenant_id, settings.channel, &id).await?;
     }
@@ -315,18 +331,14 @@ pub async fn update_messaging_account_reentering(
             ],
         )
         .await?;
-    // Page-scoped IDs verified on an unfinished link must never be paired
-    // with the replacement Page. The account lock is always taken before
-    // link locks (also by creation, binding and confirmation).
-    if current
-        .sender
-        .messenger_page()
-        .map(|page| page.page_id.trim().to_owned())
-        != settings
-            .sender
+    // Unfinished links belong to the Page and provider that started them.
+    // Creation, binding and confirmation also lock the account first.
+    let messenger_route = |sender: &AccountSender| {
+        sender
             .messenger_page()
-            .map(|page| page.page_id.trim().to_owned())
-    {
+            .map(|page| (page.page_id.trim().to_owned(), sender.provider_endpoint()))
+    };
+    if messenger_route(&current.sender) != messenger_route(&settings.sender) {
         tx.execute(
             "UPDATE sequent_backend.messenger_link
              SET state = 'EXPIRED', encrypted_payload = NULL, updated_at = now()
@@ -768,6 +780,8 @@ pub struct NewMessage {
     pub error: Option<String>,
     pub failure: Option<FailureKind>,
     pub billing_category: Option<BillingCategory>,
+    /// Codes only: when the code stops being valid.
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Inserts an outgoing attempt. With a logical key, a second insert of the
@@ -785,9 +799,9 @@ pub async fn insert_message(
                 (tenant_id, election_event_id, voter_id, account_id, channel, direction,
                  purpose, template_alias, language, masked_destination, destination_digest,
                  destination_country, logical_key, attempt, state, provider_message_id,
-                 error, failure, billing_category, failed_at)
+                 error, failure, billing_category, expires_at, failed_at)
             VALUES ($1, $2, $3, $4, $5, 'OUTBOUND', $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                    $15, $16, $17, $18, CASE WHEN $14 = 'FAILED' THEN now() END)
+                    $15, $16, $17, $18, $19, CASE WHEN $14 = 'FAILED' THEN now() END)
             ON CONFLICT (tenant_id, logical_key, attempt) DO NOTHING
             RETURNING *
             "#,
@@ -810,6 +824,7 @@ pub async fn insert_message(
                 &message.error,
                 &message.failure.map(|f| f.to_string()),
                 &message.billing_category.map(|c| c.to_string()),
+                &message.expires_at,
             ],
         )
         .await?
@@ -1171,6 +1186,109 @@ pub async fn list_reconcilable_unknown(
     ledger_page(rows, "created_at")
 }
 
+/// Whether a newer code than `record` went to the same recipient in the same
+/// scope: the newer one replaces it, so it is never sent again.
+#[instrument(skip(tx, record), err)]
+pub async fn newer_code_exists(tx: &Transaction<'_>, record: &MessageRecord) -> Result<bool> {
+    Ok(tx
+        .query_one(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM sequent_backend.message AS newer
+                WHERE newer.tenant_id = $1 AND newer.destination_digest = $2
+                  AND newer.purpose = 'OTP' AND newer.direction = 'OUTBOUND'
+                  AND newer.election_event_id IS NOT DISTINCT FROM $3
+                  AND newer.logical_key IS DISTINCT FROM $4
+                  AND (newer.created_at, newer.id) > ($5, $6)
+            )
+            "#,
+            &[
+                &record.tenant_id,
+                &record.destination_digest,
+                &record.election_event_id,
+                &record.logical_key,
+                &record.created_at,
+                &record.id,
+            ],
+        )
+        .await?
+        .get(0))
+}
+
+/// Closes unknown codes that can't be used any more, at most `limit` per
+/// call: expired (at `now`, or created before `expired_before` when their
+/// expiry wasn't kept), or replaced by a newer code to the same recipient in
+/// the same scope. Each becomes FAILED, never retried, with why after its
+/// own reason, and counts as reconciled. Codes are never sent again, so a
+/// code that may have reached the voter can't go twice. Returns each closed
+/// attempt and why.
+#[instrument(skip(tx), err)]
+pub async fn close_unknown_codes(
+    tx: &Transaction<'_>,
+    now: DateTime<Utc>,
+    expired_before: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<(Uuid, MessageReason)>> {
+    let expired = MessageReason::CODE_EXPIRED_UNCONFIRMED.as_str();
+    let replaced = MessageReason::CODE_REPLACED_UNCONFIRMED.as_str();
+    let rows = tx
+        .query(
+            r#"
+            WITH due AS (
+                SELECT code.id,
+                       CASE WHEN code.expires_at <= $1 OR code.created_at < $2 THEN $3
+                            ELSE $4 END AS reason
+                FROM sequent_backend.message AS code
+                WHERE code.state = 'UNKNOWN' AND code.direction = 'OUTBOUND'
+                  AND code.purpose = 'OTP'
+                  AND (code.expires_at <= $1 OR code.created_at < $2 OR EXISTS (
+                      SELECT 1 FROM sequent_backend.message AS newer
+                      WHERE newer.tenant_id = code.tenant_id
+                        AND newer.destination_digest = code.destination_digest
+                        AND newer.purpose = 'OTP' AND newer.direction = 'OUTBOUND'
+                        AND newer.election_event_id IS NOT DISTINCT FROM code.election_event_id
+                        AND newer.logical_key IS DISTINCT FROM code.logical_key
+                        AND (newer.created_at, newer.id) > (code.created_at, code.id)))
+                ORDER BY code.created_at, code.id
+                LIMIT $5
+                FOR UPDATE OF code SKIP LOCKED
+            )
+            UPDATE sequent_backend.message AS message
+            SET state = 'FAILED',
+                failure = 'PERMANENT',
+                next_retry_at = NULL,
+                error = CASE WHEN COALESCE(message.error, '') = '' THEN due.reason
+                             ELSE message.error || $6 || due.reason END,
+                failed_at = $1,
+                last_reconciled_at = $1,
+                updated_at = $1
+            FROM due
+            WHERE message.id = due.id AND message.state = 'UNKNOWN'
+            RETURNING message.id, due.reason
+            "#,
+            &[
+                &now,
+                &expired_before,
+                &expired,
+                &replaced,
+                &limit,
+                &REASON_SEPARATOR,
+            ],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let reason: String = row.try_get("reason")?;
+            Ok((
+                row.try_get("id")?,
+                reason
+                    .parse()
+                    .map_err(|_| anyhow!("unexpected closing reason {reason}"))?,
+            ))
+        })
+        .collect()
+}
+
 /// Notes that the provider was asked about an attempt, for the backoff.
 #[instrument(skip(tx), err)]
 pub async fn mark_reconciled(tx: &Transaction<'_>, id: &Uuid) -> Result<()> {
@@ -1354,12 +1472,21 @@ pub async fn record_bulk_send(
     created_by: Option<&str>,
     payload: &Value,
 ) -> Result<Uuid> {
-    record_bulk_send_with_participation(tx, tenant_id, election_event_id, created_by, payload, None)
-        .await
+    record_bulk_send_with_participation(
+        tx,
+        tenant_id,
+        election_event_id,
+        created_by,
+        payload,
+        None,
+        None,
+    )
+    .await
 }
 
-/// Called by the authenticated producer with an explicit election snapshot.
-/// The grant lives outside the publicly writable event_payload/annotations.
+/// Called by the authenticated producer with an explicit election snapshot
+/// and, for a sender limited to Posts, the voters the send may reach. The
+/// grant lives outside the publicly writable event_payload/annotations.
 pub async fn record_bulk_send_with_participation(
     tx: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -1367,6 +1494,7 @@ pub async fn record_bulk_send_with_participation(
     created_by: Option<&str>,
     payload: &Value,
     permitted_election_ids: Option<Vec<String>>,
+    election_areas: Option<Vec<ElectionArea>>,
 ) -> Result<Uuid> {
     use crate::services::participation_authorization::{
         ParticipationAuthorization, ParticipationCommand,
@@ -1376,8 +1504,8 @@ pub async fn record_bulk_send_with_participation(
     if let Some(object) = payload.as_object_mut() {
         object.insert("send_id".to_string(), Value::String(id.to_string()));
     }
-    let grant = permitted_election_ids
-        .map(|election_ids| -> Result<Value> {
+    let grant = (permitted_election_ids.is_some() || election_areas.is_some())
+        .then(|| -> Result<Value> {
             Ok(serde_json::to_value(ParticipationAuthorization {
                 tenant_id: tenant_id.to_string(),
                 election_event_id: election_event_id
@@ -1388,7 +1516,8 @@ pub async fn record_bulk_send_with_participation(
                     .to_string(),
                 command: ParticipationCommand::BulkSend,
                 command_id: id.to_string(),
-                election_ids,
+                election_ids: permitted_election_ids.unwrap_or_default(),
+                election_areas,
             })?)
         })
         .transpose()?;

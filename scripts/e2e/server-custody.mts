@@ -3,6 +3,7 @@
 
 // Real administration portal against the owned E2E network. API calls and
 // trustee proofs are never mocked; the saved browser download is reused at tally.
+import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -22,6 +23,10 @@ interface Input {
   ceremonyId: string;
   tallyId?: string;
   otp?: string;
+  /** The key of the member's authenticator app, for the step-up's code. */
+  totpKey?: string;
+  /** Record the member's browser as a video in the output folder. */
+  record?: boolean;
 }
 interface Client {
   context: BrowserContext;
@@ -30,6 +35,7 @@ interface Client {
   file: Buffer;
 }
 const output = process.env.STEP_E2E_OUTPUT_DIR ?? "/out";
+const CUSTODY_FILE_DOWNLOAD = "Download Custody File";
 const tenant = process.env.SUPER_ADMIN_TENANT_ID;
 if (!tenant) throw new Error("SUPER_ADMIN_TENANT_ID is required");
 await mkdir(output, { recursive: true });
@@ -62,16 +68,23 @@ const failures: string[] = [];
 
 async function open(
   input: Input,
-): Promise<{ context: BrowserContext; page: Page }> {
+): Promise<{ context: BrowserContext; page: Page; started: number }> {
+  const viewport = input.record
+    ? { width: 1280, height: 800 }
+    : { width: 1440, height: 1000 };
   const context = await browser.newContext({
     locale: "en-US",
-    viewport: { width: 1440, height: 1000 },
+    viewport,
+    ...(input.record
+      ? { recordVideo: { dir: resolve(output, "video"), size: viewport } }
+      : {}),
   });
   await context.route(/^https?:\/\/harvest(?::\d+)?\//, async (route) => {
     failures.push("Browser attempted to call internal Harvest directly");
     await route.abort();
   });
   const page = await context.newPage();
+  const started = Date.now();
   page.on("pageerror", (error) => failures.push(error.message));
   await page.goto(
     `${portal.origin}/sequent_backend_election_event/${input.eventId}`,
@@ -108,7 +121,7 @@ async function open(
   await page.waitForURL((url) => url.origin === portal.origin, {
     timeout: 60000,
   });
-  return { context, page };
+  return { context, page, started };
 }
 
 async function submitFile(
@@ -156,7 +169,7 @@ async function keyCustody(input: Input) {
   await page.getByRole("button", { name: "Next", exact: true }).click();
   const pending = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: "Download Custody File", exact: true })
+    .getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true })
     .click();
   const downloaded = await pending;
   const filename = downloaded.suggestedFilename();
@@ -207,6 +220,159 @@ async function keyCustody(input: Input) {
   return { file: file.toString(), proof, filename };
 }
 
+const usedPeriods = new Map<string, number>();
+
+/** A code of the member's authenticator app, from a period no earlier
+ * step-up of the member used: Keycloak refuses a code used once. Keycloak
+ * keys the code with the bytes of the key's text. */
+async function authenticatorCode(name: string, key: string): Promise<string> {
+  let period = Math.floor(Date.now() / 30000);
+  while (period <= (usedPeriods.get(name) ?? -1)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    period = Math.floor(Date.now() / 30000);
+  }
+  usedPeriods.set(name, period);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(period));
+  const mac = createHmac("sha1", Buffer.from(key, "utf8"))
+    .update(counter)
+    .digest();
+  const at = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+
+/** The step-up the portal sends the member to: the code of the member's
+ * authenticator app (gold-mfa at gold's level), never the password. */
+async function stepUp(page: Page, input: Input) {
+  if (!input.totpKey) {
+    throw new Error("The custody step-up needs the member's authenticator");
+  }
+  const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
+  await page.waitForURL((url) => url.origin !== portal.origin, {
+    timeout: 60000,
+  });
+  const code = page.locator('input[name="otp"]');
+  const password = page.locator('input[name="password"]');
+  const reached = await Promise.race([
+    code.waitFor({ timeout: 30000 }).then(() => "code" as const),
+    password.waitFor({ timeout: 30000 }).then(
+      () => "password" as const,
+      () => new Promise<never>(() => {}), // only the code decides then
+    ),
+  ]);
+  if (reached === "password") {
+    throw new Error("The custody step-up asked for the password");
+  }
+  await beat();
+  await code.fill(await authenticatorCode(input.name, input.totpKey));
+  await beat();
+  await page
+    .locator('button[type="submit"], input[type="submit"]')
+    .first()
+    .click();
+  await page.waitForURL((url) => url.origin === portal.origin, {
+    timeout: 60000,
+  });
+}
+
+async function sealedKeyCustody(input: Input) {
+  if (clients.has(input.name)) throw new Error("Duplicate browser trustee");
+  const { context, page, started } = await open(input);
+  const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
+  // Where each step starts in the recording, in seconds, for narration.
+  const marks: { step: string; at: number }[] = [];
+  const mark = (step: string) =>
+    marks.push({ step, at: (Date.now() - started) / 1000 });
+  mark("signed-in");
+  await page.getByRole("tab", { name: "Keys", exact: true }).click();
+  await page.locator(".keys-view-trustee-icon").first().click();
+  await beat();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await beat();
+  mark("download");
+  await expect(page.getByText(/sealed keys/i)).toHaveCount(0);
+  const pending = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true })
+    .click();
+  const downloaded = await pending;
+  const filename = downloaded.suggestedFilename();
+  expect(filename).toBe(`${input.name}-custody-${input.ceremonyId}.json`);
+  const path = resolve(output, filename);
+  await downloaded.saveAs(path);
+  const file = await readFile(path);
+  expect(JSON.parse(file.toString())).toMatchObject({
+    format: "sequent-trustee-keys-v1",
+    trustee: input.name,
+    election_event_id: input.eventId,
+    keys_ceremony_id: input.ceremonyId,
+  });
+  await beat();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  mark("copies");
+  await dialog.getByRole("checkbox", { name: "First copy saved" }).check();
+  await dialog.getByRole("checkbox", { name: "Second copy saved" }).check();
+  await beat();
+  await dialog
+    .getByRole("button", { name: "Confirm Saved Copies and Continue" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Confirm Trustee Custody" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Upload your saved custody file:", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/sealed keys|signed custody proof/i)).toHaveCount(
+    0,
+  );
+  await beat();
+  // The upload sends the member to sign in again, and resumes on return.
+  const confirmed = page.waitForResponse(
+    (response) =>
+      response.url().includes("/v1/graphql") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON()?.operationName === "ConfirmKeyCustody",
+    { timeout: 200000 },
+  );
+  mark("upload");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: filename,
+    mimeType: "application/json",
+    buffer: file,
+  });
+  await page.waitForURL((url) => url.origin !== portal.origin, {
+    timeout: 60000,
+  });
+  mark("step-up");
+  await stepUp(page, input);
+  const reply = await (await confirmed).json();
+  expect(reply.errors).toBeUndefined();
+  expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
+  mark("confirmed");
+  const verified = page.getByText("Trustee custody confirmed successfully.", {
+    exact: true,
+  });
+  await verified.scrollIntoViewIfNeeded();
+  await expect(verified).toBeVisible();
+  await beat();
+  await page.screenshot({
+    path: resolve(output, `${input.name}-sealed-key-custody.png`),
+    fullPage: true,
+  });
+  if (input.record) {
+    await context.close();
+    return {
+      file: file.toString(),
+      filename,
+      video: await page.video()?.path(),
+      marks,
+    };
+  }
+  clients.set(input.name, { context, page, filename, file });
+  return { file: file.toString(), filename };
+}
+
 async function tallyCustody(input: Input, recover = false) {
   const client = clients.get(input.name);
   if (!client) throw new Error("The saved key-ceremony file is missing");
@@ -229,7 +395,7 @@ async function tallyCustody(input: Input, recover = false) {
     page.getByText("Supported format: JSON", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Download Custody File", exact: true }),
+    page.getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Next", exact: true }),
@@ -249,6 +415,60 @@ async function tallyCustody(input: Input, recover = false) {
     fullPage: true,
   });
   return { file: client.file.toString(), proof, filename: client.filename };
+}
+
+/** A member signs in again at tally time and uploads the custody file of
+ * sealed keys saved at the keys ceremony, which asks for a fresh step-up first. */
+async function sealedTallyCustody(input: Input) {
+  const filename = `${input.name}-custody-${input.ceremonyId}.json`;
+  const file = await readFile(resolve(output, filename));
+  const { context, page } = await open(input);
+  await page.getByRole("tab", { name: "Tally", exact: true }).click();
+  await page.getByLabel("Add Tally Key", { exact: true }).click();
+  await expect(
+    page.getByText("Upload your saved custody file:", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/then the platform opens it for this tally/),
+  ).toBeVisible();
+  await expect(page.getByText(/sealed keys|signed custody proof/i)).toHaveCount(
+    0,
+  );
+  const authorized = page.waitForResponse(
+    (response) =>
+      response.url().includes("/v1/graphql") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON()?.operationName ===
+        "AuthorizeTallyCustody",
+    { timeout: 120000 },
+  );
+  await page.locator('input[type="file"]').setInputFiles({
+    name: filename,
+    mimeType: "application/json",
+    buffer: file,
+  });
+  await stepUp(page, input);
+  const recorded = await authorized;
+  const reply = await recorded.json();
+  expect(reply.errors).toBeUndefined();
+  expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
+  const { custodyProofJson: proof } = recorded.request().postDataJSON()
+    .variables as { custodyProofJson: string };
+  expect(JSON.parse(proof).request).toMatchObject({
+    trustee_name: input.name,
+    election_event_id: input.eventId,
+    keys_ceremony_id: input.ceremonyId,
+    tally_session_id: input.tallyId,
+  });
+  await expect(
+    page.getByText("Trustee custody confirmed successfully.", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: resolve(output, `${input.name}-sealed-tally-custody.png`),
+    fullPage: true,
+  });
+  await context.close();
+  return { file: file.toString(), proof, filename };
 }
 
 const server = createServer(async (request, response) => {
@@ -274,11 +494,15 @@ const server = createServer(async (request, response) => {
         ? await verifyPublicTranscript(browser, observer.origin, input)
         : request.url === "/key-custody"
           ? await keyCustody(input)
-          : request.url === "/recover-tally-custody"
-            ? await tallyCustody(input, true)
-            : request.url === "/tally-custody"
-              ? await tallyCustody(input)
-              : null;
+          : request.url === "/sealed-key-custody"
+            ? await sealedKeyCustody(input)
+            : request.url === "/recover-tally-custody"
+              ? await tallyCustody(input, true)
+              : request.url === "/tally-custody"
+                ? await tallyCustody(input)
+                : request.url === "/sealed-tally-custody"
+                  ? await sealedTallyCustody(input)
+                  : null;
     if (!result) throw new Error("Unknown controller action");
     response
       .writeHead(200, { "Content-Type": "application/json" })
