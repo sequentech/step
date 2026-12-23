@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Ballot Encoding Specification | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4961/docs/reference/ballot_encoding"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Ballot Encoding Specification | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4961/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4961/docs/reference/ballot_encoding"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4961/docs/reference/ballot_encoding" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4961/docs/reference/ballot_encoding" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ballot Encoding Specification","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4961/docs/reference/ballot_encoding"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4961/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4961/assets/js/runtime~main.0bddeaf1.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4961/assets/js/main.362c7f38.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4961/assets/js/runtime~main.62680759.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4961/assets/js/main.bc2077b8.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -456,18 +456,26 @@ was cast together with the plaintext and the randomness used to produce it.
 Decoding the plaintext shows what the ballot says; it does not show that the
 ciphertext actually encrypts it. A verifier must therefore:</p>
 <ol>
-<li class="">parse the public key of the ballot style included in the ballot</li>
+<li class="">find the published ballot style whose id is the one the ballot names
+(<code>config.id</code>), and use it for every step below instead of the copy of the
+ballot style included in the ballot</li>
+<li class="">parse the public key of that ballot style</li>
 <li class="">check that the contests named by the ballot are exactly the votable
 contests of that ballot style, each named once</li>
 <li class="">encrypt each plaintext again with the recorded randomness and the public
 key, and compare the result with the ciphertext carried by the ballot</li>
+<li class="">decode the plaintext, and show it, with the contests and candidates of that
+ballot style</li>
 </ol>
 <p>Both encodings are verified this way: the single-contest codec has one
 ciphertext per contest, the multi-contest codec has a single ciphertext for
-the whole ballot. Any mismatch, and any ballot that cannot be checked (missing
-or malformed public key, contests that do not match the ballot style), must be
-reported as a verification failure rather than shown as a verified ballot. The
-Ballot Verifier performs this check before displaying the decoded ballot.</p>
+the whole ballot. Any mismatch, and any ballot that cannot be checked (no
+published ballot style with that id, missing or malformed public key, a public
+key that is the identity element, contests that do not match the ballot
+style), must be reported as a verification failure rather than shown as a
+verified ballot. The Ballot Verifier performs this check before displaying the
+decoded ballot, and takes the presentation of the confirmation screen from the
+same published ballot style.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="15-slates">15. Slates<a href="#15-slates" class="hash-link" aria-label="Direct link to 15. Slates" title="Direct link to 15. Slates" translate="no">​</a></h2>
 <p>An election can configure named slates: groups of candidates that span several
 contests. A slate is a way of marking candidates in the Voting Portal. It is
