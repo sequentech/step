@@ -9,6 +9,7 @@ import {
     voterAreaId,
     voterAreaIds,
     voterElectionKeys,
+    voterElectionsStatus,
 } from "./voterElections"
 
 const AREA_X = "11111111-1111-4111-8111-111111111111"
@@ -174,5 +175,36 @@ describe("voterElectionKeys", () => {
         expect(
             voterElectionKeys({area: {id: "unknown-area"}, attributes: {}}, KEYS_BY_AREA)
         ).toEqual([])
+    })
+})
+
+describe("voterElectionsStatus", () => {
+    const unrestricted = {area: {id: AREA_X}, attributes: {}}
+    const loading = {loading: true}
+    const failed = {loading: false, error: new Error("lookup failed")}
+    const loaded = {loading: false, data: AREA_ELECTIONS}
+
+    it("is loading until the area's elections arrive", () => {
+        expect(voterElectionsStatus(unrestricted, loading)).toBe("loading")
+    })
+
+    it("is an error when the lookup fails", () => {
+        expect(voterElectionsStatus(unrestricted, failed)).toBe("error")
+    })
+
+    it("is ready once loaded, also while the elections are fetched again", () => {
+        expect(voterElectionsStatus(unrestricted, loaded)).toBe("ready")
+        expect(voterElectionsStatus(unrestricted, {...loaded, loading: true})).toBe("ready")
+    })
+
+    it("doesn't depend on the lookup for listed elections or without an area", () => {
+        const listed = {
+            area: {id: AREA_X},
+            attributes: {"authorized-election-ids": ["election-a"]},
+        }
+        for (const lookup of [loading, failed]) {
+            expect(voterElectionsStatus(listed, lookup)).toBe("ready")
+            expect(voterElectionsStatus({attributes: {}}, lookup)).toBe("ready")
+        }
     })
 })
