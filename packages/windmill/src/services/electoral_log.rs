@@ -217,6 +217,8 @@ impl ElectoralLog {
         let input = LogEventInput {
             election_event_id: event_id.to_string(),
             message_type: LogMessageType::Internal,
+            attempts: 0,
+            retry_at: None,
             user_id: Some(user_id.to_string()),
             username: None,
             tenant_id: tenant_id.to_string(),
@@ -329,6 +331,8 @@ impl ElectoralLog {
         let input = LogEventInput {
             election_event_id: event_id,
             message_type: LogMessageType::Internal,
+            attempts: 0,
+            retry_at: None,
             user_id: Some(voter_id),
             username: voter_username,
             tenant_id,
@@ -381,6 +385,8 @@ impl ElectoralLog {
         let input = LogEventInput {
             election_event_id: event_id,
             message_type: LogMessageType::Internal,
+            attempts: 0,
+            retry_at: None,
             user_id: Some(voter_id),
             username: voter_username.clone(),
             tenant_id,
@@ -781,7 +787,7 @@ impl GetElectoralLogBody {
     }
 
     // Returns the SQL clauses related to the request along with the parameters
-    #[instrument(ret)]
+    #[instrument(skip_all)]
     fn as_sql(&self, to_count: bool) -> Result<(String, Vec<NamedParam>)> {
         let mut clauses = Vec::new();
         let mut params = Vec::new();
@@ -791,7 +797,7 @@ impl GetElectoralLogBody {
             let mut where_clauses = Vec::new();
 
             for (field, value) in filters_map {
-                info!("field = ?: {field}, value = ?: {value}");
+                info!("Filtering by {field}");
                 let param_name = format!("param_{field}");
                 match field {
                     OrderField::Id => { // sql INTEGER type
