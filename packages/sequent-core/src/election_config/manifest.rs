@@ -1142,7 +1142,7 @@ impl Budget {
     /// Reads one member, stopping as soon as it passes what is allowed.
     fn read(
         &mut self,
-        entry: &mut impl Read,
+        entry: &mut dyn Read,
         declared: u64,
         name: &str,
         what: &str,
