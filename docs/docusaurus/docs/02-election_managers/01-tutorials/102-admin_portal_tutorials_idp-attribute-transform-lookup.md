@@ -350,14 +350,14 @@ Load it with the Admin REST API, and store it in the realm (see
 
    ```bash
    curl -s -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
-     | jq --rawfile table table.txt '{attributes: (.attributes + {"idp-lookup-table.precincts": $table})}' \
+     | jq --rawfile table table.txt '.attributes["idp-lookup-table.precincts"] = $table' \
      > realm.json
    curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      --data @realm.json "$KEYCLOAK_URL/admin/realms/$REALM"
    ```
 
-   The request must include the existing attributes, because Keycloak removes the ones it doesn't
-   list.
+   Send the whole realm, as above. Keycloak removes the attributes that the request doesn't list, and
+   resets some other realm settings that are missing.
 
 4. Make the mapper use it:
 
