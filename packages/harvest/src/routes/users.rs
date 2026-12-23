@@ -214,13 +214,16 @@ pub async fn delete_users(
 
     // Each voter's entry is queued as soon as it is deleted, so a later
     // failure leaves no deleted voter without one. A failed entry does not
-    // stop the remaining deletes; it is reported at the end.
+    // stop the remaining deletes; it is reported at the end, or with the
+    // error of a later delete that fails.
     let mut unlogged_deletes = Vec::new();
     for id in input.users_id {
-        client
-            .delete_user(&realm, &id)
-            .await
-            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+        if let Err(e) = client.delete_user(&realm, &id).await {
+            return Err((
+                Status::InternalServerError,
+                delete_failure_message(format!("{:?}", e), &unlogged_deletes),
+            ));
+        }
         if let Some(election_event_id) = input.election_event_id.as_deref() {
             if let Err(error) = record_voter_delete(
                 &claims,
@@ -237,13 +240,31 @@ pub async fn delete_users(
     if !unlogged_deletes.is_empty() {
         return Err((
             Status::InternalServerError,
-            format!(
-                "Voters deleted, but their electoral-log entries failed: {}",
-                unlogged_deletes.join("; ")
-            ),
+            unlogged_deletes_message(&unlogged_deletes),
         ));
     }
     Ok(Json(Default::default()))
+}
+
+/// Names the deleted voters whose electoral-log entry failed.
+fn unlogged_deletes_message(unlogged_deletes: &[String]) -> String {
+    format!(
+        "Voters deleted, but their electoral-log entries failed: {}",
+        unlogged_deletes.join("; ")
+    )
+}
+
+/// The error of a failed delete, with the voters deleted before it whose
+/// entry failed: they stay deleted, so the response still names them.
+fn delete_failure_message(
+    error: String,
+    unlogged_deletes: &[String],
+) -> String {
+    if unlogged_deletes.is_empty() {
+        error
+    } else {
+        format!("{error}. {}", unlogged_deletes_message(unlogged_deletes))
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -1459,6 +1480,25 @@ mod tests {
             }));
             assert!(reject_tenant_id_attribute(&body.user).is_ok());
         }
+    }
+
+    /// A delete that fails after earlier voters' entries failed still names
+    /// those voters, as the end of the loop would have.
+    #[test]
+    fn a_failed_delete_reports_the_earlier_failed_entries() {
+        let unlogged = vec!["voter-a: queue down".to_string()];
+        assert_eq!(
+            delete_failure_message(
+                "delete of voter-b failed".into(),
+                &unlogged
+            ),
+            "delete of voter-b failed. Voters deleted, but their \
+             electoral-log entries failed: voter-a: queue down"
+        );
+        assert_eq!(
+            delete_failure_message("delete of voter-b failed".into(), &[]),
+            "delete of voter-b failed"
+        );
     }
 }
 
