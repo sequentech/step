@@ -26,9 +26,9 @@ use crate::services::datafix::reconciliation::types::{
 use crate::services::datafix::utils::set_datafix_reconciliation_state;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::{
-    voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
+    record_log_events, voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource,
+    VoterChanges,
 };
-use crate::services::electoral_log_outbox::store_log_event;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
@@ -552,10 +552,10 @@ async fn process_voter_group<W: Write>(
             audit_writer
                 .write_batch(voter_items.iter())
                 .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
-            store_voter_edit_entry(hasura_transaction, body, &voter_username, &voter_items)
+            record_voter_edit_entry(body, &voter_username, &voter_items)
                 .await
                 .map_err(|err| {
-                    format!("Error storing the voter-edit electoral-log entry of {voter_username}: {err:#}")
+                    format!("Voter {voter_username} edited, but its electoral-log entry failed: {err:#}")
                 })?;
         }
         Ok(VoterApplyOutcome::Failed { reason }) => {
@@ -585,12 +585,11 @@ fn reconciliation_changes(items: &[DiffItem]) -> VoterChanges {
     changes
 }
 
-/// Stores the electoral-log entry of one voter's applied changes in the
-/// electoral-log outbox, in the run's transaction, so the entries commit with
-/// the run. The outbox relay publishes them: a large file does not keep them
-/// in memory until the commit.
-async fn store_voter_edit_entry(
-    hasura_transaction: &deadpool_postgres::Transaction<'_>,
+/// Records the electoral-log entry of one voter's applied changes right after
+/// they reach Keycloak, which the run's transaction cannot roll back: a run
+/// that fails later keeps the entries of the voters it already changed, as it
+/// keeps the changes.
+async fn record_voter_edit_entry(
     body: &ApplyReconciliationPatchBody,
     voter_username: &str,
     voter_items: &[DiffItem],
@@ -618,14 +617,7 @@ async fn store_voter_edit_entry(
         VoterChangeSource::Reconciliation,
         &changes,
     )?;
-    store_log_event(
-        hasura_transaction,
-        &uuid::Uuid::parse_str(&body.tenant_id)?,
-        &uuid::Uuid::parse_str(&body.election_event_id)?,
-        event,
-    )
-    .await?;
-    Ok(())
+    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
 }
 
 #[allow(clippy::too_many_arguments)]
