@@ -99,6 +99,32 @@ export const electionKeysByArea = (data?: IAreaElections | null): Record<string,
     return keysByArea
 }
 
+/** The state of the lookup of the Areas' Elections. */
+export interface IAreaElectionsLookup {
+    data?: IAreaElections
+    loading: boolean
+    error?: unknown
+}
+
+/**
+ * Whether the voter's Elections can be shown. Only a voter who isn't restricted
+ * and has an Area depends on the lookup, so that an Election list that is still
+ * loading or that failed doesn't look like an empty one.
+ */
+export const voterElectionsStatus = (
+    voter: IVoterElectionsSource,
+    lookup: IAreaElectionsLookup
+): "loading" | "error" | "ready" => {
+    const listed = listedElectionKeys(voter.attributes?.[AUTHORIZED_ELECTION_IDS])
+    if (listed !== null || voterAreaId(voter) === null) {
+        return "ready"
+    }
+    if (lookup.error) {
+        return "error"
+    }
+    return lookup.data ? "ready" : "loading"
+}
+
 /**
  * The keys of the Elections the voter is authorized for: the listed ones, or
  * every Election of the voter's Area when the voter isn't restricted.
