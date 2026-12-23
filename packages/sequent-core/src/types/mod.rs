@@ -12,6 +12,8 @@ pub mod number_format;
 #[cfg(feature = "default_features")]
 pub mod participation;
 pub mod permissions;
+pub mod platform_branding;
+pub mod public_ballot_lookup;
 pub mod results;
 pub mod secret;
 #[cfg(feature = "default_features")]

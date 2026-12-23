@@ -8,6 +8,7 @@
   "KIOSK_KEYCLOAK_URL": "",
   "KIOSK_VOTING_PORTAL_URL": "",
   "HASURA_URL": "http://localhost:8080/v1/graphql",
+  "HARVEST_URL": "http://localhost:8400",
   "APP_VERSION": "dev",
   "APP_HASH": "dev",
   "BALLOT_VERIFIER_URL": "http://localhost:3001/",

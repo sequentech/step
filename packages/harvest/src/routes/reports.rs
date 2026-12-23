@@ -6,13 +6,18 @@ use windmill::services::ceremonies::result_readiness::{
     require_complete_result_document, ORIGIN, POLICY,
 };
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_permission_label,
+};
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::{
-    services::jwt::{self, JwtClaims},
+    services::{
+        jwt::{self, JwtClaims},
+        uuid_validation::parse_uuid_v4_field,
+    },
     types::{hasura::core::TasksExecution, permissions::Permissions},
 };
 use serde::{Deserialize, Serialize};
@@ -85,6 +90,15 @@ pub async fn render_document_pdf(
 
     let election_event_id = input.election_event_id.clone();
     let document_id = input.document_id.clone();
+    if let Some(election_event_id) = &election_event_id {
+        authorize_election_event_permission_label(
+            &hasura_transaction,
+            &claims,
+            &claims.hasura_claims.tenant_id,
+            election_event_id,
+        )
+        .await?;
+    }
 
     let Some(found_document) = get_document(
         &hasura_transaction,
@@ -230,6 +244,16 @@ pub async fn generate_template(
                 format!("Error obtaining hasura transaction: {e:?}"),
             )
         })?;
+    let EGenerateTemplate::BallotImages {
+        election_event_id, ..
+    } = input.clone();
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &election_event_id,
+    )
+    .await?;
 
     let executer_name = claims
         .name
@@ -243,9 +267,6 @@ pub async fn generate_template(
 
     let document_id: String = Uuid::new_v4().to_string();
     let celery_app = get_celery_app().await;
-    let EGenerateTemplate::BallotImages {
-        election_event_id, ..
-    } = input.clone();
 
     // Insert the task execution record
     let task_execution = post(
@@ -298,6 +319,45 @@ pub struct GenerateReportResponse {
     pub task_execution: TasksExecution,
 }
 
+const REPORT_NOT_FOUND: &str = "Report not found";
+
+/// Checks REPORT_READ for the tenant the report is loaded from.
+fn authorize_generate_report(
+    claims: &JwtClaims,
+    input: &GenerateReportBody,
+) -> Result<(), (Status, String)> {
+    authorize(
+        claims,
+        true,
+        Some(input.tenant_id.clone()),
+        vec![Permissions::REPORT_READ],
+    )
+}
+
+/// Treats the report as not found when the request names an election event
+/// other than the report's. The requested id must be a valid UUID and is
+/// compared with the report's in its canonical form.
+fn ensure_report_event(
+    report_election_event_id: &str,
+    requested_election_event_id: Option<&str>,
+) -> Result<(), (Status, String)> {
+    match requested_election_event_id {
+        None => Ok(()),
+        Some(election_event_id) => {
+            let election_event_id =
+                parse_uuid_v4_field(election_event_id, "election_event_id")
+                    .map_err(|error| (Status::BadRequest, error.to_string()))?;
+            if election_event_id.to_string() == report_election_event_id {
+                Ok(())
+            } else {
+                Err((Status::NotFound, REPORT_NOT_FOUND.to_string()))
+            }
+        }
+    }
+}
+
+/// Queues a report of the requested tenant, which the caller must be
+/// authorized for.
 #[instrument(skip(claims))]
 #[post("/generate-report", format = "json", data = "<body>")]
 pub async fn generate_report(
@@ -306,12 +366,7 @@ pub async fn generate_report(
 ) -> Result<Json<GenerateReportResponse>, (Status, String)> {
     let input = body.into_inner();
     info!("Generating report: {input:?}");
-    authorize(
-        &claims,
-        true,
-        Some(claims.hasura_claims.tenant_id.clone()),
-        vec![Permissions::REPORT_READ],
-    )?;
+    authorize_generate_report(&claims, &input)?;
 
     let mut hasura_db_client: DbClient =
         get_hasura_pool().await.get().await.map_err(|e| {
@@ -352,7 +407,18 @@ pub async fn generate_report(
             format!("Error getting report by id: {e:?}"),
         )
     })?
-    .ok_or_else(|| (Status::NotFound, "Report not found".to_string()))?;
+    .ok_or_else(|| (Status::NotFound, REPORT_NOT_FOUND.to_string()))?;
+    ensure_report_event(
+        &report.election_event_id,
+        input.election_event_id.as_deref(),
+    )?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &report.tenant_id,
+        &report.election_event_id,
+    )
+    .await?;
     let report_type =
         ReportType::from_str(&report.report_type).map_err(|error| {
             (Status::BadRequest, format!("Invalid report type: {error}"))
@@ -456,7 +522,7 @@ pub struct ExportTemplateOutput {
     error_msg: Option<String>,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, input))]
 #[post("/encrypt-report", format = "json", data = "<input>")]
 pub async fn encrypt_report_route(
     claims: jwt::JwtClaims,
@@ -482,6 +548,13 @@ pub async fn encrypt_report_route(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &tenant_id,
+        &body.election_event_id,
+    )
+    .await?;
 
     get_report_key_pair(
         &hasura_transaction,
@@ -506,4 +579,97 @@ pub async fn encrypt_report_route(
         .map_err(|err| (Status::InternalServerError, err.to_string()))?;
 
     Ok(Json(output))
+}
+
+#[cfg(test)]
+mod generate_report_scope_tests {
+    use super::*;
+    use crate::services::authorization::test_claims::{
+        admin, SUPER_ADMIN_TENANT_ID,
+    };
+
+    /// Request for report "report" of the given tenant in election event
+    /// "event".
+    fn request(tenant_id: &str) -> GenerateReportBody {
+        GenerateReportBody {
+            report_id: "report".into(),
+            tenant_id: tenant_id.into(),
+            report_mode: GenerateReportMode::REAL,
+            election_event_id: Some("event".into()),
+        }
+    }
+
+    /// Admin of the given tenant with REPORT_READ.
+    fn report_reader(tenant_id: &str) -> JwtClaims {
+        admin(tenant_id, &[Permissions::REPORT_READ.to_string()])
+    }
+
+    /// Only the caller's own tenant is accepted, unless the caller is a super
+    /// admin.
+    #[test]
+    fn generate_report_requires_access_to_the_requested_tenant() {
+        assert_eq!(
+            authorize_generate_report(
+                &report_reader("tenant-a"),
+                &request("tenant-b")
+            )
+            .unwrap_err()
+            .0,
+            Status::Unauthorized
+        );
+        assert!(authorize_generate_report(
+            &report_reader("tenant-a"),
+            &request("tenant-a")
+        )
+        .is_ok());
+        assert!(authorize_generate_report(
+            &report_reader(SUPER_ADMIN_TENANT_ID),
+            &request("tenant-b")
+        )
+        .is_ok());
+    }
+
+    /// REPORT_READ is required also for the caller's own tenant.
+    #[test]
+    fn generate_report_requires_report_read() {
+        assert!(authorize_generate_report(
+            &admin("tenant-a", &[]),
+            &request("tenant-a")
+        )
+        .is_err());
+    }
+
+    /// An omitted election event is accepted; another one is not found.
+    #[test]
+    fn generate_report_rejects_an_election_event_other_than_the_reports() {
+        let event = Uuid::new_v4().to_string();
+        let other_event = Uuid::new_v4().to_string();
+        assert_eq!(
+            ensure_report_event(&event, Some(&other_event))
+                .unwrap_err()
+                .0,
+            Status::NotFound
+        );
+        assert!(ensure_report_event(&event, Some(&event)).is_ok());
+        assert!(ensure_report_event(&event, None).is_ok());
+    }
+
+    /// The report's election event matches however its UUID is cased.
+    #[test]
+    fn generate_report_compares_election_event_ids_as_uuids() {
+        let event = Uuid::new_v4().to_string();
+        assert!(
+            ensure_report_event(&event, Some(&event.to_uppercase())).is_ok()
+        );
+    }
+
+    /// A malformed election event id is a client error.
+    #[test]
+    fn generate_report_rejects_a_malformed_election_event_id() {
+        let event = Uuid::new_v4().to_string();
+        assert_eq!(
+            ensure_report_event(&event, Some("event")).unwrap_err().0,
+            Status::BadRequest
+        );
+    }
 }

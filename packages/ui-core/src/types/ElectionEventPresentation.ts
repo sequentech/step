@@ -215,6 +215,33 @@ export enum ENumberFormatPolicy {
     APOSTROPHE_PERIOD = "apostrophe-period",
 }
 
+/**
+ * Whether the pages a voter sees carry the platform's own branding: its logo
+ * and favicon where the election event sets none, the "powered by" footer and
+ * the version label. Mirrors the Rust `PlatformBrandingPolicy`.
+ */
+export enum EPlatformBrandingPolicy {
+    SHOW = "show",
+    HIDE = "hide",
+}
+
+/**
+ * Whether anyone holding a Ballot ID can check, without logging in, that the
+ * ballot is in the ballot box. Mirrors the Rust `PublicBallotLookupPolicy`.
+ */
+export enum EPublicBallotLookupPolicy {
+    DISABLED = "disabled",
+    ENABLED = "enabled",
+}
+
+/** A missing or unknown code reads as `DISABLED`. */
+export const getPublicBallotLookupPolicy = (
+    presentation?: IElectionEventPresentation | null
+): EPublicBallotLookupPolicy =>
+    presentation?.public_ballot_lookup_policy === EPublicBallotLookupPolicy.ENABLED
+        ? EPublicBallotLookupPolicy.ENABLED
+        : EPublicBallotLookupPolicy.DISABLED
+
 export interface IElectionEventPresentation {
     i18n?: Record<string, Record<string, string>>
     materials?: IElectionEventMaterials
@@ -249,4 +276,19 @@ export interface IElectionEventPresentation {
      * this version doesn't know. Read it with `resolveNumberFormatPolicy`.
      */
     number_format_policy?: string | null
+    /** The browser tab's icon for the event's voter pages. */
+    favicon_url?: string | null
+    /** The browser tab's title for the event's voter pages. */
+    page_title?: string | null
+    /**
+     * An `EPlatformBrandingPolicy` code. Events saved before the policy
+     * existed have none, which reads as `SHOW`, as does a code this version
+     * doesn't know.
+     */
+    platform_branding_policy?: string | null
+    /**
+     * An `EPublicBallotLookupPolicy` code. Read it with
+     * `getPublicBallotLookupPolicy`.
+     */
+    public_ballot_lookup_policy?: string | null
 }

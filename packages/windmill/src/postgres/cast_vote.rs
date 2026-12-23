@@ -6,6 +6,9 @@ use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::public_ballot_lookup::{
+    PublicBallotLookupPolicy, PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -147,7 +150,15 @@ fn cast_vote_annotations(
     })?)
 }
 
-#[instrument(skip(hasura_transaction, content, cast_ballot_signature), err)]
+#[instrument(
+    skip(
+        hasura_transaction,
+        content,
+        cast_ballot_signature,
+        ciphertext_fingerprints
+    ),
+    err
+)]
 pub async fn insert_cast_vote(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -162,6 +173,7 @@ pub async fn insert_cast_vote(
     voter_country: &Option<String>,
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
+    ciphertext_fingerprints: &[String],
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
     let statement = hasura_transaction
@@ -169,7 +181,7 @@ pub async fn insert_cast_vote(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints)
                 VALUES(
                     $1,
                     $2,
@@ -180,7 +192,8 @@ pub async fn insert_cast_vote(
                     $7,
                     $8,
                     COALESCE($9::jsonb, '{}'),
-                    $10
+                    $10,
+                    $11
                 )
                 RETURNING
                     id, ballot_id, election_id, election_event_id, tenant_id,
@@ -206,6 +219,7 @@ pub async fn insert_cast_vote(
                 &cast_ballot_signature,
                 &annotations,
                 &status,
+                &ciphertext_fingerprints,
             ],
         )
         .await
@@ -394,6 +408,67 @@ pub async fn has_valid_cast_vote(
     Ok(row.get("found"))
 }
 
+/// Answers the public "Locate your ballot" check: whether a ballot with this
+/// exact Ballot ID is recorded in the ballot box of the election. <br/>
+/// Only `valid` and `in-progress` ballots count: both are in the ballot box,
+/// and answering the same for them keeps a re-vote private. A `discarded`
+/// ballot is not found. <br/>
+/// The election event's `public_ballot_lookup_policy` is checked in the same
+/// query, so a disabled policy, an unknown event and a wrong election are all
+/// plain "not found" and cost one round trip.
+#[instrument(skip(hasura_transaction, ballot_id), err)]
+pub async fn is_ballot_publicly_recorded(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    election_id: &Uuid,
+    ballot_id: &str,
+) -> Result<bool> {
+    let statuses = vec![
+        CastVoteStatus::Valid.to_string(),
+        CastVoteStatus::InProgress.to_string(),
+    ];
+    let enabled = PublicBallotLookupPolicy::Enabled.to_string();
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM sequent_backend.cast_vote cv
+                    JOIN sequent_backend.election_event ee ON
+                        ee.id = cv.election_event_id AND
+                        ee.tenant_id = cv.tenant_id
+                    WHERE
+                        cv.election_event_id = $2 AND
+                        cv.election_id = $3 AND
+                        cv.ballot_id = $4 AND
+                        cv.tenant_id = $1 AND
+                        cv.status = ANY($5) AND
+                        ee.presentation->>$7 = $6
+                ) AS found
+            "#,
+        )
+        .await?;
+
+    let row = hasura_transaction
+        .query_one(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                election_id,
+                &ballot_id,
+                &statuses,
+                &enabled,
+                &PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error looking up a ballot: {}", err))?;
+
+    Ok(row.get("found"))
+}
+
 /// Counts the `in-progress` votes in a contest area, whose Datafix outcome is
 /// not resolved yet. Tally extraction must wait because they are not countable.
 #[instrument(skip(hasura_transaction), err)]
@@ -442,14 +517,14 @@ pub async fn count_unresolved_cast_votes(
 /// unconditionally as part of the disable, regardless of whether the
 /// `SetNotVoted` notification to VoterView succeeds — a divergence between the
 /// platform and VoterView is caught by the separate manual reconciliation
-/// process. Returns the number of rows discarded.
+/// process. Returns the ids of the discarded ballots.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn discard_voter_cast_votes(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     voter_id_string: &str,
-) -> Result<u64> {
+) -> Result<Vec<Uuid>> {
     let discarded_status = CastVoteStatus::Discarded.to_string();
     let active_statuses = vec![
         CastVoteStatus::Valid.to_string(),
@@ -467,12 +542,13 @@ pub async fn discard_voter_cast_votes(
                     election_event_id = $2 AND
                     voter_id_string = $3 AND
                     status = ANY($5)
+                RETURNING id
             "#,
         )
         .await?;
 
-    hasura_transaction
-        .execute(
+    let rows = hasura_transaction
+        .query(
             &statement,
             &[
                 tenant_id,
@@ -482,7 +558,10 @@ pub async fn discard_voter_cast_votes(
                 &active_statuses,
             ],
         )
-        .await
+        .await?;
+    rows.iter()
+        .map(|row| row.try_get("id"))
+        .collect::<std::result::Result<Vec<Uuid>, _>>()
         .map_err(Into::into)
 }
 
