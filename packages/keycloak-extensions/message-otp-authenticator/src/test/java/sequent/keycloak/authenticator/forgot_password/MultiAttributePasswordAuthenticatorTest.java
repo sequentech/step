@@ -35,7 +35,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.keycloak.authentication.AuthenticationFlowContext;
-import org.keycloak.authentication.authenticators.browser.AbstractUsernameFormAuthenticator;
 import org.keycloak.common.ClientConnection;
 import org.keycloak.common.util.Time;
 import org.keycloak.credential.CredentialInput;
@@ -1984,15 +1983,14 @@ class MultiAttributePasswordAuthenticatorTest {
 
     actionAuthenticator.action(context);
 
-    verify(context)
-        .failureChallenge(
-            org.keycloak.authentication.AuthenticationFlowError.INVALID_CREDENTIALS,
-            challengeResponse);
+    verify(context.getEvent()).error(org.keycloak.events.Errors.INVALID_USER_CREDENTIALS);
+    verify(context).forceChallenge(challengeResponse);
+    verify(context, never()).failureChallenge(any(), any());
   }
 
   /**
-   * The form leaves no user on the session for Keycloak's flow engine to charge, so it must charge
-   * the failure itself: on a unique attribute value nothing else limits guesses with Brute Force
+   * Keycloak's flow engine charges nobody for a forced challenge, so the form must charge the
+   * failure itself: on a unique attribute value nothing else limits guesses with Brute Force
    * Detection on.
    */
   @Test
@@ -2031,27 +2029,6 @@ class MultiAttributePasswordAuthenticatorTest {
     actionAuthenticator(Resolution.failure(), mock(Response.class)).action(context);
 
     verify(bruteForceProtector, never()).failedLogin(any(), any(), any(), any(), any());
-  }
-
-  /**
-   * With no user on the session, the flow engine charges the account noted as the attempted
-   * username. An earlier step, such as another login form or a smart link, may have noted one, and
-   * the engine would charge it for this form's failure too, or instead of the account the failure
-   * belongs to.
-   */
-  @Test
-  void action_failureDropsAnAttemptedUsernameAnEarlierStepNoted() {
-    for (Resolution resolution :
-        List.of(Resolution.failureAttributedTo(mock(UserModel.class)), Resolution.failure())) {
-      AuthenticationFlowContext context = mockFailureContext(true);
-      AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
-      when(context.getAuthenticationSession()).thenReturn(authenticationSession);
-
-      actionAuthenticator(resolution, mock(Response.class)).action(context);
-
-      verify(authenticationSession)
-          .removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
-    }
   }
 
   /** A locked account isn't charged again, as Keycloak's own form doesn't. */
