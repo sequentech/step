@@ -1417,7 +1417,9 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                                         return <span>{t("common.label.loadingData")}</span>
                                     }
                                     if (status === "error") {
-                                        return <div role="alert">{translate("ra.message.error")}</div>
+                                        return (
+                                            <div role="alert">{translate("ra.message.error")}</div>
+                                        )
                                     }
                                     return (
                                         <ReferenceArrayField
@@ -1431,7 +1433,9 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                                             source="election_keys"
                                             reference="sequent_backend_election_by_external_id"
                                             queryOptions={{
-                                                meta: {filter: {election_event_id: electionEventId}},
+                                                meta: {
+                                                    filter: {election_event_id: electionEventId},
+                                                },
                                             }}
                                         >
                                             <SingleFieldList linkType={false}>
