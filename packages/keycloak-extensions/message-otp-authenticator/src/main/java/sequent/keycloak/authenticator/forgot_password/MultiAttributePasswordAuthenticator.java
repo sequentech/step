@@ -17,10 +17,8 @@ import java.util.Set;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.Config;
 import org.keycloak.authentication.AuthenticationFlowContext;
-import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.Authenticator;
 import org.keycloak.authentication.AuthenticatorFactory;
-import org.keycloak.authentication.authenticators.browser.AbstractUsernameFormAuthenticator;
 import org.keycloak.events.Errors;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.models.AuthenticationExecutionModel.Requirement;
@@ -94,7 +92,13 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
-    applyExistingUserSessionPolicy(context);
+    boolean sessionEnded = applyExistingUserSessionPolicy(context);
+    if (sessionEnded && context.getUser() != null) {
+      // The cookie step selected the voter whose session just ended, and Keycloak refuses any other
+      // voter while one is selected. The restarted login finds no session, so it selects nobody.
+      context.resetFlow();
+      return;
+    }
     Response challengeResponse = challenge(context, new MultivaluedHashMap<>(), null);
     context.challenge(challengeResponse);
   }
@@ -158,7 +162,8 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
     }
   }
 
-  private void applyExistingUserSessionPolicy(AuthenticationFlowContext context) {
+  /** Returns whether it ended an existing user session. */
+  private boolean applyExistingUserSessionPolicy(AuthenticationFlowContext context) {
     ExistingUserSessionPolicy policy =
         ExistingUserSessionPolicy.fromString(
             Utils.getString(
@@ -166,28 +171,29 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
                 EXISTING_USER_SESSION_POLICY,
                 ExistingUserSessionPolicy.KEEP.name()));
     if (policy != ExistingUserSessionPolicy.TERMINATE_BEFORE_LOGIN) {
-      return;
+      return false;
     }
 
     AuthenticationSessionModel authenticationSession = context.getAuthenticationSession();
     if (authenticationSession == null) {
-      return;
+      return false;
     }
 
     String sessionId = authenticationSession.getParentSession().getId();
     UserSessionModel existingSession =
         context.getSession().sessions().getUserSession(context.getRealm(), sessionId);
-    if (existingSession != null) {
-      context.getSession().sessions().removeUserSession(context.getRealm(), existingSession);
+    if (existingSession == null) {
+      return false;
     }
+    context.getSession().sessions().removeUserSession(context.getRealm(), existingSession);
+    return true;
   }
 
   /**
-   * Keycloak's flow engine logs a failure after this authenticator returns, against the user on the
-   * authentication session or its attempted-username note. This form never selects an account that
-   * hasn't authenticated, and drops any username an earlier step noted, which would charge that
-   * account instead. The engine then finds nobody to charge, so a failure attributed to one account
-   * is charged here. A failure shared by several candidates was charged during resolution.
+   * Charges the account the failure is attributed to, and nobody else. With {@code
+   * failureChallenge} the flow engine would also charge the user already selected for this login,
+   * such as a signed-in voter who has to log in again, or the username an earlier step noted. A
+   * failure shared by several candidates was charged during resolution.
    */
   private void fail(
       AuthenticationFlowContext context,
@@ -195,15 +201,11 @@ public class MultiAttributePasswordAuthenticator implements Authenticator, Authe
       Optional<UserModel> attributedUser) {
     context.getEvent().error(Errors.INVALID_USER_CREDENTIALS);
     Response challengeResponse = challenge(context, formData, INVALID_CREDENTIALS_MESSAGE);
-    context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, challengeResponse);
+    context.forceChallenge(challengeResponse);
     attributedUser.ifPresent(
         user ->
             MultiAttributeCredentialResolver.chargeFailedLogin(
                 context.getSession(), context.getRealm(), user));
-    AuthenticationSessionModel authenticationSession = context.getAuthenticationSession();
-    if (authenticationSession != null) {
-      authenticationSession.removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
-    }
   }
 
   /**
