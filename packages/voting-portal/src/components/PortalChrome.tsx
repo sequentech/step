@@ -221,10 +221,7 @@ export const PortalChrome: React.FC<PortalChromeProps> = ({
         () => ({baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}),
         [globalSettings.PUBLIC_BUCKET_URL]
     )
-    const customCss = useMemo(
-        () => sanitizePresentationCss(css, cssScope),
-        [css, cssScope]
-    )
+    const customCss = useMemo(() => sanitizePresentationCss(css, cssScope), [css, cssScope])
 
     useElectionClassName()
 
