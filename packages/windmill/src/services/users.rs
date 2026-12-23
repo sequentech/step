@@ -3522,13 +3522,20 @@ mod tests {
                        ('key', 'realm', 'key', true, false),
                        ('other-election', 'realm', 'other-election', true, false),
                        ('null-value', 'realm', 'null-value', true, false),
-                       ('null-and-key', 'realm', 'null-and-key', true, false);
+                       ('empty-value', 'realm', 'empty-value', true, false),
+                       ('null-and-key', 'realm', 'null-and-key', true, false),
+                       ('null-and-other', 'realm', 'null-and-other', true, false);
+                INSERT INTO user_attribute (user_id, name, value)
+                SELECT id, '{AREA_ID_ATTR_NAME}', 'area' FROM user_entity;
                 INSERT INTO user_attribute (user_id, name, value)
                 VALUES ('key', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-a'),
                        ('other-election', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-b'),
                        ('null-value', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
+                       ('empty-value', '{AUTHORIZED_ELECTION_IDS_NAME}', ''),
                        ('null-and-key', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
-                       ('null-and-key', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-a');
+                       ('null-and-key', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-a'),
+                       ('null-and-other', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
+                       ('null-and-other', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-b');
                 "#
             ))
             .await?;
@@ -3541,13 +3548,28 @@ mod tests {
         let (users, total) = list_users(&transaction, &transaction, filter).await?;
         let mut ids: Vec<String> = users.into_iter().filter_map(|user| user.id).collect();
         ids.sort();
+        let census = count_keycloak_enabled_voters_of_areas(
+            &transaction,
+            &realm,
+            &["area".to_string()],
+            &[],
+            "election-a",
+        )
+        .await?;
         transaction.rollback().await?;
 
         assert_eq!(
             ids,
-            vec!["key", "null-and-key", "null-value", "unrestricted"]
+            vec![
+                "empty-value",
+                "key",
+                "null-and-key",
+                "null-value",
+                "unrestricted"
+            ]
         );
         assert_eq!(total, count);
+        assert_eq!(u64::try_from(count)?, census);
         Ok(())
     }
 }
