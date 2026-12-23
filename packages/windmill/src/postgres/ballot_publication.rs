@@ -530,6 +530,10 @@ pub async fn get_previous_publication(
     Ok(results.get(0).cloned())
 }
 
+/// Retire what publishing `ballot_publication_id` replaces, and return the ids
+/// of the retired publications and ballot styles. `election_id` is the single
+/// election it covers, if any. Publications created later stay waiting, with
+/// their ballot styles, so they can still be published.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn soft_delete_other_ballot_publications(
     hasura_transaction: &Transaction<'_>,
@@ -541,83 +545,318 @@ pub async fn soft_delete_other_ballot_publications(
     let ballot_pub_uuid = parse_uuid_v4(ballot_publication_id)?;
     let election_event_uuid = parse_uuid_v4(election_event_id)?;
     let tenant_uuid = parse_uuid_v4(tenant_id)?;
-
     let election_uuid = election_id
         .map(|id_str| parse_uuid_v4(&id_str))
         .transpose()?;
-
-    let election_id_str = match election_uuid {
-        Some(_) => "AND election_id = $4".to_string(),
-        None => "".to_string(),
-    };
 
     // Retiring old generated styles changes protected publication topology.
     // This server publication workflow owns the update; raw style tombstones
     // remain subject to the publication material guard.
     super::trusted_write::trusted_write(hasura_transaction).await?;
 
-    // Publication update query
-    let pub_query_str = format!(
-        r#"
-        UPDATE sequent_backend.ballot_publication
-        SET deleted_at = NOW()
-        WHERE id <> $1
-          AND election_event_id = $2
-          AND tenant_id = $3
-          AND deleted_at IS NULL
-          {}
-        RETURNING id;
-        "#,
-        election_id_str
-    );
+    let ids = |rows: Vec<Row>| -> Result<Vec<Uuid>> {
+        rows.into_iter()
+            .map(|row| Ok(row.try_get::<_, Uuid>("id")?))
+            .collect()
+    };
+    let publication_ids = ids(hasura_transaction
+        .query(
+            include_str!("sql/retire_ballot_publications.sql"),
+            &[
+                &ballot_pub_uuid,
+                &election_event_uuid,
+                &tenant_uuid,
+                &election_uuid,
+            ],
+        )
+        .await?)?;
+    // After the publications: styles follow the ones that were just retired.
+    let style_ids = ids(hasura_transaction
+        .query(
+            include_str!("sql/retire_ballot_styles.sql"),
+            &[
+                &ballot_pub_uuid,
+                &election_event_uuid,
+                &tenant_uuid,
+                &election_uuid,
+                &publication_ids,
+            ],
+        )
+        .await?)?;
 
-    let pub_query = hasura_transaction.prepare(pub_query_str.as_str()).await?;
+    let to_strings = |ids: Vec<Uuid>| ids.iter().map(Uuid::to_string).collect();
+    Ok((to_strings(publication_ids), to_strings(style_ids)))
+}
 
-    let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
-        vec![&ballot_pub_uuid, &election_event_uuid, &tenant_uuid];
-    if let Some(ref election_uuid) = election_uuid {
-        params.push(election_uuid);
+/// Id of the latest publication created after this one that was already
+/// published for at least one of the same elections.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_newer_published_ballot_publication(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+) -> Result<Option<String>> {
+    hasura_transaction
+        .query_opt(
+            include_str!("sql/newer_published_ballot_publication.sql"),
+            &[
+                &parse_uuid_v4(ballot_publication_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(tenant_id)?,
+            ],
+        )
+        .await?
+        .map(|row| Ok(row.try_get::<_, Uuid>("id")?.to_string()))
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::ballot_styles::ballot_publication::{
+        ensure_no_newer_publication_is_published, BallotPublicationValidationError,
+    };
+    use deadpool_postgres::{Manager, Pool};
+    use std::collections::{BTreeSet, HashMap};
+
+    struct Fixture {
+        pool: Pool,
+        tenant: Uuid,
+        event: Uuid,
+        elections: [Uuid; 3],
+        publications: HashMap<&'static str, Uuid>,
     }
 
-    // Ballot style update query string.
-    let style_query_str = format!(
-        r#"
-        UPDATE sequent_backend.ballot_style
-        SET deleted_at = NOW()
-        WHERE ballot_publication_id <> $1
-          AND election_event_id = $2
-          AND tenant_id = $3
-          AND deleted_at IS NULL
-          {}
-        RETURNING id;
-        "#,
-        election_id_str
-    );
+    impl Fixture {
+        async fn new() -> Result<Self> {
+            let config =
+                std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
+            let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
+                .max_size(1)
+                .build()?;
+            pool.get()
+                .await?
+                .batch_execute(
+                    "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+                    CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
+                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, ballot_publication_id uuid NOT NULL, deleted_at timestamptz);",
+                )
+                .await?;
+            Ok(Self {
+                pool,
+                tenant: Uuid::new_v4(),
+                event: Uuid::new_v4(),
+                elections: [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()],
+                publications: HashMap::new(),
+            })
+        }
 
-    let style_query = hasura_transaction.prepare(style_query_str.as_str()).await?;
+        /// Generate a publication, `minute` minutes after the first one, with
+        /// one ballot style for each of its elections.
+        async fn generate(
+            &mut self,
+            name: &'static str,
+            minute: i32,
+            election: Option<usize>,
+            elections: &[usize],
+        ) -> Result<()> {
+            let id = Uuid::new_v4();
+            let election_id = election.map(|index| self.elections[index]);
+            let election_ids: Vec<Uuid> = elections
+                .iter()
+                .map(|index| self.elections[*index])
+                .collect();
+            let db = self.pool.get().await?;
+            db.execute(
+                "INSERT INTO sequent_backend.ballot_publication(id,tenant_id,election_event_id,election_id,election_ids,is_generated,created_at)
+                 VALUES ($1,$2,$3,$4,$5,true,'2026-12-01T00:00:00Z'::timestamptz + make_interval(mins => $6))",
+                &[&id, &self.tenant, &self.event, &election_id, &election_ids, &minute],
+            )
+            .await?;
+            for election in &election_ids {
+                db.execute(
+                    "INSERT INTO sequent_backend.ballot_style(tenant_id,election_event_id,election_id,ballot_publication_id) VALUES ($1,$2,$3,$4)",
+                    &[&self.tenant, &self.event, election, &id],
+                )
+                .await?;
+            }
+            self.publications.insert(name, id);
+            Ok(())
+        }
 
-    // Execute both queries in parallel
-    let (pub_rows, style_rows) = futures::future::try_join(
-        hasura_transaction.query(&pub_query, &params),
-        hasura_transaction.query(&style_query, &params),
-    )
-    .await?;
+        /// Publish as `update_publish_ballot` does, without the parts that
+        /// need the electoral log.
+        async fn publish(&self, name: &str) -> Result<()> {
+            let id = self.publications[name].to_string();
+            let (tenant, event) = (self.tenant.to_string(), self.event.to_string());
+            let mut db = self.pool.get().await?;
+            let tx = db.transaction().await?;
+            let publication = get_ballot_publication_by_id(&tx, &tenant, &event, &id)
+                .await?
+                .context("publication")?;
+            anyhow::ensure!(publication.deleted_at.is_none(), "deleted");
+            ensure_no_newer_publication_is_published(&tx, &publication).await?;
+            soft_delete_other_ballot_publications(
+                &tx,
+                &id,
+                &event,
+                &tenant,
+                publication.election_id,
+            )
+            .await?;
+            tx.execute(
+                "UPDATE sequent_backend.ballot_publication SET published_at = now() WHERE id = $1",
+                &[&self.publications[name]],
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        }
 
-    let publication_ids: Vec<String> = pub_rows
-        .into_iter()
-        .map(|row| {
-            let id: Uuid = row.try_get("id")?;
-            Ok(id.to_string())
-        })
-        .collect::<Result<Vec<String>>>()?;
+        async fn retired(&self, name: &str) -> Result<bool> {
+            Ok(self
+                .pool
+                .get()
+                .await?
+                .query_one(
+                    "SELECT deleted_at IS NOT NULL FROM sequent_backend.ballot_publication WHERE id = $1",
+                    &[&self.publications[name]],
+                )
+                .await?
+                .get(0))
+        }
 
-    let style_ids: Vec<String> = style_rows
-        .into_iter()
-        .map(|row| {
-            let id: Uuid = row.try_get("id")?;
-            Ok(id.to_string())
-        })
-        .collect::<Result<Vec<String>>>()?;
+        /// Elections with an available ballot style in this publication.
+        async fn styles(&self, name: &str) -> Result<BTreeSet<usize>> {
+            Ok(self
+                .pool
+                .get()
+                .await?
+                .query(
+                    "SELECT election_id FROM sequent_backend.ballot_style WHERE ballot_publication_id = $1 AND deleted_at IS NULL",
+                    &[&self.publications[name]],
+                )
+                .await?
+                .iter()
+                .map(|row| self.elections.iter().position(|id| *id == row.get::<_, Uuid>(0)).unwrap())
+                .collect())
+        }
 
-    Ok((publication_ids, style_ids))
+        /// How many ballot styles a voter of each election gets.
+        async fn voter_ballots(&self) -> Result<Vec<i64>> {
+            let db = self.pool.get().await?;
+            let mut ballots = Vec::new();
+            for election in &self.elections {
+                ballots.push(
+                    db.query_one(
+                        "SELECT count(*) FROM sequent_backend.ballot_style style
+                         JOIN sequent_backend.ballot_publication publication ON publication.id = style.ballot_publication_id
+                         WHERE style.election_id = $1 AND style.deleted_at IS NULL AND publication.published_at IS NOT NULL AND publication.deleted_at IS NULL",
+                        &[election],
+                    )
+                    .await?
+                    .get(0),
+                );
+            }
+            Ok(ballots)
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn publishing_keeps_newer_waiting_publications() -> Result<()> {
+        let mut event = Fixture::new().await?;
+        event.generate("published", 0, None, &[0, 1, 2]).await?;
+        event.publish("published").await?;
+        event.generate("older draft", 1, None, &[0, 1, 2]).await?;
+        event.generate("chosen", 2, None, &[0, 1, 2]).await?;
+        event.generate("newer", 3, None, &[0, 1, 2]).await?;
+        event.generate("newer single", 4, Some(1), &[1]).await?;
+        event.publish("chosen").await?;
+
+        assert!(event.retired("published").await?);
+        assert!(event.retired("older draft").await?);
+        assert!(event.styles("older draft").await?.is_empty());
+        assert!(!event.retired("newer").await?);
+        assert_eq!(event.styles("newer").await?, BTreeSet::from([0, 1, 2]));
+        assert!(!event.retired("newer single").await?);
+        assert_eq!(event.styles("newer single").await?, BTreeSet::from([1]));
+        assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
+
+        // The waiting changes can still be published, in order.
+        event.publish("newer").await?;
+        assert!(event.retired("chosen").await?);
+        assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
+        event.publish("newer single").await?;
+        assert_eq!(event.styles("newer").await?, BTreeSet::from([0, 2]));
+        assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn publishing_one_election_never_leaves_it_without_ballots() -> Result<()> {
+        let mut event = Fixture::new().await?;
+        event.generate("event draft", 0, None, &[0, 1, 2]).await?;
+        event.generate("other election", 1, Some(1), &[1]).await?;
+        event.generate("one election", 2, Some(0), &[0]).await?;
+        event.generate("newer event", 3, None, &[0, 1, 2]).await?;
+        event.publish("one election").await?;
+
+        // The older event draft would replace the election's newer ballots.
+        assert!(event.retired("event draft").await?);
+        assert!(event.styles("event draft").await?.is_empty());
+        assert!(event.publish("event draft").await.is_err());
+        // Another election's draft and newer changes are left alone.
+        assert!(!event.retired("other election").await?);
+        assert_eq!(event.styles("other election").await?, BTreeSet::from([1]));
+        assert!(!event.retired("newer event").await?);
+        assert_eq!(
+            event.styles("newer event").await?,
+            BTreeSet::from([0, 1, 2])
+        );
+        assert_eq!(event.voter_ballots().await?, [1, 0, 0]);
+
+        event.publish("newer event").await?;
+        assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn a_publication_older_than_a_published_one_is_refused() -> Result<()> {
+        let mut event = Fixture::new().await?;
+        event.generate("event draft", 0, None, &[0, 1]).await?;
+        event.generate("other election", 1, Some(2), &[2]).await?;
+        event.generate("one election", 2, Some(0), &[0]).await?;
+        event.publish("one election").await?;
+        // As left by servers that didn't retire older event publications.
+        let db = event.pool.get().await?;
+        db.batch_execute("UPDATE sequent_backend.ballot_publication SET deleted_at = NULL")
+            .await?;
+        drop(db);
+
+        let error = event.publish("event draft").await.unwrap_err();
+        assert!(error
+            .downcast_ref::<BallotPublicationValidationError>()
+            .is_some_and(|error| error.to_string().contains("created later")));
+        // Even when the newer one was replaced since.
+        event.generate("latest", 3, Some(0), &[0]).await?;
+        event.publish("latest").await?;
+        assert!(event.retired("one election").await?);
+        assert!(event.publish("event draft").await.is_err());
+        // A publication that shares no election is not affected.
+        event.publish("other election").await?;
+        assert_eq!(event.voter_ballots().await?, [1, 0, 1]);
+
+        // Without a list of elections, the newer one covers the whole event.
+        event.generate("waiting", 4, Some(1), &[1]).await?;
+        event.generate("legacy", 5, None, &[]).await?;
+        assert!(event.publish("waiting").await.is_ok());
+        event.generate("too old", 4, Some(1), &[1]).await?;
+        event.publish("legacy").await?;
+        assert!(event.publish("too old").await.is_err());
+        Ok(())
+    }
 }

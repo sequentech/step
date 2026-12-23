@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::audit_log_outbox::AuditLogTarget;
 use crate::postgres::ballot_publication::{
-    get_ballot_publication, get_ballot_publication_by_id, get_previous_publication,
-    get_previous_publication_election, insert_ballot_publication, lock_publication_event,
-    soft_delete_other_ballot_publications, update_ballot_publication,
+    get_ballot_publication, get_ballot_publication_by_id, get_newer_published_ballot_publication,
+    get_previous_publication, get_previous_publication_election, insert_ballot_publication,
+    lock_publication_event, soft_delete_other_ballot_publications, update_ballot_publication,
 };
 use crate::postgres::ballot_style::{
     get_publication_ballot_eml_page, get_publication_ballot_styles,
@@ -1343,6 +1343,29 @@ pub async fn add_ballot_publication(
     Ok((ballot_publication.id.clone(), task_execution))
 }
 
+/// Refuse to replace ballots with older ones: a publication can't go live after
+/// one created later that covers any of the same elections. Call it with the
+/// event locked, so that no other publication goes live in between.
+pub(crate) async fn ensure_no_newer_publication_is_published(
+    hasura_transaction: &Transaction<'_>,
+    ballot_publication: &BallotPublication,
+) -> Result<()> {
+    let newer = get_newer_published_ballot_publication(
+        hasura_transaction,
+        &ballot_publication.tenant_id,
+        &ballot_publication.election_event_id,
+        &ballot_publication.id,
+    )
+    .await?;
+    match newer {
+        None => Ok(()),
+        Some(newer) => Err(BallotPublicationValidationError::new(vec![format!(
+            "Publication {newer}, created later, was already published for some of the same elections. Publishing this one would bring back older ballots. Select Regenerate to publish the latest changes."
+        )])
+        .into()),
+    }
+}
+
 #[instrument(err)]
 pub async fn update_publish_ballot(
     hasura_transaction: &Transaction<'_>,
@@ -1379,6 +1402,8 @@ pub async fn update_publish_ballot(
     if ballot_publication.published_at.is_some() {
         return Ok(());
     }
+
+    ensure_no_newer_publication_is_published(hasura_transaction, &ballot_publication).await?;
 
     validate_publication_styles(
         hasura_transaction,

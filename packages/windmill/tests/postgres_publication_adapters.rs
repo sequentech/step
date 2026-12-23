@@ -85,6 +85,8 @@ struct PublicationRow {
     election_ids: Vec<Uuid>,
     election_id: Option<Uuid>,
     is_generated: bool,
+    /// The transaction's time when it is not set.
+    created_at: Option<DateTime<Utc>>,
     published_at: Option<DateTime<Utc>>,
     deleted_at: Option<DateTime<Utc>>,
     annotations: Option<Value>,
@@ -225,8 +227,8 @@ impl<'t, 'c> Fixture<'t, 'c> {
         self.trusted_seed(
             "INSERT INTO sequent_backend.ballot_publication
                      (id, tenant_id, election_event_id, election_ids, election_id,
-                      is_generated, published_at, deleted_at, annotations)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                      is_generated, published_at, deleted_at, annotations, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, now()))",
             &[
                 &id,
                 &scope.tenant,
@@ -237,6 +239,7 @@ impl<'t, 'c> Fixture<'t, 'c> {
                 &row.published_at,
                 &row.deleted_at,
                 &row.annotations,
+                &row.created_at,
             ],
         )
         .await;
@@ -1328,8 +1331,7 @@ async fn get_previous_publication_returns_none_before_the_first_publication() {
 }
 
 #[tokio::test]
-async fn soft_delete_other_ballot_publications_retires_every_other_live_publication_and_its_styles()
-{
+async fn soft_delete_other_ballot_publications_retires_published_and_older_waiting_ones() {
     let mut client = connect().await;
     let tx = client.transaction().await.unwrap();
     let f = Fixture::new(&tx, line!());
@@ -1339,7 +1341,12 @@ async fn soft_delete_other_ballot_publications_retires_every_other_live_publicat
     let area = f.area(a).await;
     let target = f.publication(a, published(3)).await;
     let older = f.publication(a, published(1)).await;
-    let draft = f.publication(a, PublicationRow::default()).await;
+    let waiting = |created_at| PublicationRow {
+        created_at,
+        ..Default::default()
+    };
+    let older_draft = f.publication(a, waiting(Some(at(2)))).await;
+    let newer_draft = f.publication(a, waiting(None)).await;
     let retired = f
         .publication(
             a,
@@ -1350,6 +1357,8 @@ async fn soft_delete_other_ballot_publications_retires_every_other_live_publicat
         )
         .await;
     let target_style = f.style(a, target, election, area).await;
+    let older_draft_style = f.style(a, older_draft, election, area).await;
+    let newer_draft_style = f.style(a, newer_draft, election, area).await;
     let older_style = f.style(a, older, election, area).await;
     let retired_style = f.deleted_style(a, retired, election, area).await;
     let sibling_election = f.election(sibling).await;
@@ -1370,11 +1379,14 @@ async fn soft_delete_other_ballot_publications_retires_every_other_live_publicat
     .unwrap();
 
     let now = now(&tx).await;
-    assert_eq!(sorted(publications), strings(&[older, draft]));
-    assert_eq!(styles, strings(&[older_style]));
+    assert_eq!(sorted(publications), strings(&[older, older_draft]));
+    assert_eq!(sorted(styles), strings(&[older_draft_style, older_style]));
     assert_eq!(publication_state(&tx, a, target).await.2, None);
     assert_eq!(publication_state(&tx, a, older).await.2, Some(now));
-    assert_eq!(publication_state(&tx, a, draft).await.2, Some(now));
+    assert_eq!(publication_state(&tx, a, older_draft).await.2, Some(now));
+    // Created with the published one or later: still waiting, with its ballots.
+    assert_eq!(publication_state(&tx, a, newer_draft).await.2, None);
+    assert_eq!(style_deleted_at(&tx, a, newer_draft_style).await, None);
     assert_eq!(publication_state(&tx, a, retired).await.2, Some(at(2)));
     assert_eq!(
         publication_state(&tx, sibling, sibling_publication).await.2,
