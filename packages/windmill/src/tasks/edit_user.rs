@@ -15,7 +15,8 @@ use crate::services::datafix::utils::{
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
-    post_voter_password_change, voter_ballots_discard_event, ElectoralLogAdminContext,
+    post_voter_password_change, record_log_events, voter_ballots_discard_event, voter_edit_event,
+    ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
     VoterPasswordChangeSource,
 };
 use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
@@ -240,6 +241,38 @@ async fn voter_cast_vote_state(
     let mut client: DbClient = get_hasura_pool().await.get().await?;
     let transaction = client.transaction().await?;
     get_voter_cast_vote_state(&transaction, &tenant_id, &election_event_id, voter_id).await
+}
+
+/// The fields the edit writes, as a voter-edit entry compares them.
+fn voter_edit(body: &EditUserTaskBody) -> VoterEdit<'_> {
+    VoterEdit {
+        enabled: body.enabled,
+        attributes: Some(&body.attributes),
+        email: body.email.as_deref(),
+        first_name: body.first_name.as_deref(),
+        last_name: body.last_name.as_deref(),
+        username: body.username.as_deref(),
+    }
+}
+
+/// Records the edit in the electoral log, naming the admin who requested it.
+#[instrument(skip_all, err)]
+async fn record_voter_edit(
+    body: &EditUserTaskBody,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    changes: &VoterChanges,
+) -> anyhow::Result<()> {
+    let event = voter_edit_event(
+        &body.tenant_id,
+        &body.election_event_id,
+        &body.user_id,
+        voter_username,
+        admin,
+        VoterChangeSource::AdminPortal,
+        changes,
+    )?;
+    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
 }
 
 /// Applies the requested Keycloak fields.
@@ -508,8 +541,24 @@ async fn run_datafix_voter_edit(
         None
     };
     let discard_initiator = release_initiator(body, &plan)?;
+    let changes = VoterChanges::from_edit(&current_user, &voter_edit(body));
+    let edit_initiator = if changes.is_empty() {
+        None
+    } else {
+        Some(
+            body.initiator
+                .as_ref()
+                .ok_or("Missing initiating admin for the voter-edit audit")?,
+        )
+    };
 
     edit_keycloak_voter(ctx, client).await?;
+
+    if let Some(admin) = edit_initiator {
+        record_voter_edit(body, current_user.username.as_deref(), admin, &changes)
+            .await
+            .map_err(|err| format!("Voter edited, but its electoral-log entry failed: {err:#}"))?;
+    }
 
     if let Some(admin) = password_change_initiator {
         post_voter_password_change(

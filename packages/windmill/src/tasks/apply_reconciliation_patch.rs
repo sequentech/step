@@ -21,11 +21,14 @@ use crate::services::datafix::reconciliation::bulk_create::apply_voters_added_bu
 use crate::services::datafix::reconciliation::diff::{DiffItem, ReconciliationApplyEnvelope};
 use crate::services::datafix::reconciliation::patch::DiffItemArrayWriter;
 use crate::services::datafix::reconciliation::types::{
-    ReconciliationChangeCategory, ReconciliationPatchSource,
+    ReconciliationChangeCategory, ReconciliationPatchSource, SequentReconciliationField,
 };
 use crate::services::datafix::utils::set_datafix_reconciliation_state;
 use crate::services::documents::get_document_as_temp_file;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log::{
+    record_log_events, voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource,
+    VoterChanges,
+};
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
@@ -549,6 +552,14 @@ async fn process_voter_group<W: Write>(
             audit_writer
                 .write_batch(voter_items.iter())
                 .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
+            // A failed entry is a row failure, as a failed edit is: the run
+            // goes on with the next voters and reports it with the others.
+            if let Err(err) = record_voter_edit_entry(body, &voter_username, &voter_items).await {
+                row_failures.record(
+                    voter_username,
+                    format!("Edited, but its electoral-log entry failed: {err:#}"),
+                );
+            }
         }
         Ok(VoterApplyOutcome::Failed { reason }) => {
             row_failures.record(voter_username, reason);
@@ -556,6 +567,60 @@ async fn process_voter_group<W: Write>(
         Err(err) => row_failures.record(voter_username, format!("{err:?}")),
     }
     Ok(())
+}
+
+/// What a voter's applied reconciliation items changed.
+fn reconciliation_changes(items: &[DiffItem]) -> VoterChanges {
+    let mut changes = VoterChanges::default();
+    for field in items.iter().filter_map(|item| item.target.sequent_field()) {
+        match field {
+            SequentReconciliationField::AreaName(previous, new) => {
+                changes.record_area_name(previous, new)
+            }
+            SequentReconciliationField::Enabled(previous, new) => {
+                changes.record_enabled(*previous, *new)
+            }
+            SequentReconciliationField::KeycloakUA(previous, new) => {
+                changes.record_attributes(previous, new)
+            }
+        }
+    }
+    changes
+}
+
+/// Records the electoral-log entry of one voter's applied changes right after
+/// they reach Keycloak, which the run's transaction cannot roll back: a run
+/// that fails later keeps the entries of the voters it already changed, as it
+/// keeps the changes.
+async fn record_voter_edit_entry(
+    body: &ApplyReconciliationPatchBody,
+    voter_username: &str,
+    voter_items: &[DiffItem],
+) -> anyhow::Result<()> {
+    let changes = reconciliation_changes(voter_items);
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let voter_id = voter_items
+        .iter()
+        .find_map(|item| item.voter_id)
+        .ok_or_else(|| anyhow::anyhow!("The applied items carry no voter id"))?;
+    let admin = ElectoralLogAdminContext {
+        user_id: body.applied_by_user_id.clone(),
+        username: body.applied_by_username.clone(),
+        authorized_election_ids: None,
+        area_id: None,
+    };
+    let event = voter_edit_event(
+        &body.tenant_id,
+        &body.election_event_id,
+        &voter_id.to_string(),
+        Some(voter_username),
+        &admin,
+        VoterChangeSource::Reconciliation,
+        &changes,
+    )?;
+    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -689,5 +754,37 @@ mod tests {
             Some("voter-1".to_string())
         );
         assert!(tracker.switch_to("voter-1").is_err());
+    }
+    #[test]
+    fn reconciliation_changes_cover_every_applied_field() {
+        use crate::services::datafix::reconciliation::types::ReconciliationPatchTarget;
+        let item = |field: SequentReconciliationField| DiffItem {
+            voter_username: "voter".to_string(),
+            voter_id: Some(uuid::Uuid::nil()),
+            target: ReconciliationPatchTarget::Sequent(Some(field)),
+            category: ReconciliationChangeCategory::PROFILE_UPDATE,
+            failure_reason: None,
+        };
+        let changes = reconciliation_changes(&[
+            item(SequentReconciliationField::AreaName(
+                "WARD1".to_string(),
+                "WARD2".to_string(),
+            )),
+            item(SequentReconciliationField::KeycloakUA(
+                HashMap::from([("date-of-birth".to_string(), "1990-01-01".to_string())]),
+                HashMap::from([("date-of-birth".to_string(), "1991-01-01".to_string())]),
+            )),
+        ]);
+
+        assert_eq!(
+            changes
+                .area_name
+                .as_ref()
+                .map(|area| (&*area.previous, &*area.new)),
+            Some(("WARD1", "WARD2"))
+        );
+        assert_eq!(changes.changed_fields, vec!["date-of-birth".to_string()]);
+        assert!(changes.enabled.is_none());
+        assert!(reconciliation_changes(&[]).is_empty());
     }
 }
