@@ -23,6 +23,9 @@ jest.mock(
         Footer: () => null,
         Header: () => null,
         PageBanner: ({children}: any) => <main>{children}</main>,
+        PresentationStyles: jest.requireActual(
+            "../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
     }),
     {virtual: true}
 )
@@ -95,7 +98,9 @@ const cases = [
 ]
 
 test("leaves images from other origins out of the event styling", async () => {
-    const css = `${ballotCss} background-image: url(https://elsewhere.example/image.png);`
+    const css = `${ballotCss} background-image: url(https://elsewhere.example/image.png);
+        .a { width: fil "x;background-image:url(https://elsewhere.example/a.png);y" a-b; }`
+    const insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
     mockState = {
         ...store.getState(),
         elections: {first: {id: "first", presentation: {}}},
@@ -128,6 +133,8 @@ test("leaves images from other origins out of the event styling", async () => {
         const style = getComputedStyle(view.container.querySelector(".voting-portal-wrapper")!)
         expect(style.color).toBe("rgb(4, 5, 6)")
         expect(style.backgroundImage).not.toContain("elsewhere.example")
+        const rules = insertRule.mock.calls.map(([rule]) => rule).join("\n")
+        expect(rules).not.toContain("elsewhere.example")
     } finally {
         view.unmount()
         router.dispose()
