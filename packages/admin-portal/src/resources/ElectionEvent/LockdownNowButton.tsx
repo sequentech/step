@@ -11,6 +11,7 @@ import {
     DialogContentText,
     DialogTitle,
 } from "@mui/material"
+import {Lock, LockOpen} from "@mui/icons-material"
 import {useNotify, useRefresh} from "react-admin"
 import {useMutation} from "@apollo/client"
 import {useTranslation} from "react-i18next"
@@ -21,6 +22,7 @@ import type {
     ManageElectionDatesMutationVariables,
     Sequent_Backend_Election_Event,
 } from "@/gql/graphql"
+import {ToolbarIconButton} from "@/components/ToolbarIconButtons"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {EventProcessors} from "../ScheduledEvents/CreateScheduledEvent"
@@ -36,7 +38,9 @@ const prefix = "electionEventScreen.field.lockdownState.now"
 export const LockdownNowButton: React.FC<{
     event: Sequent_Backend_Election_Event
     locked: boolean
-}> = ({event, locked}) => {
+    /** An icon of the Publish toolbar, instead of a button with its text */
+    iconOnly?: boolean
+}> = ({event, locked, iconOnly = false}) => {
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
     const notify = useNotify()
@@ -55,6 +59,7 @@ export const LockdownNowButton: React.FC<{
         return null
     }
     const action = locked ? "end" : "start"
+    const label = String(t(`${prefix}.${action}`))
 
     const confirm = async () => {
         setConfirming(false)
@@ -85,18 +90,28 @@ export const LockdownNowButton: React.FC<{
 
     return (
         <>
-            <Button
-                className="lockdown-now-button"
-                size="small"
-                variant="outlined"
-                color={locked ? "primary" : "warning"}
-                disabled={loading}
-                onClick={() => setConfirming(true)}
-            >
-                {t(`${prefix}.${action}`)}
-            </Button>
+            {iconOnly ? (
+                <ToolbarIconButton
+                    className="lockdown-now-button"
+                    label={label}
+                    icon={locked ? <LockOpen /> : <Lock />}
+                    disabled={loading}
+                    onClick={() => setConfirming(true)}
+                />
+            ) : (
+                <Button
+                    className="lockdown-now-button"
+                    size="small"
+                    variant="outlined"
+                    color={locked ? "primary" : "warning"}
+                    disabled={loading}
+                    onClick={() => setConfirming(true)}
+                >
+                    {label}
+                </Button>
+            )}
             <Dialog open={confirming} onClose={() => setConfirming(false)}>
-                <DialogTitle>{t(`${prefix}.${action}`)}</DialogTitle>
+                <DialogTitle>{label}</DialogTitle>
                 <DialogContent>
                     <DialogContentText>{t(`${prefix}.${action}Confirm`)}</DialogContentText>
                 </DialogContent>

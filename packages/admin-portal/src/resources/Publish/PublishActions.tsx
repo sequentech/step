@@ -15,14 +15,7 @@ import {
 } from "@mui/icons-material"
 import {useTranslation} from "react-i18next"
 import {Dialog} from "@sequentech/ui-essentials"
-import {
-    Button,
-    FilterButton,
-    SelectColumnsButton,
-    useGetList,
-    useRecordContext,
-    Identifier,
-} from "react-admin"
+import {Button, useGetList, useRecordContext, Identifier} from "react-admin"
 
 import {EPublishActionsType, EPublishType} from "./EPublishType"
 import {PublishStatus, ElectionEventStatus, nextStatus} from "./EPublishStatus"
@@ -46,6 +39,12 @@ import {
 import {usePublishPermissions} from "./usePublishPermissions"
 import {canWritePublication} from "./publicationWrite"
 import PublishExport from "./PublishExport"
+import {
+    ToolbarButtonGroup,
+    ToolbarColumnsButton,
+    ToolbarFilterButton,
+    ToolbarIconButton,
+} from "@/components/ToolbarIconButtons"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {intlLanguage} from "@/hooks/useZonedTime"
@@ -94,18 +93,6 @@ const PublishActionsStyled = {
         }
     `,
 }
-
-export const StyledStatusButton = styled(Button)`
-    &.MuiButtonBase-root {
-        line-height: 1 !important;
-    }
-
-    :disabled {
-        color: #ccc;
-        cursor: not-allowed;
-        background-color: #eee;
-    }
-`
 
 export const StyledMenuItem = styled(MenuItem)`
     &.MuiMenuItem-root {
@@ -896,6 +883,20 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         )
     }
 
+    const startNeedsPublication = String(
+        t(
+            publishType === EPublishType.Event
+                ? "publish.startNeedsPublication.event"
+                : "publish.startNeedsPublication.election"
+        )
+    )
+    const startDisabledReason =
+        type === EPublishActionsType.Status
+            ? startNeedsPublication
+            : electionHasSeals
+              ? String(t("publish.sealRefusals.startDisabled"))
+              : undefined
+
     return (
         <>
             {type === EPublishActionsType.Status && canChangeStatus && canPublishStartVoting ? (
@@ -905,11 +906,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                     sx={{textAlign: "right", mb: 1}}
                     className="publish-start-needs-publication"
                 >
-                    {t(
-                        publishType === EPublishType.Event
-                            ? "publish.startNeedsPublication.event"
-                            : "publish.startNeedsPublication.election"
-                    )}
+                    {startNeedsPublication}
                 </Typography>
             ) : null}
             {type === EPublishActionsType.List && canInitialize && missingKeysCeremony ? (
@@ -932,318 +929,302 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                     {t("publish.sealRefusals.startDisabled")}
                 </Typography>
             ) : null}
-            <PublishActionsStyled.Container>
-                <div className="list-actions">
-                    {type !== EPublishActionsType.Generate ? (
+            {type !== EPublishActionsType.Generate ? (
+                <ToolbarButtonGroup>
+                    {type === EPublishActionsType.List && showPublishColumns ? (
+                        <ToolbarColumnsButton />
+                    ) : null}
+                    {type === EPublishActionsType.List && showPublishFilters ? (
+                        <ToolbarFilterButton />
+                    ) : null}
+                    {publishType === EPublishType.Event ? eventActions : null}
+                    {type === EPublishActionsType.List && canInitialize && (
+                        <ToolbarIconButton
+                            onClick={handleInitialize}
+                            className="initializeVoting"
+                            label={String(t("publish.action.generateInitializationReport"))}
+                            disabled={isInitializeDisabled()}
+                            disabledReason={
+                                missingKeysCeremony
+                                    ? String(t("publish.initializeNeedsKeysCeremony"))
+                                    : undefined
+                            }
+                            icon={
+                                initializing ? <CircularProgress size={16} /> : <PlaylistAddCheck />
+                            }
+                        />
+                    )}
+                    {canChangeStatus && canPublishStartVoting && (
                         <>
-                            {type === EPublishActionsType.List && showPublishColumns ? (
-                                <SelectColumnsButton />
-                            ) : null}
-                            {type === EPublishActionsType.List && showPublishFilters ? (
-                                <FilterButton />
-                            ) : null}
-                            {publishType === EPublishType.Event ? eventActions : null}
-                            {type === EPublishActionsType.List && canInitialize && (
-                                <StyledStatusButton
-                                    onClick={handleInitialize}
-                                    className={"initializeVoting"}
-                                    label={String(t("publish.action.generateInitializationReport"))}
-                                    disabled={isInitializeDisabled()}
+                            <ToolbarIconButton
+                                onClick={(e) => setStartAnchorEl(e.currentTarget)}
+                                className="startVotingMenu"
+                                label={String(t("publish.action.startVotingPeriod"))}
+                                disabled={isStartButtonDisabled()}
+                                disabledReason={startDisabledReason}
+                                menuOpen={startMenuOpen}
+                                icon={
+                                    <IconOrProgress st={PublishStatus.Started} Icon={PlayCircle} />
+                                }
+                            />
+                            <Menu
+                                anchorEl={startAnchorEl}
+                                open={startMenuOpen}
+                                onClose={() => setStartAnchorEl(null)}
+                                anchorOrigin={{vertical: "bottom", horizontal: "left"}}
+                                transformOrigin={{vertical: "top", horizontal: "left"}}
+                            >
+                                <StyledMenuItem
+                                    disabled={
+                                        isStartChannelDisabled(onlineModeEnabled) ||
+                                        initializationReportNotGenerated()
+                                    }
+                                    onClick={() => {
+                                        setStartAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_START_VOTING,
+                                            ElectionEventStatus.Open,
+                                            [VotingStatusChannel.Online]
+                                        )
+                                    }}
                                 >
-                                    {initializing ? (
-                                        <CircularProgress size={16} />
-                                    ) : (
-                                        <PlaylistAddCheck width={24} />
-                                    )}
-                                </StyledStatusButton>
-                            )}
-                            {canChangeStatus && canPublishStartVoting && (
-                                <>
-                                    <StyledStatusButton
-                                        onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                                            setStartAnchorEl(e.currentTarget)
-                                        }
-                                        className={"startVotingMenu"}
-                                        label={String(t("publish.action.startVotingPeriod"))}
-                                        disabled={isStartButtonDisabled()}
-                                    >
-                                        <IconOrProgress
-                                            st={PublishStatus.Started}
-                                            Icon={PlayCircle}
-                                        />
-                                    </StyledStatusButton>
-                                    <Menu
-                                        anchorEl={startAnchorEl}
-                                        open={startMenuOpen}
-                                        onClose={() => setStartAnchorEl(null)}
-                                        anchorOrigin={{vertical: "bottom", horizontal: "left"}}
-                                        transformOrigin={{vertical: "top", horizontal: "left"}}
-                                    >
-                                        <StyledMenuItem
-                                            disabled={
-                                                isStartChannelDisabled(onlineModeEnabled) ||
-                                                initializationReportNotGenerated()
-                                            }
-                                            onClick={() => {
-                                                setStartAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_START_VOTING,
-                                                    ElectionEventStatus.Open,
-                                                    [VotingStatusChannel.Online]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.startOnlineVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStartChannelDisabled(kioskModeEnabled)}
-                                            onClick={() => {
-                                                setStartAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_START_VOTING,
-                                                    ElectionEventStatus.Open,
-                                                    [VotingStatusChannel.Kiosk]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.startKioskVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStartChannelDisabled(earlyVotingEnabled)}
-                                            onClick={() => {
-                                                setStartAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_START_VOTING,
-                                                    ElectionEventStatus.Open,
-                                                    [VotingStatusChannel.EarlyVoting]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.startEarlyVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStartChannelDisabled(
-                                                telephoneVotingEnabled
-                                            )}
-                                            onClick={() => {
-                                                setStartAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_START_VOTING,
-                                                    ElectionEventStatus.Open,
-                                                    [VotingStatusChannel.Telephone]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.startTelephoneVoting")}
-                                        </StyledMenuItem>
-                                    </Menu>
-                                </>
-                            )}
-
-                            {canChangeStatus && canPublishPauseVoting && (
-                                <>
-                                    <StyledStatusButton
-                                        onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                                            setPauseAnchorEl(e.currentTarget)
-                                        }
-                                        className={"pauseVotingMenu"}
-                                        label={String(t("publish.action.pauseVotingPeriod"))}
-                                        disabled={isPauseButtonDisabled()}
-                                    >
-                                        <IconOrProgress
-                                            st={PublishStatus.Paused}
-                                            Icon={PauseCircle}
-                                        />
-                                    </StyledStatusButton>
-                                    <Menu
-                                        anchorEl={pauseAnchorEl}
-                                        open={pauseMenuOpen}
-                                        onClose={() => setPauseAnchorEl(null)}
-                                        anchorOrigin={{vertical: "bottom", horizontal: "left"}}
-                                        transformOrigin={{vertical: "top", horizontal: "left"}}
-                                    >
-                                        <StyledMenuItem
-                                            disabled={isPauseChannelDisabled(onlineModeEnabled)}
-                                            onClick={() => {
-                                                setPauseAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_PAUSE_VOTING,
-                                                    ElectionEventStatus.Paused,
-                                                    [VotingStatusChannel.Online]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.pauseOnlineVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isPauseChannelDisabled(kioskModeEnabled)}
-                                            onClick={() => {
-                                                setPauseAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_PAUSE_VOTING,
-                                                    ElectionEventStatus.Paused,
-                                                    [VotingStatusChannel.Kiosk]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.pauseKioskVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isPauseChannelDisabled(earlyVotingEnabled)}
-                                            onClick={() => {
-                                                setPauseAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_PAUSE_VOTING,
-                                                    ElectionEventStatus.Paused,
-                                                    [VotingStatusChannel.EarlyVoting]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.pauseEarlyVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isPauseChannelDisabled(
-                                                telephoneVotingEnabled
-                                            )}
-                                            onClick={() => {
-                                                setPauseAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_PAUSE_VOTING,
-                                                    ElectionEventStatus.Paused,
-                                                    [VotingStatusChannel.Telephone]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.pauseTelephoneVoting")}
-                                        </StyledMenuItem>
-                                    </Menu>
-                                </>
-                            )}
-
-                            {canChangeStatus && canPublishStopVoting && (
-                                <>
-                                    <StyledStatusButton
-                                        onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                                            setStopAnchorEl(e.currentTarget)
-                                        }
-                                        className={"stopVotingMenu"}
-                                        label={String(t("publish.action.stopVotingPeriod"))}
-                                        disabled={isStopButtonDisabled()}
-                                    >
-                                        <IconOrProgress
-                                            st={PublishStatus.Stopped}
-                                            Icon={StopCircle}
-                                        />
-                                    </StyledStatusButton>
-                                    <Menu
-                                        anchorEl={stopAnchorEl}
-                                        open={stopMenuOpen}
-                                        onClose={() => setStopAnchorEl(null)}
-                                        anchorOrigin={{vertical: "bottom", horizontal: "left"}}
-                                        transformOrigin={{vertical: "top", horizontal: "left"}}
-                                    >
-                                        <StyledMenuItem
-                                            disabled={
-                                                isStopChannelDisabled(
-                                                    VotingStatusChannel.Online,
-                                                    onlineModeEnabled
-                                                ) || isVotingPeriodEndDisallowed
-                                            }
-                                            onClick={() => {
-                                                setStopAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_STOP_VOTING,
-                                                    ElectionEventStatus.Closed,
-                                                    [VotingStatusChannel.Online]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.stopOnlineVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStopChannelDisabled(
-                                                VotingStatusChannel.Kiosk,
-                                                kioskModeEnabled
-                                            )}
-                                            onClick={() => {
-                                                setStopAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_STOP_VOTING,
-                                                    ElectionEventStatus.Closed,
-                                                    [VotingStatusChannel.Kiosk]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.stopKioskVotingPeriod")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStopChannelDisabled(
-                                                VotingStatusChannel.EarlyVoting,
-                                                earlyVotingEnabled
-                                            )}
-                                            onClick={() => {
-                                                setStopAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_STOP_VOTING,
-                                                    ElectionEventStatus.Closed,
-                                                    [VotingStatusChannel.EarlyVoting]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.stopEarlyVoting")}
-                                        </StyledMenuItem>
-                                        <StyledMenuItem
-                                            disabled={isStopChannelDisabled(
-                                                VotingStatusChannel.Telephone,
-                                                telephoneVotingEnabled
-                                            )}
-                                            onClick={() => {
-                                                setStopAnchorEl(null)
-                                                handleChangeVotingPeriod(
-                                                    EPublishActions.PENDING_STOP_VOTING,
-                                                    ElectionEventStatus.Closed,
-                                                    [VotingStatusChannel.Telephone]
-                                                )
-                                            }}
-                                        >
-                                            {t("publish.action.stopTelephoneVoting")}
-                                        </StyledMenuItem>
-                                    </Menu>
-                                </>
-                            )}
-
-                            {type === EPublishActionsType.List && canWrite && canPublishChanges && (
-                                <StatusButton
-                                    Icon={Publish}
-                                    onClick={() => handlePublish(false)}
-                                    st={PublishStatus.Generated}
-                                    label={String(t("publish.action.publish"))}
-                                    disabledStatus={[]}
-                                    disabled={changingStatus}
-                                />
-                            )}
-                        </>
-                    ) : (
-                        <>
-                            {canWrite && canPublishRegenerate && (
-                                <div className="list-actions" style={{paddingBottom: "4px"}}>
-                                    <StatusButton
-                                        Icon={RotateLeft}
-                                        disabledStatus={[]}
-                                        st={PublishStatus.Generated}
-                                        label={String(t("publish.action.generate"))}
-                                        onClick={() => handlePublish(true)}
-                                    />
-                                </div>
-                            )}
-
-                            {canExport && (
-                                <PublishExport ballotPublicationId={ballotPublicationId} />
-                            )}
+                                    {t("publish.action.startOnlineVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStartChannelDisabled(kioskModeEnabled)}
+                                    onClick={() => {
+                                        setStartAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_START_VOTING,
+                                            ElectionEventStatus.Open,
+                                            [VotingStatusChannel.Kiosk]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.startKioskVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStartChannelDisabled(earlyVotingEnabled)}
+                                    onClick={() => {
+                                        setStartAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_START_VOTING,
+                                            ElectionEventStatus.Open,
+                                            [VotingStatusChannel.EarlyVoting]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.startEarlyVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStartChannelDisabled(telephoneVotingEnabled)}
+                                    onClick={() => {
+                                        setStartAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_START_VOTING,
+                                            ElectionEventStatus.Open,
+                                            [VotingStatusChannel.Telephone]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.startTelephoneVoting")}
+                                </StyledMenuItem>
+                            </Menu>
                         </>
                     )}
-                </div>
-            </PublishActionsStyled.Container>
+
+                    {canChangeStatus && canPublishPauseVoting && (
+                        <>
+                            <ToolbarIconButton
+                                onClick={(e) => setPauseAnchorEl(e.currentTarget)}
+                                className="pauseVotingMenu"
+                                label={String(t("publish.action.pauseVotingPeriod"))}
+                                disabled={isPauseButtonDisabled()}
+                                menuOpen={pauseMenuOpen}
+                                icon={
+                                    <IconOrProgress st={PublishStatus.Paused} Icon={PauseCircle} />
+                                }
+                            />
+                            <Menu
+                                anchorEl={pauseAnchorEl}
+                                open={pauseMenuOpen}
+                                onClose={() => setPauseAnchorEl(null)}
+                                anchorOrigin={{vertical: "bottom", horizontal: "left"}}
+                                transformOrigin={{vertical: "top", horizontal: "left"}}
+                            >
+                                <StyledMenuItem
+                                    disabled={isPauseChannelDisabled(onlineModeEnabled)}
+                                    onClick={() => {
+                                        setPauseAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_PAUSE_VOTING,
+                                            ElectionEventStatus.Paused,
+                                            [VotingStatusChannel.Online]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.pauseOnlineVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isPauseChannelDisabled(kioskModeEnabled)}
+                                    onClick={() => {
+                                        setPauseAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_PAUSE_VOTING,
+                                            ElectionEventStatus.Paused,
+                                            [VotingStatusChannel.Kiosk]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.pauseKioskVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isPauseChannelDisabled(earlyVotingEnabled)}
+                                    onClick={() => {
+                                        setPauseAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_PAUSE_VOTING,
+                                            ElectionEventStatus.Paused,
+                                            [VotingStatusChannel.EarlyVoting]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.pauseEarlyVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isPauseChannelDisabled(telephoneVotingEnabled)}
+                                    onClick={() => {
+                                        setPauseAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_PAUSE_VOTING,
+                                            ElectionEventStatus.Paused,
+                                            [VotingStatusChannel.Telephone]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.pauseTelephoneVoting")}
+                                </StyledMenuItem>
+                            </Menu>
+                        </>
+                    )}
+
+                    {canChangeStatus && canPublishStopVoting && (
+                        <>
+                            <ToolbarIconButton
+                                onClick={(e) => setStopAnchorEl(e.currentTarget)}
+                                className="stopVotingMenu"
+                                label={String(t("publish.action.stopVotingPeriod"))}
+                                disabled={isStopButtonDisabled()}
+                                menuOpen={stopMenuOpen}
+                                icon={
+                                    <IconOrProgress st={PublishStatus.Stopped} Icon={StopCircle} />
+                                }
+                            />
+                            <Menu
+                                anchorEl={stopAnchorEl}
+                                open={stopMenuOpen}
+                                onClose={() => setStopAnchorEl(null)}
+                                anchorOrigin={{vertical: "bottom", horizontal: "left"}}
+                                transformOrigin={{vertical: "top", horizontal: "left"}}
+                            >
+                                <StyledMenuItem
+                                    disabled={
+                                        isStopChannelDisabled(
+                                            VotingStatusChannel.Online,
+                                            onlineModeEnabled
+                                        ) || isVotingPeriodEndDisallowed
+                                    }
+                                    onClick={() => {
+                                        setStopAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_STOP_VOTING,
+                                            ElectionEventStatus.Closed,
+                                            [VotingStatusChannel.Online]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.stopOnlineVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStopChannelDisabled(
+                                        VotingStatusChannel.Kiosk,
+                                        kioskModeEnabled
+                                    )}
+                                    onClick={() => {
+                                        setStopAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_STOP_VOTING,
+                                            ElectionEventStatus.Closed,
+                                            [VotingStatusChannel.Kiosk]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.stopKioskVotingPeriod")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStopChannelDisabled(
+                                        VotingStatusChannel.EarlyVoting,
+                                        earlyVotingEnabled
+                                    )}
+                                    onClick={() => {
+                                        setStopAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_STOP_VOTING,
+                                            ElectionEventStatus.Closed,
+                                            [VotingStatusChannel.EarlyVoting]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.stopEarlyVoting")}
+                                </StyledMenuItem>
+                                <StyledMenuItem
+                                    disabled={isStopChannelDisabled(
+                                        VotingStatusChannel.Telephone,
+                                        telephoneVotingEnabled
+                                    )}
+                                    onClick={() => {
+                                        setStopAnchorEl(null)
+                                        handleChangeVotingPeriod(
+                                            EPublishActions.PENDING_STOP_VOTING,
+                                            ElectionEventStatus.Closed,
+                                            [VotingStatusChannel.Telephone]
+                                        )
+                                    }}
+                                >
+                                    {t("publish.action.stopTelephoneVoting")}
+                                </StyledMenuItem>
+                            </Menu>
+                        </>
+                    )}
+
+                    {type === EPublishActionsType.List && canWrite && canPublishChanges && (
+                        <ToolbarIconButton
+                            onClick={() => handlePublish(false)}
+                            label={String(t("publish.action.publish"))}
+                            disabled={changingStatus || PublishStatus.Generated === status + 0.1}
+                            icon={<IconOrProgress st={PublishStatus.Generated} Icon={Publish} />}
+                        />
+                    )}
+                </ToolbarButtonGroup>
+            ) : (
+                <PublishActionsStyled.Container>
+                    <div className="list-actions">
+                        {canWrite && canPublishRegenerate && (
+                            <div className="list-actions" style={{paddingBottom: "4px"}}>
+                                <StatusButton
+                                    Icon={RotateLeft}
+                                    disabledStatus={[]}
+                                    st={PublishStatus.Generated}
+                                    label={String(t("publish.action.generate"))}
+                                    onClick={() => handlePublish(true)}
+                                />
+                            </div>
+                        )}
+
+                        {canExport && <PublishExport ballotPublicationId={ballotPublicationId} />}
+                    </div>
+                </PublishActionsStyled.Container>
+            )}
 
             <Dialog
                 handleClose={(flag) => {

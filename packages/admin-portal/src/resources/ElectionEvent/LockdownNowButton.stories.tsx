@@ -23,6 +23,8 @@ interface Scenario {
     archived: boolean
     /** The signed-in user's roles. */
     roles: string[]
+    /** Shows it as an icon of the Publish toolbar. */
+    iconOnly?: boolean
     /** How the scheduler answers. */
     answer: "scheduled" | "refused"
 }
@@ -56,7 +58,7 @@ const meta = {
         )
         await graphql.ready
     },
-    render: ({locked, archived, roles}) => (
+    render: ({locked, archived, roles, iconOnly}) => (
         <AdminStoryProvider boundary={graphql} dataProvider={data.provider} roles={roles}>
             <div data-testid="lockdown-now">
                 <LockdownNowButton
@@ -66,6 +68,7 @@ const meta = {
                         }) as Sequent_Backend_Election_Event
                     }
                     locked={locked}
+                    iconOnly={iconOnly}
                 />
             </div>
         </AdminStoryProvider>
@@ -128,6 +131,18 @@ export const EndLockdownNow: Story = {
             scheduledDate: expect.any(String),
         })
         await notified(now("endScheduled"))
+    },
+}
+
+/** On the Publish toolbar it is an icon, and it still asks for confirmation. */
+export const LockDownNowFromTheToolbar: Story = {
+    args: {iconOnly: true},
+    play: async ({canvasElement}) => {
+        const button = within(canvasElement).getByRole("button", {name: now("start")})
+        expect(button).toHaveTextContent("")
+        const call = await confirmNow(canvasElement, "start")
+        expect(call.variables.eventProcessor).toBe("START_LOCKDOWN_PERIOD")
+        await notified(now("startScheduled"))
     },
 }
 

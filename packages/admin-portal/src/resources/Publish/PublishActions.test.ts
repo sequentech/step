@@ -354,6 +354,24 @@ describe("The voting status row of a Publish tab with no publication (meta#15766
         expect(screen.getByText("publish.startNeedsPublication.election")).toBeTruthy()
     })
 
+    it("says in the tooltip of the disabled Start why it is disabled", async () => {
+        renderStatusRow({onlineModeEnabled: info(true, "NOT_STARTED")})
+        const start = button("publish.action.startVotingPeriod")
+        fireEvent.mouseOver(start.parentElement as HTMLElement)
+        const tooltip = await screen.findByRole("tooltip")
+        expect(tooltip.textContent).toContain("publish.action.startVotingPeriod")
+        expect(tooltip.textContent).toContain("publish.startNeedsPublication.event")
+    })
+
+    it("tells whether the menu of a voting button is open", () => {
+        renderStatusRow()
+        const stop = button("publish.action.stopVotingPeriod")
+        expect(stop.getAttribute("aria-haspopup")).toBe("menu")
+        expect(stop.getAttribute("aria-expanded")).toBe("false")
+        fireEvent.click(stop)
+        expect(stop.getAttribute("aria-expanded")).toBe("true")
+    })
+
     it("stops the event's open channel through the event status change", () => {
         const onChangeStatus = jest.fn()
         renderStatusRow({onChangeStatus})

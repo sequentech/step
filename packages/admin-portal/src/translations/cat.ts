@@ -4182,6 +4182,7 @@ const catalanTranslation: TranslationType = {
                     "Les paperetes d'aquesta publicació no s'han generat, així que no hi ha canvis per mostrar.",
             },
             action: {
+                chooseColumns: "Triar les columnes que es mostren",
                 generateInitializationReport: "Genera l'Informe d'Inicialització",
                 startVotingPeriod: "Començar el període de votació",
                 startKioskVoting: "Començar Votació al Quiosc",

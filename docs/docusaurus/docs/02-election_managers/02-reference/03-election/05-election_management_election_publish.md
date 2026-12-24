@@ -16,6 +16,10 @@ All publications and their respective changes can be viewed in the table using t
 The **Status** column is explained in
 [Publish History](../02-election-event/09-election_management_election-event_publish.md#publish-history).
 
+### Toolbar
+
+The buttons above the table are icons. Hover over one to see what it does.
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.

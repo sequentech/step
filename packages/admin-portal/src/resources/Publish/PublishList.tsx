@@ -29,6 +29,7 @@ import {HeaderTitle} from "@/components/HeaderTitle"
 import {ResourceListStyles} from "@/components/styles/ResourceListStyles"
 import {Action, ActionsColumn} from "@/components/ActionButons"
 import {ResetFilters} from "@/components/ResetFilters"
+import {ToolbarButtonGroup} from "@/components/ToolbarIconButtons"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {Sequent_Backend_Ballot_Publication, VotingStatusChannel} from "@/gql/graphql"
@@ -274,19 +275,9 @@ export const PublishList: React.FC<TPublishList> = ({
         // No publication toolbar to read, but the event's own controls stay.
         return publishType === EPublishType.Event && eventActions ? (
             <Box sx={{width: "100%"}}>
-                <Box
-                    className="publish-event-actions"
-                    sx={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        justifyContent: "flex-end",
-                        gap: 0.5,
-                        mb: 1,
-                    }}
-                >
+                <ToolbarButtonGroup className="publish-event-actions">
                     {eventActions}
-                </Box>
+                </ToolbarButtonGroup>
                 <Empty />
             </Box>
         ) : (

@@ -26,6 +26,10 @@ The table lists every publication. **Status** says what can be done with each on
 
 Only publications with ballots can be previewed.
 
+### Toolbar
+
+The buttons above the table are icons. Hover over one to see what it does.
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.

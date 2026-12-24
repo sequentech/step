@@ -16,10 +16,14 @@ import {formatZoned} from "@/lib/timezones/zonedFormat"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {STORY_IDS, storyId} from "@/__stories__/fixtures"
+import {STORY_IDS, eventRecord, storyId} from "@/__stories__/fixtures"
 import {atViewport} from "../../../../test-support/storybook/viewport"
-import type {Sequent_Backend_Ballot_Publication} from "@/gql/graphql"
+import type {
+    Sequent_Backend_Ballot_Publication,
+    Sequent_Backend_Election_Event,
+} from "@/gql/graphql"
 import {IPermissions} from "@/types/keycloak"
+import {LockdownNowButton} from "../ElectionEvent/LockdownNowButton"
 import {PublishList} from "./PublishList"
 import {PublishStatus} from "./EPublishStatus"
 import {EPublishType} from "./EPublishType"
@@ -34,6 +38,8 @@ interface Scenario {
     /** Lists the publications of the council election only. */
     election: boolean
     gold: boolean
+    /** Shows the event's lockdown button: to start one, or to end the current one. */
+    lockdown?: "start" | "end"
     reauthenticate: (url: string) => Promise<void>
     onGenerate: () => void
     onView: (id: Identifier) => void
@@ -209,6 +215,15 @@ const meta = {
                 earlyVotingEnabled={channel(false)}
                 telephoneVotingEnabled={channel(false)}
                 changingStatus={false}
+                eventActions={
+                    args.lockdown ? (
+                        <LockdownNowButton
+                            event={eventRecord() as Sequent_Backend_Election_Event}
+                            locked={args.lockdown === "end"}
+                            iconOnly
+                        />
+                    ) : undefined
+                }
                 onGenerate={args.onGenerate}
                 onChangeStatus={() => {}}
                 onView={args.onView}
@@ -433,43 +448,48 @@ export const WithoutReadPermission: Story = {
 }
 
 /**
- * The full toolbar at a narrow and a wide content width in a desktop window:
- * every button stays inside the panel, and only the narrow one wraps. Nothing
- * in the panel, the history table included, makes it wider, and the empty
- * filter form leaves no blank line above the buttons.
+ * The full toolbar in a very narrow panel, in the page beside its sidebar and
+ * in a wide one: always one row of joined icons at the right, inside the panel.
+ * The history table doesn't make the panel wider, and the empty filter form
+ * leaves no blank line above the buttons.
  */
-const toolbarStaysInside =
-    (buttonCount: number): Story["play"] =>
+const toolbarStaysOnOneRow =
+    (names: string[]): Story["play"] =>
     async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const content = canvas.getByTestId("post-content")
         await row(canvasElement, PUBLICATION_IDS.latest)
         const publish = await canvas.findByRole("button", {name: "Publish Changes"})
-        const toolbar = publish.closest(".list-actions")!
+        const toolbar = publish.closest<HTMLElement>(".list-actions")!
         const toolbarRow = publish.closest(".RaList-actions")!
-        for (const width of [420, 1600]) {
+        const buttons = names.map((name) => within(toolbar).getByRole("button", {name}))
+        expect(within(toolbar).getAllByRole("button")).toEqual(buttons)
+        const icons = buttons.map((button) => button.querySelector("svg")!.innerHTML)
+        expect(new Set(icons).size).toBe(names.length)
+        for (const width of [420, 960, 1600]) {
             content.style.width = `${width}px`
             await waitFor(() => {
                 const bounds = content.getBoundingClientRect()
-                const buttons = within(toolbar as HTMLElement).getAllByRole("button")
-                expect(buttons).toHaveLength(buttonCount)
                 const rects = buttons.map((button) => button.getBoundingClientRect())
-                for (const rect of rects) {
-                    expect(rect.width).toBeGreaterThan(0)
-                    expect(rect.left).toBeGreaterThanOrEqual(bounds.left - 1)
-                    expect(rect.right).toBeLessThanOrEqual(bounds.right + 1)
-                }
-                const wrapped = rects[rects.length - 1].top >= rects[0].bottom
-                expect(wrapped).toBe(width === 420)
+                rects.forEach((rect, index) => {
+                    expect(rect.width).toBeLessThan(50)
+                    expect(rect.top).toBe(rects[0].top)
+                    if (index) expect(rect.left).toBeCloseTo(rects[index - 1].right, 0)
+                })
+                expect(rects[0].left).toBeGreaterThanOrEqual(bounds.left)
+                expect(
+                    Math.abs(toolbar.getBoundingClientRect().right - rects.at(-1)!.right)
+                ).toBeLessThan(1)
+                expect(bounds.right - rects.at(-1)!.right).toBeLessThan(30)
                 expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1)
-                if (width === 1600) {
-                    expect(toolbarRow.getBoundingClientRect().height).toBeLessThan(80)
-                }
+                expect(toolbarRow.getBoundingClientRect().height).toBeLessThan(80)
             })
         }
+        content.style.width = "960px"
     }
 
 const FULL_TOOLBAR_ROLES = [
+    IPermissions.SCHEDULED_EVENT_WRITE,
     ...ALL_ROLES,
     IPermissions.EE_PUBLISH_COLUMNS,
     IPermissions.EE_PUBLISH_FILTERS,
@@ -488,18 +508,82 @@ const narrowPanel: NonNullable<Story["decorators"]> = [
     ),
 ]
 
+const VOTING_BUTTONS = ["Start Voting", "Pause Voting", "Stop Voting"]
+
 /** The election's toolbar, with the initialization report. */
-export const ResponsivePostActions: Story = {
+export const PostToolbarOnOneRow: Story = {
     ...atViewport(1280),
     args: {election: true, roles: FULL_TOOLBAR_ROLES},
     decorators: narrowPanel,
-    play: toolbarStaysInside(7),
+    play: toolbarStaysOnOneRow([
+        "Columns",
+        "Add filter",
+        "Generate Initialization Report",
+        ...VOTING_BUTTONS,
+        "Publish Changes",
+    ]),
 }
 
-/** The event's toolbar, which shares the layout but has no initialization report. */
-export const ResponsiveEventActions: Story = {
+/** The event's toolbar, with Lock down now and no initialization report. */
+export const EventToolbarOnOneRow: Story = {
     ...atViewport(1280),
-    args: {election: false, roles: FULL_TOOLBAR_ROLES},
+    args: {lockdown: "start", roles: FULL_TOOLBAR_ROLES},
     decorators: narrowPanel,
-    play: toolbarStaysInside(6),
+    play: toolbarStaysOnOneRow([
+        "Columns",
+        "Add filter",
+        "Lock down now",
+        ...VOTING_BUTTONS,
+        "Publish Changes",
+    ]),
+}
+
+/** The event's toolbar on a wider screen, with the button that ends the lockdown. */
+export const EventToolbarEndsLockdown: Story = {
+    ...atViewport(1440),
+    args: {lockdown: "end", roles: FULL_TOOLBAR_ROLES},
+    decorators: narrowPanel,
+    play: toolbarStaysOnOneRow([
+        "Columns",
+        "Add filter",
+        "End lockdown now",
+        ...VOTING_BUTTONS,
+        "Publish Changes",
+    ]),
+}
+
+/** Every icon says what it does on hover, a disabled one too, and on keyboard focus. */
+export const ToolbarTooltips: Story = {
+    ...atViewport(1280),
+    args: {lockdown: "start", roles: FULL_TOOLBAR_ROLES},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const body = within(document.body)
+        await row(canvasElement, PUBLICATION_IDS.latest)
+        const tooltips = {
+            "Columns": "Choose the columns to show",
+            "Add filter": "Add filter",
+            "Lock down now": "Lock down now",
+            "Start Voting": "Start Voting",
+            "Pause Voting": "Pause Voting",
+            "Stop Voting": "Stop Voting",
+            "Publish Changes": "Publish Changes",
+        }
+        for (const [name, tooltip] of Object.entries(tooltips)) {
+            const button = canvas.getByRole("button", {name})
+            // The pointer reaches the wrapper of a disabled button, not the button.
+            const item = button.closest<HTMLElement>(".toolbar-item")!
+            await userEvent.hover(item)
+            await waitFor(() => expect(body.getByRole("tooltip")).toHaveTextContent(tooltip))
+            await userEvent.unhover(item)
+            await waitFor(() => expect(body.queryByRole("tooltip")).toBeNull())
+        }
+        // No channel is open: there is nothing to pause or stop.
+        expect(canvas.getByRole("button", {name: "Stop Voting"})).toBeDisabled()
+
+        canvas.getByRole("button", {name: "Add filter"}).focus()
+        await userEvent.tab()
+        expect(canvas.getByRole("button", {name: "Lock down now"})).toHaveFocus()
+        await waitFor(() => expect(body.getByRole("tooltip")).toHaveTextContent("Lock down now"))
+    },
 }

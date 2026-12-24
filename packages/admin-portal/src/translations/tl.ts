@@ -4212,6 +4212,7 @@ const tagalogTranslation: TranslationType = {
                     "Hindi nabuo ang mga balota ng paglalathalang ito, kaya walang maipapakitang pagbabago.",
             },
             action: {
+                chooseColumns: "Piliin ang mga column na ipapakita",
                 generateInitializationReport: "Gumawa ng Ulat sa Inisyal na Pagsisimula",
                 startVotingPeriod: "Simulan ang Pagboto",
                 startKioskVoting: "Simulan ang Pagboto sa Kiosk",
