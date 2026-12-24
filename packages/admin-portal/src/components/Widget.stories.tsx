@@ -163,7 +163,7 @@ export const LatestLogLine: Story = {
             {created_date: "2026-12-23T10:03:45Z", log_text: "Uploading 154,000 ballot files"},
         ],
     },
-    parameters: widgetDefects("color-contrast"),
+    parameters: {...widgetDefects("color-contrast"), widgets: ["LatestLogs"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await userEvent.click(await canvas.findByText("Task: Generate Ballot Publication"))

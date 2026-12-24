@@ -234,6 +234,7 @@ const rowAction = (element: HTMLElement, icon: string) =>
     element.querySelector(`.${icon}`)?.closest("button") as HTMLButtonElement
 
 export const Populated: Story = {
+    parameters: {widgets: ["PublishHistory"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Publish History")).toBeVisible()
