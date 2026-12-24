@@ -528,7 +528,6 @@ async fn generate_election_event_ballot_styles(
         tenant_id,
         election_event_id,
         &ballot_publication,
-        progress,
     )
     .await?;
     let data = publication_files::publication_data(

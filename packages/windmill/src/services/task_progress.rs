@@ -35,7 +35,6 @@ use sequent_core::services::date::ISO8601;
 use sequent_core::types::ceremonies::Log;
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::hasura::extra::{TaskProgress, TaskProgressMessage};
-use sequent_core::types::number_format::NumberFormatPolicy;
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -60,8 +59,17 @@ pub struct ProgressMessage {
     pub log: String,
 }
 
+/// `count` with its digits grouped in thousands, as in "77,000".
 fn format_count(count: u64) -> String {
-    NumberFormatPolicy::CommaPeriod.format_integer(count)
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 /// An amount of something as it is written in the logs of a task:
