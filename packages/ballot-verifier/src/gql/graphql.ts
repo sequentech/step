@@ -1,4 +1,3 @@
-/* eslint-disable */
 import {VotingStatusChannel} from "@sequentech/ui-core"
 import {TypedDocumentNode as DocumentNode} from "@graphql-typed-document-node/core"
 export type Maybe<T> = T | null
@@ -22294,6 +22293,7 @@ export type Sequent_Backend_Tasks_Execution = {
     labels?: Maybe<Scalars["jsonb"]["output"]>
     logs?: Maybe<Scalars["json"]["output"]>
     name: Scalars["String"]["output"]
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: Maybe<Scalars["jsonb"]["output"]>
     start_at: Scalars["timestamptz"]["output"]
     /** An object relationship */
@@ -22347,6 +22347,7 @@ export type Sequent_Backend_Tasks_Execution_Aggregate_FieldsCountArgs = {
 export type Sequent_Backend_Tasks_Execution_Append_Input = {
     annotations?: InputMaybe<Scalars["jsonb"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -22383,6 +22384,7 @@ export enum Sequent_Backend_Tasks_Execution_Constraint {
 export type Sequent_Backend_Tasks_Execution_Delete_At_Path_Input = {
     annotations?: InputMaybe<Array<Scalars["String"]["input"]>>
     labels?: InputMaybe<Array<Scalars["String"]["input"]>>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Array<Scalars["String"]["input"]>>
 }
 
@@ -22390,6 +22392,7 @@ export type Sequent_Backend_Tasks_Execution_Delete_At_Path_Input = {
 export type Sequent_Backend_Tasks_Execution_Delete_Elem_Input = {
     annotations?: InputMaybe<Scalars["Int"]["input"]>
     labels?: InputMaybe<Scalars["Int"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["Int"]["input"]>
 }
 
@@ -22397,6 +22400,7 @@ export type Sequent_Backend_Tasks_Execution_Delete_Elem_Input = {
 export type Sequent_Backend_Tasks_Execution_Delete_Key_Input = {
     annotations?: InputMaybe<Scalars["String"]["input"]>
     labels?: InputMaybe<Scalars["String"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["String"]["input"]>
 }
 
@@ -22413,6 +22417,7 @@ export type Sequent_Backend_Tasks_Execution_Insert_Input = {
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     logs?: InputMaybe<Scalars["json"]["input"]>
     name?: InputMaybe<Scalars["String"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["jsonb"]["input"]>
     start_at?: InputMaybe<Scalars["timestamptz"]["input"]>
     tenant?: InputMaybe<Sequent_Backend_Tenant_Obj_Rel_Insert_Input>
@@ -22496,6 +22501,7 @@ export type Sequent_Backend_Tasks_Execution_Pk_Columns_Input = {
 export type Sequent_Backend_Tasks_Execution_Prepend_Input = {
     annotations?: InputMaybe<Scalars["jsonb"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -22543,6 +22549,7 @@ export type Sequent_Backend_Tasks_Execution_Set_Input = {
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     logs?: InputMaybe<Scalars["json"]["input"]>
     name?: InputMaybe<Scalars["String"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["jsonb"]["input"]>
     start_at?: InputMaybe<Scalars["timestamptz"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
@@ -22569,6 +22576,7 @@ export type Sequent_Backend_Tasks_Execution_Stream_Cursor_Value_Input = {
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     logs?: InputMaybe<Scalars["json"]["input"]>
     name?: InputMaybe<Scalars["String"]["input"]>
+    /** Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it. */
     progress?: InputMaybe<Scalars["jsonb"]["input"]>
     start_at?: InputMaybe<Scalars["timestamptz"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>

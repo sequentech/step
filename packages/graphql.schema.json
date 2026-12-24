@@ -148813,7 +148813,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "args": [
               {
                 "name": "path",
@@ -149059,7 +149059,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "jsonb",
@@ -149350,7 +149350,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "LIST",
               "name": null,
@@ -149399,7 +149399,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "Int",
@@ -149440,7 +149440,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "String",
@@ -149571,7 +149571,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "jsonb",
@@ -150232,7 +150232,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "jsonb",
@@ -150448,7 +150448,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "jsonb",
@@ -150634,7 +150634,7 @@
           },
           {
             "name": "progress",
-            "description": null,
+            "description": "Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.",
             "type": {
               "kind": "SCALAR",
               "name": "jsonb",
