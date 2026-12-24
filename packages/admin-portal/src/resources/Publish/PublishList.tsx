@@ -94,12 +94,17 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
         getStatus(publication as Sequent_Backend_Ballot_Publication) ===
         EPublicationStatus.GENERATING
     // Without ballots there is nothing to preview
-    const hasBallots = (publication: unknown) =>
-        ![
-            EPublicationStatus.GENERATING,
-            EPublicationStatus.FAILED,
-            EPublicationStatus.NOT_GENERATED,
-        ].includes(getStatus(publication as Sequent_Backend_Ballot_Publication))
+    const hasBallots = (publication: unknown) => {
+        const status = getStatus(publication as Sequent_Backend_Ballot_Publication)
+        return (
+            status !== undefined &&
+            ![
+                EPublicationStatus.GENERATING,
+                EPublicationStatus.FAILED,
+                EPublicationStatus.NOT_GENERATED,
+            ].includes(status)
+        )
+    }
 
     const actions: Action[] = [
         {
