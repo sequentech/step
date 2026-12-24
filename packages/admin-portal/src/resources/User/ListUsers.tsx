@@ -35,6 +35,7 @@ import {
     useListContext,
     ReferenceArrayField,
     SingleFieldList,
+    useTranslate,
     useStoreContext,
 } from "react-admin"
 import {faPlus} from "@fortawesome/free-solid-svg-icons"
@@ -152,8 +153,17 @@ import {
     voterColumnProfile,
     voterGridKey,
 } from "./voterDefaultColumns"
+import {GET_AREA_ELECTIONS} from "@/queries/GetAreaElections"
+import {
+    AUTHORIZED_ELECTION_IDS,
+    IAreaElections,
+    electionKeysByArea,
+    voterAreaIds,
+    voterElectionKeys,
+    voterElectionsStatus,
+} from "./voterElections"
 
-export const AUTHORIZED_ELECTION_IDS = "authorized-election-ids"
+export {AUTHORIZED_ELECTION_IDS}
 export const VOTED_CHANNEL = "voted-channel"
 export const DISABLE_COMMENT = "disable-comment"
 export const SUPPORT_MATERIALS_ACKNOWLEDGED = "support-materials-acknowledged"
@@ -253,6 +263,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
 }) => {
     const privacyPresentation = useEventPresentation(electionEventId)
     const {t, i18n} = useTranslation()
+    const adminTranslate = useTranslate()
     const selectionTheme = useDatagridSelectionTheme()
     const [tenantId] = useTenantStore()
     // The Voted Channel attribute can only ever be written by the Datafix
@@ -1448,6 +1459,24 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             [visibleUserAttributes]
         )
 
+        const showAuthorizedElections = Boolean(
+            electionEventId && hasAuthorizedElectionIdsAttributes
+        )
+
+        // A voter without authorized elections is authorized for every
+        // Election of their Area, so fetch those once for the page's Areas.
+        const pageAreaIds = useMemo(() => voterAreaIds((data as IUser[]) ?? []), [data])
+        const areaLookup = useQuery<IAreaElections>(GET_AREA_ELECTIONS, {
+            variables: {electionEventId, areaIds: pageAreaIds},
+            skip: !showAuthorizedElections || pageAreaIds.length === 0,
+            // An Area's Contests can change while the portal is open.
+            fetchPolicy: "cache-and-network",
+        })
+        const areaElectionKeys = useMemo(
+            () => electionKeysByArea(areaLookup.data),
+            [areaLookup.data]
+        )
+
         if (isLoading || (isFetching && filtersChanged)) {
             return <TableSkeleton rowCount={perPage} />
         }
@@ -1486,27 +1515,56 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                                     }
                                 />
                             )}
-                            {electionEventId && hasAuthorizedElectionIdsAttributes && (
-                                <ReferenceArrayField
+                            {showAuthorizedElections && (
+                                <FunctionField
+                                    source="attributes.authorized-election-ids"
+                                    sortable={false}
                                     label={String(
                                         t(
                                             "usersAndRolesScreen.users.fields.authorized-election-ids"
                                         )
                                     )}
-                                    source="attributes.authorized-election-ids"
-                                    reference="sequent_backend_election_by_external_id"
-                                    queryOptions={{
-                                        meta: {filter: {election_event_id: electionEventId}},
+                                    render={(record: IUser) => {
+                                        const status = voterElectionsStatus(record, areaLookup)
+                                        if (status === "loading") {
+                                            return <span>{t("common.label.loadingData")}</span>
+                                        }
+                                        if (status === "error") {
+                                            return <span>{adminTranslate("ra.message.error")}</span>
+                                        }
+                                        return (
+                                            <ReferenceArrayField
+                                                record={{
+                                                    id: record.id ?? "",
+                                                    election_keys: voterElectionKeys(
+                                                        record,
+                                                        areaElectionKeys
+                                                    ),
+                                                }}
+                                                source="election_keys"
+                                                reference="sequent_backend_election_by_external_id"
+                                                queryOptions={{
+                                                    meta: {
+                                                        filter: {
+                                                            election_event_id: electionEventId,
+                                                        },
+                                                    },
+                                                }}
+                                            >
+                                                <SingleFieldList linkType={false}>
+                                                    <FunctionField
+                                                        render={(e: any) => (
+                                                            <Chip
+                                                                key={e.id}
+                                                                label={aliasRenderer(e)}
+                                                            />
+                                                        )}
+                                                    />
+                                                </SingleFieldList>
+                                            </ReferenceArrayField>
+                                        )
                                     }}
-                                >
-                                    <SingleFieldList linkType={false}>
-                                        <FunctionField
-                                            render={(e: any) => (
-                                                <Chip key={e.id} label={aliasRenderer(e)} />
-                                            )}
-                                        />
-                                    </SingleFieldList>
-                                </ReferenceArrayField>
+                                />
                             )}
 
                             {renderFields(listFields.attributesFields)}
