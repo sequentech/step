@@ -56,6 +56,7 @@ pub enum ErrorCode {
     VoteNotificationsNotConfigured,
     InvalidVoteNotificationKey,
     VoteNotificationKeyExists,
+    IdpAreaMappingRefused,
     // Add any other needed error codes
 }
 

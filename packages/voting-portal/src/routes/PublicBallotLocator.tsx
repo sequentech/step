@@ -2,19 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useContext, useEffect, useState} from "react"
+import React, {useContext, useEffect, useState, useSyncExternalStore} from "react"
 import {useTranslation} from "react-i18next"
-import {useLocation, useNavigate, useParams} from "react-router-dom"
 import {Box, Button, CircularProgress, Stack, TextField, Typography} from "@mui/material"
 import {styled} from "@mui/material/styles"
-import {PageLimit, theme} from "@sequentech/ui-essentials"
+import {translateFromPresentation} from "@sequentech/ui-core"
+import {PageLimit} from "@sequentech/ui-essentials"
 import {SettingsContext} from "../providers/SettingsContextProvider"
-import {useAppSelector} from "../store/hooks"
-import {selectElectionEventById} from "../store/electionEvents/electionEventsSlice"
-import useUpdateTranslation from "../hooks/useUpdateTranslation"
 import {MessageFailed, MessageSuccess} from "../components/LookupMessage/LookupMessage"
-import {isPublicBallotLookupAvailable} from "../utils/ballotTrackerUrl"
+import {ElectionEventConfigDocument} from "../services/ElectionEventConfig"
+import {isPublicBallotLookupAvailable, PublicBallotLocatorParams} from "../utils/ballotTrackerUrl"
 import {
+    EPublicBallotLookupError,
     EPublicBallotLookupStatus,
     lookUpPublicBallot,
     normalizeBallotId,
@@ -34,6 +33,13 @@ const StyledTitle = styled(Typography)<{component?: React.ElementType}>`
 
 const BALLOT_ID_ERROR_ID = "public-ballot-locator-input-error"
 
+const subscribeToHash = (onChange: () => void) => {
+    window.addEventListener("hashchange", onChange)
+    return () => window.removeEventListener("hashchange", onChange)
+}
+
+const readHash = (): string => window.location.hash
+
 const ballotIdFromHash = (hash: string): string => {
     const text = hash.startsWith("#") ? hash.slice(1) : hash
     try {
@@ -41,6 +47,12 @@ const ballotIdFromHash = (hash: string): string => {
     } catch {
         return text
     }
+}
+
+const ERROR_TEXTS: Record<EPublicBallotLookupError, string> = {
+    [EPublicBallotLookupError.INVALID_REQUEST]: "publicBallotLocator.invalidLink",
+    [EPublicBallotLookupError.NOT_OFFERED]: "publicBallotLocator.unavailable",
+    [EPublicBallotLookupError.UNAVAILABLE]: "publicBallotLocator.error",
 }
 
 interface LookupState {
@@ -69,7 +81,7 @@ const LookupResult: React.FC<{lookup: LookupState}> = ({lookup}) => {
     if ("error" in lookup.result) {
         return (
             <MessageFailed className="public-ballot-locator-error">
-                {t("publicBallotLocator.error")}
+                {t(ERROR_TEXTS[lookup.result.error])}
             </MessageFailed>
         )
     }
@@ -91,24 +103,62 @@ const LookupResult: React.FC<{lookup: LookupState}> = ({lookup}) => {
             <span className="public-ballot-locator-failure-reasons">
                 {t("publicBallotLocator.notFoundReasons")}
             </span>
+            <span className="public-ballot-locator-failure-other-election">
+                {t("publicBallotLocator.notFoundOtherElection")}
+            </span>
         </MessageFailed>
     )
 }
 
-const PublicBallotLocator: React.FC = () => {
-    const {tenantId, eventId, electionId} = useParams()
-    const location = useLocation()
-    const navigate = useNavigate()
+/**
+ * Shown while the event is unknown: its public configuration did not load, so
+ * nothing can be said about its policy.
+ */
+const EventLoadError: React.FC<{onRetry: () => void}> = ({onRetry}) => {
     const {t} = useTranslation()
-    const {globalSettings, defaultLanguageTouched, setDefaultLanguageTouched} =
-        useContext(SettingsContext)
-    const electionEvent = useAppSelector(selectElectionEventById(eventId))
-    useUpdateTranslation({electionEvent}, defaultLanguageTouched, setDefaultLanguageTouched)
 
-    const harvestUrl = globalSettings.HARVEST_URL
-    const available = isPublicBallotLookupAvailable(electionEvent?.presentation, harvestUrl)
+    return (
+        <Stack className="public-ballot-locator-load-error" gap="16px" alignItems="flex-start">
+            <MessageFailed className="public-ballot-locator-load-error-text" role="alert">
+                {t("publicBallotLocator.loadError")}
+            </MessageFailed>
+            <Button
+                className="normal public-ballot-locator-retry-button"
+                sx={{width: "fit-content"}}
+                onClick={onRetry}
+            >
+                {t("publicBallotLocator.retry")}
+            </Button>
+        </Stack>
+    )
+}
 
-    const hashText = ballotIdFromHash(location.hash)
+interface PublicBallotLocatorProps extends PublicBallotLocatorParams {
+    /** The event's public configuration, or undefined when it did not load. */
+    eventConfig: ElectionEventConfigDocument | undefined
+    /** Loads the event's public configuration again. */
+    onRetry: () => void
+}
+
+const PublicBallotLocator: React.FC<PublicBallotLocatorProps> = ({
+    tenantId,
+    eventId,
+    electionId,
+    eventConfig,
+    onRetry,
+}) => {
+    const hash = useSyncExternalStore(subscribeToHash, readHash)
+    const {t, i18n} = useTranslation()
+    const {globalSettings} = useContext(SettingsContext)
+
+    const hasuraUrl = globalSettings.HASURA_URL
+    const presentation = eventConfig?.election_event_presentation
+    const available = isPublicBallotLookupAvailable(presentation)
+    const eventName = translateFromPresentation(presentation, "name", i18n.language, {
+        defaultLanguageCode: presentation?.language_conf?.default_language_code,
+    })
+
+    const hashText = ballotIdFromHash(hash)
     // The fragment the page was opened with is taken as a Ballot ID, and a wrong
     // one is reported. A later fragment counts only when it is a whole Ballot
     // ID: the page's own links, such as the skip link to the main content,
@@ -134,7 +184,7 @@ const PublicBallotLocator: React.FC = () => {
     const [lookup, setLookup] = useState<LookupState | undefined>(undefined)
 
     useEffect(() => {
-        if (!available || !hashBallotId || !harvestUrl || !tenantId || !eventId || !electionId) {
+        if (!available || !hashBallotId || !hasuraUrl) {
             setLookup(undefined)
             return
         }
@@ -145,7 +195,7 @@ const PublicBallotLocator: React.FC = () => {
         const check = async () => {
             const result = await lookUpPublicBallot(
                 {
-                    harvestUrl,
+                    hasuraUrl,
                     tenantId,
                     electionEventId: eventId,
                     electionId,
@@ -162,7 +212,7 @@ const PublicBallotLocator: React.FC = () => {
             active = false
             controller.abort()
         }
-    }, [available, hashBallotId, harvestUrl, tenantId, eventId, electionId, attempt])
+    }, [available, hashBallotId, hasuraUrl, tenantId, eventId, electionId, attempt])
 
     const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault()
@@ -178,10 +228,7 @@ const PublicBallotLocator: React.FC = () => {
             return
         }
         // The new fragment starts the check.
-        navigate(
-            {pathname: location.pathname, search: location.search, hash: `#${ballotId}`},
-            {replace: true}
-        )
+        window.location.replace(`#${ballotId}`)
     }
 
     return (
@@ -191,17 +238,29 @@ const PublicBallotLocator: React.FC = () => {
                     <Box className="screen-title-text">{t("publicBallotLocator.title")}</Box>
                 </StyledTitle>
 
-                {!available ? (
+                {eventName ? (
+                    <Typography
+                        className="public-ballot-locator-event"
+                        component="p"
+                        sx={{fontSize: "18px", fontWeight: "bold", marginBottom: "16px"}}
+                    >
+                        {eventName}
+                    </Typography>
+                ) : null}
+
+                {!eventConfig ? <EventLoadError onRetry={onRetry} /> : null}
+                {eventConfig && !available ? (
                     <MessageFailed className="public-ballot-locator-unavailable">
                         {t("publicBallotLocator.unavailable")}
                     </MessageFailed>
-                ) : (
+                ) : null}
+                {available ? (
                     <>
                         <Typography
                             className="screen-description"
                             variant="body1"
                             component="div"
-                            sx={{color: theme.palette.customGrey.contrastText}}
+                            sx={{color: "customGrey.contrastText"}}
                         >
                             {t("publicBallotLocator.description")}
                         </Typography>
@@ -209,7 +268,7 @@ const PublicBallotLocator: React.FC = () => {
                             className="public-ballot-locator-note"
                             variant="body2"
                             component="div"
-                            sx={{color: theme.palette.customGrey.main, marginTop: "8px"}}
+                            sx={{color: "customGrey.main", marginTop: "8px"}}
                         >
                             {t("publicBallotLocator.note")}
                         </Typography>
@@ -256,7 +315,7 @@ const PublicBallotLocator: React.FC = () => {
                                 id={BALLOT_ID_ERROR_ID}
                                 role="alert"
                                 component="div"
-                                sx={{color: theme.palette.red.main}}
+                                sx={{color: "red.main"}}
                             >
                                 {invalidInput ? t("publicBallotLocator.invalidBallotId") : ""}
                             </Typography>
@@ -271,7 +330,7 @@ const PublicBallotLocator: React.FC = () => {
                             </Button>
                         </Box>
                     </>
-                )}
+                ) : null}
             </Stack>
         </PageLimit>
     )

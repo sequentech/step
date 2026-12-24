@@ -9,8 +9,6 @@ import "@testing-library/jest-dom"
 import {faCircleQuestion} from "@fortawesome/free-solid-svg-icons"
 import IconButton from "./IconButton"
 
-jest.mock("../LinkBehavior/LinkBehavior", () => "a")
-
 it("exposes a button hook while preserving legacy SVG classes and click behavior", () => {
     const onClick = jest.fn()
     render(

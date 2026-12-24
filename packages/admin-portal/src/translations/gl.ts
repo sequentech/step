@@ -912,6 +912,54 @@ const galegoTranslation: TranslationType = {
                         "No puedes continuar con la ceremonia porque la sesión de recuento no está conectada o el inicio de la ceremonia no está permitido.",
                 },
             },
+            idpAreaMapping: {
+                title: "Asignación de áreas por IdP",
+                subtitle: "Área dos votantes que inician sesión cun provedor de identidade",
+                empty: "Ningún provedor de identidade deste evento electoral asigna áreas aos seus votantes. Engade primeiro un mapeador de áreas ao provedor de identidade en Keycloak.",
+                loadError: "Erro ao cargar a asignación de áreas",
+                keyFormat: "Formato da clave:",
+                summary:
+                    "Claves e rangos: {{keys}}. Áreas con clave: {{areas}}. Áreas sen clave: {{unmapped}}.",
+                unmappedAreas: "Sen clave: {{areas}}.",
+                moreAreas: "E {{areas}} máis.",
+                keycloakTooOld:
+                    "Hai que actualizar Keycloak antes de importar unha asignación. A súa versión actual daría aos votantes unha área incorrecta.",
+                invalidTable: "Os votantes non poden iniciar sesión con esta asignación: {{error}}",
+                unknownAreas:
+                    "Áreas desta asignación que non están no evento electoral: {{areas}}.",
+                storedInMapper:
+                    "Cada inicio de sesión le esta asignación da base de datos, o que é lento se é grande. Para mantela en memoria, expórtaa e impórtaa de novo.",
+                export: "Exportar CSV",
+                exportUnmapped: "Exportar áreas sen clave",
+                exportError: "Erro ao exportar a asignación de áreas",
+                import: "Importar CSV",
+                importError: "Erro ao importar a asignación de áreas",
+                importSuccess: "Asignación de áreas substituída",
+                fileFormat:
+                    "O ficheiro CSV necesita unha columna key e unha columna area_id. Unha clave pode ser un rango, como 09:0001..0420.",
+                fileErrors: "O ficheiro ten erros, así que non se cambiou nada. Erros: {{errors}}.",
+                line: "Liña {{line}}:",
+                confirm: {
+                    title: "Substituír a asignación de áreas?",
+                    changes:
+                        "Respecto á asignación actual, claves e rangos engadidos: {{added}}, eliminados: {{removed}}, movidos a outra área: {{moved}}.",
+                    replaces: "O ficheiro substitúe toda a asignación.",
+                    loggedInVoters:
+                        "Os votantes que xa iniciaron sesión poden recibir unha área distinta no seguinte inicio de sesión. Evita substituír a asignación durante a votación.",
+                    everyKeycloakNode:
+                        "Continúa só se se actualizaron todos os nodos de Keycloak. Un nodo cunha versión anterior daría aos votantes unha área incorrecta.",
+                    ok: "Substituír",
+                },
+                errors: {
+                    MISSING_COLUMNS: "O ficheiro necesita unha columna key e unha columna area_id.",
+                    MALFORMED_ROW: "A fila necesita unha clave e unha área.",
+                    INVALID_KEY: "A clave '{{value}}' non é válida.",
+                    CONFLICTING_KEY: "A clave '{{value}}' xa está asignada a outra área.",
+                    OVERLAPPING_RANGE: "O rango '{{value}}' solápase con outro rango.",
+                    UNKNOWN_AREA: "A área '{{value}}' non está neste evento electoral.",
+                    EMPTY_FILE: "O ficheiro non ten filas.",
+                },
+            },
             importAreas: {
                 title: "Importar Áreas",
                 subtitle: "Importar datos de áreas",

@@ -302,10 +302,66 @@ class AttributeLookupMapperTest {
   @Test
   void settingsAreCachedUntilConfigChanges() {
     IdentityProviderMapperModel model = areaMapper("UNSET");
-    MapperSettings first = AttributeLookupMapper.settings(model);
-    assertSame(first, AttributeLookupMapper.settings(model));
+    MapperSettings first = AttributeLookupMapper.settings(model, realm);
+    assertSame(first, AttributeLookupMapper.settings(model, realm));
     model.getConfig().put(MapperSettings.LOOKUP_TABLE, "area-3 = 09:0001");
-    MapperSettings second = AttributeLookupMapper.settings(model);
+    MapperSettings second = AttributeLookupMapper.settings(model, realm);
+    assertEquals("area-3", second.table().lookup("09:0001"));
+  }
+
+  private IdentityProviderMapperModel realmTableMapper(String name) {
+    return mapperModel(
+        MapperSettings.SOURCES, "region##precinct",
+        MapperSettings.TARGET_ATTRIBUTE, "area-id",
+        MapperSettings.LOOKUP_TABLE_NAME, name);
+  }
+
+  @Test
+  void namedLookupTableComesFromTheRealm() {
+    when(realm.getAttribute("idp-lookup-table.areas")).thenReturn(TABLE);
+    IdentityProviderMapperModel model = realmTableMapper("areas");
+    BrokeredIdentityContext context = samlContext("id", "region", "09", "precinct", "0150");
+    mapper.preprocessFederatedIdentity(session, realm, model, context);
+    assertEquals(List.of("area-2"), context.getAttributes().get("area-id"));
+
+    UserModel user = mock(UserModel.class);
+    when(user.getAttributes()).thenReturn(Map.of());
+    mapper.importNewUser(session, realm, user, model, context);
+    verify(user).setSingleAttribute("area-id", "area-2");
+  }
+
+  @Test
+  void missingNamedTableIsAConfigurationError() {
+    IdentityProviderMapperModel model = realmTableMapper("areas");
+    BrokeredIdentityContext context = samlContext("id", "region", "09", "precinct", "0150");
+    Rejected rejected =
+        assertThrows(
+            Rejected.class,
+            () -> mapper.preprocessFederatedIdentity(session, realm, model, context));
+    assertEquals(Response.Status.INTERNAL_SERVER_ERROR, rejected.status);
+  }
+
+  @Test
+  void inlineAndNamedTablesCantBeCombined() {
+    when(realm.getAttribute("idp-lookup-table.areas")).thenReturn(TABLE);
+    IdentityProviderMapperModel model = realmTableMapper("areas");
+    model.getConfig().put(MapperSettings.LOOKUP_TABLE, TABLE);
+    BrokeredIdentityContext context = samlContext("id", "region", "09", "precinct", "0150");
+    Rejected rejected =
+        assertThrows(
+            Rejected.class,
+            () -> mapper.preprocessFederatedIdentity(session, realm, model, context));
+    assertEquals(Response.Status.INTERNAL_SERVER_ERROR, rejected.status);
+  }
+
+  @Test
+  void namedTableIsCachedUntilItChanges() {
+    when(realm.getAttribute("idp-lookup-table.areas")).thenReturn(TABLE);
+    IdentityProviderMapperModel model = realmTableMapper("areas");
+    MapperSettings first = AttributeLookupMapper.settings(model, realm);
+    assertSame(first, AttributeLookupMapper.settings(model, realm));
+    when(realm.getAttribute("idp-lookup-table.areas")).thenReturn("area-3 = 09:0001");
+    MapperSettings second = AttributeLookupMapper.settings(model, realm);
     assertEquals("area-3", second.table().lookup("09:0001"));
   }
 
@@ -378,11 +434,11 @@ class AttributeLookupMapperTest {
   @Test
   void settingsCacheEvictsTheLeastRecentlyUsedMapper() {
     IdentityProviderMapperModel oldest = areaMapper("UNSET");
-    MapperSettings first = AttributeLookupMapper.settings(oldest);
+    MapperSettings first = AttributeLookupMapper.settings(oldest, realm);
     for (int i = 0; i < AttributeLookupMapper.SETTINGS_CACHE_SIZE; i++) {
-      AttributeLookupMapper.settings(areaMapper("UNSET"));
+      AttributeLookupMapper.settings(areaMapper("UNSET"), realm);
     }
-    assertNotSame(first, AttributeLookupMapper.settings(oldest));
+    assertNotSame(first, AttributeLookupMapper.settings(oldest, realm));
   }
 
   @Test
