@@ -286,29 +286,27 @@ async fn a_saturating_bulk_send_keeps_to_the_rate_and_leaves_the_reserve_to_code
         started + Duration::from_millis(1500),
     ));
     // While the bulk send saturates the account, codes get a token at
-    // once, from the reserve.
+    // once, from the reserve: each code's first try is granted, so none
+    // waits for the refill the bulk send competes for. (The time a try
+    // takes is no measure of that: it includes queueing for the bucket's
+    // row behind the bulk send's takers, which is slow under coverage.)
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let mut code_waits = Vec::new();
+    let mut codes = 0;
     for _ in 0..5 {
-        let asked = Instant::now();
-        let taken = take(
-            &client,
-            &account,
-            &limits,
-            BucketShare::WHOLE,
-            Some(asked + Duration::from_millis(500)),
-        )
-        .await
-        .unwrap();
-        assert_eq!(taken, Take::Taken);
-        code_waits.push(asked.elapsed());
+        match try_take(&client, &account, &limits, BucketShare::WHOLE)
+            .await
+            .unwrap()
+        {
+            TryTake::Taken { .. } => codes += 1,
+            other => panic!("a code queued behind the bulk send: {other:?}"),
+        }
     }
     let bulk = bulk.await.unwrap();
     let elapsed = started.elapsed().as_secs_f64();
 
     // Never more than a full bucket plus what the elapsed time refilled,
     // codes included.
-    let spent = bulk.len() + code_waits.len();
+    let spent = bulk.len() + codes;
     assert!(
         (spent as f64) <= 50.0 + 50.0 * elapsed + 1.0,
         "{spent} tokens in {elapsed:.2}s"
@@ -317,13 +315,6 @@ async fn a_saturating_bulk_send_keeps_to_the_rate_and_leaves_the_reserve_to_code
     assert!(bulk.len() as f64 >= 50.0 * 1.0, "{} notices", bulk.len());
     // Notices never dipped into the reserve.
     assert!(bulk.iter().all(|left| *left >= 10.0 - 1e-9), "{bulk:?}");
-    // Codes didn't queue behind the bulk send.
-    assert!(
-        code_waits
-            .iter()
-            .all(|wait| *wait < Duration::from_millis(200)),
-        "{code_waits:?}"
-    );
 }
 
 #[tokio::test]

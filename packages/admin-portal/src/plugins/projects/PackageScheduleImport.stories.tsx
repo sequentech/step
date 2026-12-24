@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {Meta, StoryObj} from "@storybook/react-vite"
 import {decomposeColor, getContrastRatio} from "@mui/material"
-import {expect, fn, userEvent, within} from "storybook/test"
+import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {PackageScheduleImport} from "./PackageScheduleImport"
 import {PackageScheduleMode, PackageScheduleRequest, PluginHost} from "../contracts"
 import {Permission, ScheduleChange, SchedulePreview, Task} from "./model"
@@ -148,7 +148,9 @@ export const EncryptedPackage: Story = {
     play: async () => {
         const dialog = within(await within(document.body).findByRole("dialog"))
         await choosePackage("delivery.ezip")
-        await expect(await dialog.findByText(/encrypted package \(\.ezip\)/)).toBeVisible()
+        const refusal = await dialog.findByText(/encrypted package \(\.ezip\)/)
+        // The dialog may still be fading in: the refusal is drawn once it has.
+        await waitFor(() => expect(refusal).toBeVisible())
         await expect(dialog.getByRole("button", {name: "Preview"})).toBeDisabled()
     },
 }
