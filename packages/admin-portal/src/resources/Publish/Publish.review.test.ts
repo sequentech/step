@@ -296,4 +296,39 @@ describe("coming back while the ballots are being generated", () => {
         await click("View")
         expect(pending()).toBe("NOT_GENERATED")
     })
+
+    it("stops asking for a task that is gone", async () => {
+        mockTasks = []
+        render(element())
+        await click("View")
+        expect(mockPollInterval).toHaveBeenCalledWith(100)
+        expect(mockPollInterval).toHaveBeenLastCalledWith(0)
+    })
+
+    it("keeps asking for a task that was just started here", async () => {
+        mockIsGold = true
+        mockGenerate.mockResolvedValue({
+            data: {
+                generate_ballot_publication: {
+                    ballot_publication_id: "new",
+                    task_execution: {id: "new-task"},
+                },
+            },
+        })
+        const view = render(element())
+        await click("Follow")
+        mockPublication = {
+            id: "new",
+            is_generated: false,
+            annotations: {task_execution_id: "new-task"},
+        }
+        await click("Regenerate")
+        // Its row can't be read yet
+        expect(pending()).toBe("GENERATING")
+        expect(mockPollInterval).toHaveBeenLastCalledWith(100)
+
+        mockTasks = [{id: "new-task", execution_status: "SUCCESS"}]
+        await act(async () => view.rerender(element({showList: ""})))
+        expect(mockPollInterval).toHaveBeenLastCalledWith(0)
+    })
 })
