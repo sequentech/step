@@ -334,6 +334,106 @@ const catalanTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Format de Clau de Compte de Servei de Google Calendar invàlid",
             },
+            voteNotifications: {
+                title: "Notificacions de vots",
+                subtitle:
+                    "Envia una notificació signada a un receptor extern quan els votants emeten les seves paperetes, segons la política de notificacions de vots de cada esdeveniment electoral.",
+                loadError:
+                    "No s'ha pogut carregar la configuració de notificacions de vots: {{error}}",
+                noAnswer: "El servidor no ha donat resposta",
+                save: "Desar la configuració de notificacions de vots",
+                saved: "Configuració de notificacions de vots desada",
+                saveError:
+                    "No s'ha pogut desar la configuració de notificacions de vots: {{error}}",
+                errors: {
+                    missingReceiver: "L'endpoint, l'emissor i l'audiència són obligatoris.",
+                    invalidRetryWindow:
+                        "La finestra de reintents ha de ser un nombre enter de segons.",
+                },
+                policy: {
+                    label: "Política de l'inquilí",
+                    helperText:
+                        "Mentre estigui desactivada, cap esdeveniment electoral de l'inquilí envia notificacions i la configuració es conserva. Mentre estigui activada, cada esdeveniment electoral notifica segons la seva pròpia política de notificacions de vots.",
+                    options: {
+                        disabled: "Desactivades",
+                        enabled: "Activades",
+                    },
+                },
+                receiver: {
+                    title: "Receptor",
+                    endpoint: "Endpoint",
+                    endpointHelp: "Adreça HTTPS a la qual s'envien les notificacions.",
+                    issuer: "Emissor",
+                    issuerHelp: "La claim iss de cada notificació, acordada amb el receptor.",
+                    audience: "Audiència",
+                    audienceHelp: "La claim aud de cada notificació, acordada amb el receptor.",
+                    retryWindow: "Finestra de reintents (segons)",
+                    retryWindowHelp:
+                        "Durant quant de temps es reintenta una notificació, comptat des del seu vot. Buit vol dir {{seconds}} segons (un dia).",
+                    retryableCodes: "Codis 401 a reintentar",
+                    retryableCodesHelp:
+                        "Codis de les respostes 401 que es reintenten, separats per comes o salts de línia. Buit vol dir que es reintenta qualsevol 401.",
+                    trustedCertificates: "Certificats de confiança (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificats amb què es confia en l'endpoint a més de les autoritats de certificació públiques, per a un endpoint amb un certificat autosignat o emès per una autoritat privada. Si no, deixeu-ho buit.",
+                },
+                keys: {
+                    title: "Claus de signatura",
+                    helperText:
+                        "Les notificacions se signen amb la clau més recent que ja és activa. Lliureu al receptor la clau pública de cada clau. Les claus privades no es mostren mai.",
+                    empty: "Encara no hi ha claus de signatura.",
+                    kid: "ID de clau",
+                    alg: "Algorisme",
+                    activeFrom: "Activa des de",
+                    fingerprint: "Empremta SHA-256",
+                    actions: "Accions",
+                    copy: "Copiar la clau pública",
+                    download: "Descarregar la clau pública",
+                    copied: "Clau pública copiada",
+                    copyError: "No s'ha pogut copiar la clau pública",
+                    importButton: "Importar clau",
+                },
+                importDialog: {
+                    title: "Importar clau de signatura",
+                    generateHelp: "Genereu la clau al vostre propi equip, per exemple amb:",
+                    secretNotice:
+                        "La clau privada s'envia una sola vegada i es desa als secrets de la plataforma. No es pot tornar a llegir ni substituir.",
+                    kidHelp:
+                        "D'1 a 64 lletres, dígits, '-', '_' o '.'. Un ID de clau no es pot reutilitzar.",
+                    activeFromHelp:
+                        "Quan comença la clau a signar notificacions, en la vostra hora local.",
+                    privateKey: "Clau privada (PEM)",
+                    chooseFile: "Carregar des d'un fitxer",
+                    fileReadError: "No s'ha pogut llegir el fitxer",
+                    invalidKid:
+                        "L'ID de clau ha de tenir d'1 a 64 lletres, dígits, '-', '_' o '.'.",
+                    invalidActiveFrom: "Trieu quan s'activa la clau.",
+                    missingPrivateKey: "Enganxeu o carregueu la clau privada.",
+                    submit: "Importar",
+                    error: "No s'ha pogut importar la clau: {{error}}",
+                    success:
+                        "Clau {{kid}} importada. S'aplica quan es desi la configuració de notificacions de vots.",
+                },
+                status: {
+                    title: "Estat de lliurament",
+                    electionEvent: "Esdeveniment electoral",
+                    pending: "Pendents",
+                    delivered: "Lliurades",
+                    failed: "Fallides",
+                    expired: "Caducades",
+                    notDue: "No correspon",
+                    oldestPending: "Vot pendent més antic",
+                    none: "Cap",
+                    refresh: "Actualitzar",
+                    loadError: "No s'ha pogut carregar l'estat: {{error}}",
+                },
+                reconciliation: {
+                    download: "Descarregar la conciliació",
+                    helperText:
+                        "La conciliació és un document signat amb la clau activa que llista les notificacions que corresponen als vots de l'esdeveniment electoral, per comparar-les amb el que ha rebut el receptor.",
+                    error: "No s'ha pogut descarregar la conciliació: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -607,6 +707,25 @@ const catalanTranslation: TranslationType = {
                     options: {
                         disabled: "Desactivada",
                         enabled: "Activada",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Notificacions de vots",
+                    helperText:
+                        "Si els vots d'aquest esdeveniment electoral es notifiquen al receptor de l'inquilí amb una notificació signada. Totes les paperetes emeses: una notificació per votant, quan ha emès totes les paperetes disponibles per a ell a l'esdeveniment. Cada elecció: una notificació per votant i elecció, quan hi emet una papereta. Els vots només es notifiquen si les notificacions de vots de l'inquilí també estan activades (Configuració → Integracions).",
+                    options: {
+                        "disabled": "Desactivades",
+                        "all-ballots-cast": "Totes les paperetes emeses",
+                        "each-election": "Cada elecció",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Notificacions de vots en tornar a votar",
+                    helperText:
+                        "Primer vot: un votant que torna a votar no es notifica de nou. Cada vot: cada vot vàlid posterior també envia la seva pròpia notificació. Només s'aplica quan les notificacions de vots estan activades.",
+                    options: {
+                        "first-vote": "Primer vot",
+                        "every-vote": "Cada vot",
                     },
                 },
                 showCastVoteLogs: {
@@ -1426,6 +1545,7 @@ const catalanTranslation: TranslationType = {
                 "tenant-create": "Crear Inquilí",
                 "tenant-read": "Llegir Inquilí",
                 "tenant-write": "Editar Inquilí",
+                "vote-notification-write": "Configurar Notificacions de Vots",
                 "tenant-delete": "Esborrar Inquilí",
                 "election-event-create": "Crear Esdeveniment Electoral",
                 "election-event-read": "Llegir Esdeveniment Electoral",

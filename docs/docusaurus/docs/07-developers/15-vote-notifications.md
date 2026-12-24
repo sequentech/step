@@ -8,28 +8,32 @@ SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-A tenant can tell a system outside the platform that a voter has finished
-voting. Windmill sends a signed HTTP request, once per voter, when the voter
-has cast every ballot available to them in an election event. The
-receiver's endpoint and the names it expects in the token are settings of
-the tenant, and apply to every election event of the tenant.
+A tenant can tell a system outside the platform that a voter has voted.
+Windmill sends a signed HTTP request when the voter has cast every ballot
+available to them in an election event or, if the election event says so,
+when they cast a ballot in each election. The receiver's endpoint and the
+names it expects in the token are settings of the tenant, and apply to
+every election event of the tenant. The tenant turns notifications on with
+a policy, and each election event says with policies of its own what its
+votes are notified of.
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
-browser: every vote cast while the tenant has notifications is stored with a
-pending notification, which is followed until the voter's notification is
-delivered, refused or given up (see [Delivery guarantee](#delivery-guarantee)). The
-[reconciliation](#reconciliation) lists every voter with what became of their
-notification.
+browser: every vote cast while notifications are on is stored with a
+pending notification, which is followed until it is delivered, refused or
+given up (see [Delivery guarantee](#delivery-guarantee)). The
+[reconciliation](#reconciliation) lists every notification the votes on
+record give.
 
 ## Settings
 
-Notifications are off unless the tenant has a `vote_notification` key in
-its `settings` (`sequent_backend.tenant.settings`). Its value is a JSON
-object, or the same JSON written as a string:
+The settings are the `vote_notification` key of the tenant's `settings`
+(`sequent_backend.tenant.settings`). Its value is a JSON object, or the same
+JSON written as a string:
 
 ```json
 {
+  "policy": "enabled",
   "retry_window_secs": 86400,
   "keys": [
     {"kid": "2026-01", "alg": "RS256", "active_from": "2026-01-01T00:00:00Z"}
@@ -44,7 +48,8 @@ object, or the same JSON written as a string:
 
 | Field | Meaning |
 |---|---|
-| `retry_window_secs` | How long a notification is retried, counted from its vote. Default 86,400 (24 hours), at most 10 years. |
+| `policy` | `enabled` or `disabled`. Default `disabled`. See [Turning notifications on and off](#turning-notifications-on-and-off). |
+| `retry_window_secs` | How long a notification is retried, counted from its vote, or from the later one that carries it. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
 | `webhook.endpoint` | Where notifications are posted. |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
@@ -69,19 +74,67 @@ its line breaks written as `\n` in the JSON. The certificate must still name
 the endpoint's host or IP address, and only this tenant's notifications
 trust it.
 
-To turn notifications on, import the keys first (see [Keys](#keys)), then
-add `vote_notification` to the tenant's settings without replacing their
-other entries, for example:
+An administrator with the `vote-notification-write` permission edits the
+settings in the admin portal, under **Settings** > **Integrations** (see the
+[administrator's guide](../02-election_managers/02-reference/user-manual/settings/settings_integrations.md#vote-notifications)).
+The portal saves them with the `save_vote_notification_settings` action,
+which refuses settings a notification could not be sent with: an unknown
+field, a missing endpoint, a certificate that cannot be read or a key that
+is not in the tenant's secrets. The action replaces the
+`vote_notification` entry and leaves the tenant's other settings as they
+are. Import the keys first (see [Keys](#keys)).
 
-```sql
-UPDATE sequent_backend.tenant
-SET settings = coalesce(settings, '{}') || jsonb_build_object('vote_notification', '{…}'::jsonb)
-WHERE id = '<tenant>';
-```
+### Turning notifications on and off
 
-To turn them off, remove the entry (`settings - 'vote_notification'`). Votes
-read the settings when they are cast, so either change applies to the next
-vote of every election event of the tenant.
+Two policies decide whether a vote is notified of, and both are `disabled`
+unless set:
+
+| Policy | Where | Edited in |
+|---|---|---|
+| The tenant's | `policy` in the settings above: `enabled` or `disabled` | **Settings** > **Integrations** |
+| The election event's | `vote_notification_policy` in the election event's presentation | The election event's **Data** tab |
+
+The election event's policy also says what is notified of:
+
+| `vote_notification_policy` | Notifications |
+|---|---|
+| `disabled` | None. The default. |
+| `all-ballots-cast` | One per voter, when the voter [has cast all their ballots](#when-a-voter-has-cast-all-their-ballots) in the election event. |
+| `each-election` | One per voter and election, when the voter casts a ballot in the election. It carries the `election_id`. |
+
+A vote is notified of only when the tenant's policy is `enabled` and its
+election event's is not `disabled`. Configuring a receiver therefore makes
+no election event notify on its own, and a new election event does not
+notify until its policy is set. While the tenant's policy is `disabled` no
+election event of the tenant notifies, and the rest of the settings, keys
+included, are kept.
+
+A second policy of the election event,
+`vote_notification_revote_policy`, says what a voter's later votes give:
+
+| `vote_notification_revote_policy` | Later votes |
+|---|---|
+| `first-vote` | Nothing: a voter who votes again is not notified of again. The default. |
+| `every-vote` | Each valid vote the voter casts after the one that was notified of sends a notification of its own, with its own `notification_id` and the time of that vote. With `all-ballots-cast` these are the votes cast after the voter finished; with `each-election`, the later votes in the same election. |
+
+Votes read the tenant's policy and the election event's
+`vote_notification_policy` when they are cast, so turning notifications on
+applies to the next vote. A vote cast while they were off carries no
+notification. When either policy is turned off, the votes still pending are
+settled as `not_due` at their next attempt: nothing is sent, and turning
+notifications on again does not send it. In both cases a voter who votes
+again once notifications are on is notified of then, if their votes give a
+notification that was never sent.
+
+What a voter's votes give is read each time their notifications are decided
+on, so a change between `all-ballots-cast` and `each-election`, or of the
+revote policy, applies to the votes still pending too. Change them before
+voting starts: the receiver would otherwise get notifications of both kinds
+for the same election event.
+
+The election event's policies are in its presentation, like the event's
+other policies, so they are exported and imported with the election event
+and voters can read them. They hold nothing about the receiver.
 
 The Windmill beat must run: it schedules the review that sends the
 notifications to be sent again, and those whose task was lost (see
@@ -97,11 +150,12 @@ with the key's `kid` in its header and these claims:
 |---|---|
 | `iss`, `aud` | From the settings. |
 | `iat`, `exp` | When the request was signed, and 300 seconds later. |
-| `jti`, `notification_id` | The notification's ID. It is made of the election event and the voter, so it is the same on every attempt, on a repeat and in the reconciliation. |
+| `jti`, `notification_id` | The notification's ID. It is made of the election event and the voter, of the election too with `each-election`, and of the vote for a later vote notified of under `every-vote`. It is therefore the same on every attempt, on a repeat and in the reconciliation. |
+| `election_id` | The election the vote was cast in. Only with `each-election`. |
 | `election_event_id` | The election event. |
 | `realm` | The election event's Keycloak realm. |
 | `voter_id` | The voter's username. |
-| `voted_at` | When the vote that completed the voter was cast, in UTC. |
+| `voted_at` | When the vote that gives the notification was cast, in UTC. With `all-ballots-cast`, the vote that completed the voter. |
 
 The request never carries the area, the ballot, its content or its tracker.
 
@@ -112,8 +166,9 @@ The request never carries the area, the ballot, its content or its tracker.
 | `401` | Sent again after the backoff, since the next attempt is signed again. With `webhook.retryable_unauthorized_codes`, only when the answer's `code` is in the list; a `401` with another code, or with none, is then final, and an empty list makes every `401` final. |
 | Any other `4xx` | Failed. Final, not sent again. |
 
-A JSON answer can carry a `code`, which is logged with the attempt. A
-network error or a timeout (10 seconds) is retried with the backoff.
+A JSON answer can carry a `code`, which is logged with the attempt. An answer
+whose body cannot be read counts by its status, except a `401`, which is sent
+again. A network error or a timeout (10 seconds) is retried with the backoff.
 Redirects are not followed. A delay the receiver asks for is capped at 15
 minutes. The request is signed again for every attempt.
 
@@ -122,70 +177,87 @@ can arrive more than once.
 
 ## How it works
 
-1. **The vote.** When the vote's tenant has the settings, a vote is
-   stored with a pending notification ([the state](#the-state)), in the
-   same `INSERT` as the vote. Once the transaction is committed the
+1. **The vote.** When the [policies](#turning-notifications-on-and-off) of
+   the vote's tenant and election event turn notifications on, a vote is
+   stored with a pending notification ([the state](#the-state)), in the same
+   `INSERT` as the vote. Once the transaction is committed the
    `notify_voter` task is sent for the voter. A refused vote stores nothing
    and sends nothing. The vote stands whatever happens to the task.
 2. **The decision.** The task decides for the voter, not for the vote, and
    one decision per voter runs at a time: it holds a lock of the voter
    (a PostgreSQL transaction advisory lock) while it reads all the voter's
-   committed votes. When none is pending there is nothing to do. When the
-   voter was notified of already (a vote of theirs is `delivered` or
-   `failed`), or has ballots left ([when a voter has cast all their
-   ballots](#when-a-voter-has-cast-all-their-ballots)), their pending votes
-   are cleared. Otherwise one pending vote, the carrier, is claimed for the
-   notification and the others are cleared. The carrier is the pending vote
-   that is already being sent or is to be sent again, or else the newest
-   pending vote. So a voter is notified of once, whatever the order their
-   votes are committed in and their tasks run.
-3. **The request.** The claim moves the carrier's next attempt 2 minutes
-   ahead, and the lock is released. The task builds the request, signs it,
-   sends it outside any transaction and reads the answer. Meanwhile other
-   decisions for the voter find the carrier not due and leave it.
-4. **The outcome.** The task writes it on the carrier, as long as the claim
-   is still the one it took: `delivered`, `failed`, or `pending` with the
-   time of the next attempt.
+   committed votes. When none is pending there is nothing to do. Otherwise
+   it reads which notifications the voter's valid votes give:
+
+   - with `all-ballots-cast`, one with the vote that finished the voter
+     ([when a voter has cast all their
+     ballots](#when-a-voter-has-cast-all-their-ballots));
+   - with `each-election`, one with their first valid vote in each election;
+   - with the revote policy `every-vote`, another with each valid vote after
+     the one that gave it.
+
+   Each notification is carried by one vote, whose row keeps the
+   notification's ID and how it went. A notification that a vote of the
+   voter carries already is not given to another. Each of the others goes to
+   the vote that gives it or, when that one cannot carry it any more, to the
+   newest of the voter's pending votes. The pending votes left are settled
+   as `not_due`. So each notification is sent by one vote, whatever the
+   order the votes are committed in and their tasks run.
+3. **The request.** The task claims the vote that carries the notification:
+   it moves its next attempt 2 minutes ahead, and releases the lock. It then
+   builds the request, signs it, sends it outside any transaction and reads
+   the answer. Meanwhile other decisions for the voter find the vote claimed
+   and leave it.
+4. **The outcome.** The task writes it on the vote, as long as the claim is
+   still the one it took: `delivered`, `failed`, `expired`, or `pending`
+   with the time of the next attempt. A voter with more notifications to be
+   sent is then decided on again, until one of them has to be sent again:
+   the endpoint may be down, and the review sends the ones left.
 5. **Retries.** The next attempt is due after a delay as long as the
-   notification's age (from the vote that finished the voter), between 1
-   second and 15 minutes, minus up to half of it as jitter: the attempts are
-   due about 1, 2, 4, 8… seconds after the vote, without counting them. A
-   longer delay the endpoint asks for wins. Retries end when the retry
-   window, counted from the vote that finished the voter, ends: the carrier
-   is then `failed`.
+   notification's age, between 1 second and 15 minutes, minus up to half of
+   it as jitter: the attempts are due about 1, 2, 4, 8… seconds after the
+   vote, without counting them. A longer delay the endpoint asks for wins.
+   Retries end when the retry window does: the notification is then
+   `expired`. The age and the window are counted from the vote that gives
+   the notification, or from the one that carries it when that is later.
 6. **The review.** The `review_vote_notifications` task of the Windmill beat
    runs every 60 seconds (`--review-vote-notifications-interval`). It finds
    the voters with a pending vote that is due: its next attempt's time has
-   come, or it was never decided on and was cast more than 60 seconds ago.
+   come, or it was never decided on and was cast more than 20 seconds ago.
    These are the notifications to be sent again, the votes whose
    confirmation was awaited, and the votes whose task could not be sent
    after the commit, was lost with the broker, or could not read or write
-   the database. It sends the task of each voter, up to 5,000 a run. A task
-   the review sends is dropped if no worker takes it within 90 seconds, so a
-   slow queue is not filled with repeats; a voter still due is found by a
-   later review. Retries go out with the first review after they are due.
+   the database. It sends the task of each voter, 300 a second and up to
+   15,000 a run, less the tasks still in the queue. The tenants take turns,
+   each with the voters due the longest first, so a tenant whose receiver is
+   down does not keep the voters of the others waiting. A task the review
+   sends is dropped if no worker takes it within 90 seconds; a voter still
+   due is found by a later review. Retries go out with the first review after
+   they are due.
 
 A task carries the election event, the voter's ID and their username. A
 task the review sends carries no username: it is read from the identity
 provider's database.
 
 The notification task calls a system outside the platform, so it runs on the
-communication queue. It is acknowledged when it ends, so a worker that stops
-with it leaves it to another worker. The review runs on the beat queue.
+communication queue, and a worker notifies a limited number of voters at once
+([Capacity](#capacity)). It is acknowledged when it ends, so a worker that
+stops with it leaves it to another worker. The review runs on the beat queue.
 
 ### The state
 
-The state of a vote's notification is in two columns of `cast_vote`:
+The state of a vote's notification is in three columns of `cast_vote`:
 
 | Column | Meaning |
 |---|---|
-| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, not delivered within the retry window, or the voter has no username. Empty: the vote carries no notification. |
+| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, or the voter has no username. `expired`: not delivered within the retry window. `not_due`: the vote carries no notification. Empty: the vote was cast while notifications were off. |
 | `notification_next_attempt_at` | While pending, when the vote is next due: the next attempt, the end of a claim, or the next look at a vote whose confirmation is awaited. Empty for a vote never decided on. |
+| `notification_id` | The `notification_id` of the notification the vote carries. Empty when it carries none. |
 
-A state is written only while the vote is pending with the next attempt the
-writer read. The columns hold no endpoint, request or answer, and the
-voters' Hasura roles cannot read them. Why a vote carries nothing is in the
-log, not in the vote.
+A state is written only while the vote's is still the one the writer read.
+The columns hold no endpoint, request or answer, and the voters' Hasura
+roles cannot read them. Why a vote carries no notification is in the log,
+not in the vote.
 
 The elections the voter's session was authorized for, when it was
 restricted to some, are kept with the vote at cast, in the
@@ -195,8 +267,8 @@ restricted to some, are kept with the vote at cast, in the
 {"authorized_election_ids": ["…"]}
 ```
 
-A vote cast before the tenant had the settings carries no notification. The
-[reconciliation](#reconciliation) lists its voter.
+A vote cast while notifications were off does not have them. The
+[reconciliation](#reconciliation) lists what it gives.
 
 ### When a voter has cast all their ballots
 
@@ -230,12 +302,14 @@ The notification follows the vote that finished the voter, so it can precede
 the voter's visit to an election with only acclaimed contests. An election
 whose ballot style has no contests, or cannot be read, is waited for.
 
+### Votes that cannot be notified of yet
+
 A vote that waits for an external confirmation (still in progress) is looked
 at again after the backoff until it is valid or its retry window ends. A
-vote that was discarded counts for nothing. While the settings cannot be
-read, the voter's pending votes wait 15 minutes; while no signing key can
-be read, the attempt is retried with the backoff. If the tenant's settings
-were removed, the voter's pending votes are cleared with nothing sent.
+vote that was discarded counts for nothing: a notification that only it
+gave, and that is still to be sent, is not sent. While the settings cannot
+be read, the voter's votes to be decided on wait 15 minutes; while no
+signing key can be read, the attempt is retried with the backoff.
 
 ### Delivery guarantee
 
@@ -244,11 +318,13 @@ vote is followed until it is decided on:
 
 - When the task cannot be sent after the commit (logged as `The vote
   notification task could not be sent` or `Timed out sending the vote
-  notification task`), or the broker loses it, the notification is late, not
-  lost: the review sends the voter's task 1 to 2 minutes after the vote.
-- A notification that is not delivered within the retry window is given up,
-  and one the endpoint refuses for good is not sent again. Both are
-  `failed` on their carrier and are in the reconciliation.
+  notification task`), the broker loses it or the worker has too many, the
+  notification is late, not lost: the first review that finds the vote more
+  than 20 seconds old sends the voter's task.
+- A notification that is not delivered within the retry window is given up
+  (`expired`), and one the endpoint refuses for good is not sent again
+  (`failed`). Both stay on the vote that carries them and are in the
+  reconciliation.
 
 What is not guaranteed is that a request is sent only once. The same
 notification can arrive more than once, always with the same ID, so the
@@ -258,27 +334,59 @@ receiver must accept repeats by `notification_id`:
   outcome cannot be written: the claim runs out and the voter is decided
   on again.
 - An answer is lost on its way back.
+- The database stops right after a state is written. The commit of a state
+  does not wait for the disk, so that it takes nothing from the commits of
+  the votes, and the states of the last second can be lost. The votes are
+  not.
 
 Every decision logs one line, `Vote notification attempt`, with
-`election_event_id`, `cast_vote_id` (the carrier), `notification_id`,
-`http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
+`election_event_id`, `policy` (the election event's
+`vote_notification_policy`), `cast_vote_id` (the vote that carries the
+notification), `notification_id`, `election_id` (when the notification names
+an election), `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
 
 | `outcome` | Meaning |
 |---|---|
-| `delivered`, `failed` | As written on the carrier. `failed` with the error `The voter has no username` when the receiver cannot be told about the voter. |
-| `expired` | Not delivered within the retry window: written as `failed`. |
+| `delivered`, `failed`, `expired` | As written on the vote. `failed` with the error `The voter has no username` when the receiver cannot be told about the voter. |
 | `retry` | To be attempted again in `retry_in_secs`. |
-| `not_finished` | The voter has ballots left. Their pending votes were cleared. |
-| `waiting_for_confirmation` | The voter has ballots left, and a vote of theirs awaits its confirmation. |
-| `already_notified` | The voter was notified of already. Their pending votes were cleared. |
-| `not_due` | The carrier is being sent, or is to be sent again later. |
+| `no_notification` | The voter's votes give no notification: they have ballots left, or no valid vote. |
+| `waiting_for_confirmation` | Nothing is to be sent, and a vote of the voter awaits its confirmation. |
+| `already_notified` | Nothing is left to be sent: every notification the voter's votes give was sent, was given up or has no pending vote to carry it. |
+| `waiting` | The voter's notification is being sent, or is to be sent again later. |
 | `nothing_pending` | The voter has no pending vote. |
-| `no_settings` | The tenant's settings were removed. The voter's pending votes were cleared. |
-| `superseded` | Another decision took the carrier after the claim ran out: the outcome was not written. |
+| `disabled` | Notifications were turned off, or the tenant's settings were removed. |
+| `superseded` | Another decision took the vote after the claim ran out: the outcome was not written. |
 | `unknown` | The votes could not be read or written. They are as they were, and the review decides again. |
 
 Request bodies, the endpoint and voters are not logged. Windmill exports no
 metrics for notifications.
+
+### Capacity
+
+A Windmill worker notifies up to 500 voters of a tenant at once, each for as
+long as the receiver takes to answer: at most 500 a second when it answers in
+one second, 250 when it takes two. A task over that limit waits up to 5 seconds
+and then leaves the voter to the review, so that the other tasks of the
+queue, `send_template` and `process_cast_vote` among them, do not wait behind
+a slow receiver. While the workers cannot keep up, notifications are late,
+not lost.
+
+After 20 requests in a row that have to be repeated, whether the receiver did
+not answer or asked for it, the worker takes it to be down and tries one voter
+at a time, until a notification is accepted or refused for good. It logs `The
+vote notification endpoint is down` and `The vote notification endpoint is
+back`. The review then sends the notifications the receiver missed, those of
+up to 15,000 voters a minute.
+
+The notifications of a worker hold up to 20 database connections, however
+many are due, so that they do not take the ones that casting votes needs. A
+connection that does not answer within 30 seconds is closed, as when the host
+of the database is lost, and its voter is left to the review.
+
+Run enough workers for the votes expected a second and the time the receiver
+takes. Autoscaling by CPU does not add them, since a task that waits for an
+answer uses none. `--prefetch-count` does not limit a worker's notifications:
+RabbitMQ does not apply it to quorum queues.
 
 ## Keys
 
@@ -316,8 +424,10 @@ openssl pkey -pubin -in 2026-02.pub.pem -outform DER | openssl dgst -sha256 -r |
 
 ### Importing a key
 
-Keys are imported with `step-cli`, by an administrator of the tenant with
-the `election-event-write` permission. `import-vote-notification-key` reads
+Keys are imported in the admin portal, under **Settings** >
+**Integrations**, or with `step-cli`, by an administrator of the tenant
+with the `vote-notification-write` permission. Both use the
+`import_vote_notification_key` action. `import-vote-notification-key` reads
 the private key from a file, in PKCS#8 PEM (`BEGIN PRIVATE KEY`) or PKCS#1
 PEM (`BEGIN RSA PRIVATE KEY`), stores it for the administrator's tenant and
 prints, as JSON, the fields `kid`, `alg`, `active_from` (the entry for the
@@ -374,44 +484,97 @@ cli step vote-notification-reconciliation \
   --election-event-id <election event> --output reconciliation.jws
 ```
 
-The command needs the same permission as the key import, and the election
-event must be one of the administrator's tenant that their permission
-labels cover. The document is built while the command waits, for up to two
+The admin portal downloads the same document under **Settings** >
+**Integrations**. Both need the same permission as the key import, and the
+election event must be one of the administrator's tenant that their
+permission labels cover. The document is built while the command waits, for up to two
 minutes.
 
 The file is one compact JWS, signed like a notification with the tenant's
 active key, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,
 `total_voters` and `votes`: the `notification_id`, `voter_id` and `voted_at`
-of every notification the votes on record give.
+of every notification the votes on record give, with the `election_id`
+when the election event notifies of each election. `total_voters` counts
+the voters in `votes`, each once.
 
 The document is built from the election event's valid votes, replayed in
-order: one entry per voter who cast all their ballots, of the vote that
-completed them, whether or not their notification was delivered. Usernames are read from the identity provider's
-database. Its IDs are the ones the notifications carried.
+order under the election event's policies as they are when it is built:
+with `all-ballots-cast`, one entry per voter who cast all their ballots,
+of the vote that completed them; with `each-election`, one per voter and
+election, of their first vote in it; with `every-vote`, one more per later
+vote. An entry is listed whether or not its notification was delivered.
+Usernames are read from the identity provider's database; a voter without one
+is left out, with a warning in the log. Its IDs are the ones the
+notifications carried.
 
 The document does not say which notifications were delivered. That is in
-the [state](#the-state) of the voter's votes.
+the [state](#the-state) of the voter's votes, by the notification's ID.
 
 The elections a session was authorized for are read from the vote's
 annotations. A voter whose vote does not name them is taken to have been
 authorized for all the elections of their area.
 
+## Status
+
+The `vote_notification_status` action, which the admin portal shows under
+**Settings** > **Integrations**, counts the votes of an election event by
+the status of their [notification](#the-state): `pending`, `delivered`,
+`failed`, `expired` and `not_due`, with the time the oldest pending vote was
+cast. It needs the `vote-notification-write` permission.
+
+Saving the settings from the admin portal logs `Vote notification settings
+saved` in Harvest, with the tenant, the policy, the retry window and the
+number of keys, and never the settings themselves.
+
 ## Upgrading
 
-The migration `1796400000000_cast_vote_notification_columns` adds the
-columns `notification_status` and `notification_next_attempt_at` to
-`cast_vote`, and the partial index `idx_cast_vote_notification_due` on the
-pending votes, which the review's scan uses. It copies the state of the
-votes cast while the state was kept in their annotations (`pending`,
-`delivered`; `failed` and `expired` become `failed`), and drops the index
-`idx_cast_vote_notification_pending` of the previous migration. Their
-pending votes are decided on by the next review.
+A tenant configured before the policies existed has settings without a
+`policy`, and its election events have no `vote_notification_policy`, so
+after the upgrade none of its votes is notified of. Enable the tenant's
+policy under **Settings** > **Integrations** and, in the **Data** tab of
+each election event that must notify, set its policy to
+`all-ballots-cast`, which is what every election event did before. Grant the
+`vote-notification-write` permission to the roles that configure
+notifications: it replaces `election-event-write` for the key import and
+the reconciliation.
 
-The migration holds the table while it copies the state and builds the
-index, which reads the whole table: on a deployment with many votes, run it
-outside a voting period. It gives up after waiting 5 seconds for the table,
-and can be run again.
+Upgrade such a tenant when none of its votes is pending. The review of the
+new version settles as `not_due` the pending votes of an election event whose
+notifications are off.
+
+Three migrations add [the state](#the-state) to `cast_vote`:
+
+- `1796400000000_cast_vote_notification_columns` adds `notification_status`
+  and `notification_next_attempt_at`, and the partial index
+  `idx_cast_vote_notification_due` on the pending votes. It copies the state
+  of the votes cast while the state was kept in their annotations (`pending`,
+  `delivered`; `failed` and `expired` become `failed`), and drops the index
+  `idx_cast_vote_notification_pending` of an earlier migration. Their pending
+  votes are decided on by the next review.
+- `1797933600000_cast_vote_notification_id` adds `notification_id`. The
+  votes settled before it have none, so a voter who was notified of then and
+  votes again is notified of once more, with the same `notification_id`.
+- `1797940800000_cast_vote_notification_due_by_tenant` replaces that index
+  with `idx_cast_vote_notification_due_by_tenant`, which the review's scan
+  uses to read each tenant's votes apart.
+
+The first and the last one hold the table while they read all of it, and so
+does `1795400000000_cast_vote_notification_pending_index`, which a deployment
+that never had notifications runs before them: with many votes, run them
+while there is no voting and no tally. They all give up after waiting 5
+seconds for the table, and can be run again.
+
+Only a vote that is notified of names the new columns when it is stored, so
+a deployment without notifications can update Hasura and Harvest in any
+order. Where notifications are on, either upgrade while voting is closed, or
+
+1. run the migrations before Harvest is updated: until then the updated
+   Harvest refuses the votes that are notified of;
+2. once every Harvest is updated, run the `UPDATE` statement of
+   `1796400000000_cast_vote_notification_columns` again. It copies the state
+   of the votes that an earlier Harvest stored after the migration, which
+   are not notified of otherwise.
 
 ## Tests
 
@@ -450,5 +613,5 @@ cargo test -p windmill --lib \
 
 # All of them, with the unit tests
 cargo test -p windmill --lib \
-  services::vote_notifications -- --include-ignored --test-threads=1
+  vote_notifications -- --include-ignored --test-threads=1
 ```

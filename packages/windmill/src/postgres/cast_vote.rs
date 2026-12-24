@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::cast_votes::{CastVote, CastVoteStatus};
 use crate::services::vote_notifications::event::Vote;
-use crate::services::vote_notifications::status::Status as NotificationStatus;
+use crate::services::vote_notifications::status::{
+    State as NotificationState, Status as NotificationStatus,
+};
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -17,6 +19,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio_postgres::row::Row;
+use tokio_postgres::types::ToSql;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -186,13 +189,20 @@ pub async fn insert_cast_vote(
     notification_pending: bool,
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
-    let notification_status = notification_pending.then(|| NotificationStatus::Pending.to_string());
+    let notification_status = NotificationStatus::Pending.to_string();
+    // Named only for a vote whose notification is pending: the votes of other
+    // election events do not depend on the column's migration.
+    let (notification_column, notification_value) = if notification_pending {
+        (", notification_status", ", $12")
+    } else {
+        ("", "")
+    };
     let statement = hasura_transaction
-        .prepare(
+        .prepare(&format!(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints, notification_status)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints{notification_column})
                 VALUES(
                     $1,
                     $2,
@@ -202,40 +212,40 @@ pub async fn insert_cast_vote(
                     $6,
                     $7,
                     $8,
-                    COALESCE($9::jsonb, '{}'),
+                    COALESCE($9::jsonb, '{{}}'),
                     $10,
-                    $11,
-                    $12
+                    $11{notification_value}
                 )
                 RETURNING
                     id, ballot_id, election_id, election_event_id, tenant_id,
                     area_id, created_at, last_updated_at, cast_ballot_signature,
                     voter_id_string, status;
-            "#,
-        )
+            "#
+        ))
         .await?;
 
     let annotations =
         cast_vote_annotations(voter_ip, voter_country, voting_channel, vote_notification)?;
 
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![
+        tenant_id,
+        election_event_id,
+        election_id,
+        area_id,
+        &voter_id_string,
+        &ballot_id,
+        &content,
+        &cast_ballot_signature,
+        &annotations,
+        &status,
+        &ciphertext_fingerprints,
+    ];
+    if notification_pending {
+        params.push(&notification_status);
+    }
+
     let rows: Vec<Row> = hasura_transaction
-        .query(
-            &statement,
-            &[
-                &tenant_id,
-                &election_event_id,
-                &election_id,
-                &area_id,
-                &voter_id_string,
-                &ballot_id,
-                &content,
-                &cast_ballot_signature,
-                &annotations,
-                &status,
-                &ciphertext_fingerprints,
-                &notification_status,
-            ],
-        )
+        .query(&statement, &params)
         .await
         .map_err(|err| anyhow::Error::new(err).context("Error inserting cast vote"))?;
 
@@ -269,8 +279,8 @@ pub async fn insert_cast_vote(
 mod tests {
     use super::*;
 
-    /// The condition of `idx_cast_vote_notification_due` (migration
-    /// `1796400000000_cast_vote_notification_columns`).
+    /// The condition of `idx_cast_vote_notification_due_by_tenant` (migration
+    /// `1797940800000_cast_vote_notification_due_by_tenant`).
     #[test]
     fn the_due_votes_are_found_by_the_condition_of_their_index() {
         let statement = include_str!("sql/get_due_vote_notification_voters.sql");
@@ -1011,7 +1021,8 @@ const NOTIFICATION_VOTE_COLUMNS: &str = r#"
     created_at,
     annotations,
     notification_status,
-    notification_next_attempt_at
+    notification_next_attempt_at,
+    notification_id
 "#;
 
 /// The valid votes of an election event that vote notifications can read,
@@ -1048,6 +1059,47 @@ pub async fn get_valid_cast_votes_for_notification(
         .context("Error reading the election event's votes")?
         .into_iter()
         .map(Vote::try_from)
+        .collect()
+}
+
+/// How many votes of an election event are in each notification status, and
+/// when the oldest of them was cast.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn count_vote_notification_states(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<Vec<(String, i64, Option<DateTime<Utc>>)>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    notification_status,
+                    count(*) AS votes,
+                    min(created_at) AS oldest
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    notification_status IS NOT NULL
+                GROUP BY notification_status
+            "#,
+        )
+        .await
+        .context("Error counting the election event's vote notifications")?;
+
+    hasura_transaction
+        .query(&statement, &[tenant_id, election_event_id])
+        .await
+        .context("Error counting the election event's vote notifications")?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("notification_status")?,
+                row.try_get("votes")?,
+                row.try_get("oldest")?,
+            ))
+        })
         .collect()
 }
 
@@ -1090,32 +1142,33 @@ pub async fn get_voter_votes_for_notification(
         .collect()
 }
 
-/// Writes the notification state of a pending vote, as long as it is still
-/// pending with `seen_next_attempt_at`, the next attempt read with it.
-/// Returns whether it was written.
+/// Writes `state` as the notification state of a vote, as long as it is still
+/// `seen`, the one read with it. Returns whether it was written.
+///
+/// The vote is found by its ID alone. With the tenant and the election event
+/// in the condition, the planner takes an index that starts with them while it
+/// has no statistics on the event, as when an election opens, and reads all
+/// the votes of the event.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn set_vote_notification_state(
     hasura_transaction: &Transaction<'_>,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
     cast_vote_id: &Uuid,
-    seen_next_attempt_at: Option<DateTime<Utc>>,
-    status: Option<NotificationStatus>,
-    next_attempt_at: Option<DateTime<Utc>>,
+    seen: &NotificationState,
+    state: &NotificationState,
 ) -> Result<bool> {
     let statement = hasura_transaction
         .prepare(
             r#"
                 UPDATE sequent_backend.cast_vote
                 SET
-                    notification_status = $5,
-                    notification_next_attempt_at = $6
+                    notification_status = $2,
+                    notification_next_attempt_at = $3,
+                    notification_id = $4
                 WHERE
-                    tenant_id = $1 AND
-                    election_event_id = $2 AND
-                    id = $3 AND
-                    notification_status = $7 AND
-                    notification_next_attempt_at IS NOT DISTINCT FROM $4
+                    id = $1 AND
+                    notification_status IS NOT DISTINCT FROM $5 AND
+                    notification_next_attempt_at IS NOT DISTINCT FROM $6 AND
+                    notification_id IS NOT DISTINCT FROM $7
             "#,
         )
         .await
@@ -1125,13 +1178,13 @@ pub async fn set_vote_notification_state(
         .execute(
             &statement,
             &[
-                tenant_id,
-                election_event_id,
                 cast_vote_id,
-                &seen_next_attempt_at,
-                &status.map(|status| status.to_string()),
-                &next_attempt_at,
-                &NotificationStatus::Pending.to_string(),
+                &state.status.map(|status| status.to_string()),
+                &state.next_attempt_at,
+                &state.id,
+                &seen.status.map(|status| status.to_string()),
+                &seen.next_attempt_at,
+                &seen.id,
             ],
         )
         .await
@@ -1149,10 +1202,15 @@ pub struct DueVoter {
 
 /// Up to `limit` voters with a pending vote that is due: its next attempt's
 /// time has come, or it was never attempted and was cast more than `grace`
-/// ago. The voters whose oldest due vote is the oldest come first.
+/// ago. The tenants take turns, each with the voters whose votes have been
+/// due the longest first.
+///
+/// It reads up to ten votes of a tenant for each of them in each of the two
+/// cases, so it can give fewer voters when they have more votes than that.
 ///
 /// The statement names the pending status literally, not as a parameter, so
-/// that the planner can match the condition of `idx_cast_vote_notification_due`.
+/// that the planner can match the condition of
+/// `idx_cast_vote_notification_due_by_tenant`.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_due_vote_notification_voters(
     hasura_transaction: &Transaction<'_>,

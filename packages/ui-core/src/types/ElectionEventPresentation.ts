@@ -242,6 +242,58 @@ export const getPublicBallotLookupPolicy = (
         ? EPublicBallotLookupPolicy.ENABLED
         : EPublicBallotLookupPolicy.DISABLED
 
+/**
+ * Whether, and how, the votes of an election event are notified to the
+ * tenant's vote notification receiver. A vote is notified only when the
+ * tenant's policy is enabled too. Mirrors the Rust `VoteNotificationPolicy`.
+ */
+export enum EVoteNotificationPolicy {
+    DISABLED = "disabled",
+    /** One notification per voter, once they have cast every ballot available to them. */
+    ALL_BALLOTS_CAST = "all-ballots-cast",
+    /** One notification per voter and election, when they cast a ballot in it. */
+    EACH_ELECTION = "each-election",
+}
+
+const VOTE_NOTIFICATION_POLICIES: ReadonlyArray<string> = Object.values(EVoteNotificationPolicy)
+
+/** A missing or unknown code reads as `DISABLED`. */
+export const getVoteNotificationPolicy = (
+    presentation?: IElectionEventPresentation | null
+): EVoteNotificationPolicy => {
+    const code = presentation?.vote_notification_policy
+    return typeof code === "string" && VOTE_NOTIFICATION_POLICIES.includes(code)
+        ? (code as EVoteNotificationPolicy)
+        : EVoteNotificationPolicy.DISABLED
+}
+
+/**
+ * Whether a voter who votes again is notified of again. Mirrors the Rust
+ * `VoteNotificationRevotePolicy`.
+ */
+export enum EVoteNotificationRevotePolicy {
+    FIRST_VOTE = "first-vote",
+    EVERY_VOTE = "every-vote",
+}
+
+/** A missing or unknown code reads as `FIRST_VOTE`. */
+export const getVoteNotificationRevotePolicy = (
+    presentation?: IElectionEventPresentation | null
+): EVoteNotificationRevotePolicy =>
+    presentation?.vote_notification_revote_policy === EVoteNotificationRevotePolicy.EVERY_VOTE
+        ? EVoteNotificationRevotePolicy.EVERY_VOTE
+        : EVoteNotificationRevotePolicy.FIRST_VOTE
+
+/**
+ * Whether a tenant's votes are notified of at all, in its vote notification
+ * settings. An election event notifies only when its own
+ * `EVoteNotificationPolicy` is not disabled too.
+ */
+export enum ETenantVoteNotificationPolicy {
+    DISABLED = "disabled",
+    ENABLED = "enabled",
+}
+
 export interface IElectionEventPresentation {
     i18n?: Record<string, Record<string, string>>
     materials?: IElectionEventMaterials
@@ -291,4 +343,14 @@ export interface IElectionEventPresentation {
      * `getPublicBallotLookupPolicy`.
      */
     public_ballot_lookup_policy?: string | null
+    /**
+     * An `EVoteNotificationPolicy` code. Read it with
+     * `getVoteNotificationPolicy`.
+     */
+    vote_notification_policy?: string | null
+    /**
+     * An `EVoteNotificationRevotePolicy` code. Read it with
+     * `getVoteNotificationRevotePolicy`.
+     */
+    vote_notification_revote_policy?: string | null
 }

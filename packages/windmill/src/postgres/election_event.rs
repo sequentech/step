@@ -686,6 +686,44 @@ pub async fn get_batch_election_events(
     Ok(election_events)
 }
 
+/// The values under `keys` in the presentation of an election event, as an
+/// object with those keys, or `None` when the election event does not
+/// exist. The rest of the presentation, which can be large, is not read.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_election_event_presentation_values(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    keys: &[&str],
+) -> Result<Option<Value>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT
+                (
+                    SELECT jsonb_object_agg(key, presentation->key)
+                    FROM unnest($3::text[]) AS key
+                ) AS values
+            FROM
+                sequent_backend.election_event
+            WHERE
+                tenant_id = $1 AND
+                id = $2;
+            "#,
+        )
+        .await
+        .context("Error reading the election event's presentation")?;
+
+    let row = hasura_transaction
+        .query_opt(&statement, &[tenant_id, election_event_id, &keys])
+        .await
+        .context("Error reading the election event's presentation")?;
+    match row {
+        Some(row) => Ok(row.try_get("values")?),
+        None => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod delete_election_event_tests {
     use super::ELECTION_EVENT_RELATED_TABLES;

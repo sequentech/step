@@ -8,6 +8,7 @@ import {SimpleForm, useEditController, Toolbar, SaveButton, useNotify, TextInput
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
+import {SettingsVoteNotifications} from "./SettingsVoteNotifications"
 
 export const SettingsIntegrations: React.FC<void> = () => {
     const [tenantId] = useTenantStore()
@@ -24,6 +25,9 @@ export const SettingsIntegrations: React.FC<void> = () => {
 
     const canEdit = authContext.isAuthorized(true, authContext.tenantId, [
         IPermissions.TENANT_WRITE,
+    ])
+    const canConfigureVoteNotifications = authContext.isAuthorized(true, authContext.tenantId, [
+        IPermissions.VOTE_NOTIFICATION_WRITE,
     ])
     const [gapiKey, setGapiKey] = useState<object | null>(null)
     const [gapiEmail, setGapiEmail] = useState<string>("")
@@ -92,33 +96,38 @@ export const SettingsIntegrations: React.FC<void> = () => {
 
     if (isLoading) return null
     return (
-        <SimpleForm
-            toolbar={
-                <Toolbar>
-                    {canEdit ? (
-                        <SaveButton
-                            onClick={() => {
-                                onSave()
-                            }}
-                            type="button"
-                            disabled={saveDisabled}
-                        />
-                    ) : null}
-                </Toolbar>
-            }
-        >
-            <TextInput
-                multiline={true}
-                maxRows={6}
-                source={"settings.gapi_key"}
-                label={String(t("integrationsScreen.common.gapiKey"))}
-                onChange={handleGapiKeyChange}
-            />
-            <TextInput
-                source={"settings.gapi_email"}
-                label={String(t("integrationsScreen.common.gapiEmail"))}
-                onChange={handleGapiEmailChange}
-            />
-        </SimpleForm>
+        <>
+            <SimpleForm
+                toolbar={
+                    <Toolbar>
+                        {canEdit ? (
+                            <SaveButton
+                                onClick={() => {
+                                    onSave()
+                                }}
+                                type="button"
+                                disabled={saveDisabled}
+                            />
+                        ) : null}
+                    </Toolbar>
+                }
+            >
+                <TextInput
+                    multiline={true}
+                    maxRows={6}
+                    source={"settings.gapi_key"}
+                    label={String(t("integrationsScreen.common.gapiKey"))}
+                    onChange={handleGapiKeyChange}
+                />
+                <TextInput
+                    source={"settings.gapi_email"}
+                    label={String(t("integrationsScreen.common.gapiEmail"))}
+                    onChange={handleGapiEmailChange}
+                />
+            </SimpleForm>
+            {canConfigureVoteNotifications && tenantId ? (
+                <SettingsVoteNotifications tenantId={tenantId} />
+            ) : null}
+        </>
     )
 }

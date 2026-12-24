@@ -69,7 +69,7 @@ pub struct ImportVoteNotificationKeyMutation;
 )]
 pub struct GetVoteNotificationReconciliation;
 
-/// Sends an operation as an administrator who configures election events.
+/// Sends an operation as an administrator who configures vote notifications.
 fn send<V: Serialize, D: DeserializeOwned>(request_body: &QueryBody<V>) -> CommandResult<D> {
     let config = read_config()?;
     let response = reqwest::blocking::Client::new()
@@ -77,7 +77,7 @@ fn send<V: Serialize, D: DeserializeOwned>(request_body: &QueryBody<V>) -> Comma
         .bearer_auth(config.auth_token)
         .header(
             HASURA_ROLE_HEADER,
-            Permissions::ELECTION_EVENT_WRITE.to_string(),
+            Permissions::VOTE_NOTIFICATION_WRITE.to_string(),
         )
         .json(request_body)
         .send()?;

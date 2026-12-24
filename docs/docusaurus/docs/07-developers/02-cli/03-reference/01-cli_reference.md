@@ -556,7 +556,7 @@ cli step hash-passwords \
 
 ## Import Vote Notification Key
 
-Imports a signing key for the tenant's [vote notifications](../../15-vote-notifications.md): reads the private key from a file, stores it in the platform's secrets and prints the key as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). The private key is never printed, and an existing key ID is refused. Requires the `election-event-write` permission.
+Imports a signing key for the tenant's [vote notifications](../../15-vote-notifications.md): reads the private key from a file, stores it in the platform's secrets and prints the key as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). The private key is never printed, and an existing key ID is refused. Requires the `vote-notification-write` permission.
 
 ```bash
 cli step import-vote-notification-key \
@@ -575,7 +575,7 @@ cli step import-vote-notification-key \
 
 ## Vote Notification Reconciliation
 
-Writes the election event's signed reconciliation document, one compact JWS signed with the tenant's active key that lists every voter who cast all their ballots. Requires the `election-event-write` permission.
+Writes the election event's signed reconciliation document, one compact JWS signed with the tenant's active key that lists every notification the votes on record give (see [Reconciliation](../../15-vote-notifications.md#reconciliation)). Requires the `vote-notification-write` permission.
 
 ```bash
 cli step vote-notification-reconciliation \

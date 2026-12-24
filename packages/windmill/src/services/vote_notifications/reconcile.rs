@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The reconciliation document of an election event, signed with the active
-//! key of its tenant. It lists the notifications the votes on record give,
-//! whatever became of them: one per voter who cast all their ballots, of the
-//! vote that finished them, by the rule the notifications apply ([`event`]).
+//! key of its tenant. It lists the notifications the votes on record give
+//! under the policies of the election event, whatever became of them, by the
+//! rule the notifications apply ([`event`]).
 //!
 //! A vote cast before the tenant had vote notifications does not name the
 //! elections its session was authorized for: it is taken to have been
@@ -18,8 +18,7 @@ use crate::services::database::get_keycloak_pool;
 use crate::services::users::get_usernames_by_ids;
 use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
-use crate::services::vote_notifications::notify::notification_id;
-use crate::services::vote_notifications::settings;
+use crate::services::vote_notifications::settings::{self, EventPolicies};
 use crate::services::vote_notifications::webhook::{reconciliation_claims, Notification, JWT_TYPE};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
@@ -81,7 +80,8 @@ pub(super) async fn reconcile_votes(
         .await?
         .ok_or_else(|| anyhow!("The tenant has no vote notification settings"))?;
     let keys = KeyRing::load(&transaction, tenant_id, &settings.keys).await;
-    let notifications = notifications(&transaction, votes, usernames).await?;
+    let policies = settings::event_policies(&transaction, tenant_id, election_event_id).await?;
+    let notifications = notifications(&transaction, votes, usernames, &policies).await?;
     let claims = reconciliation_claims(
         tenant_id,
         election_event_id,
@@ -95,8 +95,8 @@ pub(super) async fn reconcile_votes(
         .into_bytes())
 }
 
-/// The notification of each voter of `votes`, the valid votes oldest first,
-/// who cast all their ballots, in the order they finished. A voter the
+/// The notifications that `votes`, the valid votes oldest first, give under
+/// `policies`, in the order of the votes that give them. A voter the
 /// receiver could not be told about (no username) is left out, as the task
 /// leaves them.
 #[instrument(skip_all, fields(votes = votes.len()), err)]
@@ -104,6 +104,7 @@ pub(super) async fn notifications(
     hasura_transaction: &Transaction<'_>,
     votes: Vec<Vote>,
     usernames: &HashMap<String, String>,
+    policies: &EventPolicies,
 ) -> Result<Vec<Notification>> {
     let mut by_voter: HashMap<&str, Vec<&Vote>> = HashMap::new();
     for vote in &votes {
@@ -115,19 +116,20 @@ pub(super) async fn notifications(
     let mut areas = Areas::default();
     let mut notifications = Vec::new();
     for (voter_id, votes) in by_voter {
-        let Some(completion) = areas.completion(hasura_transaction, &votes).await? else {
-            continue;
-        };
-        let Some(username) = usernames.get(voter_id).filter(|name| !name.is_empty()) else {
-            warn!(cast_vote_id = %completion.vote_id,
-                "The voter has no username; the vote is left out of the reconciliation");
-            continue;
-        };
-        notifications.push(Notification {
-            id: notification_id(&votes[0].election_event_id, voter_id),
-            username: username.clone(),
-            voted_at: completion.voted_at,
-        });
+        let username = usernames.get(voter_id).filter(|name| !name.is_empty());
+        for given in areas.given(hasura_transaction, policies, &votes).await? {
+            let Some(username) = username else {
+                warn!(cast_vote_id = %given.vote_id,
+                    "The voter has no username; the vote is left out of the reconciliation");
+                continue;
+            };
+            notifications.push(Notification {
+                id: given.id,
+                username: username.clone(),
+                election_id: given.election_id,
+                voted_at: given.voted_at,
+            });
+        }
     }
     notifications.sort_by_key(|notification| (notification.voted_at, notification.id));
     Ok(notifications)

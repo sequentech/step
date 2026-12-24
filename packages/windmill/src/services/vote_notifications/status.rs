@@ -2,19 +2,22 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The state of a vote's notification, in two columns of `cast_vote`:
-//! `notification_status` and `notification_next_attempt_at`. A vote cast
-//! while its tenant has vote notifications is inserted `pending`; the voter's
-//! decision then clears it (no notification from this vote), or the vote
-//! carries the voter's notification until it is `delivered` or `failed`.
+//! The state of a vote's notification, in three columns of `cast_vote`:
+//! `notification_status`, `notification_next_attempt_at` and
+//! `notification_id`. A vote cast while its votes are notified of is inserted
+//! `pending`, with no more than that. The voter's decision then settles it as
+//! `not_due` (it carries no notification) or gives it the notification it
+//! carries, until it is `delivered`, `failed` or `expired`.
 //!
 //! What a decision needs from the cast that is not in the vote's row, the
 //! elections the voter's session was authorized for, is kept in the vote's
 //! annotations under [`ANNOTATION`].
 
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::time::Duration;
 use strum_macros::{Display, EnumString};
+use uuid::Uuid;
 
 /// The annotation of a vote that holds what its notification needs from the
 /// cast.
@@ -22,26 +25,76 @@ pub const ANNOTATION: &str = "vote_notification";
 
 /// How long a vote whose notification is being sent is kept from other
 /// attempts: longer than an attempt takes (`webhook::REQUEST_TIMEOUT` plus
-/// reading the settings and keys). An attempt that stops without writing its
-/// outcome leaves the vote due again after it.
+/// writing its outcome). An attempt that stops without writing its outcome
+/// leaves the vote due again after it.
 pub const CLAIM: Duration = Duration::from_secs(2 * 60);
 
-/// How long the review leaves a vote that was never attempted to the task
+/// How long the review leaves a vote that was never decided on to the task
 /// sent after its commit.
-pub const GRACE: Duration = Duration::from_secs(60);
+pub const GRACE: Duration = Duration::from_secs(20);
 
-/// The `notification_status` of a vote. No status: the vote carries no
-/// notification.
+/// The `notification_status` of a vote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
 #[strum(serialize_all = "snake_case")]
 pub enum Status {
-    /// The voter's notification is not decided yet, or it is to be sent at
-    /// `notification_next_attempt_at`.
+    /// The voter's notifications are not decided yet, or the one the vote
+    /// carries is to be sent at `notification_next_attempt_at`.
     Pending,
     /// The receiver accepted it.
     Delivered,
-    /// The receiver refused it, or the retry window ended first.
+    /// The receiver refused it, or the voter has no username.
     Failed,
+    /// It was not delivered within the retry window.
+    Expired,
+    /// The vote carries no notification.
+    NotDue,
+}
+
+/// The state of a vote's notification.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// `None` when the vote was cast while its votes were not notified of.
+    pub status: Option<Status>,
+    /// While pending, when the vote is next due. `None` for a vote that was
+    /// never decided on.
+    pub next_attempt_at: Option<DateTime<Utc>>,
+    /// The notification the vote carries.
+    pub id: Option<Uuid>,
+}
+
+impl State {
+    /// Pending until `next_attempt_at`, with the notification it carries.
+    pub fn pending(id: Option<Uuid>, next_attempt_at: DateTime<Utc>) -> Self {
+        Self {
+            status: Some(Status::Pending),
+            next_attempt_at: Some(next_attempt_at),
+            id,
+        }
+    }
+
+    /// Settled for good.
+    pub fn settled(status: Status, id: Option<Uuid>) -> Self {
+        Self {
+            status: Some(status),
+            next_attempt_at: None,
+            id,
+        }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.status == Some(Status::Pending)
+    }
+
+    /// Pending, and to be decided on or attempted now.
+    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+        self.is_pending() && self.next_attempt_at.is_none_or(|at| at <= now)
+    }
+
+    /// Whether its notification is being sent, or is to be sent again later:
+    /// a decision leaves it alone until then.
+    pub fn is_held(&self, now: DateTime<Utc>) -> bool {
+        self.is_pending() && self.id.is_some() && !self.is_due(now)
+    }
 }
 
 /// The annotation of a vote cast in a session authorized for
@@ -68,11 +121,41 @@ mod tests {
 
     #[test]
     fn a_status_is_written_in_snake_case() {
-        for status in [Status::Pending, Status::Delivered, Status::Failed] {
+        for status in [
+            Status::Pending,
+            Status::Delivered,
+            Status::Failed,
+            Status::Expired,
+            Status::NotDue,
+        ] {
             assert_eq!(Status::from_str(&status.to_string()).unwrap(), status);
         }
-        assert_eq!(Status::Delivered.to_string(), "delivered");
-        assert!(Status::from_str("not_due").is_err());
+        assert_eq!(Status::NotDue.to_string(), "not_due");
+    }
+
+    #[test]
+    fn a_pending_vote_is_held_only_while_its_notification_waits() {
+        let now = Utc::now();
+        let (earlier, later) = (now - CLAIM, now + CLAIM);
+        let id = Some(Uuid::nil());
+        let never_decided = State {
+            status: Some(Status::Pending),
+            ..State::default()
+        };
+        for (state, due, held) in [
+            (never_decided, true, false),
+            (State::pending(id, now), true, false),
+            (State::pending(id, earlier), true, false),
+            (State::pending(id, later), false, true),
+            // It carries nothing: nobody is sending it.
+            (State::pending(None, later), false, false),
+            (State::settled(Status::Delivered, id), false, false),
+            (State::settled(Status::NotDue, None), false, false),
+            (State::default(), false, false),
+        ] {
+            assert_eq!(state.is_due(now), due, "{state:?}");
+            assert_eq!(state.is_held(now), held, "{state:?}");
+        }
     }
 
     #[test]

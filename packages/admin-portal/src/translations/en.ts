@@ -331,6 +331,102 @@ const englishTranslation = {
             errors: {
                 invalidGapiKey: "Invalid Google Calendar Service Account Key format",
             },
+            voteNotifications: {
+                title: "Vote notifications",
+                subtitle:
+                    "Send a signed notification to an external receiver when voters cast their ballots, as each election event's vote notification policy says.",
+                loadError: "The vote notification settings could not be loaded: {{error}}",
+                noAnswer: "The server gave no answer",
+                save: "Save vote notification settings",
+                saved: "Vote notification settings saved",
+                saveError: "The vote notification settings could not be saved: {{error}}",
+                errors: {
+                    missingReceiver: "Endpoint, issuer and audience are required.",
+                    invalidRetryWindow: "The retry window must be a whole number of seconds.",
+                },
+                policy: {
+                    label: "Tenant policy",
+                    helperText:
+                        "While disabled, no election event of the tenant sends notifications and the settings are kept. While enabled, each election event notifies as its own vote notification policy says.",
+                    options: {
+                        disabled: "Disabled",
+                        enabled: "Enabled",
+                    },
+                },
+                receiver: {
+                    title: "Receiver",
+                    endpoint: "Endpoint",
+                    endpointHelp: "HTTPS address the notifications are posted to.",
+                    issuer: "Issuer",
+                    issuerHelp: "The iss claim of each notification, as agreed with the receiver.",
+                    audience: "Audience",
+                    audienceHelp:
+                        "The aud claim of each notification, as agreed with the receiver.",
+                    retryWindow: "Retry window (seconds)",
+                    retryWindowHelp:
+                        "How long a notification is retried, counted from its vote. Empty means {{seconds}} seconds (one day).",
+                    retryableCodes: "401 codes to retry",
+                    retryableCodesHelp:
+                        "Codes of the 401 answers that are retried, separated by commas or new lines. Empty means every 401 is retried.",
+                    trustedCertificates: "Trusted certificates (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificates the endpoint is trusted with besides the public certificate authorities, for an endpoint whose certificate is self-signed or issued by a private authority. Leave empty otherwise.",
+                },
+                keys: {
+                    title: "Signing keys",
+                    helperText:
+                        "Notifications are signed with the newest key that is already active. Give the receiver the public key of each key. Private keys are never shown.",
+                    empty: "No signing keys yet.",
+                    kid: "Key ID",
+                    alg: "Algorithm",
+                    activeFrom: "Active from",
+                    fingerprint: "SHA-256 fingerprint",
+                    actions: "Actions",
+                    copy: "Copy public key",
+                    download: "Download public key",
+                    copied: "Public key copied",
+                    copyError: "The public key could not be copied",
+                    importButton: "Import key",
+                },
+                importDialog: {
+                    title: "Import signing key",
+                    generateHelp: "Generate the key on your own machine, for example with:",
+                    secretNotice:
+                        "The private key is sent once and stored in the platform's secrets. It cannot be read back or replaced.",
+                    kidHelp: "1 to 64 letters, digits, '-', '_' or '.'. A key ID cannot be reused.",
+                    activeFromHelp:
+                        "When the key starts signing notifications, in your local time.",
+                    privateKey: "Private key (PEM)",
+                    chooseFile: "Load from file",
+                    fileReadError: "The file could not be read",
+                    invalidKid: "The key ID must be 1 to 64 letters, digits, '-', '_' or '.'.",
+                    invalidActiveFrom: "Choose when the key becomes active.",
+                    missingPrivateKey: "Paste or load the private key.",
+                    submit: "Import",
+                    error: "The key could not be imported: {{error}}",
+                    success:
+                        "Key {{kid}} imported. It takes effect when the vote notification settings are saved.",
+                },
+                status: {
+                    title: "Delivery status",
+                    electionEvent: "Election event",
+                    pending: "Pending",
+                    delivered: "Delivered",
+                    failed: "Failed",
+                    expired: "Expired",
+                    notDue: "Not due",
+                    oldestPending: "Oldest pending vote",
+                    none: "None",
+                    refresh: "Refresh",
+                    loadError: "The status could not be loaded: {{error}}",
+                },
+                reconciliation: {
+                    download: "Download reconciliation",
+                    helperText:
+                        "The reconciliation is a document signed with the active key that lists the notifications the votes of the election event give, to compare with what the receiver got.",
+                    error: "The reconciliation could not be downloaded: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -595,6 +691,25 @@ const englishTranslation = {
                     options: {
                         disabled: "Disabled",
                         enabled: "Enabled",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Vote notifications",
+                    helperText:
+                        "Whether the votes of this election event are notified to the tenant's receiver with a signed notification. All ballots cast: one notification per voter, once they have cast every ballot available to them in the event. Each election: one notification per voter and election, when they cast a ballot in it. Votes are notified only when the tenant's vote notifications are enabled too (Settings → Integrations).",
+                    options: {
+                        "disabled": "Disabled",
+                        "all-ballots-cast": "All ballots cast",
+                        "each-election": "Each election",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Vote notifications when voting again",
+                    helperText:
+                        "First vote: a voter who votes again is not notified of again. Every vote: every later valid vote sends a notification of its own too. Applies only when vote notifications are on.",
+                    options: {
+                        "first-vote": "First vote",
+                        "every-vote": "Every vote",
                     },
                 },
                 showCastVoteLogs: {
@@ -1400,6 +1515,7 @@ const englishTranslation = {
                 "tenant-create": "Create Tenant",
                 "tenant-read": "Read Tenant",
                 "tenant-write": "Edit Tenant",
+                "vote-notification-write": "Configure Vote Notifications",
                 "tenant-delete": "Delete Tenant",
                 "election-event-create": "Create Election Event",
                 "election-event-read": "Read Election Event",

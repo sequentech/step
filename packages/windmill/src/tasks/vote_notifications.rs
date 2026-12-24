@@ -3,24 +3,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::cast_vote::get_due_vote_notification_voters;
-use crate::services::celery_app::get_celery_app;
+use crate::services::celery_app::{get_celery_app, try_get_celery_app, Queue};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::users::get_username_by_id;
-use crate::services::vote_notifications::notify::{self, http_client, Voter};
+use crate::services::vote_notifications::notify::{self, http_client, Notified, Voter};
+use crate::services::vote_notifications::slots::{with_connection, Slots};
 use crate::services::vote_notifications::status::GRACE;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use celery::error::TaskError;
+use celery::Celery;
+use deadpool_postgres::Pool;
+use futures::stream::{self, StreamExt, TryStreamExt};
 use sequent_core::services::keycloak::get_event_realm;
+use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tracing::{error, info, instrument, warn};
+use tokio::time::{interval, timeout, timeout_at, Instant, MissedTickBehavior};
+use tracing::{debug, error, info, instrument, warn};
 use uuid::Uuid;
 
 /// Longest an accepted vote waits for its task to be sent.
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
-/// Most voters one review sends tasks for.
-const REVIEW_LIMIT: i64 = 5000;
+/// Tasks a review sends a second. Neither an endpoint that is back nor the
+/// database that votes are stored in gets all the notifications the endpoint
+/// missed at once.
+const REVIEW_RATE: usize = 300;
+/// Most voters one review sends tasks for, less the tasks that still wait in
+/// the queue: those of 50 seconds.
+const REVIEW_LIMIT: usize = 50 * REVIEW_RATE;
+/// Longest a review takes, so that it ends before the next.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(55);
+/// Tasks a review sends to the broker at once.
+const REVIEW_CONCURRENCY: usize = 50;
 /// How long a task the review sends waits to be taken. A task taken later is
 /// dropped, and the next review sends the voter again if they are still due,
 /// so a slow queue is not filled with repeats.
@@ -35,9 +50,9 @@ fn http() -> Result<&'static reqwest::Client> {
     Ok(HTTP.get_or_init(|| http))
 }
 
-/// Decides whether the voter is to be notified of now, and sends the
-/// notification once if so ([`notify::notify_voter`]). It calls a service
-/// outside the platform, so it runs on the communication queue.
+/// Decides which notifications of the voter are to be sent now, and sends
+/// each once ([`notify_in_slot`]). It calls a service outside the platform,
+/// so it runs on the communication queue.
 ///
 /// An attempt to be repeated is left pending on the voter's vote, and the
 /// review sends the voter's task again when it is due. The task is
@@ -59,37 +74,54 @@ pub async fn notify_voter(
         election_event_id: parse(&election_event_id)?,
         voter_id,
     };
+    let (hasura, keycloak) = (get_hasura_pool().await, get_keycloak_pool().await);
+    notify_in_slot(&hasura, &keycloak, http()?, &voter, username).await;
+    Ok(())
+}
+
+/// Notifies of the voter ([`notify::notify_voter`]) in one of the slots of
+/// their tenant, or leaves them to the review, as they are, when there is
+/// none ([`Slots`]).
+#[instrument(skip_all)]
+pub(crate) async fn notify_in_slot(
+    hasura: &Pool,
+    keycloak: &Pool,
+    http: &reqwest::Client,
+    voter: &Voter,
+    username: Option<String>,
+) -> Option<Notified> {
+    let slots = Slots::of(&voter.tenant_id);
+    let Some(_slot) = slots.take().await else {
+        debug!("No slot for the voter, who is left to the review");
+        return None;
+    };
     let username = match username {
         Some(username) => Some(username),
         // The review sends the task without the voter's username.
-        None => match username_of(&voter).await {
+        None => match username_of(keycloak, voter).await {
             Ok(username) => username,
             Err(err) => {
                 warn!(error = %format!("{err:#}"),
                     "The voter's username could not be read; the voter is left to the review");
-                return Ok(());
+                return None;
             }
         },
     };
-    let pool = get_hasura_pool().await;
-    notify::notify_voter(&pool, http()?, &voter, username.as_deref()).await;
-    Ok(())
+    Some(notify::notify_voter(hasura, http, voter, username.as_deref()).await)
 }
 
 /// The username of the voter, as the identity provider has it.
 #[instrument(skip_all)]
-async fn username_of(voter: &Voter) -> anyhow::Result<Option<String>> {
-    let keycloak = get_keycloak_pool().await;
-    let mut keycloak = keycloak
-        .get()
-        .await
-        .context("Error getting the Keycloak DB pool")?;
-    let transaction = keycloak.transaction().await?;
+async fn username_of(keycloak: &Pool, voter: &Voter) -> anyhow::Result<Option<String>> {
     let realm = get_event_realm(
         &voter.tenant_id.to_string(),
         &voter.election_event_id.to_string(),
     );
-    get_username_by_id(&transaction, &realm, &voter.voter_id).await
+    with_connection(keycloak, async |client| {
+        let transaction = client.transaction().await?;
+        get_username_by_id(&transaction, &realm, &voter.voter_id).await
+    })
+    .await
 }
 
 /// Sends the task of the voter of an accepted vote, after its commit. The
@@ -109,13 +141,14 @@ pub async fn send_notify_voter(
         voter_id.to_string(),
         username.clone(),
     );
-    let sent = tokio::time::timeout(SEND_TIMEOUT, async {
-        get_celery_app().await.send_task(task).await
+    let sent = timeout(SEND_TIMEOUT, async {
+        let celery_app = try_get_celery_app().await?;
+        anyhow::Ok(celery_app.send_task(task).await?)
     })
     .await;
     match sent {
         Ok(Ok(_)) => {}
-        Ok(Err(err)) => error!(%election_event_id, error = %err,
+        Ok(Err(err)) => error!(%election_event_id, error = %format!("{err:#}"),
             "The vote notification task could not be sent"),
         Err(_) => error!(%election_event_id, "Timed out sending the vote notification task"),
     }
@@ -123,44 +156,175 @@ pub async fn send_notify_voter(
 
 /// Sends the task of each voter with a pending vote that is due: a
 /// notification to be sent again, a vote whose confirmation was awaited, or
-/// a vote whose task could not be sent or was lost (never decided on and
-/// older than [`GRACE`]).
+/// a vote whose task could not be sent, was lost or got no slot (never
+/// decided on and older than [`GRACE`]).
 #[instrument(err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(max_retries = 0, expires = 120)]
 pub async fn review_vote_notifications() -> Result<()> {
+    let end = Instant::now() + REVIEW_TIMEOUT;
+    let celery_app = get_celery_app().await;
+    let waiting = waiting_tasks(&celery_app).await?;
+    let limit = REVIEW_LIMIT.saturating_sub(waiting);
+    if limit == 0 {
+        warn!(
+            waiting,
+            "The communication queue is too long to review the vote notifications"
+        );
+        return Ok(());
+    }
     let pool = get_hasura_pool().await;
-    let voters = {
-        let mut client = pool
-            .get()
-            .await
-            .map_err(|err| anyhow!("Error getting DB pool: {err:?}"))?;
+    let voters = with_connection(&pool, async |client| {
         let transaction = client.transaction().await?;
-        let voters = get_due_vote_notification_voters(&transaction, GRACE, REVIEW_LIMIT).await?;
-        transaction.commit().await?;
-        voters
-    };
+        get_due_vote_notification_voters(&transaction, GRACE, limit as i64).await
+    })
+    .await?;
     if voters.is_empty() {
         return Ok(());
     }
     info!(
         voters = voters.len(),
-        "Sending the task of voters with a due vote notification"
+        "Sending the task of the voters with a due vote notification"
     );
-    let celery_app = get_celery_app().await;
-    for voter in &voters {
-        celery_app
-            .send_task(
-                notify_voter::new(
-                    voter.tenant_id.to_string(),
-                    voter.election_event_id.to_string(),
-                    voter.voter_id.clone(),
-                    None,
-                )
-                .with_expires_in(REVIEW_TASK_EXPIRES_SECS),
+    send_paced(voters, end, |voter| {
+        let task = notify_voter::new(
+            voter.tenant_id.to_string(),
+            voter.election_event_id.to_string(),
+            voter.voter_id,
+            None,
+        )
+        .with_expires_in(REVIEW_TASK_EXPIRES_SECS);
+        let celery_app = celery_app.clone();
+        async move {
+            let sent = celery_app.send_task(task).await;
+            sent.context("Error sending the vote notification task")?;
+            Ok(())
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+/// Calls `send` for each of `items`, in order, for [`REVIEW_RATE`] of them a
+/// second. Stops at the first error, or at `end`.
+async fn send_paced<T, F>(items: Vec<T>, end: Instant, send: impl Fn(T) -> F) -> anyhow::Result<()>
+where
+    F: Future<Output = anyhow::Result<()>>,
+{
+    let mut items = items.into_iter();
+    let mut seconds = interval(Duration::from_secs(1));
+    seconds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let sent = timeout_at(end, async {
+        while items.len() > 0 {
+            seconds.tick().await;
+            stream::iter(items.by_ref().take(REVIEW_RATE))
+                .map(Ok)
+                .try_for_each_concurrent(REVIEW_CONCURRENCY, &send)
+                .await?;
+        }
+        Ok(())
+    })
+    .await;
+    sent.unwrap_or_else(|_| {
+        Err(anyhow!(
+            "Timed out sending the tasks; {} were not started",
+            items.len()
+        ))
+    })
+}
+
+/// The tasks in the communication queue that no worker has taken.
+#[instrument(skip_all, err)]
+async fn waiting_tasks(celery_app: &Celery) -> anyhow::Result<usize> {
+    let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
+    let queue = vec![Queue::Communication.queue_name(&slug)];
+    let health = celery_app
+        .check_consumer_health(&queue)
+        .await
+        .map_err(|err| anyhow!("Error reading the length of the queue: {err:?}"))?;
+    Ok(health
+        .iter()
+        .map(|queue| queue.message_count as usize)
+        .sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use tokio::time::sleep;
+
+    /// As from a Harvest that has not reached the broker yet.
+    #[tokio::test]
+    async fn an_accepted_vote_stands_without_a_broker() {
+        std::env::set_var("AMQP_ADDR", "amqp://127.0.0.1:1");
+        let id = Uuid::new_v4().to_string();
+        send_notify_voter(&id, &id, &id, &None).await;
+    }
+
+    /// Also after the broker held a task up: the others do not make up for
+    /// the time at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_full_review_is_spread_over_the_minute_until_the_next() {
+        for held_up in [0, 5] {
+            let start = Instant::now();
+            let sent = RefCell::new(Vec::new());
+            send_paced(
+                (0..REVIEW_LIMIT).collect(),
+                start + REVIEW_TIMEOUT,
+                |item| {
+                    sent.borrow_mut().push((start.elapsed().as_secs(), item));
+                    async move {
+                        if item == 0 {
+                            sleep(Duration::from_secs(held_up)).await;
+                        }
+                        Ok(())
+                    }
+                },
             )
             .await
-            .map_err(|err| anyhow!("Error sending the vote notification task: {err:?}"))?;
+            .unwrap();
+
+            let sent = sent.into_inner();
+            assert!(sent.iter().map(|(_, item)| *item).eq(0..REVIEW_LIMIT));
+            for second in sent.chunk_by(|(one, _), (other, _)| one == other) {
+                assert_eq!(second.len(), REVIEW_RATE);
+            }
+        }
     }
-    Ok(())
+
+    #[tokio::test(start_paused = true)]
+    async fn a_review_ends_before_the_next_when_the_broker_is_slow() {
+        let start = Instant::now();
+        // The list of the voters took its time too.
+        sleep(Duration::from_secs(20)).await;
+        let sent = RefCell::new(0);
+        let voters = (0..REVIEW_LIMIT).collect();
+        let outcome = send_paced(voters, start + REVIEW_TIMEOUT, |_| async {
+            sleep(Duration::from_secs(1)).await;
+            *sent.borrow_mut() += 1;
+            Ok(())
+        })
+        .await;
+        assert!(outcome.is_err());
+        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(sent.into_inner() > REVIEW_RATE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_review_that_cannot_send_its_tasks_stops() {
+        let sent = RefCell::new(0);
+        let end = Instant::now() + REVIEW_TIMEOUT;
+        let outcome = send_paced((0..REVIEW_LIMIT).collect(), end, |item| {
+            *sent.borrow_mut() += 1;
+            async move {
+                (item < REVIEW_RATE)
+                    .then_some(())
+                    .context("the broker is down")
+            }
+        })
+        .await;
+        assert!(outcome.is_err());
+        assert!(sent.into_inner() < 2 * REVIEW_RATE);
+    }
 }

@@ -7,11 +7,15 @@
 
 use super::notify::Notified;
 use super::reconcile::reconcile_votes;
+use super::status::State;
 use super::test_fixture::{
     one_key, username_of, verified_claims, verified_reconciliation, Fixture, MockEndpoint, DAY,
 };
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Utc};
+use sequent_core::types::vote_notification::{
+    VoteNotificationPolicy, VoteNotificationRevotePolicy,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -68,35 +72,26 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
     );
     assert_eq!(claims["total_voters"], json!(3));
     assert_eq!(claims["election_event_id"], json!(fixture.event));
-    let listed: Vec<(&str, &str)> = claims["votes"]
+    let listed: Vec<(Value, Value)> = claims["votes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|vote| {
-            (
-                vote["voter_id"].as_str().unwrap(),
-                vote["notification_id"].as_str().unwrap(),
-            )
-        })
+        .map(|vote| (vote["voter_id"].clone(), vote["notification_id"].clone()))
         .collect();
-    let expected: Vec<(String, String)> = ["voter-1", "voter-2", "voter-3"]
-        .iter()
-        .map(|voter| (username_of(voter), fixture.notification_id(voter)))
-        .collect();
-    assert_eq!(
-        listed,
-        expected
-            .iter()
-            .map(|(voter, id)| (voter.as_str(), id.as_str()))
-            .collect::<Vec<_>>()
-    );
+    let expected = ["voter-1", "voter-2", "voter-3"].map(|voter| {
+        (
+            json!(username_of(voter)),
+            json!(fixture.notification_id(voter)),
+        )
+    });
+    assert_eq!(listed, expected);
     // The IDs are the ones the notifications carried.
     let sent: Vec<Value> = endpoint
         .bodies()
         .iter()
         .map(|jws| verified_claims(jws, &fixture.public_keys[0])["jti"].clone())
         .collect();
-    assert_eq!(sent, [json!(expected[0].1), json!(expected[1].1)]);
+    assert_eq!(sent, [expected[0].1.clone(), expected[1].1.clone()]);
     // Each voter is listed at the time of the vote that finished them.
     let finished_at = fixture.cast_at(unsent).await;
     let voted_at = claims["votes"][2]["voted_at"]
@@ -141,7 +136,7 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     let mut early = Uuid::nil();
     for election in [fixture.election, second] {
         early = fixture.vote("early", election).await;
-        fixture.set_state(early, None, None).await;
+        fixture.set_state(early, &State::default()).await;
         fixture
             .client
             .execute(
@@ -162,7 +157,7 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     assert_eq!(
         listed
             .iter()
-            .map(|notification| (notification.username.clone(), notification.id.to_string()))
+            .map(|notification| (notification.username.clone(), notification.id))
             .collect::<Vec<_>>(),
         [
             (username_of("scoped"), fixture.notification_id("scoped")),
@@ -171,4 +166,76 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     );
     assert_eq!(listed[0].voted_at, fixture.cast_at(finished).await);
     assert_eq!(listed[1].voted_at, fixture.cast_at(early).await);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_reconciliation_follows_the_policies_of_the_election_event() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let second = fixture.add_election().await;
+    // One voter casts both ballots and votes again; another casts one.
+    fixture.vote("both", fixture.election).await;
+    fixture.vote("both", second).await;
+    let revote = fixture.vote("both", fixture.election).await;
+    fixture.vote("one", second).await;
+    let usernames: HashMap<String, String> = ["both", "one"]
+        .iter()
+        .map(|voter| (voter.to_string(), username_of(voter)))
+        .collect();
+    let listed = |policy, revote_policy| {
+        let (fixture, usernames) = (&fixture, &usernames);
+        async move {
+            fixture.set_event_policies(policy, revote_policy).await;
+            fixture
+                .notifications(fixture.valid_votes().await, usernames)
+                .await
+                .into_iter()
+                .map(|notification| (notification.id, notification.election_id))
+                .collect::<Vec<_>>()
+        }
+    };
+    let id = |voter: &str, election: Option<Uuid>, again: Option<Uuid>| {
+        fixture.election_notification_id(voter, election, again)
+    };
+    use VoteNotificationPolicy::{AllBallotsCast, Disabled, EachElection};
+    use VoteNotificationRevotePolicy::{EveryVote, FirstVote};
+
+    assert_eq!(
+        listed(AllBallotsCast, FirstVote).await,
+        [(id("both", None, None), None)]
+    );
+    assert_eq!(
+        listed(AllBallotsCast, EveryVote).await,
+        [
+            (id("both", None, None), None),
+            (id("both", None, Some(revote)), None),
+        ]
+    );
+    assert_eq!(
+        listed(EachElection, FirstVote).await,
+        [
+            (
+                id("both", Some(fixture.election), None),
+                Some(fixture.election)
+            ),
+            (id("both", Some(second), None), Some(second)),
+            (id("one", Some(second), None), Some(second)),
+        ]
+    );
+    assert_eq!(
+        listed(EachElection, EveryVote).await,
+        [
+            (
+                id("both", Some(fixture.election), None),
+                Some(fixture.election)
+            ),
+            (id("both", Some(second), None), Some(second)),
+            (
+                id("both", Some(fixture.election), Some(revote)),
+                Some(fixture.election)
+            ),
+            (id("one", Some(second), None), Some(second)),
+        ]
+    );
+    assert!(listed(Disabled, EveryVote).await.is_empty());
 }
