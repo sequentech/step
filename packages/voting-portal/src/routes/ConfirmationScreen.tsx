@@ -393,6 +393,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 const ConfirmationScreen: React.FC = () => {
     const {isKiosk} = useContext(AuthContext)
+    const {globalSettings} = useContext(SettingsContext)
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {electionId} = useParams<{electionId?: string}>()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
@@ -448,7 +449,6 @@ const ConfirmationScreen: React.FC = () => {
     const [demoBallotIdHelp, setDemoBallotIdHelp] = useState<boolean>(false)
     const [isDemo, setIsDemo] = useState<boolean>(false)
     const [storedBallotId, setStoredBallotId] = useState<string | undefined>(undefined)
-    const {globalSettings} = useContext(SettingsContext)
     const electionEvent = useAppSelector(selectElectionEventById(eventId))
     // The published ballot carries the same presentation as the public page.
     const eventPresentation =
@@ -463,11 +463,19 @@ const ConfirmationScreen: React.FC = () => {
                       electionId,
                       ballotId: storedBallotId,
                       isKiosk: isKiosk(),
+                      votingPortalUrl: globalSettings.VOTING_PORTAL_URL,
                       presentation: eventPresentation,
-                      harvestUrl: globalSettings.HARVEST_URL,
                   })
                 : undefined,
-        [storedBallotId, tenantId, eventId, electionId, isKiosk, eventPresentation, globalSettings]
+        [
+            storedBallotId,
+            tenantId,
+            eventId,
+            electionId,
+            isKiosk,
+            globalSettings.VOTING_PORTAL_URL,
+            eventPresentation,
+        ]
     )
 
     if (

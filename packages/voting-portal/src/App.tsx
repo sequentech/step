@@ -4,18 +4,12 @@
 
 import React, {useEffect, useContext, useMemo, useCallback, useState} from "react"
 import {Outlet, ScrollRestoration, useLocation, useParams} from "react-router-dom"
-import {styled} from "@mui/material/styles"
-import {Footer, Header, PageBanner} from "@sequentech/ui-essentials"
+import {Footer, Header} from "@sequentech/ui-essentials"
 import {
     ELanguageDetectionPolicy,
     EVotingPortalCountdownPolicy,
     IElectionEventPresentation,
-    USER_LANGUAGE_COOKIE_NAME,
-    setCookie,
-    getValueFromCookie,
 } from "@sequentech/ui-core"
-import Stack from "@mui/material/Stack"
-import {useTranslation} from "react-i18next"
 import {useNavigate} from "react-router-dom"
 import {AuthContext} from "./providers/AuthContextProvider"
 import {SettingsContext} from "./providers/SettingsContextProvider"
@@ -41,8 +35,13 @@ import {
     removeLoginHintsFromSearch,
     routeAcceptsLoginHints,
 } from "./utils/loginHints"
-import {createElectionEventConfigLoader} from "./services/ElectionEventConfig"
+import {rememberUserLanguage} from "./utils/userLanguage"
+import {
+    createElectionEventConfigLoader,
+    getElectionEventConfigUrl,
+} from "./services/ElectionEventConfig"
 import NeutralLoader from "./components/NeutralLoader/NeutralLoader"
+import {MainContent, SkipNavigation, StyledApp} from "./components/PageFrame/PageFrame"
 import {
     EventStyles,
     eventLogo,
@@ -50,39 +49,8 @@ import {
     useEventCss,
 } from "./components/EventBranding/EventBranding"
 import {hidesPlatformBranding, usePageBranding} from "@sequentech/ui-core"
-import {isPublicBallotLocatorPath} from "./utils/ballotTrackerUrl"
-const StyledApp = styled(Stack)`
-    min-height: 100vh;
 
-    /* Visually hidden until focused, then shown for keyboard users */
-    .skip-link {
-        position: absolute;
-        top: -40px;
-        left: 0;
-        background: #fff;
-        color: #000;
-        padding: 8px 12px;
-        z-index: 1000;
-        text-decoration: none;
-    }
-    .skip-link:focus {
-        top: 0;
-    }
-`
-
-const StyledMain = styled(`main`)`
-    margin-bottom: auto;
-    display: flex;
-    position: relative;
-    flex: 1;
-`
-
-interface HeaderWithContextProps {
-    // Public pages have no voter session, so no profile, logout or countdown.
-    isPublicPage: boolean
-}
-
-const HeaderWithContext: React.FC<HeaderWithContextProps> = ({isPublicPage}) => {
+const HeaderWithContext: React.FC = () => {
     const authContext = useContext(AuthContext)
     const {globalSettings} = useContext(SettingsContext)
     const {eventId} = useParams<TenantEventType>()
@@ -101,56 +69,37 @@ const HeaderWithContext: React.FC<HeaderWithContextProps> = ({isPublicPage}) => 
         return presentation?.voting_portal_countdown_policy
     }, [presentation])
 
-    const onChangeLanguage = (lang: string) => {
-        if (getValueFromCookie(USER_LANGUAGE_COOKIE_NAME) !== lang) {
-            setCookie(USER_LANGUAGE_COOKIE_NAME, lang)
-        }
-    }
-
     return (
         <Header
             appVersion={{main: globalSettings.APP_VERSION}}
             appHash={{main: globalSettings.APP_HASH}}
-            userProfile={
-                isPublicPage
-                    ? undefined
-                    : {
-                          firstName: authContext.firstName,
-                          username: authContext.username,
-                          email: authContext.email,
-                          openLink: showUserProfile ? authContext.openProfileLink : undefined,
-                      }
-            }
+            userProfile={{
+                firstName: authContext.firstName,
+                username: authContext.username,
+                email: authContext.email,
+                openLink: showUserProfile ? authContext.openProfileLink : undefined,
+            }}
             languagesList={languagesList}
-            logoutFn={!isPublicPage && authContext.isAuthenticated ? authContext.logout : undefined}
+            logoutFn={authContext.isAuthenticated ? authContext.logout : undefined}
             logoUrl={eventLogo(presentation)}
-            expiry={
-                isPublicPage
-                    ? undefined
-                    : {
-                          alertAt: countdownPolicy?.countdown_alert_anticipation_secs,
-                          countdown:
-                              countdownPolicy?.policy ?? EVotingPortalCountdownPolicy.NO_COUNTDOWN,
-                          countdownAt: countdownPolicy?.countdown_anticipation_secs,
-                          endTime: authContext.getExpiry(),
-                          duration: countdownPolicy?.countdown_anticipation_secs,
-                      }
-            }
-            onChangeLanguage={onChangeLanguage}
+            expiry={{
+                alertAt: countdownPolicy?.countdown_alert_anticipation_secs,
+                countdown: countdownPolicy?.policy ?? EVotingPortalCountdownPolicy.NO_COUNTDOWN,
+                countdownAt: countdownPolicy?.countdown_anticipation_secs,
+                endTime: authContext.getExpiry(),
+                duration: countdownPolicy?.countdown_anticipation_secs,
+            }}
+            onChangeLanguage={rememberUserLanguage}
         />
     )
 }
 
 const App = () => {
-    const {t} = useTranslation()
     const navigate = useNavigate()
     const {globalSettings} = useContext(SettingsContext)
     const location = useLocation()
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {isAuthenticated, authInitFailed, setTenantEvent} = useContext(AuthContext)
-    // Public pages of an event are read without a voter session: they never
-    // start a login and don't query the voter API.
-    const isPublicPage = isPublicBallotLocatorPath(location.pathname)
     const dispatch = useAppDispatch()
     const [loadElectionEventConfig] = useState(createElectionEventConfigLoader)
     const [settledEventConfigUrl, setSettledEventConfigUrl] = useState<string>()
@@ -224,7 +173,11 @@ const App = () => {
         location.pathname,
     ])
 
-    const electionEventConfigUrl = `${globalSettings.PUBLIC_BUCKET_URL}tenant-${tenantId}/event-${eventId}/election_event_config.json`
+    const electionEventConfigUrl = getElectionEventConfigUrl(
+        globalSettings.PUBLIC_BUCKET_URL,
+        tenantId,
+        eventId
+    )
 
     // Set up tenant and event in AuthContext on initial load.
     // It is needed to fetch the election event config file from S3
@@ -316,7 +269,7 @@ const App = () => {
                 sessionStorage.removeItem(key)
             }
         }
-        if (isAuthenticated || isPublicPage) {
+        if (isAuthenticated) {
             return
         }
 
@@ -337,20 +290,13 @@ const App = () => {
         return () => {
             active = false
         }
-    }, [
-        isAuthenticated,
-        isPublicPage,
-        globalSettings.DISABLE_AUTH,
-        navigate,
-        tenantId,
-        setupTenantEvent,
-    ])
+    }, [isAuthenticated, globalSettings.DISABLE_AUTH, navigate, tenantId, setupTenantEvent])
 
     // Event routes always end in a login. Until it completes, the voter may be
     // bounced through the identity provider several times, so show one page
     // without the default header, footer or colours across those loads, and
     // keep it until the event's own presentation has been looked up.
-    const awaitingLogin = !globalSettings.DISABLE_AUTH && !isAuthenticated && !isPublicPage
+    const awaitingLogin = !globalSettings.DISABLE_AUTH && !isAuthenticated
     if (awaitingLogin && authInitFailed) {
         throw new VotingPortalError(VotingPortalErrorType.INTERNAL_ERROR)
     }
@@ -370,40 +316,18 @@ const App = () => {
         )
     }
 
-    const pageContent = (
-        <PageBanner
-            marginBottom="auto"
-            sx={{display: "flex", position: "relative", flex: 1}}
-            className="main"
-            component="main"
-            id="main-content"
-            tabIndex={-1}
-        >
-            <WatermarkBackground />
-            <Outlet />
-        </PageBanner>
-    )
-
     return (
         <EventStyles className={eventStylesClassName(presentation)} customCss={customCss}>
             <StyledApp className="voting-portal app-root">
                 <ScrollRestoration />
-                <nav className="skip-navigation" aria-label={t("a11y.skipToContent")}>
-                    <a className="skip-link" href="#main-content">
-                        {t("a11y.skipToContent")}
-                    </a>
-                </nav>
-                {isPublicPage ? (
-                    <>
-                        <HeaderWithContext isPublicPage />
-                        {pageContent}
-                    </>
-                ) : (
-                    <ApolloWrapper>
-                        <HeaderWithContext isPublicPage={false} />
-                        {pageContent}
-                    </ApolloWrapper>
-                )}
+                <SkipNavigation />
+                <ApolloWrapper>
+                    <HeaderWithContext />
+                    <MainContent>
+                        <WatermarkBackground />
+                        <Outlet />
+                    </MainContent>
+                </ApolloWrapper>
                 {showFooter && <Footer />}
             </StyledApp>
         </EventStyles>

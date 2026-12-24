@@ -14,7 +14,6 @@ import Footer from "./Footer/Footer"
 import Version from "./Version/Version"
 import theme from "../services/theme"
 
-jest.mock("./LinkBehavior/LinkBehavior", () => "a")
 jest.mock("@sequentech/ui-core", () => ({isUndefined: (value: unknown) => value === undefined}), {
     virtual: true,
 })

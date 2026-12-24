@@ -5,6 +5,7 @@
 package sequent.keycloak.idp_attribute_mapper;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,12 +23,20 @@ public final class MapperSettings {
   public static final String SEPARATOR = "separator";
   public static final String CASE = "case";
   public static final String LOOKUP_TABLE = "lookup.table";
+  public static final String LOOKUP_TABLE_NAME = "lookup.table.name";
   public static final String TARGET = "target";
   public static final String TARGET_ATTRIBUTE = "target.attribute";
   public static final String ON_MISS = "on.miss";
   public static final String DEFAULT_VALUE = "default.value";
 
   public static final String DEFAULT_SEPARATOR = ":";
+
+  /**
+   * Realm attributes with this prefix hold named lookup tables. Must match {@code
+   * LOOKUP_TABLE_ATTRIBUTE_PREFIX} in sequent-core, which keeps the generic realm attribute editor
+   * away from them.
+   */
+  public static final String LOOKUP_TABLE_ATTRIBUTE_PREFIX = "idp-lookup-table.";
 
   /** Source name for the SAML subject NameID. */
   public static final String SOURCE_NAME_ID = "$nameid";
@@ -123,6 +132,36 @@ public final class MapperSettings {
           "Policy DEFAULT can't be used with target USERNAME: every unresolved user would share"
               + " one username");
     }
+  }
+
+  /** Realm attribute with the mapper's table, or {@code null} when it isn't kept in the realm. */
+  static String lookupTableAttribute(Map<String, String> config) {
+    String name = config.get(LOOKUP_TABLE_NAME);
+    return name == null || name.isBlank() ? null : LOOKUP_TABLE_ATTRIBUTE_PREFIX + name.strip();
+  }
+
+  /**
+   * Parses a mapper configuration whose table may be kept in the realm.
+   *
+   * @param realmTable value of {@link #lookupTableAttribute}, ignored when the mapper names no
+   *     table
+   * @throws IllegalArgumentException when the configuration is invalid
+   */
+  static MapperSettings parse(Map<String, String> config, String realmTable) {
+    String attribute = lookupTableAttribute(config);
+    if (attribute == null) {
+      return parse(config);
+    }
+    String inline = config.get(LOOKUP_TABLE);
+    if (inline != null && !inline.isBlank()) {
+      throw new IllegalArgumentException("Set either a lookup table or a table name, not both");
+    }
+    if (realmTable == null || realmTable.isBlank()) {
+      throw new IllegalArgumentException("Realm attribute " + attribute + " holds no lookup table");
+    }
+    Map<String, String> effective = new HashMap<>(config);
+    effective.put(LOOKUP_TABLE, realmTable);
+    return new MapperSettings(effective);
   }
 
   /**
