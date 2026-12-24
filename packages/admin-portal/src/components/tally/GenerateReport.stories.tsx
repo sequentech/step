@@ -90,7 +90,7 @@ export const Populated: Story = {
 }
 
 export const GeneratedReportIsDownloaded: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement, args}) => {
         await userEvent.click(within(canvasElement).getByRole("menuitem", {name: itemLabel}))
         expect(args.handleClose).toHaveBeenCalledTimes(1)
@@ -120,7 +120,6 @@ export const GeneratedReportIsDownloaded: Story = {
 }
 
 export const ServiceFailureMarksTheTaskFailed: Story = {
-    parameters: taskWidgetDefects("FAILED"),
     beforeEach: () => {
         service = "failure"
     },

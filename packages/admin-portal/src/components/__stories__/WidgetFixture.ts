@@ -39,6 +39,7 @@ export function taskRecord(
         start_at: FIXED_TIME,
         end_at: finished ? "2026-01-15T12:00:09Z" : null,
         logs: taskLogs,
+        progress: null,
         annotations: finished ? {document_id: DOCUMENT_ID} : {},
         labels: {},
         ...overrides,

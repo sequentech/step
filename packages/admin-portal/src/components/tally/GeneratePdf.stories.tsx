@@ -97,7 +97,7 @@ export const Populated: Story = {
 }
 
 export const RenderedPdfIsDownloaded: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement, args}) => {
         await userEvent.click(within(canvasElement).getByRole("menuitem", {name: pdfLabel}))
         expect(args.handleClose).toHaveBeenCalledTimes(1)
@@ -123,7 +123,7 @@ export const AllAreasSourceIsConverted: Story = {
         documentTypeToConvertFrom: EExportFormat.ALL_AREAS_HTML,
         label: "Export All Areas Results in PDF format for 'Council'",
     },
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         await userEvent.click(
             within(canvasElement).getByRole("menuitem", {
@@ -139,7 +139,6 @@ export const AllAreasSourceIsConverted: Story = {
 }
 
 export const MissingPdfMarksTheTaskFailed: Story = {
-    parameters: taskWidgetDefects("FAILED"),
     beforeEach: () => {
         service = "no-document"
     },
@@ -152,7 +151,6 @@ export const MissingPdfMarksTheTaskFailed: Story = {
 }
 
 export const RenderFailureMarksTheTaskFailed: Story = {
-    parameters: taskWidgetDefects("FAILED"),
     beforeEach: () => {
         service = "failure"
     },

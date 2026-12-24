@@ -104,15 +104,12 @@ const listDefects = {
     a11y: ["aria-prohibited-attr", "label"],
 }
 
-/** The list's defects, and those of the task widget a generation opens. */
-const withTaskWidget = (status: "SUCCESS" | "FAILED") => {
-    const {expectedFailure} = taskWidgetDefects(status)
-    return {
-        expectedFailure: {
-            reason: `${listDefects.reason} ${expectedFailure.reason}`,
-            a11y: [...listDefects.a11y, ...expectedFailure.a11y],
-        },
-    }
+/** The list's defects, and the one of the widget of a finished generation. */
+const withTaskWidget = {
+    expectedFailure: {
+        reason: `${listDefects.reason} ${taskWidgetDefects.expectedFailure.reason}`,
+        a11y: [...listDefects.a11y, ...taskWidgetDefects.expectedFailure.a11y],
+    },
 }
 
 /** The report drawer is modal and hides the list; it has no accessible name. */
@@ -430,7 +427,7 @@ export const CancelADeletion: Story = {
 }
 
 export const GenerateAReport: Story = {
-    parameters: withTaskWidget("SUCCESS"),
+    parameters: withTaskWidget,
     play: async ({canvasElement}) => {
         await chooseAction(canvasElement, "Activity Logs", "Generate")
         await waitFor(() =>
@@ -479,7 +476,6 @@ export const PreviewAnEncryptedReport: Story = {
 
 export const GenerationFailure: Story = {
     args: {generationFails: true},
-    parameters: withTaskWidget("FAILED"),
     play: async ({canvasElement}) => {
         await chooseAction(canvasElement, "Activity Logs", "Generate")
         await expect(await within(document.body).findByText("FAILED")).toBeVisible()

@@ -308,7 +308,7 @@ export const CancelledDownloadRequestsNothing: Story = {
 }
 
 export const TransmissionReportIsGeneratedAndDownloaded: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         const menu = await openMenu(canvasElement)
         await userEvent.click(menu.getByRole("menuitem", {name: label("transmissionReportTitle")}))
@@ -339,7 +339,6 @@ export const TransmissionReportIsGeneratedAndDownloaded: Story = {
 }
 
 export const TransmissionReportFailureShowsTheFailedTask: Story = {
-    parameters: taskWidgetDefects("FAILED"),
     beforeEach: () => {
         reportFails = true
     },

@@ -108,7 +108,7 @@ export const Closed: Story = {
 }
 
 export const ExportAnEventPublication: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         const dialog = await exportPublication(canvasElement)
         await waitFor(() =>
@@ -133,7 +133,7 @@ export const ExportAnEventPublication: Story = {
 
 export const ExportAnElectionPublication: Story = {
     args: {election: true},
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         const dialog = await exportPublication(canvasElement)
         await waitFor(() => expect(downloads).toHaveLength(1))
@@ -152,10 +152,8 @@ export const ExportFailure: Story = {
     args: {exportFails: true},
     parameters: {
         expectedFailure: {
-            reason:
-                "The task widgets' icon buttons have no accessible name and sit inside their " +
-                "accordion summary buttons, and each widget's details region has the same name.",
-            a11y: ["button-name", "landmark-unique", "nested-interactive"],
+            reason: "Each widget's log region has the same name.",
+            a11y: ["landmark-unique"],
         },
     },
     play: async ({canvasElement}) => {

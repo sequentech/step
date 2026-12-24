@@ -285,8 +285,8 @@ export const DeleteATrustee: Story = {
 export const ExportTheTrustees: Story = {
     parameters: {
         expectedFailure: {
-            reason: `${gridDefects.reason} ${taskWidgetDefects("SUCCESS").expectedFailure.reason}`,
-            a11y: [...gridDefects.a11y, "color-contrast", "nested-interactive"],
+            reason: `${gridDefects.reason} ${taskWidgetDefects.expectedFailure.reason}`,
+            a11y: [...gridDefects.a11y, ...taskWidgetDefects.expectedFailure.a11y],
         },
     },
     play: async ({canvasElement}) => {
@@ -324,12 +324,6 @@ export const ExportTheTrustees: Story = {
 
 export const ExportFailure: Story = {
     args: {exportFailure: true},
-    parameters: {
-        expectedFailure: {
-            reason: `${gridDefects.reason} ${taskWidgetDefects("FAILED").expectedFailure.reason}`,
-            a11y: [...gridDefects.a11y, "nested-interactive"],
-        },
-    },
     play: async ({canvasElement}) => {
         await trusteeRow(canvasElement, "trustee1")
         await userEvent.click(button(canvasElement, "common.label.export") as HTMLElement)

@@ -196,7 +196,7 @@ export const Populated: Story = {
 }
 
 export const PublishSelectedContests: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await userEvent.click(canvas.getByRole("checkbox", {name: DEPUTY_LABEL}))
@@ -238,10 +238,8 @@ export const PublicationServiceWarning: Story = {
     args: {service: "warning"},
     parameters: {
         expectedFailure: {
-            reason:
-                taskWidgetDefects("FAILED").expectedFailure.reason +
-                " The warning notification has white text on the warning orange.",
-            a11y: ["button-name", "color-contrast", "nested-interactive"],
+            reason: "The warning notification has white text on the warning orange.",
+            a11y: ["color-contrast"],
         },
     },
     play: async ({canvasElement}) => {
