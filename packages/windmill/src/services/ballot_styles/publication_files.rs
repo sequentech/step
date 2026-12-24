@@ -24,6 +24,7 @@ use uuid::Uuid;
 use super::ballot_style::{ElectionEventConfig, EVENT_CONFIG_FILE_NAME};
 use crate::postgres::{ballot_publication::lock_publication_event, document::insert_document};
 use crate::services::pg_lock::PgLock;
+use crate::services::task_progress::{format_amount, ProgressMessage, TaskProgressReporter};
 
 pub const FILES_ANNOTATION: &str = "ballot_files_v1";
 pub const GENERATION_LEASE_SECONDS: i64 = 300;
@@ -32,6 +33,9 @@ const STYLE_PAGE_SIZE: i64 = 64;
 /// Objects uploaded at once. Each upload is a network round trip, so a large
 /// publication (thousands of areas) is bound by this, not by bandwidth.
 const UPLOAD_CONCURRENCY: usize = 32;
+/// Building the ballots takes the generation up to this percentage, and
+/// uploading them the rest.
+pub(crate) const BUILDING_END_PERCENTAGE: u8 = 30;
 
 pub struct PublicationData {
     pub(crate) event: Value,
@@ -306,9 +310,16 @@ where
     Ok(())
 }
 
-async fn upload_batch(client: &Client, bucket: &str, objects: Vec<(String, Value)>) -> Result<()> {
+async fn upload_batch(
+    client: &Client,
+    bucket: &str,
+    objects: Vec<(String, Value)>,
+    progress: &TaskProgressReporter,
+) -> Result<()> {
     upload_all(objects, |key, value| async move {
-        upload(client, bucket, &key, &value).await
+        upload(client, bucket, &key, &value).await?;
+        progress.advance(1);
+        Ok(())
     })
     .await
 }
@@ -321,6 +332,7 @@ pub async fn prepare_publication_files(
     publication: &str,
     lease: &PgLock,
     mut data: PublicationData,
+    progress: &TaskProgressReporter,
 ) -> Result<()> {
     let tenant_id = Uuid::parse_str(tenant)?;
     let event_id = Uuid::parse_str(event)?;
@@ -330,6 +342,26 @@ pub async fn prepare_publication_files(
         format!("tenant-{tenant_id}/event-{event_id}/publication-{publication_id}/{attempt}");
     let bucket = get_private_bucket()?;
     let client = get_shared_s3_client(S3Endpoint::Server).await?;
+    let ballots = u64::try_from(data.style_count)?;
+    // One object for each election, two for each ballot, and the event.
+    let files = data.elections.len() as u64 + 2 * ballots + 1;
+    progress.log(format!(
+        "Built {}",
+        format_amount(ballots, "ballot", "ballots")
+    ));
+    progress.phase(
+        ProgressMessage {
+            key: "ballotPublication.uploading",
+            text: "Uploading ballot files",
+            unit: "files",
+            log: format!(
+                "Uploading {}",
+                format_amount(files, "ballot file", "ballot files")
+            ),
+        },
+        BUILDING_END_PERCENTAGE..=100,
+        Some(files),
+    );
     heartbeat(pool, lease).await?;
     for elections in data.elections.chunks(STYLE_PAGE_SIZE as usize) {
         heartbeat(pool, lease).await?;
@@ -338,7 +370,7 @@ pub async fn prepare_publication_files(
             let id = data["id"].as_str().context("Missing election id")?;
             objects.push((format!("{root}/election-{id}.json"), data.clone()));
         }
-        upload_batch(&client, &bucket, objects).await?;
+        upload_batch(&client, &bucket, objects, progress).await?;
     }
     let mut cursor: Option<Uuid> = None;
     let mut shared_presentation: Option<(String, Value)> = None;
@@ -376,7 +408,7 @@ pub async fn prepare_publication_files(
             cursor = Some(id);
             styles_read += 1;
         }
-        upload_batch(&client, &bucket, objects).await?;
+        upload_batch(&client, &bucket, objects, progress).await?;
     }
     if styles_read != data.style_count {
         bail!("Ballot styles changed during publication upload");
@@ -384,6 +416,7 @@ pub async fn prepare_publication_files(
     data.event["ballot_eml_presentation"] =
         Value::String(shared_presentation.map(|(raw, _)| raw).unwrap_or_default());
     upload(&client, &bucket, &format!("{root}/event.json"), &data.event).await?;
+    progress.advance(1);
     heartbeat(pool, lease).await?;
 
     let mut db = pool.get().await?;

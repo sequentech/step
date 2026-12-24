@@ -246,6 +246,7 @@ const galegoTranslation: TranslationType = {
                 name: "Nome da tarefa",
                 type: "Tipo",
                 execution_status: "Estado",
+                progress: "Progreso",
                 start_at: "Hora de inicio",
                 end_at: "Hora de fin",
                 executed_by_user: "Executado por",
@@ -254,6 +255,12 @@ const galegoTranslation: TranslationType = {
                 logs: "Rexistros",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Aplicar parche de reconciliación",
+                CREATE_BALLOT_RECEIPT: "Crear xustificante de papeleta",
+                GENERATE_BALLOT_PUBLICATION: "Xerar publicación de papeletas",
+                GENERATE_RECONCILIATION_PATCHES: "Xerar parches de reconciliación",
+                GENERATE_TEMPLATE: "Xerar modelo",
+                IMPORT_APPLICATION: "Importar solicitudes",
                 DELETE_TENANT: "Eliminar organización",
                 PUBLISH_BALLOT: "Publicar papeleta",
                 VOTER_INFORMATION_LETTER: "Carta de información para o votante",
@@ -297,9 +304,37 @@ const galegoTranslation: TranslationType = {
                 guidance:
                     "O contrasinal só se carga despois de escoller Amosar o contrasinal. Unha vez cargado, aparecerá aquí un campo de só lectura coa opción de copiar.",
             },
+            progress: {
+                unreported: "Esta tarefa non informa do seu progreso",
+                ofTotal: "{{done}} de {{total}}",
+                ofTotalWithUnit: "{{done}} de {{total}} {{unit}}",
+                soFar: "{{done}} ata agora",
+                soFarWithUnit: "{{done}} {{unit}} ata agora",
+                stale_one: "sen novidades desde hai {{count}} minuto",
+                stale_other: "sen novidades desde hai {{count}} minutos",
+                updatedSeconds_one: "Actualizado hai {{count}} segundo",
+                updatedSeconds_other: "Actualizado hai {{count}} segundos",
+                updatedMinutes_one: "Actualizado hai {{count}} minuto",
+                updatedMinutes_other: "Actualizado hai {{count}} minutos",
+                units: {
+                    areas: "áreas",
+                    files: "ficheiros",
+                    voters: "votantes",
+                },
+                ballotPublication: {
+                    building: "Creando papeletas",
+                    uploading: "Subindo ficheiros de papeletas",
+                },
+                importVoters: {
+                    creating: "Creando votantes",
+                    optimizing: "Optimizando a base de datos",
+                },
+            },
             widget: {
                 taskTitle: "Tarefa: {{title}}",
                 viewTask: "Ver Tarefa",
+                showLogs: "Mostrar rexistros",
+                hideLogs: "Agochar rexistros",
                 downloadDocument: "Descargar Archivo",
             },
             exportTasksExecution: {
@@ -2518,7 +2553,27 @@ const galegoTranslation: TranslationType = {
                 viewChange: "Ver Publicación",
                 history: "Historial de Publicacións",
             },
+            history: {
+                status: "Estado",
+                notPublished: "Sen publicar",
+                published: "Publicada",
+                replaced: "Substituída",
+                failed: "Fallida",
+                notGenerated: "Sen xerar",
+                failedReason: "Non se puideron xerar as papeletas.",
+                publishThese: "Publicar estes cambios",
+            },
+            review: {
+                leaveAndPublish:
+                    "Podes saír desta páxina. A tarefa seguirá en marcha e poderás publicar o resultado máis tarde desde {{history}}.",
+                leave: "Podes saír desta páxina. A tarefa seguirá en marcha.",
+                created: "Creada o {{date}}. Os cambios posteriores non están incluídos.",
+                regenerate: "Para incluílos, selecciona {{action}}.",
+                notGenerated:
+                    "As papeletas desta publicación non se xeraron, así que non hai cambios que amosar.",
+            },
             action: {
+                chooseColumns: "Elixir as columnas que se amosan",
                 generateInitializationReport: "Xerar Informe de Inicialización",
                 startVotingPeriod: "Iniciar Votación",
                 startKioskVoting: "Iniciar Votación en Quiosco",

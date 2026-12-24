@@ -4,7 +4,7 @@
 
 import React, {ReactElement, useState, useContext, useEffect, useCallback} from "react"
 import {useTranslation} from "react-i18next"
-import {Visibility, Preview} from "@mui/icons-material"
+import {Visibility, Preview, Publish} from "@mui/icons-material"
 import {IconButton, Dialog} from "@sequentech/ui-essentials"
 import {Box, Typography, Button, DialogContent, DialogActions} from "@mui/material"
 import {faPlus} from "@fortawesome/free-solid-svg-icons"
@@ -13,12 +13,14 @@ import {EPublishActions} from "@/types/publishActions"
 import {
     List,
     TextField,
+    DateField,
+    FunctionField,
     Identifier,
     TextInput,
     BooleanInput,
-    BooleanField,
     DatagridConfigurable,
     WrapperField,
+    useListContext,
 } from "react-admin"
 
 import {ElectionEventStatus, PublishStatus} from "./EPublishStatus"
@@ -29,10 +31,15 @@ import {ResourceListStyles} from "@/components/styles/ResourceListStyles"
 import {Action, ActionsColumn} from "@/components/ActionButons"
 import {ResetFilters} from "@/components/ResetFilters"
 import {AuthContext} from "@/providers/AuthContextProvider"
-import {VotingStatusChannel} from "@/gql/graphql"
+import {Sequent_Backend_Ballot_Publication, VotingStatusChannel} from "@/gql/graphql"
 import {IElectionPresentation, IElectionStatus, IChannelButtonInfo} from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
+import {EPublicationStatus, hasBallots} from "@/services/publicationStatus"
+import {DATE_TIME_FORMAT} from "@/services/dateTimeFormat"
+import {PublicationStatusCell} from "./PublicationStatusCell"
+import {getPublishTabUrl} from "./publishReauth"
+import {usePublicationTasks} from "./usePublicationTasks"
 
 const OMIT_FIELDS: string[] = []
 
@@ -40,6 +47,107 @@ const filters: Array<ReactElement> = [
     <TextInput source="id" key={0} />,
     <BooleanInput source="is_generated" key={1} />,
 ]
+
+interface PublishHistoryProps {
+    electionEventId: number | string | undefined
+    /** Opens a publication to look at it */
+    onView: (id: Identifier) => void
+    /** Opens a publication whose ballots are being generated, to publish it once they are ready */
+    onFollow: (id: Identifier) => void
+    /** Opens a publication that is ready, to publish it */
+    onReview: (id: Identifier) => void
+    onPreview: (id: Identifier) => void
+}
+
+export const PublishHistory: React.FC<PublishHistoryProps> = ({
+    electionEventId,
+    onView,
+    onFollow,
+    onReview,
+    onPreview,
+}) => {
+    const {t, i18n} = useTranslation()
+    const {canWritePublish, canPublishChanges, showPublishPreview, showPublishView} =
+        usePublishPermissions()
+    const canPublish = canWritePublish && canPublishChanges
+    const {data, refetch} = useListContext<Sequent_Backend_Ballot_Publication>()
+    const {getTask, getStatus} = usePublicationTasks(electionEventId, data, refetch)
+
+    const isGenerating = (publication: unknown) =>
+        getStatus(publication as Sequent_Backend_Ballot_Publication) ===
+        EPublicationStatus.GENERATING
+
+    const actions: Action[] = [
+        {
+            key: "view",
+            label: String(t("publish.header.viewChange")),
+            icon: <Visibility className="publish-visibility-icon" />,
+            action: onView,
+            showAction: (_id, publication) =>
+                showPublishView && !(canPublish && isGenerating(publication)),
+        },
+        {
+            key: "follow",
+            label: String(t("publish.header.viewChange")),
+            icon: <Visibility className="publish-visibility-icon" />,
+            action: onFollow,
+            showAction: (_id, publication) =>
+                showPublishView && canPublish && isGenerating(publication),
+        },
+        {
+            key: "preview",
+            label: String(t("publish.preview.action")),
+            icon: <Preview className="publish-preview-icon" />,
+            action: onPreview,
+            showAction: (_id, publication) =>
+                showPublishPreview && hasBallots(publication as Sequent_Backend_Ballot_Publication),
+        },
+        {
+            key: "publish",
+            label: String(t("publish.history.publishThese")),
+            icon: <Publish className="publish-publish-icon" />,
+            action: onReview,
+            showAction: (_id, publication) =>
+                canPublish &&
+                getStatus(publication as Sequent_Backend_Ballot_Publication) ===
+                    EPublicationStatus.NOT_PUBLISHED,
+        },
+    ]
+
+    return (
+        <DatagridConfigurable
+            header={ThreeStateDatagridHeader}
+            omit={OMIT_FIELDS}
+            bulkActionButtons={false}
+        >
+            <TextField source="id" />
+            <FunctionField<Sequent_Backend_Ballot_Publication>
+                label={String(t("publish.history.status"))}
+                render={(publication) => (
+                    <PublicationStatusCell
+                        status={getStatus(publication)}
+                        task={getTask(publication)}
+                    />
+                )}
+            />
+            <DateField
+                source="published_at"
+                showTime
+                locales={i18n.language}
+                options={DATE_TIME_FORMAT}
+            />
+            <DateField
+                source="created_at"
+                showTime
+                locales={i18n.language}
+                options={DATE_TIME_FORMAT}
+            />
+            <WrapperField label={String(t("common.label.actions"))}>
+                <ActionsColumn actions={actions} />
+            </WrapperField>
+        </DatagridConfigurable>
+    )
+}
 
 type TPublishList = {
     status: PublishStatus
@@ -57,9 +165,7 @@ type TPublishList = {
     publishType: EPublishType.Election | EPublishType.Event
     onGenerate: () => void
     onChangeStatus: (status: ElectionEventStatus, votingChannel?: VotingStatusChannel[]) => void
-    setBallotPublicationId: (id: string | Identifier) => void
-    onPreview: (id: string | Identifier) => void
-}
+} & Omit<PublishHistoryProps, "electionEventId">
 
 export const PublishList: React.FC<TPublishList> = ({
     status,
@@ -75,15 +181,16 @@ export const PublishList: React.FC<TPublishList> = ({
     changingStatus,
     onGenerate = () => null,
     onChangeStatus = () => null,
-    setBallotPublicationId = () => null,
-    onPreview = () => null,
+    onView,
+    onFollow,
+    onReview,
+    onPreview,
 }) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
 
-    const {canReadPublish, canPublishCreate, showPublishPreview, showPublishView} =
-        usePublishPermissions()
+    const {canReadPublish, canPublishCreate} = usePublishPermissions()
 
     /**
      * Specific Handler for "Publish Changes" Button: Incorporates
@@ -92,18 +199,8 @@ export const PublishList: React.FC<TPublishList> = ({
     const handlePublish = async () => {
         try {
             if (!isGoldUser()) {
-                const baseUrl = new URL(window.location.href)
-                if (publishType === EPublishType.Event) {
-                    const electionEventPublishTabIndex = localStorage.getItem(
-                        "electionEventPublishTabIndex"
-                    )
-                    baseUrl.searchParams.set("tabIndex", electionEventPublishTabIndex ?? "8")
-                } else {
-                    const electionPublishTabIndex = localStorage.getItem("electionPublishTabIndex")
-                    baseUrl.searchParams.set("tabIndex", electionPublishTabIndex ?? "4")
-                }
                 sessionStorage.setItem(EPublishActions.PENDING_PUBLISH_ACTION, "true")
-                await reauthWithGold(baseUrl.toString())
+                await reauthWithGold(getPublishTabUrl(publishType))
             } else {
                 onGenerate()
             }
@@ -130,19 +227,6 @@ export const PublishList: React.FC<TPublishList> = ({
             )}
         </ResourceListStyles.EmptyBox>
     )
-
-    const actions: Action[] = [
-        {
-            icon: <Visibility className="publish-visibility-icon" />,
-            action: setBallotPublicationId,
-            showAction: () => showPublishView,
-        },
-        {
-            icon: <Preview className="publish-preview-icon" />,
-            action: onPreview,
-            showAction: () => showPublishPreview,
-        },
-    ]
 
     if (!canReadPublish) {
         return <Empty />
@@ -186,19 +270,13 @@ export const PublishList: React.FC<TPublishList> = ({
             >
                 <ResetFilters />
                 <HeaderTitle title={"publish.header.history"} subtitle="" />
-                <DatagridConfigurable
-                    header={ThreeStateDatagridHeader}
-                    omit={OMIT_FIELDS}
-                    bulkActionButtons={false}
-                >
-                    <TextField source="id" />
-                    <BooleanField source="is_generated" />
-                    <TextField source="published_at" />
-                    <TextField source="created_at" />
-                    <WrapperField label={String(t("common.label.actions"))}>
-                        <ActionsColumn actions={actions} />
-                    </WrapperField>
-                </DatagridConfigurable>
+                <PublishHistory
+                    electionEventId={electionEventId}
+                    onView={onView}
+                    onFollow={onFollow}
+                    onReview={onReview}
+                    onPreview={onPreview}
+                />
             </List>
         </Box>
     )

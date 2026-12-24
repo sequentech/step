@@ -247,6 +247,7 @@ const dutchTranslation: TranslationType = {
                 name: "Taaknaam",
                 type: "Type",
                 execution_status: "Status",
+                progress: "Voortgang",
                 start_at: "Starttijd",
                 end_at: "Eindtijd",
                 executed_by_user: "Uitgevoerd door",
@@ -255,6 +256,12 @@ const dutchTranslation: TranslationType = {
                 logs: "Logs",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Reconciliatiepatch toepassen",
+                CREATE_BALLOT_RECEIPT: "Stembewijs aanmaken",
+                GENERATE_BALLOT_PUBLICATION: "Publicatie stembiljetten genereren",
+                GENERATE_RECONCILIATION_PATCHES: "Reconciliatiepatches genereren",
+                GENERATE_TEMPLATE: "Sjabloon genereren",
+                IMPORT_APPLICATION: "Applicaties importeren",
                 DELETE_TENANT: "Tenant verwijderen",
                 PUBLISH_BALLOT: "Stembiljet publiceren",
                 VOTER_INFORMATION_LETTER: "Kiezersinformatiebrief",
@@ -298,9 +305,37 @@ const dutchTranslation: TranslationType = {
                 guidance:
                     "Het wachtwoord wordt pas geladen nadat u Wachtwoord tonen kiest. Daarna verschijnt hier een alleen-lezen veld met een kopieeroptie.",
             },
+            progress: {
+                unreported: "Deze taak meldt geen voortgang",
+                ofTotal: "{{done}} van {{total}}",
+                ofTotalWithUnit: "{{done}} van {{total}} {{unit}}",
+                soFar: "{{done}} tot nu toe",
+                soFarWithUnit: "{{done}} {{unit}} tot nu toe",
+                stale_one: "al {{count}} minuut geen update",
+                stale_other: "al {{count}} minuten geen update",
+                updatedSeconds_one: "{{count}} seconde geleden bijgewerkt",
+                updatedSeconds_other: "{{count}} seconden geleden bijgewerkt",
+                updatedMinutes_one: "{{count}} minuut geleden bijgewerkt",
+                updatedMinutes_other: "{{count}} minuten geleden bijgewerkt",
+                units: {
+                    areas: "gebieden",
+                    files: "bestanden",
+                    voters: "kiezers",
+                },
+                ballotPublication: {
+                    building: "Stembiljetten aanmaken",
+                    uploading: "Stembiljetbestanden uploaden",
+                },
+                importVoters: {
+                    creating: "Kiezers aanmaken",
+                    optimizing: "Database optimaliseren",
+                },
+            },
             widget: {
                 taskTitle: "Taak: {{title}}",
                 viewTask: "Taak Bekijken",
+                showLogs: "Logs tonen",
+                hideLogs: "Logs verbergen",
                 downloadDocument: "Bestand Downloaden",
             },
             exportTasksExecution: {
@@ -2515,7 +2550,27 @@ const dutchTranslation: TranslationType = {
                 viewChange: "Publicatie Bekijken",
                 history: "Publicatiegeschiedenis",
             },
+            history: {
+                status: "Status",
+                notPublished: "Niet gepubliceerd",
+                published: "Gepubliceerd",
+                replaced: "Vervangen",
+                failed: "Mislukt",
+                notGenerated: "Niet gegenereerd",
+                failedReason: "De stembiljetten konden niet worden gegenereerd.",
+                publishThese: "Deze wijzigingen publiceren",
+            },
+            review: {
+                leaveAndPublish:
+                    "U kunt deze pagina verlaten. De taak loopt door en u kunt het resultaat later publiceren vanuit {{history}}.",
+                leave: "U kunt deze pagina verlaten. De taak loopt door.",
+                created: "Aangemaakt op {{date}}. Latere wijzigingen zijn niet opgenomen.",
+                regenerate: "Selecteer {{action}} om ze op te nemen.",
+                notGenerated:
+                    "De stembiljetten van deze publicatie zijn niet gegenereerd, dus er zijn geen wijzigingen om te tonen.",
+            },
             action: {
+                chooseColumns: "Kies welke kolommen worden getoond",
                 generateInitializationReport: "Initialisatierapport Genereren",
                 startVotingPeriod: "Stemperiode Starten",
                 startKioskVoting: "Kioskstemmen Starten",

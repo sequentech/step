@@ -246,6 +246,7 @@ const spanishTranslation: TranslationType = {
                 name: "Nombre de la tarea",
                 type: "Tipo",
                 execution_status: "Estado",
+                progress: "Progreso",
                 start_at: "Hora de inicio",
                 end_at: "Hora de finalización",
                 executed_by_user: "Ejecutor",
@@ -254,6 +255,12 @@ const spanishTranslation: TranslationType = {
                 logs: "Registros",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Aplicar parche de reconciliación",
+                CREATE_BALLOT_RECEIPT: "Crear justificante de papeleta",
+                GENERATE_BALLOT_PUBLICATION: "Generar publicación de papeletas",
+                GENERATE_RECONCILIATION_PATCHES: "Generar parches de reconciliación",
+                GENERATE_TEMPLATE: "Generar plantilla",
+                IMPORT_APPLICATION: "Importar solicitudes",
                 DELETE_TENANT: "Eliminar organización",
                 PUBLISH_BALLOT: "Publicar papeleta",
                 VOTER_INFORMATION_LETTER: "Carta de información para el votante",
@@ -297,9 +304,37 @@ const spanishTranslation: TranslationType = {
                 guidance:
                     "La contraseña se carga únicamente después de elegir Mostrar contraseña. Una vez cargada, aparecerá aquí un campo de solo lectura con la opción de copiar.",
             },
+            progress: {
+                unreported: "Esta tarea no informa de su progreso",
+                ofTotal: "{{done}} de {{total}}",
+                ofTotalWithUnit: "{{done}} de {{total}} {{unit}}",
+                soFar: "{{done}} hasta ahora",
+                soFarWithUnit: "{{done}} {{unit}} hasta ahora",
+                stale_one: "sin novedades desde hace {{count}} minuto",
+                stale_other: "sin novedades desde hace {{count}} minutos",
+                updatedSeconds_one: "Actualizado hace {{count}} segundo",
+                updatedSeconds_other: "Actualizado hace {{count}} segundos",
+                updatedMinutes_one: "Actualizado hace {{count}} minuto",
+                updatedMinutes_other: "Actualizado hace {{count}} minutos",
+                units: {
+                    areas: "áreas",
+                    files: "archivos",
+                    voters: "votantes",
+                },
+                ballotPublication: {
+                    building: "Creando papeletas",
+                    uploading: "Subiendo archivos de papeletas",
+                },
+                importVoters: {
+                    creating: "Creando votantes",
+                    optimizing: "Optimizando la base de datos",
+                },
+            },
             widget: {
                 taskTitle: "Tarea: {{title}}",
                 viewTask: "Ver Tarea",
+                showLogs: "Mostrar registros",
+                hideLogs: "Ocultar registros",
                 downloadDocument: "Descargar Archivo",
             },
             exportTasksExecution: {
@@ -2523,7 +2558,27 @@ const spanishTranslation: TranslationType = {
                 viewChange: "Ver Publicación",
                 history: "Historico de Cambios",
             },
+            history: {
+                status: "Estado",
+                notPublished: "Sin publicar",
+                published: "Publicada",
+                replaced: "Reemplazada",
+                failed: "Fallida",
+                notGenerated: "Sin generar",
+                failedReason: "No se pudieron generar las papeletas.",
+                publishThese: "Publicar estos cambios",
+            },
+            review: {
+                leaveAndPublish:
+                    "Puedes salir de esta página. La tarea seguirá en marcha y podrás publicar el resultado más tarde desde {{history}}.",
+                leave: "Puedes salir de esta página. La tarea seguirá en marcha.",
+                created: "Creada el {{date}}. Los cambios posteriores no están incluidos.",
+                regenerate: "Para incluirlos, selecciona {{action}}.",
+                notGenerated:
+                    "Las papeletas de esta publicación no se generaron, así que no hay cambios que mostrar.",
+            },
             action: {
+                chooseColumns: "Elegir las columnas que se muestran",
                 generateInitializationReport: "Generar Informe de Inicialización",
                 startVotingPeriod: "Comenzar votación",
                 startKioskVoting: "Comenzar Votación en Quiosco",

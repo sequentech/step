@@ -214,6 +214,7 @@ const catalanTranslation: TranslationType = {
                 name: "Nom de la tasca",
                 type: "Tipus",
                 execution_status: "Estat",
+                progress: "Progrés",
                 start_at: "Hora d'inici",
                 end_at: "Hora de finalització",
                 executed_by_user: "Executor",
@@ -222,6 +223,12 @@ const catalanTranslation: TranslationType = {
                 logs: "Registres",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Aplicar pedaç de reconciliació",
+                CREATE_BALLOT_RECEIPT: "Crear justificant de papereta",
+                GENERATE_BALLOT_PUBLICATION: "Generar publicació de paperetes",
+                GENERATE_RECONCILIATION_PATCHES: "Generar pedaços de reconciliació",
+                GENERATE_TEMPLATE: "Generar plantilla",
+                IMPORT_APPLICATION: "Importar sol·licituds",
                 DELETE_TENANT: "Suprimir organització",
                 PUBLISH_BALLOT: "Publicar papereta",
                 VOTER_INFORMATION_LETTER: "Carta d'informació per al votant",
@@ -265,9 +272,37 @@ const catalanTranslation: TranslationType = {
                 guidance:
                     "La contrasenya només es carrega després de triar Mostra la contrasenya. Després de carregar-la, aquí apareix un camp de només lectura amb l'opció de copiar.",
             },
+            progress: {
+                unreported: "Aquesta tasca no informa del seu progrés",
+                ofTotal: "{{done}} de {{total}}",
+                ofTotalWithUnit: "{{done}} de {{total}} {{unit}}",
+                soFar: "{{done}} fins ara",
+                soFarWithUnit: "{{done}} {{unit}} fins ara",
+                stale_one: "sense novetats des de fa {{count}} minut",
+                stale_other: "sense novetats des de fa {{count}} minuts",
+                updatedSeconds_one: "Actualitzat fa {{count}} segon",
+                updatedSeconds_other: "Actualitzat fa {{count}} segons",
+                updatedMinutes_one: "Actualitzat fa {{count}} minut",
+                updatedMinutes_other: "Actualitzat fa {{count}} minuts",
+                units: {
+                    areas: "àrees",
+                    files: "fitxers",
+                    voters: "votants",
+                },
+                ballotPublication: {
+                    building: "Creant paperetes",
+                    uploading: "Pujant fitxers de paperetes",
+                },
+                importVoters: {
+                    creating: "Creant votants",
+                    optimizing: "Optimitzant la base de dades",
+                },
+            },
             widget: {
                 taskTitle: "Tasca: {{title}}",
                 viewTask: "Veure Tasca",
+                showLogs: "Mostrar registres",
+                hideLogs: "Amagar registres",
                 downloadDocument: "Descarregar Fitxer",
             },
             exportTasksExecution: {
@@ -2532,7 +2567,27 @@ const catalanTranslation: TranslationType = {
                 viewChange: "Veure Publicació",
                 history: "Històric de Canvis",
             },
+            history: {
+                status: "Estat",
+                notPublished: "Sense publicar",
+                published: "Publicada",
+                replaced: "Reemplaçada",
+                failed: "Fallida",
+                notGenerated: "Sense generar",
+                failedReason: "No s'han pogut generar les paperetes.",
+                publishThese: "Publicar aquests canvis",
+            },
+            review: {
+                leaveAndPublish:
+                    "Pots sortir d'aquesta pàgina. La tasca continuarà en marxa i podràs publicar el resultat més tard des de {{history}}.",
+                leave: "Pots sortir d'aquesta pàgina. La tasca continuarà en marxa.",
+                created: "Creada el {{date}}. Els canvis posteriors no hi estan inclosos.",
+                regenerate: "Per incloure'ls, selecciona {{action}}.",
+                notGenerated:
+                    "Les paperetes d'aquesta publicació no s'han generat, així que no hi ha canvis per mostrar.",
+            },
             action: {
+                chooseColumns: "Triar les columnes que es mostren",
                 generateInitializationReport: "Genera l'Informe d'Inicialització",
                 startVotingPeriod: "Començar el període de votació",
                 startKioskVoting: "Començar Votació al Quiosc",

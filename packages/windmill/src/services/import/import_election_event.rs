@@ -25,6 +25,7 @@ use crate::services::keycloak::read_realm_config_from_s3;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::reports::template_renderer::EReportEncryption;
 use crate::services::reports_vault::get_report_key_pair;
+use crate::services::task_progress::TaskProgressReporter;
 use crate::services::tasks_execution::update_fail;
 use crate::tasks::insert_election_event::CreateElectionEventInput;
 use crate::types::documents::ETallyDocuments;
@@ -1714,6 +1715,7 @@ async fn process_voters_file(
         may_write_secret_attributes,
         secret_write_initiator,
         privileges,
+        &TaskProgressReporter::disabled(),
     )
     .await
     .map_err(|err| anyhow!("Error importing users file: {err}"))?;

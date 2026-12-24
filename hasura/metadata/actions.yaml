@@ -929,6 +929,7 @@ actions:
           kind: synchronous
           handler: http://{{HARVEST_DOMAIN}}/get-ballot-publication-changes
           forward_client_headers: true
+          timeout: 300
           request_transform:
               body:
                   action: transform
@@ -1443,6 +1444,7 @@ actions:
           kind: synchronous
           handler: http://{{HARVEST_DOMAIN}}/publish-ballot
           forward_client_headers: true
+          timeout: 300
           request_transform:
               body:
                   action: transform
