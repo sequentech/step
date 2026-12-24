@@ -147,12 +147,12 @@ interface TransparentTableCellProps {
     isFailed?: boolean
 }
 
-export const TransparentTableCell = styled(TableCell)<TransparentTableCellProps>(
-    ({isFailed, theme}) => ({
-        padding: "8px 0",
-        fontSize: "14px",
-        letterSpacing: 0,
-        verticalAlign: "top",
-        color: isFailed ? "darkred" : "inherit",
-    })
-)
+export const TransparentTableCell = styled(TableCell, {
+    shouldForwardProp: (prop) => prop !== "isFailed",
+})<TransparentTableCellProps>(({isFailed}) => ({
+    padding: "8px 0",
+    fontSize: "14px",
+    letterSpacing: 0,
+    verticalAlign: "top",
+    color: isFailed ? "darkred" : "inherit",
+}))

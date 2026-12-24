@@ -36,7 +36,7 @@ import {IElectionPresentation, IElectionStatus, IChannelButtonInfo} from "@seque
 import {usePublishPermissions} from "./usePublishPermissions"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 import {AdminDateField} from "@/components/AdminDateTime"
-import {EPublicationStatus} from "@/services/publicationStatus"
+import {EPublicationStatus, hasBallots} from "@/services/publicationStatus"
 import {PublicationStatusCell} from "./PublicationStatusCell"
 import {getPublishTabUrl} from "./publishReauth"
 import {usePublicationTasks} from "./usePublicationTasks"
@@ -93,18 +93,6 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
     const isGenerating = (publication: unknown) =>
         getStatus(publication as Sequent_Backend_Ballot_Publication) ===
         EPublicationStatus.GENERATING
-    // Without ballots there is nothing to preview
-    const hasBallots = (publication: unknown) => {
-        const status = getStatus(publication as Sequent_Backend_Ballot_Publication)
-        return (
-            status !== undefined &&
-            ![
-                EPublicationStatus.GENERATING,
-                EPublicationStatus.FAILED,
-                EPublicationStatus.NOT_GENERATED,
-            ].includes(status)
-        )
-    }
 
     const actions: Action[] = [
         {
@@ -128,7 +116,8 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
             label: String(t("publish.preview.action")),
             icon: <Preview className="publish-preview-icon" />,
             action: onPreview,
-            showAction: (_id, publication) => showPublishPreview && hasBallots(publication),
+            showAction: (_id, publication) =>
+                showPublishPreview && hasBallots(publication as Sequent_Backend_Ballot_Publication),
         },
         {
             key: "publish",

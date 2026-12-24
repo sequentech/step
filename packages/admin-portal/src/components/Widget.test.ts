@@ -175,4 +175,33 @@ describe("Widget", () => {
         expect(screen.getByText("widget.logs")).toBeTruthy()
         expect(screen.getByRole("button", {name: "tasksScreen.widget.hideLogs"})).toBeTruthy()
     })
+
+    it("shows the latest log line, also when another one arrives", () => {
+        const height = jest
+            .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+            .mockImplementation(function (this: HTMLElement) {
+                return this.querySelectorAll("tr").length * 32
+            })
+        const log = {created_date: "2026-12-23T10:02:11Z", log_text: "Built 7,000 ballots"}
+        const running = {
+            type: ETasksExecution.GENERATE_BALLOT_PUBLICATION,
+            execution_status: ETaskExecutionStatus.IN_PROGRESS,
+        }
+        mockTask = {...running, logs: [log, log, log, log]}
+        const {container} = renderWidgets()
+        act(() => {
+            const {identifier} = store[0](ETasksExecution.GENERATE_BALLOT_PUBLICATION, undefined)
+            store[1](identifier, TASK_ID)
+        })
+
+        fireEvent.click(screen.getByRole("button", {name: "tasksScreen.widget.showLogs"}))
+        expect(container.querySelector(".logs-box")?.scrollTop).toBe(4 * 32)
+
+        mockTask = {...running, logs: [log, log, log, log, log]}
+        act(() => {
+            store[0](ETasksExecution.IMPORT_USERS, undefined)
+        })
+        expect(container.querySelector(".logs-box")?.scrollTop).toBe(5 * 32)
+        height.mockRestore()
+    })
 })
