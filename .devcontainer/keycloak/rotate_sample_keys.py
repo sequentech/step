@@ -20,6 +20,7 @@ KEYCLOAK_URL = os.environ["KEYCLOAK_URL"]
 CERTS = ["--bucket", os.environ["CERTS_BUCKET"], "--key", os.environ["CERTS_KEY"]]
 WAIT_SECONDS = 60  # Hasura reads certs.json again after 30 (max-age)
 KEY_PROVIDER = "org.keycloak.keys.KeyProvider"
+NEW_NAME = "replaces-"
 KEPT_SETTINGS = {"algorithm", "keySize", "secretSize", "active", "enabled"}
 SAMPLE_KEY_IDS = set(
     """
@@ -41,6 +42,10 @@ SAMPLE_KEY_IDS = set(
     36736402-40ea-4976-b0e9-4c79edb84c4b
     2415003f-1be8-4716-9b12-ffdf6014c05f
     96695f19-9df3-43a2-bc98-6822b74ff381
+    JrP_96087SH7CEVBKhO2pQBodfxfxvzGdjEW_dpKIPY
+    C_gsqDvz-JLkyHMgSwuQKq7McmJ-cNoG1kb7WEAw1AE
+    4bba96b4-87c0-4c6c-925c-0479797d440b
+    a005f0b8-746d-4526-829d-c0a764f20fdf
     """.split()
 )
 login = {"token": "", "renew_at": 0.0}
@@ -102,6 +107,28 @@ def edit_certs(edit):
     raise SystemExit("Could not update certs.json")
 
 
+def public_keys(path, new_names):
+    """Return a realm's public keys once Keycloak lists all the new keys.
+
+    Another Keycloak replica may answer before it knows about them.
+    """
+    for _ in range(30):
+        providers = admin(f"{path}/components?type={KEY_PROVIDER}")
+        names = {provider["id"]: provider["name"] for provider in providers}
+        keys = admin(path + "/keys")["keys"]
+        listed = {names.get(key["providerId"]) for key in keys}
+        needed = {
+            key["kid"]
+            for key in keys
+            if key.get("publicKey") and key["status"] != "DISABLED"
+        }
+        certs = request(f"/realms{path}/protocol/openid-connect/certs")["keys"]
+        if new_names <= listed and needed <= {key["kid"] for key in certs}:
+            return certs
+        time.sleep(2)
+    raise SystemExit(f"{path}: Keycloak doesn't list the new keys. Deleted nothing")
+
+
 def replace_sample_keys():
     """Replace every sample key. Return whether there was anything to do."""
     old_keys = []
@@ -113,13 +140,15 @@ def replace_sample_keys():
             for key in admin(path + "/keys")["keys"]
             if key.get("kid") in SAMPLE_KEY_IDS
         }
-        if not sample_ids:
-            continue
         providers = admin(f"{path}/components?type={KEY_PROVIDER}")
         names = {provider["name"] for provider in providers}
+        new_names = {name for name in names if name.startswith(NEW_NAME)}
+        new_names |= {NEW_NAME + sample_id for sample_id in sample_ids}
+        if not new_names:
+            continue
         for old in [p for p in providers if p["id"] in sample_ids]:
             old_keys.append(f"{path}/components/{old['id']}")
-            name = "replaces-" + old["id"]
+            name = NEW_NAME + old["id"]
             if name in names:
                 continue
             print(f"{realm}: creating a new {old['providerId']} key", flush=True)
@@ -129,15 +158,16 @@ def replace_sample_keys():
             new = {k: old[k] for k in ("providerId", "providerType", "parentId")}
             new.update(name=name, config={**config, "priority": [str(priority)]})
             admin(path + "/components", new)
-        new_certs += request(f"/realms{path}/protocol/openid-connect/certs")["keys"]
+        new_certs += public_keys(path, new_names)
 
     def with_new_certs(keys):
         known = {key["kid"] for key in keys} | SAMPLE_KEY_IDS
         return keys + [key for key in new_certs if key["kid"] not in known]
 
+    # Checked on every run, so it can't finish while a new key is unpublished.
+    published = edit_certs(with_new_certs)
     if old_keys:
-        print("Publishing the new public keys", flush=True)
-        edit_certs(with_new_certs)
+        print("Published the new public keys", flush=True)
         time.sleep(WAIT_SECONDS)
         while edit_certs(with_new_certs):  # overwritten meanwhile
             time.sleep(WAIT_SECONDS)
@@ -145,7 +175,7 @@ def replace_sample_keys():
         for old_key in old_keys:
             admin(old_key, method="DELETE")
     cleaned = edit_certs(lambda ks: [k for k in ks if k["kid"] not in SAMPLE_KEY_IDS])
-    return bool(old_keys) or cleaned
+    return bool(old_keys) or published or cleaned
 
 
 while replace_sample_keys():
