@@ -25,6 +25,7 @@ const mockPollInterval = jest.fn()
 const mockRecord = {id: "event", status: {}, presentation: {}}
 const mockT = (key: string) => key
 let mockIsGold = false
+let mockIsTaskLoading = false
 let mockPublication: IMockPublication | undefined
 let mockTasks: Array<{id: string; execution_status: string; logs?: Array<{log_text: string}>}> = []
 
@@ -44,6 +45,7 @@ jest.mock("@apollo/client", () => ({
     ) => {
         mockPollInterval(options.pollInterval)
         return {
+            loading: mockIsTaskLoading,
             data: options.skip
                 ? undefined
                 : {
@@ -144,6 +146,8 @@ const element = (extra = {}) => React.createElement(Publish, {...props, ...extra
 const click = (text: string) => act(async () => fireEvent.click(screen.getByText(text)))
 const pending = () => screen.getByTestId("pending").textContent
 const changes = () => screen.getByTestId("changes").textContent
+const generatedNotices = () =>
+    mockNotify.mock.calls.filter(([message]) => message === "publish.notifications.generated")
 const storeReview = (review: object) =>
     sessionStorage.setItem(EPublishActions.PENDING_PUBLISH_REVIEW, JSON.stringify(review))
 
@@ -151,6 +155,7 @@ beforeEach(() => {
     jest.clearAllMocks()
     sessionStorage.clear()
     mockIsGold = false
+    mockIsTaskLoading = false
     mockPublication = {id: "saved", is_generated: true}
     mockTasks = []
     mockReauth.mockResolvedValue(undefined)
@@ -167,6 +172,8 @@ describe("publishing a saved publication", () => {
         await click("Publish these changes")
         expect(screen.getByText("Review")).toBeTruthy()
         expect(changes()).toBe("after")
+        // Nothing was generated now
+        expect(mockNotify).not.toHaveBeenCalled()
         expect(mockPublish).not.toHaveBeenCalled()
         // The sign-in was recent when the review was opened, as when generating
         mockIsGold = false
@@ -262,12 +269,32 @@ describe("coming back while the ballots are being generated", () => {
         await act(async () => view.rerender(element()))
         expect(pending()).toBe("NONE")
         expect(changes()).toBe("after")
+        expect(generatedNotices()).toEqual([["publish.notifications.generated", {type: "success"}]])
 
         await click("Publish ballot")
         expect(mockPublish).not.toHaveBeenCalled()
         await click("Confirm")
         expect(mockReauth).toHaveBeenCalledTimes(1)
         expect(sessionStorage.getItem(EPublishActions.PENDING_PUBLISH_REVIEW)).toContain("saved")
+
+        // It was announced once, and opening it again generates nothing
+        await click("Back")
+        await click("Follow")
+        expect(changes()).toBe("after")
+        expect(generatedNotices()).toHaveLength(1)
+    })
+
+    it("doesn't announce ballots that were ready before the progress was seen", async () => {
+        // The answers are from the last visit, and the task ended since then
+        mockIsTaskLoading = true
+        const view = render(element())
+        await click("Follow")
+        mockIsTaskLoading = false
+        mockTasks = [{id: "saved-task", execution_status: "SUCCESS"}]
+        mockPublication = {id: "saved", is_generated: true}
+        await act(async () => view.rerender(element({showList: ""})))
+        expect(changes()).toBe("after")
+        expect(mockNotify).not.toHaveBeenCalled()
     })
 
     it("follows it read only for people who only look at it", async () => {
@@ -342,5 +369,11 @@ describe("coming back while the ballots are being generated", () => {
         mockTasks = [{id: "new-task", execution_status: "SUCCESS"}]
         await act(async () => view.rerender(element({showList: ""})))
         expect(mockPollInterval).toHaveBeenLastCalledWith(0)
+        expect(mockNotify).not.toHaveBeenCalled()
+
+        mockPublication = {id: "new", is_generated: true}
+        await act(async () => view.rerender(element()))
+        expect(changes()).toBe("after")
+        expect(generatedNotices()).toHaveLength(1)
     })
 })

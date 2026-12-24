@@ -122,6 +122,8 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         // its end was already handled, or it can't be found
         const [startedTaskId, setStartedTaskId] = useState<string | null>(null)
         const [finishedTaskId, setFinishedTaskId] = useState<string | null>(null)
+        // Whether a generation that was started here, or seen running, has not shown its ballots yet
+        const isAwaitingGeneration = useRef(false)
         const [publishError, setPublishError] = useState<string | null>(null)
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
@@ -248,6 +250,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         )
 
         const resetTask = () => {
+            isAwaitingGeneration.current = false
             setStartedTaskId(null)
             setFinishedTaskId(null)
         }
@@ -400,6 +403,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 setPublishError(null)
                 setGenerateData(null)
                 resetTask()
+                isAwaitingGeneration.current = true
                 setViewMode(ViewMode.Edit)
                 setPublicationStatus(PublishStatus.GeneratedLoading)
 
@@ -761,7 +765,14 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 setFinishedTaskId(taskId)
                 return
             }
-            if (!generationTask || isTaskRunning(generationTask.execution_status)) {
+            if (!generationTask) {
+                return
+            }
+            if (isTaskRunning(generationTask.execution_status)) {
+                // While loading, this may be an old answer about a task that already ended
+                if (!isTaskLoading) {
+                    isAwaitingGeneration.current = true
+                }
                 return
             }
             setFinishedTaskId(taskId)
@@ -780,7 +791,17 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     type: "error",
                 })
             }
-        }, [taskId, finishedTaskId, isTaskMissing, generationTask, viewMode, notify, t, refetch])
+        }, [
+            taskId,
+            finishedTaskId,
+            isTaskMissing,
+            isTaskLoading,
+            generationTask,
+            viewMode,
+            notify,
+            t,
+            refetch,
+        ])
 
         useEffect(() => {
             if (ballotPublicationId) {
@@ -792,11 +813,12 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             if (generateData) {
                 setPublicationStatus(PublishStatus.Generated)
 
-                if (!viewMode) {
+                if (viewMode === ViewMode.Edit && isAwaitingGeneration.current) {
                     notify(t("publish.notifications.generated"), {
                         type: "success",
                     })
                 }
+                isAwaitingGeneration.current = false
             }
         }, [t, notify, viewMode, generateData])
 
