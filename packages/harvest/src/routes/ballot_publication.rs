@@ -227,36 +227,29 @@ async fn generate_ballot_publication_response(
         .await
         .context("Failed to insert task execution record")
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
-    if let Err(error) = link_publication_to_task(
+    let linked = link_publication_to_task(
         &hasura_transaction,
         &ballot_publication,
         &task_execution,
     )
     .await
-    {
-        let message = format!(
-            "Failed to link the ballot publication to its task: {error:#}"
-        );
-        services
-            .ledger
-            .update_fail(&task_execution, &message)
+    .context("Failed to link the ballot publication to its task");
+    let sent = match linked {
+        Ok(()) => broker
+            .send_task(update_election_event_ballot_styles::new(
+                tenant_id.clone(),
+                input.election_event_id.clone(),
+                ballot_publication.id.clone(),
+                task_execution.clone(),
+            ))
             .await
-            .ok();
-        return Err((Status::InternalServerError, message));
-    }
-    let task = match broker
-        .send_task(update_election_event_ballot_styles::new(
-            tenant_id.clone(),
-            input.election_event_id.clone(),
-            ballot_publication.id.clone(),
-            task_execution.clone(),
-        ))
-        .await
-    {
+            .context("Failed to enqueue ballot style generation"),
+        Err(error) => Err(error),
+    };
+    let task = match sent {
         Ok(task) => task,
-        Err(err) => {
-            let message =
-                format!("Failed to enqueue ballot style generation: {err}");
+        Err(error) => {
+            let message = format!("{error:#}");
             services
                 .ledger
                 .update_fail(&task_execution, &message)
