@@ -11,9 +11,9 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::relay_configured_log_events;
 use crate::services::electoral_log_queue::{
-    drain_log_event_queue_until, identify_log_events, store_log_events, AmqpLogEventQueue,
-    BatchStoreStalled, BoardDelivery, DispatcherSettings, EventOutcome, LogEventPreparation,
-    LogEventStore, BATCH_STORE_LIMIT,
+    board_step, did_not_answer, drain_log_event_queue_until, identify_log_events, store_log_events,
+    AmqpLogEventQueue, BatchStoreStalled, BoardDelivery, DispatcherSettings, EventOutcome,
+    LogEventPreparation, LogEventStore, SkipStalledBoards, StalledBoards, BATCH_STORE_LIMIT,
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
 use crate::services::users::get_user_area_id;
@@ -494,7 +494,7 @@ impl LogEventStore for ElectoralLogBoards {
         board: &str,
         deliveries: Vec<BoardDelivery<ElectoralLogMessage>>,
     ) -> anyhow::Result<Vec<DeliveryReceipt>> {
-        let mut board_client = get_board_client().await?;
+        let mut board_client = board_step(board, get_board_client()).await?;
         persist_board_deliveries_within(&mut board_client, board, &deliveries, self.tx_max_entries)
             .await
     }
@@ -551,9 +551,10 @@ pub async fn persist_board_deliveries(
 }
 
 /// Commits the deliveries of one board in transactions of at most
-/// `max_entries` entries. A failure after some transactions are committed
-/// leaves every delivery of the board in the queue; their receipts make
-/// writing the committed ones again a no-op.
+/// `max_entries` entries, each step within `BOARD_STORE_LIMIT`. A failure
+/// after some transactions are committed leaves every delivery of the board
+/// in the queue; their receipts make writing the committed ones again a
+/// no-op.
 pub async fn persist_board_deliveries_within(
     board_client: &mut BoardClient,
     board: &str,
@@ -561,11 +562,9 @@ pub async fn persist_board_deliveries_within(
     max_entries: usize,
 ) -> anyhow::Result<Vec<DeliveryReceipt>> {
     let chunks = chunk_by_entries(deliveries, max_entries)?;
-    board_client.open_session(board).await?;
+    board_step(board, board_client.open_session(board)).await?;
     let result = async {
-        board_client
-            .ensure_electoral_log_delivery_receipts()
-            .await?;
+        board_step(board, board_client.ensure_electoral_log_delivery_receipts()).await?;
         let mut receipts = Vec::with_capacity(deliveries.len());
         for chunk in chunks {
             let rows: Vec<DeliveryRows> = chunk
@@ -576,25 +575,45 @@ pub async fn persist_board_deliveries_within(
                     messages: &delivery.messages,
                 })
                 .collect();
-            let immudb_tx = board_client.new_tx(TxMode::ReadWrite).await?;
-            receipts.extend(
-                board_client
+            let committed = board_step(board, async {
+                let immudb_tx = board_client.new_tx(TxMode::ReadWrite).await?;
+                let receipts = board_client
                     .insert_electoral_log_deliveries(&immudb_tx, &rows)
                     .await
                     .with_context(|| {
                         format!("Error inserting electoral log deliveries for board {board}")
-                    })?,
-            );
-            board_client.commit(&immudb_tx).await.with_context(|| {
-                format!("Error committing immudb transaction for board {board}")
-            })?;
+                    })?;
+                board_client.commit(&immudb_tx).await.with_context(|| {
+                    format!("Error committing immudb transaction for board {board}")
+                })?;
+                anyhow::Ok(receipts)
+            })
+            .await?;
+            receipts.extend(committed);
         }
         anyhow::Ok(receipts)
     }
     .await;
-    // A failed close must neither hide a failed write nor put committed
-    // entries back in the queue.
-    if let Err(err) = board_client.close_session().await {
+    finish_board_write(board, result, board_client.close_session()).await
+}
+
+/// Closes the session of a write to `board` and returns the write's result.
+/// A close that fails or does not answer must neither hide a failed write
+/// nor put committed entries back in the queue, so it is only logged. After
+/// a step that did not answer, the session is left behind without waiting
+/// for the board again, as when the write is dropped.
+async fn finish_board_write<T, F>(
+    board: &str,
+    result: anyhow::Result<T>,
+    close: F,
+) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<()>>,
+{
+    if result.as_ref().is_err_and(did_not_answer) {
+        return result;
+    }
+    if let Err(err) = board_step(board, close).await {
         warn!(%board, error = ?err, "Error closing immudb session");
     }
     result
@@ -686,6 +705,9 @@ pub(crate) fn queue_batching(source: &Queue, batch_size: usize) -> (usize, u16) 
     }
 }
 
+/// The boards this worker's dispatcher runs skip after they did not answer.
+static STALLED_BOARDS: Lazy<StalledBoards> = Lazy::new(StalledBoards::default);
+
 async fn dispatch_queued_log_events(
     slug: &str,
     settings: &DispatcherSettings,
@@ -695,7 +717,7 @@ async fn dispatch_queued_log_events(
     // Get the batch size from PgConfig.
     let batch_size: usize = PgConfig::from_env()?.default_sql_batch_size.try_into()?;
     let started = tokio::time::Instant::now();
-    let mut boards = ElectoralLogBoards::new(settings);
+    let mut boards = SkipStalledBoards::new(ElectoralLogBoards::new(settings), &STALLED_BOARDS);
 
     let mut failed_queues = Vec::new();
     for source in [Queue::ElectoralLogBatch, Queue::ElectoralLogEvent] {
@@ -853,6 +875,77 @@ mod chunk_tests {
             queue_batching(&Queue::ElectoralLogEvent, 100_000),
             (100_000, u16::MAX)
         );
+    }
+}
+
+#[cfg(test)]
+mod board_write_tests {
+    use super::*;
+    use crate::services::electoral_log_queue::{BoardDidNotAnswer, BOARD_STORE_LIMIT};
+    use tokio::time::Instant;
+
+    fn did_not_answer_error() -> anyhow::Error {
+        BoardDidNotAnswer {
+            board: "board".to_string(),
+        }
+        .into()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_does_not_close_keeps_the_committed_receipts() {
+        let started = Instant::now();
+
+        let result = finish_board_write(
+            "board",
+            anyhow::Ok(vec![DeliveryReceipt::Stored]),
+            futures::future::pending::<anyhow::Result<()>>(),
+        )
+        .await;
+
+        assert_eq!(result.expect("receipts"), vec![DeliveryReceipt::Stored]);
+        assert_eq!(started.elapsed(), BOARD_STORE_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_fails_to_close_keeps_the_write_result() {
+        let receipts = finish_board_write(
+            "board",
+            anyhow::Ok(vec![DeliveryReceipt::AlreadyStored]),
+            async { Err(anyhow!("session already closed")) },
+        )
+        .await;
+        assert_eq!(
+            receipts.expect("receipts"),
+            vec![DeliveryReceipt::AlreadyStored]
+        );
+
+        let failed = finish_board_write::<Vec<DeliveryReceipt>, _>(
+            "board",
+            Err(anyhow!("insert failed")),
+            async { Err(anyhow!("session already closed")) },
+        )
+        .await;
+        assert_eq!(
+            failed.expect_err("the write failed").to_string(),
+            "insert failed"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_board_that_did_not_answer_is_not_waited_for_to_close() {
+        let started = Instant::now();
+
+        let result = finish_board_write::<Vec<DeliveryReceipt>, _>(
+            "board",
+            Err(did_not_answer_error()),
+            futures::future::pending::<anyhow::Result<()>>(),
+        )
+        .await;
+
+        assert!(did_not_answer(
+            &result.expect_err("the board did not answer")
+        ));
+        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 }
 
