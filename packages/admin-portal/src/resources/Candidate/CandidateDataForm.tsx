@@ -393,6 +393,8 @@ export const CandidateDataForm: React.FC<{
                             }
                         >
                             <AccordionSummary
+                                id="candidate-data-general-summary"
+                                aria-controls="candidate-data-general-content"
                                 expandIcon={<ExpandMoreIcon id="candidate-data-general" />}
                             >
                                 <CandidateStyles.Wrapper>
@@ -423,6 +425,8 @@ export const CandidateDataForm: React.FC<{
                             }
                         >
                             <AccordionSummary
+                                id="candidate-data-type-summary"
+                                aria-controls="candidate-data-type-content"
                                 expandIcon={<ExpandMoreIcon id="candidate-data-type" />}
                             >
                                 <CandidateStyles.Wrapper>
@@ -478,6 +482,8 @@ export const CandidateDataForm: React.FC<{
                             }
                         >
                             <AccordionSummary
+                                id="election-data-image-summary"
+                                aria-controls="election-data-image-content"
                                 expandIcon={<ExpandMoreIcon id="election-data-image" />}
                             >
                                 <CandidateStyles.Wrapper
