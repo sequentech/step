@@ -51,6 +51,16 @@ export const HeaderBox = styled(Box)(({theme}) => ({
     },
 }))
 
+/** The task's name and status, which screen readers find as one heading. */
+export const HeaderTitle = styled("h3")({
+    display: "flex",
+    alignItems: "center",
+    gap: "2px",
+    flex: 1,
+    minWidth: 0,
+    margin: 0,
+})
+
 /** The status chip brings its own margins, which the header's gaps replace. */
 export const HeaderStatus = styled(Box)({
     "flex": "none",

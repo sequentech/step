@@ -167,10 +167,10 @@ test("previews a generated publication for one of its areas and copies the previ
     ).toEqual([{electionEventId: EVENT_ID, ballotPublicationId: PUBLICATION_ID}])
     expect(portal.graphql.callsTo("GetTaskById")[0].variables).toEqual({task_id: TASK_ID})
 
-    // The finished task's widget covers the toolbar until it is closed; its close button
-    // is the last, unnamed icon button of the widget.
-    await page.locator(".widget-stack .status-icons button").last().click()
-    await expect(page.locator(".widget-stack .status-icons")).toHaveCount(0)
+    // The finished task's widget covers the toolbar until it is closed.
+    const widget = page.locator(".widget-container")
+    await widget.getByRole("button", {name: "Close", exact: true}).click()
+    await expect(widget).toHaveCount(0)
     await page.getByRole("button", {name: "Preview", exact: true}).click()
     await dialog.getByRole("combobox").click()
     await page.getByRole("option", {name: "North precinct", exact: true}).click()

@@ -145,7 +145,8 @@ export const ReportedProgress: Story = {
         await expect(canvas.getByText("47%")).toBeVisible()
         // The task's name fits in one line.
         const title = canvas.getByText("Task: Generate Ballot Publication")
-        expect(title.parentElement?.offsetHeight).toBe(40)
+        expect(title.offsetHeight).toBe(20)
+        expect(title.closest<HTMLElement>(".header-box")?.offsetHeight).toBe(40)
         const bar = canvas.getByRole("progressbar", {name: "Generate Ballot Publication"})
         expect(bar).toHaveAttribute("aria-valuenow", "47")
     },
