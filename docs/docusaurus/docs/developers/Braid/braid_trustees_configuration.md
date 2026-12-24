@@ -151,6 +151,24 @@ The generated configuration will be:
 
 4. **Key Storage**: The trustee's cryptographic keys are critical. Ensure proper backup and access control procedures.
 
+## Exporting Trustee Configurations
+
+An admin can export the configurations of the tenant's trustees, private keys included, from **Settings > Trustees > Export**, for example to start the same trustees in an offline installation (`scripts/airgap-files`, whose `up` script imports the export). The export is disabled unless the deployment enables it on the windmill service that runs the `import_export_queue`:
+
+| Variable | Values | Default |
+|----------|--------|---------|
+| `WINDMILL_TRUSTEES_EXPORT_POLICY` | `Disabled`, `Enabled` | `Disabled` |
+
+Enable it only where the admins who hold the `trustees-export` permission may hold the trustees' private keys. The trustees are shared by every tenant of a deployment: in a deployment with several tenants, any of their admins with that permission could export them.
+
+The export reads each trustee's configuration where `trustee.sh` stores it: the secret `secrets/<TRUSTEE_NAME>_config` of AWS Secrets Manager (after `AWS_SM_KEY_PREFIX`) or HashiCorp Vault. The name of the trustee in the admin portal must be its `TRUSTEE_NAME`. With `EnvVarMasterSecret`, each trustee keeps its configuration in its own `TRUSTEE_CONFIG_PATH`, which the platform cannot read, so the export is refused.
+
+A trustee whose `TRUSTEE_CONFIG_PATH` already holds a configuration when it starts uses that file and neither reads nor writes the secrets backend. Store that same configuration at its secret before exporting: otherwise the export fails for that trustee, or holds an older configuration if the secret has one.
+
+With HashiCorp Vault, the windmill service also needs `VAULT_SERVER_URL` and `VAULT_TOKEN`.
+
+The export is always an encrypted zip (`openssl enc -aes-256-cbc -md md5`), with a password of at least 12 characters that the admin portal generates and shows once. It holds `<name>/<name>.toml` for each trustee.
+
 ## Upgrading Trustees
 
 Each keys ceremony records its key generation rules in the configuration of its board. A keys ceremony created after a platform upgrade can use rules that earlier trustee builds cannot read, and those trustees cannot take part in it. Upgrade every trustee before creating a new keys ceremony. Keys ceremonies created before the upgrade keep their rules and continue to work with upgraded trustees.
