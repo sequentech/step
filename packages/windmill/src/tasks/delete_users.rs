@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::election::is_election_event_locked_down;
+use crate::services::electoral_log::{
+    record_log_events, voter_delete_event, ElectoralLogAdminContext,
+};
 use crate::services::tasks_execution::{update_complete_with_annotations, update_fail};
 use crate::services::users::{list_users, list_users_with_vote_info, ListUsersFilter};
 use crate::types::error::{Error, Result};
@@ -41,6 +44,10 @@ pub struct DeleteUsersOutput {
 /// A failure on one voter does not abort the run. Every voter is attempted and
 /// the failures are reported together, so one bad row cannot leave the deletion
 /// half applied with no record of where it stopped.
+///
+/// Each voter deleted from an election event is recorded in the electoral
+/// log, naming `initiator`, the admin who started the task. Without it the
+/// task deletes nothing.
 #[instrument(err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(max_retries = 0)]
@@ -49,8 +56,13 @@ pub async fn delete_users(
     user_ids: Option<Vec<String>>,
     filter: Option<ListUsersFilter>,
     task_execution: Option<TasksExecution>,
+    initiator: Option<ElectoralLogAdminContext>,
 ) -> Result<()> {
     ensure_election_event_not_locked(&task_execution).await?;
+    let audit = match delete_audit(&task_execution, initiator.as_ref()) {
+        Ok(audit) => audit,
+        Err(message) => return fail(&task_execution, message).await,
+    };
 
     let ids = match user_ids {
         Some(ids) => ids,
@@ -98,7 +110,16 @@ pub async fn delete_users(
     let mut deleted: usize = 0;
     for id in &ids {
         match client.delete_user(&realm, id).await {
-            Ok(_) => deleted += 1,
+            Ok(_) => {
+                deleted += 1;
+                if let Some(audit) = &audit {
+                    if let Err(err) = audit.record(id).await {
+                        failures.push(format!(
+                            "{id}: deleted, but its electoral-log entry failed: {err:#}"
+                        ));
+                    }
+                }
+            }
             Err(err) => failures.push(format!("{id}: {err}")),
         }
     }
@@ -134,6 +155,48 @@ pub async fn delete_users(
         .await?;
     }
     Ok(())
+}
+
+/// Where and on whose behalf the task records each voter it deletes.
+struct DeleteAudit<'a> {
+    tenant_id: &'a str,
+    election_event_id: &'a str,
+    admin: &'a ElectoralLogAdminContext,
+}
+
+impl DeleteAudit<'_> {
+    async fn record(&self, voter_id: &str) -> anyhow::Result<()> {
+        let event = voter_delete_event(
+            self.tenant_id,
+            self.election_event_id,
+            voter_id,
+            None,
+            self.admin,
+        )?;
+        record_log_events(self.tenant_id, self.election_event_id, vec![event]).await
+    }
+}
+
+/// The audit of a task deleting election event voters. Tenant users are not
+/// voters, so their deletes are not recorded. A task that cannot name the
+/// admin who started it is refused, as the edit and import tasks refuse a
+/// change whose entry cannot name its admin.
+fn delete_audit<'a>(
+    task_execution: &'a Option<TasksExecution>,
+    initiator: Option<&'a ElectoralLogAdminContext>,
+) -> std::result::Result<Option<DeleteAudit<'a>>, String> {
+    let Some(task) = task_execution.as_ref() else {
+        return Ok(None);
+    };
+    let Some(election_event_id) = task.election_event_id.as_deref() else {
+        return Ok(None);
+    };
+    let admin = initiator.ok_or("Missing initiating admin for the voter-delete audit")?;
+    Ok(Some(DeleteAudit {
+        tenant_id: &task.tenant_id,
+        election_event_id,
+        admin,
+    }))
 }
 
 async fn ensure_election_event_not_locked(task_execution: &Option<TasksExecution>) -> Result<()> {
@@ -260,4 +323,59 @@ async fn resolve_ids(filter: ListUsersFilter) -> Result<Vec<String>> {
     }
 
     Ok(all)
+}
+
+#[cfg(test)]
+mod delete_audit_tests {
+    use super::*;
+
+    fn task(election_event_id: Option<&str>) -> Option<TasksExecution> {
+        Some(TasksExecution {
+            id: "task-id".to_string(),
+            tenant_id: "tenant-id".to_string(),
+            election_event_id: election_event_id.map(str::to_string),
+            name: "Delete voters".to_string(),
+            task_type: "DELETE_USERS".to_string(),
+            execution_status: "IN_PROGRESS".to_string(),
+            created_at: chrono::Local::now(),
+            start_at: None,
+            end_at: None,
+            annotations: None,
+            labels: None,
+            logs: None,
+            executed_by_user: "admin".to_string(),
+        })
+    }
+
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: Some("admin".to_string()),
+            authorized_election_ids: None,
+            area_id: None,
+        }
+    }
+
+    #[test]
+    fn a_voter_delete_task_without_its_admin_is_refused() {
+        let task = task(Some("event-id"));
+        let refusal = delete_audit(&task, None).err();
+
+        assert_eq!(
+            refusal.as_deref(),
+            Some("Missing initiating admin for the voter-delete audit")
+        );
+    }
+
+    #[test]
+    fn voter_deletes_name_the_admin_and_tenant_user_deletes_are_not_recorded() {
+        let admin = admin();
+        let event_task = task(Some("event-id"));
+        let audit = delete_audit(&event_task, Some(&admin)).unwrap().unwrap();
+        assert_eq!(audit.election_event_id, "event-id");
+        assert_eq!(audit.admin.user_id, "admin-id");
+
+        let tenant_task = task(None);
+        assert!(delete_audit(&tenant_task, None).unwrap().is_none());
+    }
 }

@@ -42,8 +42,9 @@ use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::datafix::utils::datafix_annotations;
 use windmill::services::election::is_election_event_locked_down;
 use windmill::services::electoral_log::{
-    post_voter_password_change, ElectoralLogAdminContext,
-    VoterPasswordChangeSource,
+    post_voter_password_change, record_log_events, voter_delete_event,
+    voter_edit_event, ElectoralLogAdminContext, VoterChangeSource,
+    VoterChanges, VoterEdit, VoterPasswordChangeSource,
 };
 use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, VoterSecretAttributeAction,
@@ -112,6 +113,48 @@ pub(super) async fn ensure_election_event_not_locked(
             format!("Failed to check election event lockdown: {err}"),
         )),
     }
+}
+
+/// Records an Admin Portal voter edit in the electoral log, if it changed
+/// anything.
+async fn record_voter_edit(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    changes: &VoterChanges,
+) -> anyhow::Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let event = voter_edit_event(
+        tenant_id,
+        election_event_id,
+        voter_id,
+        voter_username,
+        admin,
+        VoterChangeSource::AdminPortal,
+        changes,
+    )?;
+    record_log_events(tenant_id, election_event_id, vec![event]).await
+}
+
+/// Records an Admin Portal voter delete in the electoral log.
+async fn record_voter_delete(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    admin: &ElectoralLogAdminContext,
+) -> anyhow::Result<()> {
+    let event = voter_delete_event(
+        tenant_id,
+        election_event_id,
+        voter_id,
+        None,
+        admin,
+    )?;
+    record_log_events(tenant_id, election_event_id, vec![event]).await
 }
 
 async fn get_event_secret_attribute_config(
@@ -301,6 +344,21 @@ pub async fn delete_user(
                 format!("Error deleting the user: {:?}", e),
             )
         })?;
+    if let Some(election_event_id) = input.election_event_id.as_deref() {
+        record_voter_delete(
+            &input.tenant_id,
+            election_event_id,
+            &input.user_id,
+            &ElectoralLogAdminContext::from_claims(&claims),
+        )
+        .await
+        .map_err(|error| {
+            (
+                Status::InternalServerError,
+                format!("Voter deleted, but its electoral-log entry failed: {error:#}"),
+            )
+        })?;
+    }
     Ok(Json(Default::default()))
 }
 
@@ -473,6 +531,7 @@ pub async fn delete_users(
             if select_all { None } else { input.users_id },
             filter,
             task_execution.clone(),
+            Some(ElectoralLogAdminContext::from_claims(&claims)),
         ))
         .await
     {
@@ -1710,6 +1769,9 @@ pub async fn edit_user(
     })?;
     drop(hasura_db_client);
 
+    // The voter before the edit, read once for the email/tlf scope check
+    // and for the electoral-log entry of the edit.
+    let mut previous_user: Option<User> = None;
     if edit_scope == VoterEditScope::EmailTlfOnly {
         let client = KeycloakAdminClient::new()
             .await
@@ -1737,6 +1799,7 @@ pub async fn edit_user(
                 .into());
         }
         keep_only_email_tlf(&mut input, &mut new_attributes);
+        previous_user = Some(current_user);
     }
 
     if let (Some(election_event_id), Some(secret_attributes)) = (
@@ -1834,6 +1897,37 @@ pub async fn edit_user(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
+    // The voter before the edit, for its electoral-log entry. A password-only
+    // edit has its own entry.
+    let previous_user = match previous_user {
+        Some(user) => Some(user),
+        None if input.election_event_id.is_some() && !password_only => {
+            let user = client.get_user(&realm, &input.user_id).await.map_err(
+                |error| {
+                    EditUserError::from_keycloak(
+                        error,
+                        "Error reading user in Keycloak",
+                    )
+                },
+            )?;
+            Some(user)
+        }
+        None => None,
+    };
+    let changes = previous_user.as_ref().map(|previous_user| {
+        VoterChanges::from_edit(
+            previous_user,
+            &VoterEdit {
+                enabled: input.enabled,
+                attributes: Some(&new_attributes),
+                email: input.email.as_deref(),
+                first_name: input.first_name.as_deref(),
+                last_name: input.last_name.as_deref(),
+                username: input.username.as_deref(),
+            },
+        )
+    });
+
     let mut user = client
         .edit_user(
             &realm,
@@ -1858,6 +1952,27 @@ pub async fn edit_user(
                 )
             }
         })?;
+
+    if let (Some(election_event_id), Some(changes)) =
+        (input.election_event_id.as_deref(), changes.as_ref())
+    {
+        record_voter_edit(
+            &input.tenant_id,
+            election_event_id,
+            &input.user_id,
+            user.username.as_deref(),
+            &ElectoralLogAdminContext::from_claims(&claims),
+            changes,
+        )
+        .await
+        .map_err(|error| -> EditUserError {
+            (
+                Status::InternalServerError,
+                format!("Voter edited, but its electoral-log entry failed: {error:#}"),
+            )
+                .into()
+        })?;
+    }
 
     if let (Some(election_event_id), Some(_)) =
         (input.election_event_id.as_deref(), input.password.as_ref())
