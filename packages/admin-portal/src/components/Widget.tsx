@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useEffect, useState} from "react"
+import React, {useContext, useEffect, useRef, useState} from "react"
 import {Box, Collapse, Divider, TableBody, TableRow, Tooltip} from "@mui/material"
 import DownloadIcon from "@mui/icons-material/Download"
 import {
@@ -27,6 +27,7 @@ import {StatusChip} from "./StatusChip"
 import {TaskProgressBar, TaskProgressMessage} from "./TaskProgress"
 import {useTaskProgress} from "@/hooks/useTaskProgress"
 import {ETaskProgressState} from "@/services/taskProgress"
+import {formatDateTime} from "@/services/dateTimeFormat"
 import {IKeysCeremonyLog as ITaskLog} from "@/services/KeyCeremony"
 import {useTranslation} from "react-i18next"
 import {ViewTask} from "@/resources/Tasks/ViewTask"
@@ -44,6 +45,7 @@ interface LogTableProps {
 }
 
 export const LogTable: React.FC<LogTableProps> = ({logs, status}) => {
+    const {i18n} = useTranslation()
     const isFailed = status === ETaskExecutionStatus.FAILED
 
     return (
@@ -53,9 +55,9 @@ export const LogTable: React.FC<LogTableProps> = ({logs, status}) => {
                     <TableRow key={index}>
                         <TransparentTableCell
                             className="date-col"
-                            sx={{paddingLeft: "0", width: "40%"}}
+                            isFailed={isFailed && index === logs.length - 1}
                         >
-                            {new Date(log.created_date).toLocaleString()}
+                            {formatDateTime(log.created_date, i18n.language)}
                         </TransparentTableCell>
                         <TransparentTableCell
                             className="log-text"
@@ -105,9 +107,10 @@ export const Widget: React.FC<WidgetProps> = ({
     const [taskDataStatus, setTaskDataStatus] = useState<ETaskExecutionStatus>(status)
     const [taskDataLogs, setTaskDataLogs] = useState<Array<ITaskLog>>(logs || [])
     const [touchedDownload, setTouchedDownload] = useState(false)
+    const logsBox = useRef<HTMLDivElement>(null)
 
     const initialLog: ITaskLog[] = [
-        {created_date: new Date().toLocaleString(), log_text: "Task started"},
+        {created_date: new Date().toISOString(), log_text: "Task started"},
     ]
 
     const {data: taskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
@@ -162,6 +165,13 @@ export const Widget: React.FC<WidgetProps> = ({
         onFailure,
         onSuccess,
     ])
+
+    // Without this, the line that says what is happening now would be hidden below.
+    useEffect(() => {
+        if (expanded && logsBox.current) {
+            logsBox.current.scrollTop = logsBox.current.scrollHeight
+        }
+    }, [expanded, taskDataLogs.length])
 
     const onSetViewTask = (event: React.MouseEvent<HTMLElement>) => {
         event.stopPropagation()
@@ -234,9 +244,9 @@ export const Widget: React.FC<WidgetProps> = ({
                 ) : null}
                 <Collapse id={logsId} in={expanded} unmountOnExit>
                     <Box sx={{display: "flex", flexDirection: "column", padding: "4px 16px 8px"}}>
-                        <LogsBox className="logs-box">
-                            <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
-                            <Divider />
+                        <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
+                        <Divider />
+                        <LogsBox className="logs-box" ref={logsBox}>
                             <LogTable
                                 logs={taskDataLogs.length > 0 ? taskDataLogs : initialLog}
                                 status={taskDataStatus || status}

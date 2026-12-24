@@ -30,16 +30,20 @@ export const StackContainer = styled(Box)({
 })
 
 export const HeaderBox = styled(Box)(({theme}) => ({
-    display: "flex",
-    alignItems: "center",
-    gap: "4px",
-    minHeight: "40px",
-    padding: "6px 10px 6px 16px",
-    backgroundColor: theme.palette.customGrey.main,
-    color: theme.palette.common.white,
-    borderTopLeftRadius: "7px",
-    borderTopRightRadius: "7px",
-    cursor: "pointer",
+    "display": "flex",
+    "alignItems": "center",
+    "gap": "4px",
+    "minHeight": "40px",
+    "padding": "6px 10px 6px 16px",
+    "backgroundColor": theme.palette.customGrey.main,
+    "color": theme.palette.common.white,
+    "borderTopLeftRadius": "7px",
+    "borderTopRightRadius": "7px",
+    "cursor": "pointer",
+    // Leaves room for the title in one line
+    "& .MuiChip-root": {
+        fontSize: "12px",
+    },
 }))
 
 export const ProgressBox = styled(Box)({
@@ -53,6 +57,7 @@ export const TypeTypography = styled(Typography)(({theme}) => ({
     fontSize: "14px",
     lineHeight: "20px",
     fontWeight: "500",
+    letterSpacing: "normal",
     overflowWrap: "anywhere",
     color: theme.palette.common.white,
 }))
@@ -75,9 +80,9 @@ export const StyledIconButton = styled(IconButton)(({theme}) => ({
 export const LogsBox = styled(Box)({
     display: "flex",
     flexDirection: "column",
-    maxHeight: "144px",
+    // The last three lines
+    maxHeight: "96px",
     overflowY: "auto",
-    padding: "auto 0",
 })
 
 export const LogTypography = styled(Typography)({
@@ -131,10 +136,19 @@ interface TransparentTableCellProps {
     isFailed?: boolean
 }
 
-export const TransparentTableCell = styled(TableCell)<TransparentTableCellProps>(
-    ({isFailed, theme}) => ({
-        padding: "8px 0",
-        fontSize: "14px",
-        color: isFailed ? "darkred" : "inherit",
-    })
-)
+export const TransparentTableCell = styled(TableCell, {
+    shouldForwardProp: (prop) => prop !== "isFailed",
+})<TransparentTableCellProps>(({isFailed}) => ({
+    "padding": "6px 0",
+    "fontSize": "14px",
+    "lineHeight": "20px",
+    "letterSpacing": "normal",
+    "verticalAlign": "top",
+    "overflowWrap": "anywhere",
+    "color": isFailed ? "darkred" : "inherit",
+    "&.date-col": {
+        width: "1%",
+        paddingRight: "10px",
+        whiteSpace: "nowrap",
+    },
+}))

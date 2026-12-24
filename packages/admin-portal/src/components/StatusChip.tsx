@@ -14,19 +14,21 @@ interface TrusteeItemsProps {
     size?: ChipProps["size"]
 }
 
-const StyledChips = styled("div")`
-    display: flex;
-    padding: 1px 7px;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-`
+const StyledChips = styled("div", {
+    shouldForwardProp: (prop) => prop !== "size",
+})<Pick<TrusteeItemsProps, "size">>(({size}) => ({
+    display: "flex",
+    padding: size === "small" ? 0 : "1px 7px",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: "4px",
+}))
 
 export const StatusChip: React.FC<TrusteeItemsProps> = (props) => {
     const {status, size} = props
 
     return (
-        <StyledChips>
+        <StyledChips size={size}>
             <Chip
                 size={size}
                 sx={{
