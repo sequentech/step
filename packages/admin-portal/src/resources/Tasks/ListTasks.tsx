@@ -140,11 +140,11 @@ export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRe
                 filters={filters}
                 filter={{election_event_id: electionEventRecord?.id || undefined}}
                 queryOptions={{
-                    // Only a running task changes by itself
+                    // A running task changes quickly; new ones can start at any time
                     refetchInterval: (query) =>
                         query.state.data?.data?.some((task) => isTaskRunning(task.execution_status))
                             ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
-                            : false,
+                            : globalSettings.QUERY_POLL_INTERVAL_MS,
                 }}
                 storeKey={false}
                 sort={{field: "start_at", order: "DESC"}}
