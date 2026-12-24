@@ -48,7 +48,9 @@ jest.mock("react-admin", () => ({
         return {refetch: mockRefetch, data: mockPublication}
     },
 }))
-jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT})}))
+jest.mock("react-i18next", () => ({
+    useTranslation: () => ({t: mockT, i18n: {language: "en"}}),
+}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
@@ -63,26 +65,19 @@ jest.mock("@/providers/SettingsContextProvider", () => ({
 }))
 jest.mock("@/lib/helpers", () => ({convertToNumber: () => undefined}))
 jest.mock("@sequentech/ui-core", () => ({
-    ETaskExecutionStatus: {SUCCESS: "SUCCESS", FAILED: "FAILED"},
-    EVotingStatus: {NOT_STARTED: "NOT_STARTED"},
-    EInitializationScope: {POST_AND_COUNTRY: "post-and-country"},
-    EInitializeReportPolicy: {REQUIRED: "required"},
+    ...jest.requireActual("../../../../ui-core/src/types/CoreTypes"),
+    ...jest.requireActual("../../../../ui-core/src/types/ElectionPresentation"),
+    ...jest.requireActual("../../../../ui-core/src/types/ElectionEventPresentation"),
 }))
 jest.mock("./PublishList", () => ({
-    PublishList: ({
-        onGenerate,
-        setBallotPublicationId,
-    }: {
-        onGenerate: () => void
-        setBallotPublicationId: (id: string) => void
-    }) =>
+    PublishList: ({onGenerate, onView}: {onGenerate: () => void; onView: (id: string) => void}) =>
         require("react").createElement(
             "div",
             null,
             require("react").createElement("button", {onClick: onGenerate}, "Publish changes"),
             require("react").createElement(
                 "button",
-                {onClick: () => setBallotPublicationId("publication")},
+                {onClick: () => onView("publication")},
                 "View publication"
             )
         ),
@@ -111,6 +106,8 @@ jest.mock("./PublishGenerate", () => ({
             )
         ),
 }))
+// CI runs tests before the workspace UI package is built.
+jest.mock("@sequentech/ui-essentials", () => ({Dialog: () => null}), {virtual: true})
 jest.mock("./EditPreview", () => ({EditPreview: () => null}))
 jest.mock("./FiredTransitions", () => ({FiredTransitions: () => null}))
 jest.mock("./SkippedElectionsAlert", () => ({SkippedElectionsAlert: () => null}))

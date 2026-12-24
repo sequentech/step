@@ -4163,6 +4163,25 @@ const catalanTranslation: TranslationType = {
                 viewChange: "Veure Publicació",
                 history: "Històric de Canvis",
             },
+            history: {
+                status: "Estat",
+                notPublished: "Sense publicar",
+                published: "Publicada",
+                replaced: "Reemplaçada",
+                failed: "Fallida",
+                notGenerated: "Sense generar",
+                failedReason: "No s'han pogut generar les paperetes.",
+                publishThese: "Publicar aquests canvis",
+            },
+            review: {
+                leaveAndPublish:
+                    "Pots sortir d'aquesta pàgina. La tasca continuarà en marxa i podràs publicar el resultat més tard des de {{history}}.",
+                leave: "Pots sortir d'aquesta pàgina. La tasca continuarà en marxa.",
+                created: "Creada el {{date}}. Els canvis posteriors no hi estan inclosos.",
+                regenerate: "Per incloure'ls, selecciona {{action}}.",
+                notGenerated:
+                    "Les paperetes d'aquesta publicació no s'han generat, així que no hi ha canvis per mostrar.",
+            },
             action: {
                 generateInitializationReport: "Genera l'Informe d'Inicialització",
                 startVotingPeriod: "Començar el període de votació",

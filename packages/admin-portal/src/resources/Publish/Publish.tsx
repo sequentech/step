@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {ComponentType, useCallback, useContext, useEffect, useRef, useState} from "react"
-import {Alert, AlertTitle, Box} from "@mui/material"
+import {Alert, AlertTitle, Box, Typography} from "@mui/material"
 import {useMutation, useQuery} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {useGetOne, useNotify, useRecordContext, Identifier, useRefresh} from "react-admin"
@@ -19,7 +19,8 @@ import {
 import {GENERATE_BALLOT_PUBLICATION} from "@/queries/GenerateBallotPublication"
 import {GET_BALLOT_PUBLICATION_CHANGE} from "@/queries/GetBallotPublicationChanges"
 import {GET_TASK_BY_ID} from "@/queries/GetTaskById"
-import {IKeysCeremonyLog as ITaskLog} from "@/services/KeyCeremony"
+import {EPublicationStatus, getGenerationTaskId} from "@/services/publicationStatus"
+import {getLastTaskLog, isTaskRunning} from "@/services/taskProgress"
 
 import {
     PublishBallotMutation,
@@ -38,6 +39,7 @@ import {
 import {PublishList} from "./PublishList"
 import {PublishGenerate} from "./PublishGenerate"
 import {canWritePublication} from "./publicationWrite"
+import {getPublishTabUrl, storePendingReview, takePendingReview} from "./publishReauth"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
 import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
 import {parseSkippedElections, skippedElectionsFromAnnotations} from "./publicationSkippedElections"
@@ -55,6 +57,7 @@ import {
     IVotingChannelsConfig,
     IChannelButtonInfo,
 } from "@sequentech/ui-core"
+import {Dialog} from "@sequentech/ui-essentials"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {convertToNumber} from "@/lib/helpers"
 import {EditPreview} from "./EditPreview"
@@ -115,11 +118,17 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const [ballotPublicationId, setBallotPublicationId] = useState<string | Identifier | null>(
             null
         )
-        const [taskId, setTaskId] = useState<string | null>(null)
+        // The generation task that was started here, and the one whose end was already handled
+        const [startedTaskId, setStartedTaskId] = useState<string | null>(null)
+        const [finishedTaskId, setFinishedTaskId] = useState<string | null>(null)
         const [publishError, setPublishError] = useState<string | null>(null)
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
-        const {isGoldUser} = authContext
+        const {isGoldUser, reauthWithGold} = authContext
+        // Publishing needs a recent sign-in with Gold. It's asked for before generating or
+        // before opening the review, and only once for the publication on screen.
+        const isGoldConfirmed = useRef(false)
+        const [reauthPublicationId, setReauthPublicationId] = useState<Identifier | null>(null)
         const canWrite = canWritePublication(
             (permission) => authContext.isAuthorized(true, tenantId, permission),
             type
@@ -215,13 +224,59 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             }
         )
 
+        const publication =
+            ballotPublication?.id === ballotPublicationId ? ballotPublication : undefined
+        // A saved publication knows which task generates its ballots, so its progress can be
+        // followed after leaving this page and coming back.
+        const taskId =
+            startedTaskId ??
+            (publication?.is_generated ? undefined : getGenerationTaskId(publication))
+
         const {data: generationTaskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
             variables: {task_id: taskId},
             skip: !taskId,
-            pollInterval: taskId ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS : 0,
+            pollInterval:
+                taskId && taskId !== finishedTaskId
+                    ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
+                    : 0,
         })
 
+        const resetTask = () => {
+            setStartedTaskId(null)
+            setFinishedTaskId(null)
+        }
+
+        const openPublication = (id: Identifier, mode: ViewMode.Edit | ViewMode.View) => {
+            requestEpoch.current++
+            resetTask()
+            setViewMode(mode)
+            setPublicationStatus(PublishStatus.GeneratedLoading)
+            setGenerateData(null)
+            setPublishError(null)
+            setBallotPublicationId(id)
+        }
+
+        /** Opens a saved publication to publish it: it's never published from the list. */
+        const onReview = (id: Identifier) => {
+            if (!isGoldUser()) {
+                setReauthPublicationId(id)
+                return
+            }
+            isGoldConfirmed.current = true
+            openPublication(id, ViewMode.Edit)
+        }
+
+        /** Signs in again and comes back to the review of the same publication. */
+        const reauthAndReview = async (id: Identifier) => {
+            storePendingReview({electionEventId, electionId}, String(id))
+            await reauthWithGold(getPublishTabUrl())
+        }
+
         const onPublish = async () => {
+            if (ballotPublicationId && !isGoldConfirmed.current && !isGoldUser()) {
+                setReauthPublicationId(ballotPublicationId)
+                return
+            }
             const epoch = requestEpoch.current
             try {
                 if (!ballotPublicationId) {
@@ -333,11 +388,12 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
 
         const onGenerate = async () => {
             const epoch = ++requestEpoch.current
+            isGoldConfirmed.current = true
             try {
                 setBallotPublicationId(null)
                 setPublishError(null)
                 setGenerateData(null)
-                setTaskId(null)
+                resetTask()
                 setViewMode(ViewMode.Edit)
                 setPublicationStatus(PublishStatus.GeneratedLoading)
 
@@ -358,7 +414,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                             data.generate_ballot_publication.skipped_elections
                         ),
                     })
-                    setTaskId(data?.generate_ballot_publication?.task_execution?.id ?? null)
+                    setStartedTaskId(data?.generate_ballot_publication?.task_execution?.id ?? null)
                 } else {
                     throw "Publication Generation Error"
                 }
@@ -644,10 +700,21 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             }
         }, [electionEventId, isGoldUser, onGenerate])
 
+        /** Reopens the review that was interrupted to sign in again, and nothing else. */
+        useEffect(() => {
+            if (!electionEventId) {
+                return
+            }
+            const pendingReviewId = takePendingReview({electionEventId, electionId})
+            if (pendingReviewId && isGoldUser()) {
+                onReview(pendingReviewId)
+            }
+        }, [electionEventId, electionId])
+
         useEffect(() => {
             if (showList) {
                 requestEpoch.current++
-                setTaskId(null)
+                resetTask()
                 setViewMode(ViewMode.List)
                 setBallotPublicationId(null)
             }
@@ -670,36 +737,37 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             getPublishChanges,
         ])
 
-        // Tracks the async ballot style generation task (backed by
-        // sequent_backend.tasks_execution) instead of polling
-        // ballot_publication.is_generated forever - on SUCCESS it refetches
-        // the publication once (which then flows into the effect above), on
-        // FAILED it keeps the task's error visible on the publication details.
-        const generationTask = generationTaskData?.sequent_backend_tasks_execution?.[0]
+        // Follows the task that generates the ballots. When it succeeds it refetches the
+        // publication once, which then flows into the effect above. When it fails, the task's
+        // error stays visible on the publication details.
+        const latestTask = generationTaskData?.sequent_backend_tasks_execution?.[0]
+        const generationTask = latestTask?.id === taskId ? latestTask : undefined
         useEffect(() => {
-            if (!taskId || !generationTask || generationTask.id !== taskId) {
+            if (
+                !taskId ||
+                !generationTask ||
+                taskId === finishedTaskId ||
+                isTaskRunning(generationTask.execution_status)
+            ) {
                 return
             }
+            setFinishedTaskId(taskId)
 
             if (generationTask.execution_status === ETaskExecutionStatus.SUCCESS) {
-                setTaskId(null)
                 refetch()
-            } else if (generationTask.execution_status === ETaskExecutionStatus.FAILED) {
-                const logs = (generationTask.logs as ITaskLog[] | undefined) ?? []
-                const message = logs[logs.length - 1]?.log_text
+                return
+            }
+            const message = getLastTaskLog(generationTask.logs)
 
-                setTaskId(null)
-                setPublishError(
-                    getGraphQLActionErrorMessage({message}) ?? t("publish.dialog.error")
-                )
-                setGenerateData(null)
+            setPublishError(getGraphQLActionErrorMessage({message}) ?? t("publish.dialog.error"))
+            setGenerateData(null)
+            setPublicationStatus(PublishStatus.Void)
+            if (viewMode === ViewMode.Edit) {
                 notify(t("publish.dialog.error_capacity", {message}), {
                     type: "error",
                 })
-                setPublicationStatus(PublishStatus.Void)
-                setViewMode(ViewMode.Edit)
             }
-        }, [taskId, generationTask, notify, t, refetch])
+        }, [taskId, finishedTaskId, generationTask, viewMode, notify, t, refetch])
 
         useEffect(() => {
             if (ballotPublicationId) {
@@ -736,6 +804,25 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             setElectionStatus(status)
             setElectionPresentation(presentation)
         }, [record])
+
+        /** Why the publication on screen has no changes to show, if that's the case. */
+        const getPendingStatus = ():
+            | EPublicationStatus.GENERATING
+            | EPublicationStatus.NOT_GENERATED
+            | undefined => {
+            if (publicationStatus !== PublishStatus.GeneratedLoading || publication?.is_generated) {
+                return undefined
+            }
+            if (!ballotPublicationId || startedTaskId) {
+                return EPublicationStatus.GENERATING
+            }
+            if (!publication) {
+                return undefined
+            }
+            const isTaskMissing = !taskId || (generationTaskData && !generationTask)
+
+            return isTaskMissing ? EPublicationStatus.NOT_GENERATED : EPublicationStatus.GENERATING
+        }
 
         return (
             <Box sx={{flexGrow: 2, flexShrink: 0}}>
@@ -807,15 +894,12 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         perCountryInitialization={perCountryInitialization}
                         initializationReportPolicy={initializationReportPolicy}
                         electionEventId={electionEventId}
-                        setBallotPublicationId={(id: Identifier) => {
-                            requestEpoch.current++
-                            setTaskId(null)
-                            setViewMode(ViewMode.View)
-                            setPublicationStatus(PublishStatus.GeneratedLoading)
-                            setGenerateData(null)
-                            setPublishError(null)
-                            setBallotPublicationId(id)
+                        onView={(id) => openPublication(id, ViewMode.View)}
+                        onFollow={(id) => {
+                            isGoldConfirmed.current = false
+                            openPublication(id, ViewMode.Edit)
                         }}
+                        onReview={onReview}
                         onPreview={onPreview}
                         eventActions={type === EPublishType.Event ? eventActions : undefined}
                     />
@@ -827,13 +911,16 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         changingStatus={changingStatus}
                         readOnly={viewMode === ViewMode.View}
                         data={generateData}
+                        pendingStatus={getPendingStatus()}
+                        generationTask={generationTask}
+                        createdAt={publication?.created_at}
                         publishType={type}
                         onPublish={onPublish}
                         electionId={electionId}
                         onGenerate={onGenerate}
                         onBack={() => {
                             requestEpoch.current++
-                            setTaskId(null)
+                            resetTask()
                             setPublishError(null)
                             refetch()
                             setViewMode(ViewMode.List)
@@ -851,6 +938,23 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         skippedElections={publicationSkippedElections()}
                     />
                 )}
+                <Dialog
+                    variant="info"
+                    open={reauthPublicationId !== null}
+                    title={String(t("publish.dialog.title"))}
+                    ok={String(t("publish.dialog.ok"))}
+                    cancel={String(t("publish.dialog.ko"))}
+                    handleClose={(isConfirmed: boolean) => {
+                        if (isConfirmed && reauthPublicationId !== null) {
+                            reauthAndReview(reauthPublicationId)
+                        }
+                        setReauthPublicationId(null)
+                    }}
+                >
+                    <Typography variant="body1">
+                        {t("publish.dialog.confirmation", {action: t("publish.action.publish")})}
+                    </Typography>
+                </Dialog>
                 <FormDialog
                     open={open}
                     onClose={handleCloseEditDrawer}

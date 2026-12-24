@@ -63,7 +63,12 @@ jest.mock("@mui/icons-material", () => ({
     Add: () => null,
     Visibility: () => null,
     Preview: () => null,
+    Publish: () => null,
 }))
+jest.mock("./usePublicationTasks", () => ({
+    usePublicationTasks: () => ({getTask: () => undefined, getStatus: () => undefined}),
+}))
+jest.mock("./PublicationStatusCell", () => ({PublicationStatusCell: () => null}))
 jest.mock("@/components/ActionButons", () => ({ActionsColumn: () => null}))
 jest.mock("@/components/AdminDateTime", () => ({AdminDateField: () => null}))
 
@@ -96,7 +101,9 @@ const renderList = (
                 changingStatus={false}
                 onGenerate={jest.fn()}
                 onChangeStatus={jest.fn()}
-                setBallotPublicationId={jest.fn()}
+                onView={jest.fn()}
+                onFollow={jest.fn()}
+                onReview={jest.fn()}
                 onPreview={jest.fn()}
                 eventActions={eventActions}
             />
