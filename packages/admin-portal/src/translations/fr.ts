@@ -2595,6 +2595,7 @@ const frenchTranslation: TranslationType = {
                     "Les bulletins de cette publication n'ont pas été générés, il n'y a donc aucun changement à afficher.",
             },
             action: {
+                chooseColumns: "Choisir les colonnes à afficher",
                 generateInitializationReport: "Générer le Rapport d'Initialisation",
                 startVotingPeriod: "Commencer la période de vote",
                 startKioskVoting: "Commencer Vote au Kiosque",

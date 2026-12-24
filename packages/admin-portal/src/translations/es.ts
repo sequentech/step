@@ -2578,6 +2578,7 @@ const spanishTranslation: TranslationType = {
                     "Las papeletas de esta publicación no se generaron, así que no hay cambios que mostrar.",
             },
             action: {
+                chooseColumns: "Elegir las columnas que se muestran",
                 generateInitializationReport: "Generar Informe de Inicialización",
                 startVotingPeriod: "Comenzar votación",
                 startKioskVoting: "Comenzar Votación en Quiosco",

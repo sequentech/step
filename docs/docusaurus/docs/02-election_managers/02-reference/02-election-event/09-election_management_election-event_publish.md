@@ -30,6 +30,10 @@ The **Status** column shows where each publication is:
 - **Preview**: Open the ballots in the Voting Portal.
 - **Publish these changes**: Review a publication that isn't published yet, and publish it.
 
+### Toolbar
+
+The buttons above the table are icons. Hover over one to see what it does.
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.

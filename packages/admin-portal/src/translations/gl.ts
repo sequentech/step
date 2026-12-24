@@ -2573,6 +2573,7 @@ const galegoTranslation: TranslationType = {
                     "As papeletas desta publicación non se xeraron, así que non hai cambios que amosar.",
             },
             action: {
+                chooseColumns: "Elixir as columnas que se amosan",
                 generateInitializationReport: "Xerar Informe de Inicialización",
                 startVotingPeriod: "Iniciar Votación",
                 startKioskVoting: "Iniciar Votación en Quiosco",

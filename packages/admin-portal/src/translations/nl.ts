@@ -2570,6 +2570,7 @@ const dutchTranslation: TranslationType = {
                     "De stembiljetten van deze publicatie zijn niet gegenereerd, dus er zijn geen wijzigingen om te tonen.",
             },
             action: {
+                chooseColumns: "Kies welke kolommen worden getoond",
                 generateInitializationReport: "Initialisatierapport Genereren",
                 startVotingPeriod: "Stemperiode Starten",
                 startKioskVoting: "Kioskstemmen Starten",

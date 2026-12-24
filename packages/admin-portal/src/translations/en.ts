@@ -2544,6 +2544,7 @@ const englishTranslation = {
                     "The ballots of this publication were not generated, so there are no changes to show.",
             },
             action: {
+                chooseColumns: "Choose the columns to show",
                 generateInitializationReport: "Generate Initialization Report",
                 startVotingPeriod: "Start Voting",
                 startKioskVoting: "Start Kiosk Voting",

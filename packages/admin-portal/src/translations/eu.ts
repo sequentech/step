@@ -2566,6 +2566,7 @@ const basqueTranslation: TranslationType = {
                     "Argitalpen honen boto-paperak ez dira sortu, beraz ez dago erakusteko aldaketarik.",
             },
             action: {
+                chooseColumns: "Aukeratu erakutsiko diren zutabeak",
                 generateInitializationReport: "Sortu Hasierako Txostena",
                 startVotingPeriod: "Hasi Bozketa",
                 startKioskVoting: "Hasi Kiosko Bozketa",
