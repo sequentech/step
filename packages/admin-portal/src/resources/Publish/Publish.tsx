@@ -118,7 +118,8 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const [ballotPublicationId, setBallotPublicationId] = useState<string | Identifier | null>(
             null
         )
-        // The generation task that was started here, and the one whose end was already handled
+        // The generation task that was started here, and the one that needs no more polling:
+        // its end was already handled, or it can't be found
         const [startedTaskId, setStartedTaskId] = useState<string | null>(null)
         const [finishedTaskId, setFinishedTaskId] = useState<string | null>(null)
         const [publishError, setPublishError] = useState<string | null>(null)
@@ -232,14 +233,19 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             startedTaskId ??
             (publication?.is_generated ? undefined : getGenerationTaskId(publication))
 
-        const {data: generationTaskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
-            variables: {task_id: taskId},
-            skip: !taskId,
-            pollInterval:
-                taskId && taskId !== finishedTaskId
-                    ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
-                    : 0,
-        })
+        const {data: generationTaskData, loading: isTaskLoading} = useQuery<GetTaskByIdQuery>(
+            GET_TASK_BY_ID,
+            {
+                variables: {task_id: taskId},
+                skip: !taskId,
+                // Without the network, an old answer could say that the task doesn't exist
+                fetchPolicy: "cache-and-network",
+                pollInterval:
+                    taskId && taskId !== finishedTaskId
+                        ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
+                        : 0,
+            }
+        )
 
         const resetTask = () => {
             setStartedTaskId(null)
@@ -742,13 +748,20 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         // error stays visible on the publication details.
         const latestTask = generationTaskData?.sequent_backend_tasks_execution?.[0]
         const generationTask = latestTask?.id === taskId ? latestTask : undefined
+        // For example, after importing the election event. The row of a task that was just
+        // started here may take a moment to appear.
+        const isTaskMissing =
+            Boolean(generationTaskData && !generationTask && !startedTaskId) &&
+            (!isTaskLoading || taskId === finishedTaskId)
         useEffect(() => {
-            if (
-                !taskId ||
-                !generationTask ||
-                taskId === finishedTaskId ||
-                isTaskRunning(generationTask.execution_status)
-            ) {
+            if (!taskId || taskId === finishedTaskId) {
+                return
+            }
+            if (isTaskMissing) {
+                setFinishedTaskId(taskId)
+                return
+            }
+            if (!generationTask || isTaskRunning(generationTask.execution_status)) {
                 return
             }
             setFinishedTaskId(taskId)
@@ -767,7 +780,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     type: "error",
                 })
             }
-        }, [taskId, finishedTaskId, generationTask, viewMode, notify, t, refetch])
+        }, [taskId, finishedTaskId, isTaskMissing, generationTask, viewMode, notify, t, refetch])
 
         useEffect(() => {
             if (ballotPublicationId) {
@@ -819,9 +832,10 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             if (!publication) {
                 return undefined
             }
-            const isTaskMissing = !taskId || (generationTaskData && !generationTask)
 
-            return isTaskMissing ? EPublicationStatus.NOT_GENERATED : EPublicationStatus.GENERATING
+            return !taskId || isTaskMissing
+                ? EPublicationStatus.NOT_GENERATED
+                : EPublicationStatus.GENERATING
         }
 
         return (
