@@ -575,10 +575,9 @@ fn ballot_styles(
                 // imported yet. Only the schedule is real, and it comes from the
                 // rows the importer will read.
                 let mut dates = PeriodDates::default().to_string_fields();
-                if let Ok(scheduled_dates) = prepare_scheduled_dates(
-                    scheduled.clone(),
-                    Some(&election.id),
-                ) {
+                if let Ok(scheduled_dates) =
+                    prepare_scheduled_dates(&scheduled, Some(&election.id))
+                {
                     dates.scheduled_event_dates = Some(scheduled_dates);
                 }
                 dates
