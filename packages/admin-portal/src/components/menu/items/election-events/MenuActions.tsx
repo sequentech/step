@@ -13,13 +13,19 @@ import {Divider, ListItemIcon, MenuItem, MenuList, Popover} from "@mui/material"
 import {Dialog, adminTheme} from "@sequentech/ui-essentials"
 import {DataTreeMenuType, ResourceName} from "../ElectionEvents"
 import {getNavLinkCreate, mapAddResource, mapImportResource} from "./TreeMenu"
-import {useActionPermissions, useTreeMenuData} from "../use-tree-menu-hook"
+import {useActionPermissions, useRefetchTreeMenu} from "../use-tree-menu-hook"
 import {useTranslation} from "react-i18next"
 import {styled} from "@mui/material/styles"
 import {divContainer} from "@/components/styles/Menu"
 import {useApolloClient, useMutation} from "@apollo/client"
-import {DeleteElectionEvent, DeleteElectionEventMutation} from "@/gql/graphql"
+import {
+    DeleteElectionEvent,
+    DeleteElectionEventMutation,
+    Election_Events_TreeQuery,
+} from "@/gql/graphql"
 import {DELETE_ELECTION_EVENT} from "@/queries/DeleteElectionEvent"
+import {FETCH_ELECTION_EVENTS_TREE} from "@/queries/GetElectionEventsTree"
+import {useTenantStore} from "@/providers/TenantContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider"
 import {useCreateElectionEventStore} from "@/providers/CreateElectionEventContextProvider"
@@ -109,6 +115,7 @@ export default function MenuAction({
     reloadTree,
 }: Props) {
     const {t, i18n} = useTranslation()
+    const [tenantId] = useTenantStore()
 
     const navigate = useNavigate()
     const redirect = useRedirect()
@@ -128,7 +135,7 @@ export default function MenuAction({
 
     const notify = useNotify()
 
-    const {data: treeData, refetch} = useTreeMenuData(isArchivedTab)
+    const refetchTreeMenu = useRefetchTreeMenu()
 
     const [openArchiveModal, setOpenArchiveModal] = React.useState(false)
     const [openDeleteModal, setOpenDeleteModal] = React.useState(false)
@@ -137,6 +144,20 @@ export default function MenuAction({
     const [sealCheck, setSealCheck] = React.useState<ESealCheck>(ESealCheck.NONE)
     const apollo = useApolloClient()
     const sealRole = useSealReadRole()
+
+    /** The events the sidebar tree shows, from the Apollo cache when it has them. */
+    const readTreeEvents = async () => {
+        try {
+            const {data} = await apollo.query<Election_Events_TreeQuery>({
+                query: FETCH_ELECTION_EVENTS_TREE,
+                variables: {tenantId, isArchived: isArchivedTab},
+                fetchPolicy: "cache-first",
+            })
+            return data?.sequent_backend_election_event
+        } catch {
+            return undefined
+        }
+    }
 
     /**
      * Whether the election or event has ballot box seals. The database (or
@@ -153,11 +174,7 @@ export default function MenuAction({
         // Only an event that seals at close has seals: any other is deleted
         // as before, without reading them.
         const eventId = String(isElection ? parentData.id : payload.id)
-        const event = (
-            treeData?.sequent_backend_election_event as
-                | Array<{id: string; presentation?: unknown}>
-                | undefined
-        )?.find((item) => String(item.id) === eventId)
+        const event = (await readTreeEvents())?.find((item) => String(item.id) === eventId)
         if (event && !isSealAtClose(event.presentation)) return ESealCheck.NONE
         if (!sealRole) return ESealCheck.UNKNOWN
         try {
@@ -238,7 +255,7 @@ export default function MenuAction({
                 },
                 {
                     onSuccess() {
-                        refetch()
+                        void refetchTreeMenu()
                         notify(t("sideMenu.menuActions.messages.notification.success.archive"), {
                             type: "success",
                         })
@@ -261,7 +278,7 @@ export default function MenuAction({
 
                 {
                     onSuccess() {
-                        refetch()
+                        void refetchTreeMenu()
                         notify(t("sideMenu.menuActions.messages.notification.success.unarchive"), {
                             type: "success",
                         })
@@ -327,7 +344,6 @@ export default function MenuAction({
                 {
                     onSuccess: () => {
                         reloadTree()
-                        refetch()
 
                         notify(t("sideMenu.menuActions.messages.notification.success.delete"), {
                             type: "success",

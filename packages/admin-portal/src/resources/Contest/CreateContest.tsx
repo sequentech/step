@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useContext} from "react"
-import {useTreeMenuData} from "@/components/menu/items/use-tree-menu-hook"
+import {useRefetchTreeMenu} from "@/components/menu/items/use-tree-menu-hook"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {Box, Typography, styled} from "@mui/material"
 import {
@@ -44,7 +44,7 @@ export const CreateContest: React.FC = () => {
     const electionEventId = searchParams.get("electionEventId")
     const electionId = searchParams.get("electionId")
 
-    const {refetch} = useTreeMenuData(false)
+    const refetchTreeMenu = useRefetchTreeMenu()
     const {setLastCreatedResource} = useContext(NewResourceContext)
 
     const countingAlgorithmChoices = () => {
@@ -72,7 +72,7 @@ export const CreateContest: React.FC = () => {
         <Create
             mutationOptions={{
                 onSuccess: (data: any) => {
-                    refetch()
+                    void refetchTreeMenu()
                     setLastCreatedResource({id: data.id, type: "sequent_backend_contest"})
                     setContestIdFlag(data.id)
                     redirect(`/sequent_backend_contest/${data.id}`)

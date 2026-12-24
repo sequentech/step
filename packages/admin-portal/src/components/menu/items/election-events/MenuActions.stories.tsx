@@ -15,6 +15,7 @@ import {
     treeServices,
     type TreeServices,
 } from "../__stories__/ElectionTreeFixture"
+import {SidebarTree} from "../__stories__/SidebarTree"
 import MenuAction from "./MenuActions"
 import {useStoryGlobals} from "../../../../../../ui-essentials/.storybook/globals"
 
@@ -95,6 +96,7 @@ function Fixture(args: Scenario) {
     const {permissions} = useStoryGlobals()
     return (
         <TreeStory services={services} role={permissions} roles={args.roles}>
+            <SidebarTree isArchivedTab={args.isArchivedTab} />
             <TreeRow {...args} />
         </TreeStory>
     )

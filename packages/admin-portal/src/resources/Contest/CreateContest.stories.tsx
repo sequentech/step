@@ -7,6 +7,7 @@ import {expect, userEvent, waitFor, within} from "storybook/test"
 import {EVENT_ID, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS} from "@/__stories__/fixtures"
+import {SidebarTree} from "@/components/menu/items/__stories__/SidebarTree"
 import {CreateContest} from "./CreateContest"
 import {
     ContestLayout,
@@ -32,7 +33,12 @@ const meta = {
         },
     },
     beforeEach: ({args}) => setUpContests(args),
-    render: () => <CreateContest />,
+    render: () => (
+        <>
+            <SidebarTree />
+            <CreateContest />
+        </>
+    ),
 } satisfies WidgetMeta<ContestServices>
 export default meta
 type Story = StoryObj<ContestServices>

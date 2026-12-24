@@ -16,6 +16,7 @@ import {dataBoundary} from "@/__stories__/dataBoundary"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {NewResourceContext} from "@/providers/NewResourceProvider"
+import {SidebarTree} from "@/components/menu/items/__stories__/SidebarTree"
 import {CreateElectionList} from "./CreateElectionEvent"
 import {i18n} from "@sequentech/ui-core"
 
@@ -50,6 +51,7 @@ function Fixture({canWrite}: Scenario) {
                     >
                         <ResourceContextProvider value="sequent_backend_election_event">
                             <RecordContextProvider value={{id: EVENT_ID}}>
+                                <SidebarTree />
                                 <CreateElectionList />
                             </RecordContextProvider>
                         </ResourceContextProvider>
