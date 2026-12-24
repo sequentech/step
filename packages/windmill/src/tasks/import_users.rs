@@ -17,6 +17,7 @@ use crate::services::import::import_users::{import_users_file, ImportUsersPrivil
 use crate::services::import::rejection::{problems_in, problems_of};
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::task_audit;
+use crate::services::task_progress::TaskProgressReporter;
 use crate::services::tasks_execution::failure_annotations;
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::types::error::{Error, Result};
@@ -279,6 +280,7 @@ async fn run_import_users(
     }
     let computed_sha256 = task_audit::file_sha256(voters_file.as_file_mut())?;
     let audit_entry = body.audit_entry(&mut voters_file, separator)?;
+    let progress = TaskProgressReporter::new(task_execution);
     let summary = import_users_file(
         &tx,
         &voters_file,
@@ -289,8 +291,12 @@ async fn run_import_users(
         body.may_write_secret_attributes,
         body.secret_write_initiator.as_ref(),
         body.privileges,
+        &progress,
     )
-    .await?;
+    .await;
+    // This transaction changes the task's row from here on.
+    progress.finish().await;
+    let summary = summary?;
 
     // Complete privacy registration before certifying a changed published census.
     if let Some(event) = event_id {

@@ -8,6 +8,7 @@ use uuid::Uuid;
 use windmill::services::import::import_users::{
     import_users_file, GroupAssignmentPolicy, ImportUsersPrivileges, TrusteePolicy,
 };
+use windmill::services::task_progress::TaskProgressReporter;
 
 /// Exercise the CSV import, not just the generated SQL. The binary's two
 /// global pools are bound to its private fixture DB; no Keycloak users are
@@ -86,7 +87,7 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
             csv_file.write_all(csv.as_bytes()).unwrap();
             csv_file.rewind().unwrap();
             let result = import_users_file(&tx, &csv_file, b',', None, tenant.clone(), true, false, None,
-                ImportUsersPrivileges { group_assignment: GroupAssignmentPolicy::AnyGroup, trustee: TrusteePolicy::Allowed, ..Default::default() }).await.unwrap();
+                ImportUsersPrivileges { group_assignment: GroupAssignmentPolicy::AnyGroup, trustee: TrusteePolicy::Allowed, ..Default::default() }, &TaskProgressReporter::disabled()).await.unwrap();
             assert_eq!(result.accepted_count, count);
 
         }

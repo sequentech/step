@@ -15,6 +15,7 @@ if __name__ == "__main__":
         "postgres::ballot_publication::tests::publishing_one_election_never_leaves_it_without_ballots",
         "postgres::ballot_publication::tests::a_publication_older_than_a_published_one_is_refused",
         "postgres::ballot_publication::tests::annotations_are_merged",
+        "services::import::import_users::tests::voters_are_created_in_chunks_or_not_at_all",
         "postgres::tasks_execution::tests::progress_is_stored_only_while_the_task_runs",
         "postgres::tasks_execution::tests::a_status_write_adds_its_lines_to_the_logs",
     ]

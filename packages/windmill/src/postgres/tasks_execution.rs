@@ -161,7 +161,7 @@ pub async fn insert_tasks_execution_with_participation(
 /// SQL value of `logs` plus the lines of the JSON array in `param` that are not
 /// there yet. The status writes get the whole log as the task remembers it, but
 /// the row may have more lines, added by the task's progress reporter.
-fn append_logs_sql(param: &str) -> String {
+pub(crate) fn append_logs_sql(param: &str) -> String {
     // The column is json, which has none of the operators used here.
     let stored =
         "(CASE WHEN jsonb_typeof(logs::jsonb) = 'array' THEN logs::jsonb ELSE '[]'::jsonb END)";
