@@ -15,6 +15,9 @@ jest.mock(
     "@sequentech/ui-essentials",
     () => ({
         Header: ({logoUrl}: {logoUrl?: string}) => <header data-logo={logoUrl} />,
+        PresentationStyles: jest.requireActual(
+            "../../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+        ).default,
         HeaderErrorVariant: {HIDE_PROFILE: "hide-profile"},
     }),
     {virtual: true}

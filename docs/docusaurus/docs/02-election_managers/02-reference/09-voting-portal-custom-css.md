@@ -169,7 +169,8 @@ that load files from other sites or add text to the page:
   `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `disclosure-open` and
   `disclosure-closed`, with `inside` or `outside`.
 - Comments are removed. Declarations, rules and at-rules with backslash escapes,
-  control characters or `//` outside a string are skipped.
+  control characters or `//` outside a string are skipped. So are declarations whose
+  property name has anything but ASCII letters, digits, `-` and `_`.
 - If the stylesheet cannot be parsed, for example because of an unbalanced brace
   or quote, none of it is applied.
 
