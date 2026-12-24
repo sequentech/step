@@ -8,8 +8,6 @@ import {
     ThemeOptions,
     createTheme,
 } from "@mui/material"
-import {LinkProps} from "@mui/material/Link"
-import LinkBehavior from "../components/LinkBehavior/LinkBehavior"
 import {Theme as MUITheme} from "@mui/material"
 
 // Typography options type for React 19 / MUI 5 compatibility
@@ -440,9 +438,6 @@ let AdminMuiButton: Components["MuiButton"] = {
 }
 
 let MuiLink: Components["MuiLink"] = {
-    defaultProps: {
-        component: LinkBehavior,
-    } as LinkProps,
     variants: [
         {
             props: {variant: "black"},
@@ -474,9 +469,6 @@ let MuiButtonBase: Components["MuiButtonBase"] = {
                 boxShadow: `inset 0 0 0 2px ${palette.white}`,
             },
         },
-    },
-    defaultProps: {
-        LinkComponent: LinkBehavior,
     },
 }
 
@@ -725,7 +717,7 @@ export const themeOptions: ThemeOptions = {
     palette,
 }
 
-export const adminThemeOptions = {
+export const adminThemeOptions: ThemeOptions = {
     breakpoints,
     components: {
         MuiLink,
@@ -747,8 +739,7 @@ export const adminThemeOptions = {
     palette,
 }
 
+/** For applications without a router; the others use the one in `routerTheme`. */
 export const theme = createTheme(themeOptions)
-
-export const adminTheme = createTheme(adminThemeOptions)
 
 export default theme

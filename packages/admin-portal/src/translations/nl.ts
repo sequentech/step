@@ -1032,6 +1032,56 @@ const dutchTranslation: TranslationType = {
                         "U kunt de ceremonie niet voortzetten omdat de telsessie niet is verbonden of de start van de ceremonie niet is toegestaan.",
                 },
             },
+            idpAreaMapping: {
+                title: "Gebiedstoewijzing per IdP",
+                subtitle: "Gebied van kiezers die inloggen via een identiteitsprovider",
+                empty: "Geen enkele identiteitsprovider van dit verkiezingsevenement wijst kiezers toe aan gebieden. Voeg eerst in Keycloak een gebiedsmapper toe aan de identiteitsprovider.",
+                loadError: "Fout bij het laden van de gebiedstoewijzing",
+                keyFormat: "Sleutelformaat:",
+                summary:
+                    "Sleutels en reeksen: {{keys}}. Gebieden met een sleutel: {{areas}}. Gebieden zonder sleutel: {{unmapped}}.",
+                unmappedAreas: "Zonder sleutel: {{areas}}.",
+                moreAreas: "En nog {{areas}}.",
+                keycloakTooOld:
+                    "Keycloak moet worden bijgewerkt voordat een toewijzing kan worden geïmporteerd. De huidige versie zou kiezers een verkeerd gebied geven.",
+                invalidTable: "Kiezers kunnen niet inloggen met deze toewijzing: {{error}}",
+                unknownAreas:
+                    "Gebieden in deze toewijzing die niet bij het verkiezingsevenement horen: {{areas}}.",
+                storedInMapper:
+                    "Elke login leest deze toewijzing uit de database, wat traag is als ze groot is. Exporteer ze en importeer ze opnieuw om ze in het geheugen te houden.",
+                export: "CSV exporteren",
+                exportUnmapped: "Gebieden zonder sleutel exporteren",
+                exportError: "Fout bij het exporteren van de gebiedstoewijzing",
+                import: "CSV importeren",
+                importError: "Fout bij het importeren van de gebiedstoewijzing",
+                importSuccess: "Gebiedstoewijzing vervangen",
+                fileFormat:
+                    "Het CSV-bestand heeft een kolom key en een kolom area_id nodig. Een sleutel kan een reeks zijn, zoals 09:0001..0420.",
+                fileErrors:
+                    "Het bestand bevat fouten, dus er is niets gewijzigd. Fouten: {{errors}}.",
+                line: "Regel {{line}}:",
+                confirm: {
+                    title: "De gebiedstoewijzing vervangen?",
+                    changes:
+                        "Vergeleken met de huidige toewijzing, sleutels en reeksen toegevoegd: {{added}}, verwijderd: {{removed}}, verplaatst naar een ander gebied: {{moved}}.",
+                    replaces: "Het bestand vervangt de hele toewijzing.",
+                    loggedInVoters:
+                        "Kiezers die al hebben ingelogd, kunnen bij hun volgende login een ander gebied krijgen. Vervang de toewijzing liever niet tijdens het stemmen.",
+                    everyKeycloakNode:
+                        "Ga alleen verder als alle Keycloak-nodes zijn bijgewerkt. Een node met een oudere versie zou kiezers een verkeerd gebied geven.",
+                    ok: "Vervangen",
+                },
+                errors: {
+                    MISSING_COLUMNS: "Het bestand heeft een kolom key en een kolom area_id nodig.",
+                    MALFORMED_ROW: "De rij heeft een sleutel en een gebied nodig.",
+                    INVALID_KEY: "De sleutel '{{value}}' is niet geldig.",
+                    CONFLICTING_KEY:
+                        "De sleutel '{{value}}' is al toegewezen aan een ander gebied.",
+                    OVERLAPPING_RANGE: "De reeks '{{value}}' overlapt een andere reeks.",
+                    UNKNOWN_AREA: "Het gebied '{{value}}' hoort niet bij dit verkiezingsevenement.",
+                    EMPTY_FILE: "Het bestand heeft geen rijen.",
+                },
+            },
             importAreas: {
                 title: "Gebieden Importeren",
                 subtitle: "Gegevens gebieden importeren",

@@ -1,4 +1,13 @@
 type Query {
+    public_locate_ballot(
+        tenant_id: String!
+        election_event_id: String!
+        election_id: String!
+        ballot_id: String!
+    ): PublicLocateBallotOutput!
+}
+
+type Query {
     get_ballot_files_urls(election_event_id: String!): jsonb!
 }
 
@@ -34,6 +43,10 @@ type Query {
 
 type Query {
     get_realm_attributes(election_event_id: String!): GetRealmAttributesOutput!
+}
+
+type Query {
+    get_idp_area_mappings(election_event_id: String!): GetIdpAreaMappingsOutput!
 }
 
 type Query {
@@ -188,6 +201,26 @@ type Mutation {
         user_id: String!
         role_id: String!
     ): SetUserRoleOutput
+}
+
+type Mutation {
+    export_idp_area_mapping(
+        election_event_id: String!
+        idp_alias: String!
+        mapper_id: String!
+        content: IdpAreaMappingExportContent!
+    ): ExportIdpAreaMappingOutput
+}
+
+type Mutation {
+    import_idp_area_mapping(
+        election_event_id: String!
+        idp_alias: String!
+        mapper_id: String!
+        document_id: String!
+        sha256: String
+        mode: IdpAreaMappingImportMode!
+    ): IdpAreaMappingImport
 }
 
 type Mutation {
@@ -868,6 +901,31 @@ enum EarlyVotingPolicy {
 enum ReportEncryptionPolicy {
     unencrypted
     configured_password
+}
+
+enum IdpAreaMappingStorage {
+    MAPPER
+    REALM
+}
+
+enum IdpAreaMappingExportContent {
+    MAPPING
+    UNMAPPED_AREAS
+}
+
+enum IdpAreaMappingImportMode {
+    VALIDATE
+    APPLY
+}
+
+enum IdpAreaMappingErrorKind {
+    MISSING_COLUMNS
+    MALFORMED_ROW
+    INVALID_KEY
+    CONFLICTING_KEY
+    OVERLAPPING_RANGE
+    UNKNOWN_AREA
+    EMPTY_FILE
 }
 
 enum OrderDirection {
@@ -2018,6 +2076,52 @@ type GetRealmAttributesOutput {
     attributes: jsonb!
 }
 
+type IdpAreaMapping {
+    idp_alias: String!
+    mapper_id: String!
+    mapper_name: String!
+    sources: [String!]!
+    separator: String!
+    storage: IdpAreaMappingStorage!
+    realm_tables_supported: Boolean!
+    key_count: Int!
+    mapped_area_count: Int!
+    unmapped_area_count: Int!
+    unmapped_areas: [String!]!
+    unknown_area_count: Int!
+    error: String
+}
+
+type GetIdpAreaMappingsOutput {
+    mappings: [IdpAreaMapping!]!
+}
+
+type ExportIdpAreaMappingOutput {
+    document_id: String!
+}
+
+type IdpAreaMappingError {
+    line: Int
+    kind: IdpAreaMappingErrorKind!
+    value: String!
+}
+
+type IdpAreaMappingChanges {
+    added_key_count: Int!
+    removed_key_count: Int!
+    moved_key_count: Int!
+}
+
+type IdpAreaMappingImport {
+    applied: Boolean!
+    changes: IdpAreaMappingChanges
+    key_count: Int!
+    mapped_area_count: Int!
+    unmapped_area_count: Int!
+    error_count: Int!
+    errors: [IdpAreaMappingError!]!
+}
+
 type RealmPasswordPolicy {
     configured: Boolean!
     minimum_length: Int!
@@ -2151,4 +2255,8 @@ type VoterInformationLetterOutput {
 
 type DocumentPasswordOutput {
     password: String!
+}
+
+type PublicLocateBallotOutput {
+    status: String!
 }

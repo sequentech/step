@@ -22,6 +22,12 @@ the `voting-portal-kiosk` client, and passes that to Windmill in the task's
 is set, otherwise to `VOTING_PORTAL_URL`, and always adds the `?kiosk` login
 flag. Receipts for every other client link to `VOTING_PORTAL_URL`.
 
+When the event's **Public ballot lookup** policy is enabled, every receipt,
+kiosk receipts included, links to the public page on `VOTING_PORTAL_URL`,
+without the `?kiosk` flag and with the ballot ID in the fragment. Voters open
+that link on their own devices, which a kiosk hostname may refuse. See
+[Public ballot lookup](../05-voting-portal/developers_voting-portal.md#public-ballot-lookup).
+
 The `ballot_tracker_url` request and task fields remain so that current portal
 requests and queued tasks stay compatible, but Windmill ignores them. A task
 queued without `is_kiosk` gets a normal portal link. Receipt templates still

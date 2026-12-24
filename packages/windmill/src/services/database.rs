@@ -5,9 +5,12 @@
 use anyhow::{anyhow, Result};
 use celery::export::Arc;
 use config::{Config, ConfigError, Environment};
-use deadpool_postgres::{Client, Pool, PoolError, Runtime, SslMode};
+use deadpool_postgres::{
+    Client, ManagerConfig, Pool, PoolConfig, PoolError, RecyclingMethod, Runtime, SslMode,
+};
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::time::Duration;
 use tracing::instrument;
 
 use super::sql_utils::assert_standard_conforming_strings;
@@ -121,14 +124,11 @@ pub async fn generate_keycloak_pool() -> Result<Arc<Pool>> {
     }
 }
 
-#[instrument(err)]
-pub async fn generate_hasura_pool() -> Result<Arc<Pool>> {
-    let config = PgConfig::from_env()?;
-
+fn create_hasura_pool(hasura_db: &deadpool_postgres::Config) -> Result<Arc<Pool>> {
     cfg_if::cfg_if! {
         if #[cfg(any(feature = "fips_core", feature = "fips_full"))] {
-            if  config.hasura_db.ssl_mode == Some(SslMode::Prefer) ||
-                config.hasura_db.ssl_mode == Some(SslMode::Require)
+            if  hasura_db.ssl_mode == Some(SslMode::Prefer) ||
+                hasura_db.ssl_mode == Some(SslMode::Require)
             {
                 let mut builder = SslConnector::builder(SslMethod::tls())
                     .map_err(|err|
@@ -145,16 +145,14 @@ pub async fn generate_hasura_pool() -> Result<Arc<Pool>> {
                 )?;
                 let connector_tls = MakeTlsConnector::new(builder.build());
 
-                let pool = config
-                    .hasura_db
+                let pool = hasura_db
                     .create_pool(Some(Runtime::Tokio1), connector_tls)
                     .map_err(|err|
                         anyhow!("error creating pool: {}", err)
                     )?;
                 Ok(Arc::new(pool))
             } else {
-                let pool = config
-                    .hasura_db
+                let pool = hasura_db
                     .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
                     .map_err(|err|
                         anyhow!("error creating pool: {}", err)
@@ -162,8 +160,7 @@ pub async fn generate_hasura_pool() -> Result<Arc<Pool>> {
                 Ok(Arc::new(pool))
             }
         } else {
-            let pool = config
-                .hasura_db
+            let pool = hasura_db
                 .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
                 .map_err(|err|
                     anyhow!("error creating pool: {}", err)
@@ -171,6 +168,42 @@ pub async fn generate_hasura_pool() -> Result<Arc<Pool>> {
             Ok(Arc::new(pool))
         }
     }
+}
+
+#[instrument(err)]
+pub async fn generate_hasura_pool() -> Result<Arc<Pool>> {
+    create_hasura_pool(&PgConfig::from_env()?.hasura_db)
+}
+
+/// Creates a pool of the Hasura database apart from the shared one, so that
+/// its users cannot take the connections that others need.
+#[instrument(err)]
+pub async fn generate_separate_hasura_pool(
+    pool: PoolConfig,
+    statement_timeout: Duration,
+) -> Result<Arc<Pool>> {
+    let hasura_db = PgConfig::from_env()?.hasura_db;
+    create_hasura_pool(&separate_pool_config(hasura_db, pool, statement_timeout))
+}
+
+/// The server ends the statements that exceed the timeout, and a connection is
+/// used again without a test query first. Both keep a statement to one round
+/// trip.
+fn separate_pool_config(
+    mut hasura_db: deadpool_postgres::Config,
+    pool: PoolConfig,
+    statement_timeout: Duration,
+) -> deadpool_postgres::Config {
+    let timeout_option = format!("-c statement_timeout={}", statement_timeout.as_millis());
+    hasura_db.options = Some(match hasura_db.options {
+        Some(options) => format!("{options} {timeout_option}"),
+        None => timeout_option,
+    });
+    hasura_db.manager = Some(ManagerConfig {
+        recycling_method: RecyclingMethod::Fast,
+    });
+    hasura_db.pool = Some(pool);
+    hasura_db
 }
 
 static KEYCLOAK_POOL: OnceCell<Arc<Pool>> = OnceCell::const_new();
@@ -217,10 +250,10 @@ pub(crate) fn test_database_pool() -> Pool {
         .unwrap()
 }
 
-/// A pool for the PostgreSQL server that `HASURA_DB__*` names, for the tests
-/// that need one. It reads no other variable, unlike `PgConfig::from_env`.
+/// The PostgreSQL server that `HASURA_DB__*` names, for the tests that need
+/// one. It reads no other variable, unlike `PgConfig::from_env`.
 #[cfg(test)]
-pub(crate) fn hasura_test_pool() -> Pool {
+fn hasura_test_config() -> deadpool_postgres::Config {
     #[derive(Deserialize)]
     struct HasuraDb {
         hasura_db: deadpool_postgres::Config,
@@ -231,6 +264,63 @@ pub(crate) fn hasura_test_pool() -> Pool {
         .and_then(|config| config.try_deserialize::<HasuraDb>())
         .expect("HASURA_DB__* names a PostgreSQL server")
         .hasura_db
+}
+
+#[cfg(test)]
+pub(crate) fn hasura_test_pool() -> Pool {
+    hasura_test_config()
         .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
         .expect("a database pool")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_postgres::error::SqlState;
+
+    #[test]
+    fn a_separate_pool_has_its_own_size_and_statement_timeout() {
+        let shared = deadpool_postgres::Config {
+            host: Some("db".to_string()),
+            pool: Some(PoolConfig::new(50)),
+            ..Default::default()
+        };
+        let separate = separate_pool_config(shared, PoolConfig::new(3), Duration::from_secs(2));
+        assert_eq!(separate.host.as_deref(), Some("db"));
+        assert_eq!(separate.get_pool_config().max_size, 3);
+        assert_eq!(
+            separate.options.as_deref(),
+            Some("-c statement_timeout=2000")
+        );
+    }
+
+    #[test]
+    fn a_separate_pool_keeps_the_options_of_the_environment() {
+        let shared = deadpool_postgres::Config {
+            options: Some("-c search_path=public".to_string()),
+            ..Default::default()
+        };
+        let separate = separate_pool_config(shared, PoolConfig::new(1), Duration::from_millis(100));
+        assert_eq!(
+            separate.options.as_deref(),
+            Some("-c search_path=public -c statement_timeout=100")
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_separate_pool_ends_slow_statements() {
+        let config = separate_pool_config(
+            hasura_test_config(),
+            PoolConfig::new(1),
+            Duration::from_millis(100),
+        );
+        let pool = create_hasura_pool(&config).expect("a database pool");
+        let client = pool.get().await.expect("a database connection");
+        let error = client
+            .batch_execute("SELECT pg_sleep(10)")
+            .await
+            .expect_err("a statement that is ended");
+        assert_eq!(error.code(), Some(&SqlState::QUERY_CANCELED));
+    }
 }

@@ -33,8 +33,66 @@ class InterpolateHtmlPlugin {
     }
 }
 
+const PRODUCTION_MODE = "production"
+const VOTING_PORTAL = "voting-portal"
+const PUBLIC_BALLOT_LOCATOR = "public-ballot-locator"
+
+const UI_CORE_SOURCES = path.resolve(__dirname, "../ui-core/src")
+const UI_ESSENTIALS_SOURCES = path.resolve(__dirname, "../ui-essentials/src")
+
+/**
+ * The public ballot check, which anyone with a Ballot ID may open: possibly many
+ * more people than vote in the portal. It is built apart so that they download
+ * none of the voters' application, and from the sources of the shared libraries,
+ * whose bundles can only be included whole.
+ */
+const publicBallotLocator = ({mode, devtool, output, module, resolve}) => ({
+    name: PUBLIC_BALLOT_LOCATOR,
+    // The voting portal's build empties the folder that both write to.
+    dependencies: [VOTING_PORTAL],
+    mode,
+    entry: path.resolve(__dirname, "src/publicBallotLocator.tsx"),
+    output: {
+        filename: `${PUBLIC_BALLOT_LOCATOR}.js`,
+        path: output.path,
+        publicPath: output.publicPath,
+    },
+    devtool,
+    module: {
+        rules: [
+            ...module.rules,
+            {
+                include: [UI_CORE_SOURCES, UI_ESSENTIALS_SOURCES],
+                sideEffects: false,
+            },
+        ],
+    },
+    resolve: {
+        ...resolve,
+        alias: {
+            ...resolve.alias,
+            // Its other build brings along a second copy of the MUI libraries.
+            "@mui/icons-material": "@mui/icons-material/esm",
+            "@sequentech/ui-core$": UI_CORE_SOURCES,
+            "@sequentech/ui-essentials$": UI_ESSENTIALS_SOURCES,
+        },
+    },
+    plugins: [
+        new HtmlWebpackPlugin({
+            template: path.resolve(__dirname, `public/${PUBLIC_BALLOT_LOCATOR}.html`),
+            filename: `${PUBLIC_BALLOT_LOCATOR}.html`,
+        }),
+    ],
+    // Fails the build when an import makes the page much larger.
+    performance:
+        mode === PRODUCTION_MODE
+            ? {hints: "error", maxAssetSize: 870_000, maxEntrypointSize: 870_000}
+            : false,
+})
+
 module.exports = function (env, argv) {
-    return {
+    const votingPortal = {
+        name: VOTING_PORTAL,
         mode: argv.mode,
         entry: path.resolve(__dirname, "src/index.tsx"),
         output: {
@@ -104,7 +162,7 @@ module.exports = function (env, argv) {
                         from: path.resolve(__dirname, "public"), // Source folder
                         to: path.resolve(__dirname, "dist"), // Destination folder
                         globOptions: {
-                            ignore: ["**/index.html"],
+                            ignore: ["**/index.html", `**/${PUBLIC_BALLOT_LOCATOR}.html`],
                         },
                     },
                 ],
@@ -119,7 +177,17 @@ module.exports = function (env, argv) {
             compress: true, // Enable gzip compression
             port: 3000, // Run on port 3000
             open: true, // Automatically open the browser
-            historyApiFallback: true,
+            historyApiFallback: {
+                // As the web server does in production (packages/default.conf).
+                rewrites: [
+                    {
+                        from: /^\/tenant\/[^/]+\/event\/[^/]+\/election\/[^/]+\/public-ballot-locator\/?$/,
+                        to: `/${PUBLIC_BALLOT_LOCATOR}.html`,
+                    },
+                ],
+            },
         },
     }
+
+    return [votingPortal, publicBallotLocator(votingPortal)]
 }

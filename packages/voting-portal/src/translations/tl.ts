@@ -3,6 +3,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Lumaktaw sa pangunahing nilalaman",
+    helpAbout: "Tulong tungkol sa {{topic}}",
+    copyToClipboard: "Kopyahin ang {{label}} sa clipboard",
+    previewMaterial: "I-preview ang {{title}}",
+    ballotsTable: "Mga balota",
+    ballotLocatorTabs: "Mga seksyon ng ballot locator",
+    ballotIdLabel: "Ballot ID",
+    votingProgress: "Progreso ng pagboto",
+    stepOf: "Hakbang {{current}} ng {{total}}",
+    selectUpTo_one: "Pumili ng hanggang {{count}} opsyon",
+    selectUpTo_many: "Pumili ng hanggang {{count}} na opsyon",
+    selectUpTo_other: "Pumili ng hanggang {{count}} na opsyon",
+    selectExactly_one: "Pumili ng {{count}} opsyon",
+    selectExactly_many: "Pumili ng {{count}} na opsyon",
+    selectExactly_other: "Pumili ng {{count}} na opsyon",
+    selectBetween: "Pumili sa pagitan ng {{min}} at {{max}} na opsyon",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Pinapagana ng <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Tiyaking nasa ballot box ang iyong balota",
+    description:
+        "Ilagay ang Ballot ID na nasa iyong resibo para matiyak na nakatala ang iyong balota sa ballot box. Hindi mo kailangang mag-log in.",
+    note: "Ipinapakita lamang ng pagsusuring ito kung nakatala ang balota. Wala itong ipinapakita tungkol sa nilalaman nito.",
+    placeholder: "Ang 64-character na Ballot ID",
+    check: "Suriin",
+    checking: "Sinusuri…",
+    invalidBallotId:
+        "Ang Ballot ID ay may 64 na character: mga numero mula 0 hanggang 9 at mga titik mula a hanggang f. Tiyaking nakopya mo ito nang buo.",
+    found: "Nakatala ang iyong balota sa ballot box. Ballot ID: {{ballotId}}",
+    notFound:
+        "Walang balotang may Ballot ID na {{ballotId}} na nakatala sa ballot box ng halalang ito.",
+    notFoundReasons:
+        "Tiyaking tama ang pagkakasulat ng Ballot ID. Tandaan din na hindi kailanman napupunta sa ballot box ang balotang na-audit: kapag in-audit ang balota, napapawalang-bisa ito sa halip na maihulog, kaya ang Ballot ID lamang ng balotang inihulog mo pagkatapos ang matatagpuan.",
+    notFoundOtherElection:
+        "Sinusuri lamang ng pahinang ito ang halalan ng link o QR code na binuksan mo. Kung bumoto ka sa higit sa isang halalan, gamitin ang link o QR code na nasa resibo ng balotang gusto mong suriin.",
+    invalidLink:
+        "Hindi wasto ang link na ito. Buksan muli ang link o i-scan muli ang QR code na nasa iyong resibo.",
+    error: "Hindi masuri ang iyong balota sa ngayon. Pakisubukang muli mamaya.",
+    unavailable: "Hindi available ang pagsusuring ito para sa halalang ito.",
+    loadError:
+        "Hindi ma-load ang impormasyon tungkol sa halalang ito. Suriin ang iyong koneksyon at subukang muli. Kung hindi pa rin gumana, tiyaking kumpleto ang link.",
+    retry: "Subukang muli",
+}
+
 const tagalogTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +60,7 @@ const tagalogTranslation: TranslationType = {
             showMore: "Lakihan ang nakikita",
             showLess: "Bawasan ang nakikita",
         },
-        a11y: {
-            skipToContent: "Lumaktaw sa pangunahing nilalaman",
-            helpAbout: "Tulong tungkol sa {{topic}}",
-            copyToClipboard: "Kopyahin ang {{label}} sa clipboard",
-            previewMaterial: "I-preview ang {{title}}",
-            ballotsTable: "Mga balota",
-            ballotLocatorTabs: "Mga seksyon ng ballot locator",
-            ballotIdLabel: "Ballot ID",
-            votingProgress: "Progreso ng pagboto",
-            stepOf: "Hakbang {{current}} ng {{total}}",
-            selectUpTo_one: "Pumili ng hanggang {{count}} opsyon",
-            selectUpTo_many: "Pumili ng hanggang {{count}} na opsyon",
-            selectUpTo_other: "Pumili ng hanggang {{count}} na opsyon",
-            selectExactly_one: "Pumili ng {{count}} opsyon",
-            selectExactly_many: "Pumili ng {{count}} na opsyon",
-            selectExactly_other: "Pumili ng {{count}} na opsyon",
-            selectBetween: "Pumili sa pagitan ng {{min}} at {{max}} na opsyon",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "I-toggle ang listahan {{listTitle}}",
             showCandidates: "Ipakita ang mga kandidato",
@@ -45,9 +78,7 @@ const tagalogTranslation: TranslationType = {
             confirmation: "Kumpirmasyon",
             audit: "Audit",
         },
-        footer: {
-            poweredBy: "Pinapagana ng <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -548,23 +579,7 @@ const tagalogTranslation: TranslationType = {
                 cleared: "Na-clear ang mga pinili para sa {{contest}}.",
             },
         },
-        publicBallotLocator: {
-            title: "Tiyaking nasa ballot box ang iyong balota",
-            description:
-                "Ilagay ang Ballot ID na nasa iyong resibo para matiyak na nakatala ang iyong balota sa ballot box. Hindi mo kailangang mag-log in.",
-            note: "Ipinapakita lamang ng pagsusuring ito kung nakatala ang balota. Wala itong ipinapakita tungkol sa nilalaman nito.",
-            placeholder: "Ang 64-character na Ballot ID",
-            check: "Suriin",
-            checking: "Sinusuri…",
-            invalidBallotId:
-                "Ang Ballot ID ay may 64 na character: mga numero mula 0 hanggang 9 at mga titik mula a hanggang f. Tiyaking nakopya mo ito nang buo.",
-            found: "Nakatala ang iyong balota sa ballot box. Ballot ID: {{ballotId}}",
-            notFound: "Walang balotang may Ballot ID na {{ballotId}} na nakatala sa ballot box.",
-            notFoundReasons:
-                "Tiyaking tama ang pagkakasulat ng Ballot ID. Tandaan din na hindi kailanman napupunta sa ballot box ang balotang na-audit: kapag in-audit ang balota, napapawalang-bisa ito sa halip na maihulog, kaya ang Ballot ID lamang ng balotang inihulog mo pagkatapos ang matatagpuan.",
-            error: "Hindi masuri ang iyong balota sa ngayon. Pakisubukang muli mamaya.",
-            unavailable: "Hindi available ang pagsusuring ito para sa halalang ito.",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Hanapin ang Iyong Balota",
             titleResult: "Resulta ng Iyong Paghahanap ng Balota",
