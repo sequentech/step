@@ -96,8 +96,9 @@ struct Active {
 #[derive(Default)]
 struct State {
     phase: Option<Phase>,
-    /// Highest percentage reported so far: it never goes back.
-    percentage: u8,
+    /// Highest percentage reported so far: it never goes back. `None` until a
+    /// phase with a known total starts.
+    percentage: Option<u8>,
     /// Lines that are not known to be in the logs of the task yet.
     logs: Vec<Log>,
     /// Whether there is something to store.
@@ -130,7 +131,7 @@ impl Phase {
 impl State {
     fn update_percentage(&mut self) {
         if let Some(percentage) = self.phase.as_ref().and_then(Phase::percentage) {
-            self.percentage = self.percentage.max(percentage);
+            self.percentage = self.percentage.max(Some(percentage));
         }
     }
 
@@ -146,7 +147,7 @@ impl State {
         let phase = self.phase.as_ref()?;
         let done = phase.done.min(phase.total.unwrap_or(phase.done));
         Some(TaskProgress {
-            percentage: phase.total.map(|_| self.percentage),
+            percentage: self.percentage,
             message: Some(TaskProgressMessage {
                 key: phase.message.key.to_owned(),
                 text: phase.message.text.to_owned(),
@@ -218,8 +219,9 @@ impl TaskProgressReporter {
     }
 
     /// Start a phase, which takes the task from the first to the last of
-    /// `percentages` as it advances to `total`. If the total is unknown, only
-    /// the amount done is shown.
+    /// `percentages` as it advances to `total`. If the total is unknown, the
+    /// percentage stays where it was, if there was one, and only the amount done
+    /// advances.
     pub fn phase(
         &self,
         message: ProgressMessage,
@@ -499,10 +501,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unknown_total_has_no_percentage() {
         let (progress, writer) = reporter();
-        progress.phase(message("known"), 0..=50, Some(1));
-        progress.advance(1);
-        sleep(TICK).await;
-        progress.phase(message("unknown"), 50..=60, None);
+        progress.phase(message("unknown"), 0..=50, None);
         sleep(TICK).await;
         assert_eq!((writer.last().percentage, writer.last().done), (None, None));
         progress.advance(41_200);
@@ -512,9 +511,31 @@ mod tests {
             (last.percentage, last.done, last.total),
             (None, Some(41_200), None)
         );
-        progress.phase(message("known again"), 40..=100, Some(10));
+        progress.phase(message("known"), 50..=100, Some(10));
         sleep(TICK).await;
         assert_eq!(writer.last().percentage, Some(50));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phase_with_an_unknown_total_keeps_the_known_percentage() {
+        let (progress, writer) = reporter();
+        progress.phase(message("creating"), 0..=95, Some(100));
+        progress.advance(100);
+        sleep(TICK).await;
+        progress.phase(message("optimizing"), 95..=100, None);
+        sleep(TICK).await;
+        let last = writer.last();
+        assert_eq!(
+            (last.percentage, last.done, last.total),
+            (Some(95), None, None)
+        );
+        progress.advance(3);
+        progress.finish().await;
+        let last = writer.last();
+        assert_eq!(
+            (last.percentage, last.done, last.total),
+            (Some(95), Some(3), None)
+        );
     }
 
     #[tokio::test(start_paused = true)]
