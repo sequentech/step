@@ -14,10 +14,13 @@ if __name__ == "__main__":
         "postgres::ballot_publication::tests::publishing_keeps_newer_waiting_publications",
         "postgres::ballot_publication::tests::publishing_one_election_never_leaves_it_without_ballots",
         "postgres::ballot_publication::tests::a_publication_older_than_a_published_one_is_refused",
+        "postgres::ballot_publication::tests::an_older_publication_without_a_list_of_elections_is_refused",
+        "postgres::ballot_publication::tests::an_older_event_publication_keeps_the_ballots_of_a_later_election",
+        "postgres::ballot_publication::tests::the_review_compares_with_what_voters_have",
         "postgres::ballot_publication::tests::annotations_are_merged",
-        "services::import::import_users::tests::voters_are_created_in_chunks_or_not_at_all",
         "postgres::tasks_execution::tests::progress_is_stored_only_while_the_task_runs",
         "postgres::tasks_execution::tests::a_status_write_adds_its_lines_to_the_logs",
+        "services::import::import_users::tests::voters_are_created_in_chunks_or_not_at_all",
     ]
     with local_database() as database:
         for test in tests:
