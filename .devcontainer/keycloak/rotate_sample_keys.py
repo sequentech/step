@@ -21,6 +21,9 @@ CERTS = ["--bucket", os.environ["CERTS_BUCKET"], "--key", os.environ["CERTS_KEY"
 WAIT_SECONDS = 60  # Hasura reads certs.json again after 30 (max-age)
 KEY_PROVIDER = "org.keycloak.keys.KeyProvider"
 NEW_NAME = "replaces-"
+# Windmill gave these new IDs, but kept their secrets, when it made a realm from a
+# sample file. So their IDs don't tell whether the secret is a sample one.
+SECRET_KEY_PROVIDERS = {"hmac-generated", "aes-generated"}
 KEPT_SETTINGS = {"algorithm", "keySize", "secretSize", "active", "enabled"}
 SAMPLE_KEY_IDS = set(
     """
@@ -143,9 +146,15 @@ def replace_sample_keys():
         providers = admin(f"{path}/components?type={KEY_PROVIDER}")
         names = {provider["name"] for provider in providers}
         new_names = {name for name in names if name.startswith(NEW_NAME)}
-        new_names |= {NEW_NAME + sample_id for sample_id in sample_ids}
-        if not new_names:
+        if not new_names and not sample_ids:
             continue
+        sample_ids |= {
+            provider["id"]
+            for provider in providers
+            if provider["providerId"] in SECRET_KEY_PROVIDERS
+            and provider["name"] not in new_names
+        }
+        new_names |= {NEW_NAME + sample_id for sample_id in sample_ids}
         for old in [p for p in providers if p["id"] in sample_ids]:
             old_keys.append(f"{path}/components/{old['id']}")
             name = NEW_NAME + old["id"]
