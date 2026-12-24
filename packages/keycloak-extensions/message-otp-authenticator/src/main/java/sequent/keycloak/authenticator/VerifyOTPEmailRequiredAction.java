@@ -61,7 +61,8 @@ public class VerifyOTPEmailRequiredAction implements RequiredActionFactory, Requ
       return;
     }
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
-    AuthenticatorConfigModel config = Utils.getConfig(authSession.getRealm()).get();
+    AuthenticatorConfigModel config =
+        Utils.getConfig(authSession, Utils.MessageCourier.EMAIL).get();
     boolean isOtl = "true".equals(config.getConfig().get(Utils.ONE_TIME_LINK));
     String code = authSession.getAuthNote(Utils.CODE);
     String ttl = authSession.getAuthNote(Utils.CODE_TTL);
@@ -87,7 +88,9 @@ public class VerifyOTPEmailRequiredAction implements RequiredActionFactory, Requ
 
     String enteredCode = context.getHttpRequest().getDecodedFormParameters().getFirst(Utils.CODE);
     boolean isValid =
-        enteredCode != null && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
+        Utils.isFlowTestCode(authSession, Utils.MessageCourier.EMAIL, enteredCode)
+            || (enteredCode != null
+                && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes()));
     if (isValid) {
       context.getAuthenticationSession().removeAuthNote(Utils.CODE);
       if (Long.parseLong(ttl) < System.currentTimeMillis()) {
@@ -126,7 +129,8 @@ public class VerifyOTPEmailRequiredAction implements RequiredActionFactory, Requ
     KeycloakSession session = context.getSession();
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     String sessionId = context.getAuthenticationSession().getParentSession().getId();
-    AuthenticatorConfigModel config = Utils.getConfig(authSession.getRealm()).get();
+    AuthenticatorConfigModel config =
+        Utils.getConfig(authSession, Utils.MessageCourier.EMAIL).get();
     String resendTimer = config.getConfig().get(Utils.RESEND_ACTIVATION_TIMER);
     boolean isOtl = "true".equals(config.getConfig().get(Utils.ONE_TIME_LINK));
     String codeLength = config.getConfig().get(Utils.CODE_LENGTH);
