@@ -64,6 +64,13 @@ jobs:
           cmd: prettify
           dir: packages/
 
+      # Fails when the page of the public ballot check outgrows its size limit.
+      - name: Build voting portal
+        uses: borales/actions-yarn@v4
+        with:
+          cmd: build:voting-portal
+          dir: packages/
+
   lint-prettify-hasura:
     name: Check Hasura prettify
     runs-on: ubuntu-24.04

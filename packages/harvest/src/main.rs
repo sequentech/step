@@ -58,12 +58,13 @@ async fn rocket() -> _ {
                 routes::api_datafix::replace_pin,
             ],
         )
+        .register(
+            "/api/public",
+            catchers![routes::public_ballot_lookup::public_lookup_crashed],
+        )
         .mount(
             "/api/public",
-            routes![
-                routes::public_ballot_lookup::public_locate_ballot,
-                routes::public_ballot_lookup::public_locate_ballot_preflight,
-            ],
+            routes![routes::public_ballot_lookup::public_locate_ballot],
         )
         .mount(
             "/",
