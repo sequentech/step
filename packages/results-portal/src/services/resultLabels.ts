@@ -40,7 +40,8 @@ export const parseMaybeJson = (
 export const translatedLabel = (
     row: ResultsRow | undefined,
     locale: string,
-    fallback = "-"
+    fallback = "-",
+    key: "name" | "description" = "name"
 ): string => {
     if (!row) {
         return fallback
@@ -50,7 +51,7 @@ export const translatedLabel = (
     const presentation = isTranslatablePresentation(parsedPresentation)
         ? parsedPresentation
         : undefined
-    const translated = translateFromPresentation({...row, presentation}, "name", locale)
+    const translated = translateFromPresentation({...row, presentation}, key, locale)
 
     return typeof translated === "string" && translated.length ? translated : fallback
 }

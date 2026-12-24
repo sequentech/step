@@ -50,6 +50,8 @@ const englishTranslation = {
                 "Won by acclamation. This contest was decided without a vote, so no votes were recorded for it.",
             published: "Published",
             notPublishedYet: "Not published yet",
+            publishedOn: "Published on {{date}}",
+            allElections: "All elections",
             position_one: "{{count}} position",
             // `_many` is selected only in es/cat/fr, for exact multiples of a million. English never
             // selects it, but the other bundles are typed `TranslationType = typeof englishTranslation`,
@@ -58,6 +60,23 @@ const englishTranslation = {
             position_other: "{{count}} positions",
             fallbackElectionName: "Election",
             fallbackContestName: "Contest {{contestId}}",
+            areaLookup: {
+                title: "Find your area",
+                area: "Area",
+                areaInside: "Area in {{area}}",
+                choose: "Choose an area",
+                search: "Search by name or number",
+                chooseFirst: "Choose an area first, then search inside it.",
+                noMatches: "No areas match your search.",
+                clear: "Clear",
+                invitation: "Choose your area, or search for it, to see its results.",
+                smallerArea:
+                    "There are no results for this area as a whole. Choose an area inside it.",
+                resultsOf: "Results of",
+                thisArea: "This area",
+                wholeContest: "The whole contest",
+                tryAgain: "Try again",
+            },
             state: {
                 unexpectedErrorTitle: "Unexpected error",
                 loadErrorMessage:

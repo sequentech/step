@@ -28,6 +28,7 @@ use strum_macros::{Display, EnumString};
 use tempfile::{NamedTempFile, TempPath};
 use tokio::io::{self, AsyncReadExt};
 use tokio::sync::OnceCell;
+use tokio::task::JoinSet;
 use tracing::{info, instrument, warn};
 
 static SERVER_S3_CLIENT: OnceCell<s3::Client> = OnceCell::const_new();
@@ -38,6 +39,7 @@ const AWS_HOSTED_S3_HOST_DELIMITER: &str = ".s3.";
 const AWS_HOSTED_S3_DOMAIN_SUFFIX: &str = "amazonaws.com";
 const AWS_S3_SERVICE_HOST_PREFIX: &str = "s3";
 const S3_LIST_MAX_KEYS: i32 = 1000;
+const S3_DELETE_CONCURRENCY: usize = 32;
 const S3_ERR_NO_DETAILS: &str = "no additional details available";
 const AWS_S3_ENDPOINT_STYLE_ENV: &str = "AWS_S3_ENDPOINT_STYLE";
 
@@ -731,6 +733,31 @@ pub async fn upload_data_to_s3(
     Ok(())
 }
 
+/// Stores a JSON file that is already gzipped, which browsers undo by
+/// themselves. Reuses one client, as a publication can have thousands of these.
+#[instrument(err, skip(gzipped_json))]
+pub async fn upload_gzipped_json_to_s3(
+    key: String,
+    s3_bucket: String,
+    gzipped_json: Vec<u8>,
+    cache_control: &str,
+) -> Result<()> {
+    get_shared_s3_client(S3Endpoint::Server)
+        .await?
+        .put_object()
+        .bucket(s3_bucket)
+        .key(key)
+        .content_type("application/json")
+        .content_encoding("gzip")
+        .cache_control(cache_control)
+        .body(ByteStream::from(gzipped_json))
+        .send()
+        .await
+        .context("Error uploading file to S3")?;
+
+    Ok(())
+}
+
 /// Returns the server-side MinIO URL used by backend services when they need a
 /// direct path to the public bucket.
 pub fn get_minio_url() -> Result<String> {
@@ -851,36 +878,36 @@ pub async fn delete_files_from_s3(
         list_prefix
     );
 
-    // Now delete each key individually, tolerating NoSuchKey errors
-    for key in &all_keys {
-        match client
-            .delete_object()
-            .bucket(bucket_name.clone())
-            .key(key.clone())
-            .send()
-            .await
-        {
-            Ok(_) => {
-                // Successfully deleted
+    // Now delete the keys, a few at a time, tolerating NoSuchKey errors
+    let total_keys = all_keys.len();
+    let mut pending_keys = all_keys.into_iter();
+    let mut deletions = JoinSet::new();
+    loop {
+        while deletions.len() < S3_DELETE_CONCURRENCY {
+            let Some(key) = pending_keys.next() else {
+                break;
+            };
+            let request = client.delete_object().bucket(&bucket_name).key(&key);
+            deletions.spawn(async move { (key, request.send().await) });
+        }
+        let Some(deletion) = deletions.join_next().await else {
+            break;
+        };
+        let (key, outcome) = deletion.context("S3 deletion task failed")?;
+        if let Err(err) = outcome {
+            let code = err.code();
+            if let Some(c) = code {
+                warn!(code = c, "S3 delete_object returned error code");
             }
-            Err(err) => {
-                let code = err.code();
-                if let Some(c) = code {
-                    warn!(code = c, "S3 delete_object returned error code");
-                }
-                return Err(anyhow!(
-                    "Error '{}' when deleting object key '{key}' in bucket '{bucket_name}' with prefix '{list_prefix}': {}",
-                    code.unwrap_or(""),
-                    err.message().unwrap_or(S3_ERR_NO_DETAILS)
-                ));
-            }
+            return Err(anyhow!(
+                "Error '{}' when deleting object key '{key}' in bucket '{bucket_name}' with prefix '{list_prefix}': {}",
+                code.unwrap_or(""),
+                err.message().unwrap_or(S3_ERR_NO_DETAILS)
+            ));
         }
     }
 
-    info!(
-        "Successfully processed deletion of {} objects from S3",
-        all_keys.len()
-    );
+    info!("Successfully processed deletion of {total_keys} objects from S3");
 
     Ok(())
 }

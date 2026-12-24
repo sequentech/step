@@ -36,11 +36,17 @@ module.exports = function (env, argv) {
         entry: path.resolve(__dirname, "src/index.tsx"),
         output: {
             filename: "index.js",
+            // The same file names in every version: the server answers with the
+            // page when a file is missing, and caches would keep that answer.
+            chunkFilename: "[name].js?v=[contenthash]",
             path: path.resolve(__dirname, "dist"),
             publicPath: "/",
             clean: true,
         },
         devtool: "source-map",
+        optimization: {
+            splitChunks: false,
+        },
         module: {
             rules: [
                 {
@@ -68,6 +74,10 @@ module.exports = function (env, argv) {
                     ],
                 },
                 {
+                    test: /[\\/]ui-(core|essentials)[\\/]src[\\/]/,
+                    sideEffects: false,
+                },
+                {
                     type: "asset",
                     test: /\.(png|jpe?g|gif|ico|svg|wasm)$/i,
                 },
@@ -82,6 +92,13 @@ module.exports = function (env, argv) {
             alias: {
                 "@root": path.resolve(__dirname, "src"),
                 "@": path.resolve(__dirname, "src"),
+                // Built from their sources, so that each page only loads the
+                // shared code it uses.
+                "@sequentech/ui-core$": path.resolve(__dirname, "../ui-core/src/index.tsx"),
+                "@sequentech/ui-essentials$": path.resolve(
+                    __dirname,
+                    "../ui-essentials/src/index.tsx"
+                ),
             },
             extensions: [".js", ".jsx", ".ts", ".tsx"],
         },
@@ -91,7 +108,6 @@ module.exports = function (env, argv) {
             }),
             new HtmlWebpackPlugin({
                 template: path.resolve(__dirname, "public/index.html"),
-                favicon: path.resolve(__dirname, "public/favicon.ico"),
                 filename: "./index.html",
                 templateParameters: {
                     PUBLIC_URL: "",
@@ -103,7 +119,7 @@ module.exports = function (env, argv) {
                         from: path.resolve(__dirname, "public"),
                         to: path.resolve(__dirname, "dist"),
                         globOptions: {
-                            ignore: ["**/index.html", "**/favicon.ico"],
+                            ignore: ["**/index.html"],
                         },
                     },
                     {

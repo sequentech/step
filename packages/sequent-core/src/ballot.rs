@@ -1131,6 +1131,39 @@ pub enum ResultsWebsiteVisibilityScope {
     AreaBased,
 }
 
+/// How the results website lets visitors reach the results.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ResultsWebsiteLayout {
+    /// Visitors pick an election, one of its contests and one of its areas.
+    #[default]
+    ByContest,
+    /// Visitors look up their area and see the results of its contests. Only
+    /// those results are downloaded, which suits events with many areas.
+    ByArea,
+}
+
+impl ResultsWebsiteLayout {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(
     BorshSerialize,
     BorshDeserialize,
@@ -1147,6 +1180,8 @@ pub struct ResultsWebsitePolicy {
     pub status: ResultsWebsiteStatus,
     pub access: ResultsWebsiteAccess,
     pub visibility_scope: ResultsWebsiteVisibilityScope,
+    #[serde(default, skip_serializing_if = "ResultsWebsiteLayout::is_default")]
+    pub layout: ResultsWebsiteLayout,
 }
 
 fn deserialize_optional_json_string<'de, D>(

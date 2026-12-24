@@ -4,10 +4,12 @@
 
 use anyhow::{anyhow, Result};
 use sequent_core::ballot::{
-    ResultsWebsiteAccess, ResultsWebsitePolicy, ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
+    ResultsWebsiteAccess, ResultsWebsiteLayout, ResultsWebsitePolicy, ResultsWebsiteStatus,
+    ResultsWebsiteVisibilityScope,
 };
 use sequent_core::types::hasura::core::TasksExecution;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use strum_macros::{AsRefStr, Display, EnumString};
 
@@ -67,6 +69,33 @@ pub struct ResultsManifestArtifacts {
     pub full_sqlite: Option<ResultsManifestArtifact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub areas: Option<HashMap<String, ResultsManifestArtifact>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_lookup: Option<ResultsManifestAreaLookup>,
+}
+
+/// The files of a results website laid out by area, and what it shows before a
+/// visitor looks up their area.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ResultsManifestAreaLookup {
+    /// The folder of the files.
+    pub public_path: String,
+    /// The level of the first areas to choose from in the event's tree of areas,
+    /// from 1. It is higher when an area contains all the others.
+    pub first_level: usize,
+    /// The areas to choose from first. `areas-<id>.json` lists each one and those
+    /// inside it. Empty when there are few areas, which are all in `areas.json`.
+    pub roots: Vec<ResultsManifestAreaRoot>,
+    /// The results of the first areas of a list, up to this many, are in its
+    /// `results-<id>-0.json` or `results-0.json`, and so on.
+    pub areas_per_results_file: usize,
+    /// Rows of the results database about the event as a whole.
+    pub dataset: Value,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ResultsManifestAreaRoot {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -110,6 +139,8 @@ pub struct ResultsPublicationManifest {
     pub tally_session_execution_id: String,
     pub results_event_id: String,
     pub version: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
     pub access: ResultsWebsiteAccess,
     pub visibility_scope: ResultsWebsiteVisibilityScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,11 +232,14 @@ impl ConfigureResultsWebsitePolicyInput {
         validate_access_visibility(self.access, self.visibility_scope)
     }
 
-    pub fn policy(&self) -> ResultsWebsitePolicy {
+    /// The configured policy. `layout` isn't part of the input, so the caller
+    /// passes the event's current one, which is kept.
+    pub fn policy(&self, layout: ResultsWebsiteLayout) -> ResultsWebsitePolicy {
         ResultsWebsitePolicy {
             status: self.status,
             access: self.access,
             visibility_scope: self.visibility_scope,
+            layout,
         }
     }
 }

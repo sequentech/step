@@ -7,16 +7,30 @@ import {Outlet, ScrollRestoration} from "react-router-dom"
 import {Box, Stack} from "@mui/material"
 import {styled} from "@mui/material/styles"
 import {Footer, Header, PageBanner} from "@sequentech/ui-essentials"
-import {getValueFromCookie, setCookie, USER_LANGUAGE_COOKIE_NAME} from "@sequentech/ui-core"
+import {
+    getValueFromCookie,
+    hidesPlatformBranding,
+    PLATFORM_BRANDING_HIDDEN_CLASS,
+    setCookie,
+    usePageBranding,
+    USER_LANGUAGE_COOKIE_NAME,
+} from "@sequentech/ui-core"
 import {useTranslation} from "react-i18next"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {useCustomCss} from "@/providers/CustomCssContextProvider"
 import {useResultsManifest} from "@/providers/ResultsManifestContextProvider"
 import {useResultsAuth} from "@/providers/ResultsAuthContextProvider"
 import {CustomCssStylesheet} from "@/components/CustomCssStylesheet"
+import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
+
+const PLATFORM_LOGO = "/Sequent_logo_small.png"
 
 const StyledApp = styled(Stack)`
     min-height: 100vh;
+
+    &.${PLATFORM_BRANDING_HIDDEN_CLASS} .app-version {
+        display: none;
+    }
 `
 
 const StyledMain = styled(PageBanner)`
@@ -28,13 +42,19 @@ const StyledMain = styled(PageBanner)`
 const AppHeader: React.FC = () => {
     const {globalSettings} = useContext(SettingsContext)
     const {i18n} = useTranslation()
-    const {availableLanguages, defaultLocale} = useResultsManifest()
+    const {availableLanguages, defaultLocale, eventPresentation} = useResultsManifest()
     const {isAuthenticated, userProfile, logout} = useResultsAuth()
     const languagesList = useMemo(
         () => (availableLanguages.length > 0 ? availableLanguages : ["en"]),
         [availableLanguages]
     )
     const languagesKey = languagesList.join("|")
+    // As in the other portals, no logo is shown until the event is known.
+    const defaultLogo =
+        eventPresentation && !hidesPlatformBranding(eventPresentation)
+            ? PLATFORM_LOGO
+            : BlankLogoImg
+    const logoUrl = eventPresentation?.logo_url || defaultLogo
 
     useEffect(() => {
         const currentLanguage = i18n.resolvedLanguage ?? i18n.language
@@ -64,8 +84,8 @@ const AppHeader: React.FC = () => {
                 appHash={{main: globalSettings.APP_HASH}}
                 userProfile={isAuthenticated ? userProfile : undefined}
                 logoutFn={isAuthenticated ? logout : undefined}
-                logoUrl="/Sequent_logo_small.png"
-                logoLink="https://sequentech.io"
+                logoUrl={logoUrl}
+                logoLink={logoUrl === PLATFORM_LOGO ? "https://sequentech.io" : undefined}
                 languagesList={languagesList}
                 onChangeLanguage={onChangeLanguage}
             />
@@ -75,11 +95,16 @@ const AppHeader: React.FC = () => {
 
 export const App: React.FC = () => {
     const {customCss} = useCustomCss()
+    const {eventPresentation} = useResultsManifest()
+    const isPlatformHidden = hidesPlatformBranding(eventPresentation)
+    usePageBranding(eventPresentation)
 
     return (
         <>
             <CustomCssStylesheet css={customCss} />
-            <StyledApp className="seq-results-portal-app app-root">
+            <StyledApp
+                className={`seq-results-portal-app app-root ${isPlatformHidden ? PLATFORM_BRANDING_HIDDEN_CLASS : ""}`}
+            >
                 <ScrollRestoration />
                 <AppHeader />
                 <StyledMain className="seq-results-portal-main" id="main-content" role="main">
@@ -87,9 +112,11 @@ export const App: React.FC = () => {
                         <Outlet />
                     </Box>
                 </StyledMain>
-                <Box className="seq-results-portal-footer">
-                    <Footer />
-                </Box>
+                {eventPresentation && !isPlatformHidden && (
+                    <Box className="seq-results-portal-footer">
+                        <Footer />
+                    </Box>
+                )}
             </StyledApp>
         </>
     )

@@ -2,27 +2,45 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useEffect, useMemo, useRef, useState} from "react"
+import React, {
+    lazy,
+    Suspense,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react"
 import {useParams} from "react-router-dom"
 import {Box} from "@mui/material"
 import {Loader} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
-import {useSettings} from "@/providers/SettingsContextProvider"
+import {GlobalSettings, useSettings} from "@/providers/SettingsContextProvider"
 import {useCustomCss} from "@/providers/CustomCssContextProvider"
 import {useResultsManifest} from "@/providers/ResultsManifestContextProvider"
 import {useAuthenticatedResults} from "@/hooks/useAuthenticatedResults"
 import {useResultsAuth} from "@/providers/ResultsAuthContextProvider"
 import {discoverPublication, PublicationDiscoveryResult} from "@/services/publicationDiscovery"
 import {resolveSqliteArtifactUrl} from "@/services/artifacts"
-import {loadSqliteDatabase, readResultsDataset} from "@/services/sqliteResults"
-import {parseResultsManifest, ResultsManifest, ResultsSqliteDataset} from "@/types/results"
+import {
+    EMPTY_RESULTS_DATASET,
+    parseResultsManifest,
+    ResultsManifest,
+    ResultsSqliteDataset,
+} from "@/types/results"
 import {publicBucketUrl} from "@/services/urls"
 import {manifestCustomCss} from "@/services/customCss"
+import {AreaResultsPage} from "@/components/AreaResultsPage"
 import {StateMessage} from "@/components/StateMessage"
-import {ResultsPageContent} from "@/components/ResultsPageContent"
 import {entityClassName} from "@/services/cssClassNames"
 import {getElectionEventPresentation} from "@/services/resultsOrdering"
 import {ETranslationScope, overwriteTranslations} from "@sequentech/ui-core"
+
+const ResultsPageContent = lazy(async () => ({
+    default: (await import(/* webpackChunkName: "by-contest" */ "@/components/ResultsPageContent"))
+        .ResultsPageContent,
+}))
 
 interface ResultsRouteParams {
     eeId: string
@@ -78,11 +96,37 @@ const loadManifest = async (
     return parseResultsManifest(await response.json())
 }
 
+const loadDataset = async (
+    settings: GlobalSettings,
+    manifest: ResultsManifest,
+    token?: string,
+    electionId?: string
+): Promise<ResultsSqliteDataset> => {
+    const areaLookup = manifest.artifacts.area_lookup
+    if (areaLookup) {
+        return {...EMPTY_RESULTS_DATASET, ...areaLookup.dataset}
+    }
+
+    const [{loadSqliteDatabase, readResultsDataset}, artifactUrl] = await Promise.all([
+        import(/* webpackChunkName: "by-contest" */ "@/services/sqliteResults"),
+        resolveSqliteArtifactUrl(settings, manifest, token, electionId),
+    ])
+    const db = await loadSqliteDatabase(artifactUrl)
+    const dataset = readResultsDataset(db)
+    db.close()
+    return dataset
+}
+
 export const ResultsRoute: React.FC = () => {
     const {eeId, electionId} = useParams<keyof ResultsRouteParams>()
     const {globalSettings} = useSettings()
     const {setCustomCss} = useCustomCss()
-    const {setManifestLanguageConfig, resetManifestLanguageConfig} = useResultsManifest()
+    const {
+        setManifestLanguageConfig,
+        resetManifestLanguageConfig,
+        eventPresentation,
+        setEventPresentation,
+    } = useResultsManifest()
     const {setAuthenticatedSession, clearAuthenticatedSession} = useResultsAuth()
     const {t} = useTranslation()
     const [state, setState] = useState<RouteState>(initialState)
@@ -143,13 +187,15 @@ export const ResultsRoute: React.FC = () => {
         state.requiresAuth,
     ])
 
-    useEffect(() => {
+    // The event's CSS, languages and branding are set before the browser paints, and
+    // its results are rendered with them, never before.
+    useLayoutEffect(() => {
         setCustomCss(customCss)
 
         return () => setCustomCss("")
     }, [customCss, setCustomCss])
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (state.manifest) {
             setManifestLanguageConfig(state.manifest)
         } else {
@@ -158,6 +204,14 @@ export const ResultsRoute: React.FC = () => {
 
         return () => resetManifestLanguageConfig()
     }, [resetManifestLanguageConfig, setManifestLanguageConfig, state.manifest])
+
+    useLayoutEffect(() => {
+        if (state.manifest && state.dataset) {
+            setEventPresentation(getElectionEventPresentation(state.manifest, state.dataset) ?? {})
+        }
+
+        return () => setEventPresentation(undefined)
+    }, [setEventPresentation, state.dataset, state.manifest])
 
     useEffect(() => {
         let mounted = true
@@ -219,15 +273,7 @@ export const ResultsRoute: React.FC = () => {
                 }
 
                 const manifest = await loadManifest(globalSettings.PUBLIC_BUCKET_URL, discovery)
-                const artifactUrl = await resolveSqliteArtifactUrl(
-                    globalSettings,
-                    manifest,
-                    token,
-                    electionId
-                )
-                const db = await loadSqliteDatabase(artifactUrl)
-                const dataset = readResultsDataset(db)
-                db.close()
+                const dataset = await loadDataset(globalSettings, manifest, token, electionId)
 
                 if (mounted) {
                     overwriteTranslations(getElectionEventPresentation(manifest, dataset), {
@@ -266,16 +312,36 @@ export const ResultsRoute: React.FC = () => {
         }
     }, [eeId, electionId, globalSettings, hasAuthToken])
 
-    const content = useMemo(() => {
-        if (state.loading || auth.loading) {
-            return (
-                <Box
-                    className="seq-results-route__loader"
-                    sx={{display: "flex", justifyContent: "center", py: 10}}
-                >
-                    <Loader />
-                </Box>
+    // Publishing again replaces the files that a page already open still asks for.
+    const refresh = useCallback(async () => {
+        const {discovery, manifest} = state
+        if (!discovery || !manifest) return
+
+        const latest = await loadManifest(globalSettings.PUBLIC_BUCKET_URL, discovery)
+        if (latest.version > manifest.version) {
+            const dataset = await loadDataset(globalSettings, latest)
+            overwriteTranslations(getElectionEventPresentation(latest, dataset), {
+                scope: ETranslationScope.RESULTS_PORTAL,
+                changeDefaultLanguage: false,
+            })
+            setState((current) =>
+                current.manifest === manifest ? {...current, manifest: latest, dataset} : current
             )
+        }
+    }, [globalSettings, state])
+
+    const content = useMemo(() => {
+        const loader = (
+            <Box
+                className="seq-results-route__loader"
+                sx={{display: "flex", justifyContent: "center", py: 10}}
+            >
+                <Loader />
+            </Box>
+        )
+
+        if (state.loading || auth.loading || (state.dataset && !eventPresentation)) {
+            return loader
         }
 
         if (auth.error) {
@@ -328,7 +394,9 @@ export const ResultsRoute: React.FC = () => {
             )
         }
 
-        if (state.manifest.contests.length === 0) {
+        const areaLookup = state.manifest.artifacts.area_lookup
+
+        if (state.manifest.contests.length === 0 && !areaLookup) {
             return (
                 <StateMessage
                     className="seq-results-state-message--empty-publication"
@@ -338,15 +406,21 @@ export const ResultsRoute: React.FC = () => {
             )
         }
 
-        return (
-            <ResultsPageContent
-                manifest={state.manifest}
-                dataset={state.dataset}
-                initialElectionId={electionId ?? state.manifest.route_election_id ?? undefined}
-                onElectionChange={setSelectedElectionId}
-            />
+        const pageProps = {
+            manifest: state.manifest,
+            dataset: state.dataset,
+            initialElectionId: electionId ?? state.manifest.route_election_id ?? undefined,
+            onElectionChange: setSelectedElectionId,
+        }
+
+        return areaLookup ? (
+            <AreaResultsPage {...pageProps} lookup={areaLookup} onFileMissing={refresh} />
+        ) : (
+            <Suspense fallback={loader}>
+                <ResultsPageContent {...pageProps} />
+            </Suspense>
         )
-    }, [auth.error, auth.loading, state, t])
+    }, [auth.error, auth.loading, eventPresentation, refresh, state, t])
 
     return (
         <Box

@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {describe, expect, it} from "@jest/globals"
+import {afterEach, describe, expect, it, jest} from "@jest/globals"
+import {GlobalSettings} from "@/providers/SettingsContextProvider"
 import {parseResultsManifest, ResultsPublicationIndex} from "@/types/results"
-import {findIndexPublication} from "./publicationDiscovery"
+import {discoverPublication, findIndexPublication} from "./publicationDiscovery"
 
 const eventId = "event-1"
 const electionId = "election-1"
@@ -51,6 +52,29 @@ describe("findIndexPublication", () => {
         expect(findIndexPublication(index, eventId, electionId)?.publication_id).toBe(
             "election-publication"
         )
+    })
+})
+
+describe("discoverPublication", () => {
+    const settings = {PUBLIC_BUCKET_URL: "https://bucket.example/public/"} as GlobalSettings
+
+    const answerWith = (status: number) =>
+        jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("<Error/>", {status}))
+
+    afterEach(() => {
+        jest.restoreAllMocks()
+    })
+
+    it.each([403, 404])("finds nothing published when the index gives HTTP %i", async (status) => {
+        answerWith(status)
+
+        await expect(discoverPublication(settings, eventId)).resolves.toBeNull()
+    })
+
+    it("fails when the index can't be read for another reason", async () => {
+        answerWith(503)
+
+        await expect(discoverPublication(settings, eventId)).rejects.toThrow("HTTP 503")
     })
 })
 

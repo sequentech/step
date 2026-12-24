@@ -4,10 +4,13 @@
 
 import {
     EPublicBallotLookupPolicy,
+    EResultsWebsiteLayout,
     ESupportMaterialsPolicy,
     IElectionEventPresentation,
+    defaultResultsWebsitePolicy,
     getEffectiveSupportMaterialsPolicy,
     getPublicBallotLookupPolicy,
+    parseResultsWebsitePolicy,
 } from "./ElectionEventPresentation"
 
 describe("getEffectiveSupportMaterialsPolicy", () => {
@@ -47,5 +50,19 @@ describe("getPublicBallotLookupPolicy", () => {
         expect(getPublicBallotLookupPolicy(presentation("enabled"))).toBe(
             EPublicBallotLookupPolicy.ENABLED
         )
+    })
+})
+
+describe("parseResultsWebsitePolicy", () => {
+    const policy = defaultResultsWebsitePolicy()
+    const parse = (layout?: unknown) =>
+        parseResultsWebsitePolicy(JSON.stringify({...policy, layout}))
+
+    it("keeps the layout by area, so that saving the policy again doesn't lose it", () => {
+        expect(parse("by_area")).toEqual({...policy, layout: EResultsWebsiteLayout.BY_AREA})
+    })
+
+    it.each([undefined, null, "by_contest", "unknown"])("has the default layout for %p", (code) => {
+        expect(parse(code)).toEqual(policy)
     })
 })
