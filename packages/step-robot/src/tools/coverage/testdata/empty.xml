@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Robot Framework 7.4.2 output of the suite in tests.rs; @DIR@ is the suite's directory. -->
+<robot generator="Robot 7.4.2 (Python 3.11.2 on linux)" generated="2026-12-16T02:20:11.400937" rpa="false" schemaversion="5">
+<suite id="s1" name="Audit" source="@DIR@/audit.robot">
+<status status="SKIP" start="2026-12-16T02:20:11.401533" elapsed="0.019528"/>
+</suite>
+<statistics>
+<total>
+<stat pass="0" fail="0" skip="0">All Tests</stat>
+</total>
+<tag>
+</tag>
+<suite>
+<stat name="Audit" id="s1" pass="0" fail="0" skip="0">Audit</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

@@ -42,7 +42,7 @@ use crate::services::ceremonies::tally_ceremony::{
 };
 use crate::services::ceremonies::tally_progress::generate_tally_progress;
 use crate::services::ceremonies::tally_resolution::{
-    build_tie_resolutions_map, handle_pending_irv_resolutions,
+    build_tie_resolutions_map, handle_pending_irv_resolutions, session_carried_lot_ties,
 };
 use crate::services::ceremonies::tally_session_error::handle_tally_session_error;
 use crate::services::ceremonies::velvet_tally::run_velvet_tally;
@@ -1426,6 +1426,19 @@ pub async fn execute_tally_session_wrapped(
         build_tie_resolutions_map(&all_resolutions)
     };
     let has_resolved_tie_break = !tie_resolutions.is_empty();
+    // Every run of the session (a rerun after new ballots, a recount, a
+    // rerun after an external tie-break resolution, a forced new results
+    // event) keeps the draws of the ties any earlier run of the session
+    // settled by lot where the same tie appears again, even when the runs
+    // between them did not meet it; velvet draws every other tie from a
+    // fresh seed of its own, never from a published one.
+    let carried_ties = session_carried_lot_ties(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await?;
 
     // map plaintexts to contests
     let plaintexts_data_opt = map_plaintext_data(
@@ -1489,6 +1502,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
+            carried_ties,
         )
         .await
         {

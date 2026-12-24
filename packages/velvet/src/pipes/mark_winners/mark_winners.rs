@@ -2,15 +2,16 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use serde_json::Value;
+use std::fs;
 use std::path::PathBuf;
-use std::{cmp::Ordering, fs};
 
 use sequent_core::ballot::Candidate;
 use sequent_core::util::path::list_subfolders;
 use serde::Serialize;
 use tracing::{event, instrument, Level};
 
-use crate::pipes::do_tally::{list_tally_sheet_subfolders, OUTPUT_BREAKDOWNS_FOLDER};
+use crate::pipes::do_tally::{list_tally_sheet_subfolders, tie_break, OUTPUT_BREAKDOWNS_FOLDER};
 use crate::pipes::error::{Error, Result};
 use crate::pipes::{
     do_tally::{
@@ -54,31 +55,79 @@ impl MarkWinners {
                 .collect();
         }
 
-        let mut winners = contest_result.candidate_result.clone();
+        // Instant runoff: the winner is the one the rounds elected, a seat
+        // the lot decided included; nobody while the tie waits for an
+        // external procedure. The last round's counts do not decide it.
+        if tie_break::has_runoff(contest_result) {
+            return Self::runoff_winners(contest_result);
+        }
 
-        winners.retain(|w| {
-            !w.candidate.is_explicit_blank()
-                && !w.candidate.is_explicit_invalid()
-                && !w.candidate.is_disabled()
-        });
-
-        winners.sort_by(|a, b| {
-            match b.total_count.cmp(&a.total_count) {
-                // ties resolution
-                Ordering::Equal => a.candidate.name.cmp(&b.candidate.name),
-                other => other,
-            }
-        });
-
-        winners
-            .into_iter()
-            .take(contest_result.contest.winning_candidates_num as usize)
+        // Counts: the most votes win; a tie for the last seats is settled as
+        // do-tally recorded it (`tie_break.rs`).
+        tie_break::elected_by_count(contest_result)
+            .iter()
+            .filter_map(|id| {
+                contest_result
+                    .candidate_result
+                    .iter()
+                    .find(|result| result.candidate.id == *id)
+            })
             .enumerate()
             .map(|(index, w)| WinnerResult {
                 candidate: w.candidate.clone(),
                 total_count: w.total_count,
                 winning_position: index + 1,
             })
+            .collect()
+    }
+
+    /// The winner of the last instant-runoff round of `contest_result`, if
+    /// the rounds elected one.
+    fn runoff_winners(contest_result: &ContestResult) -> Vec<WinnerResult> {
+        let Some(process_results) = &contest_result.process_results else {
+            return vec![];
+        };
+        if process_results
+            .get("pending_tie_resolution")
+            .is_some_and(|pending| !pending.is_null())
+        {
+            return vec![];
+        }
+        let Some(winner_id) = process_results
+            .get("rounds")
+            .and_then(Value::as_array)
+            .and_then(|rounds| rounds.last())
+            .and_then(|round| round.get("winner"))
+            .and_then(|winner| winner.get("id"))
+            .and_then(Value::as_str)
+        else {
+            return vec![];
+        };
+        let found = contest_result
+            .candidate_result
+            .iter()
+            .find(|result| result.candidate.id == winner_id)
+            .map(|result| (result.candidate.clone(), result.total_count))
+            .or_else(|| {
+                contest_result
+                    .contest
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.id == winner_id)
+                    .map(|candidate| (candidate.clone(), 0))
+            });
+        found
+            .filter(|(candidate, _)| {
+                !candidate.is_explicit_blank()
+                    && !candidate.is_explicit_invalid()
+                    && !candidate.is_disabled()
+            })
+            .map(|(candidate, total_count)| WinnerResult {
+                candidate,
+                total_count,
+                winning_position: 1,
+            })
+            .into_iter()
             .collect()
     }
 

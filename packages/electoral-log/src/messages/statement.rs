@@ -182,6 +182,23 @@ impl StatementHead {
                 description: format!("Tie-break resolution updated for contest {}.", contest.0),
                 ..default_head
             },
+            StatementBody::TallyTieResolutionsSuperseded(_, contest, superseded, by) => {
+                StatementHead {
+                    kind: StatementType::TallyTieResolutionsSuperseded,
+                    // A revision is an administrator's act; a rerun's set-aside is the system's.
+                    event_type: if by.0.is_empty() {
+                        StatementEventType::SYSTEM
+                    } else {
+                        StatementEventType::USER
+                    },
+                    description: tie_resolutions_superseded_description(
+                        &contest.0,
+                        &superseded.0,
+                        &by.0,
+                    ),
+                    ..default_head
+                }
+            }
             StatementBody::SendTemplate => StatementHead {
                 kind: StatementType::SendTemplate,
                 description: "Template sent to user.".to_string(),
@@ -460,6 +477,18 @@ pub enum StatementBody {
     ),
     // Append new variants so existing signed Borsh statements remain decodable.
     BallotPublicationFailure(BallotPublicationFailure),
+    /// Tie-break records of a contest set aside ('superseded'): the second
+    /// list names the record whose revision set them aside (an administrator
+    /// changed an earlier seat's or round's decision, which shaped them); an
+    /// empty list means the tally's rerun no longer came to the ties they
+    /// waited for. Appended so existing signed Borsh statements stay
+    /// decodable.
+    TallyTieResolutionsSuperseded(
+        ElectionIdString,
+        ContestIdString,
+        ResolutionIdsString,
+        ResolutionIdsString,
+    ),
 }
 
 // Note: When creating new variants, consider that the length limit STATEMENT_KIND_VARCHAR_LENGTH is 40.
@@ -495,6 +524,7 @@ pub enum StatementType {
     ExternalApiRequest,
     ExternalReconciliation,
     BallotPublicationFailure,
+    TallyTieResolutionsSuperseded,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Display, Deserialize, Serialize, Debug, Clone)]
@@ -741,6 +771,98 @@ mod results_publication_tests {
         assert_eq!(
             head.description,
             "Results publication publication-id published for election route (election-id), with public access, full_event visibility, and 2 contests."
+        );
+    }
+}
+
+/// The description of a [`StatementBody::TallyTieResolutionsSuperseded`].
+fn tie_resolutions_superseded_description(
+    contest: &str,
+    superseded: &[String],
+    by: &[String],
+) -> String {
+    let records = superseded.join(", ");
+    if by.is_empty() {
+        format!(
+            "Tie-break resolution(s) {records} of contest {contest} superseded: the tally no \
+             longer comes to their ties."
+        )
+    } else {
+        format!(
+            "Tie-break resolution(s) {records} of contest {contest} superseded by the revision \
+             of resolution {}.",
+            by.join(", ")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tie_resolutions_superseded_tests {
+    use super::*;
+
+    fn superseded(by: Vec<String>) -> StatementBody {
+        StatementBody::TallyTieResolutionsSuperseded(
+            ElectionIdString(Some("election".to_string())),
+            ContestIdString("contest".to_string()),
+            ResolutionIdsString(vec!["seat-2".to_string(), "seat-3".to_string()]),
+            ResolutionIdsString(by),
+        )
+    }
+
+    #[test]
+    fn a_revision_names_the_records_it_set_aside_and_itself() {
+        let head = StatementHead::from_body(
+            EventIdString("event".to_string()),
+            &superseded(vec!["seat-1".to_string()]),
+        );
+        assert!(matches!(
+            head.kind,
+            StatementType::TallyTieResolutionsSuperseded
+        ));
+        assert!(matches!(head.event_type, StatementEventType::USER));
+        assert_eq!(
+            head.description,
+            "Tie-break resolution(s) seat-2, seat-3 of contest contest superseded by the \
+             revision of resolution seat-1."
+        );
+    }
+
+    #[test]
+    fn a_rerun_that_no_longer_comes_to_a_tie_is_the_system_s() {
+        let head =
+            StatementHead::from_body(EventIdString("event".to_string()), &superseded(vec![]));
+        assert!(matches!(head.event_type, StatementEventType::SYSTEM));
+        assert_eq!(
+            head.description,
+            "Tie-break resolution(s) seat-2, seat-3 of contest contest superseded: the tally no \
+             longer comes to their ties."
+        );
+    }
+
+    #[test]
+    fn the_statement_is_appended_and_round_trips() {
+        let body = superseded(vec!["seat-1".to_string()]);
+        let bytes = borsh::to_vec(&body).unwrap();
+        // The last variant: every earlier statement keeps its Borsh index.
+        let updated = StatementBody::TallyTieResolutionUpdated(
+            ElectionIdString(None),
+            ContestIdString(String::new()),
+            ResolutionIdsString(vec![]),
+        );
+        assert!(bytes[0] > borsh::to_vec(&updated).unwrap()[0]);
+        let decoded: StatementBody = borsh::from_slice(&bytes).unwrap();
+        assert!(matches!(
+            decoded,
+            StatementBody::TallyTieResolutionsSuperseded(_, contest, superseded, by)
+                if contest.0 == "contest" && superseded.0 == ["seat-2", "seat-3"] && by.0 == ["seat-1"]
+        ));
+        let kind = borsh::to_vec(&StatementType::TallyTieResolutionsSuperseded).unwrap();
+        assert!(kind[0] > borsh::to_vec(&StatementType::TallyTieResolutionUpdated).unwrap()[0]);
+        assert!(
+            StatementType::TallyTieResolutionsSuperseded
+                .to_string()
+                .len()
+                <= 40
         );
     }
 }
