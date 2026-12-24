@@ -11,8 +11,11 @@ import {SettingsContext} from "./providers/SettingsContextProvider"
 import {TenantEventType} from "."
 import {ApolloWrapper} from "./providers/ApolloContextProvider"
 import {VotingPortalError, VotingPortalErrorType} from "./services/VotingPortalError"
-import {useAppDispatch} from "./store/hooks"
-import {seedElectionEvent} from "./store/electionEvents/electionEventsSlice"
+import {useAppDispatch, useAppSelector} from "./store/hooks"
+import {
+    seedElectionEvent,
+    selectElectionEventById,
+} from "./store/electionEvents/electionEventsSlice"
 import {PortalChrome} from "./components/PortalChrome"
 import {
     InvalidLoginHintsError,
@@ -177,6 +180,48 @@ const App = () => {
             active = false
         }
     }, [isAuthenticated, globalSettings.DISABLE_AUTH, navigate, tenantId, setupTenantEvent])
+
+    // ApolloWrapper empties the store when a voter's session starts, and with it
+    // the public event config seeded before the login. Seed it again: a voter
+    // without published ballots gets the event's languages from nowhere else.
+    const hasEventPresentation = Boolean(
+        useAppSelector(selectElectionEventById(eventId))?.presentation
+    )
+    useEffect(() => {
+        if (!isAuthenticated || !tenantId || !eventId || hasEventPresentation) {
+            return
+        }
+
+        let active = true
+        const seedPublicConfig = async () => {
+            try {
+                const config = await loadElectionEventConfig(electionEventConfigUrl)
+                if (active) {
+                    dispatch(
+                        seedElectionEvent({
+                            id: config.election_event_id,
+                            tenant_id: config.tenant_id,
+                            presentation: config.election_event_presentation,
+                        })
+                    )
+                }
+            } catch (error) {
+                console.error("Error loading election event config:", error)
+            }
+        }
+        void seedPublicConfig()
+        return () => {
+            active = false
+        }
+    }, [
+        isAuthenticated,
+        tenantId,
+        eventId,
+        hasEventPresentation,
+        electionEventConfigUrl,
+        loadElectionEventConfig,
+        dispatch,
+    ])
 
     return (
         <PortalChrome Wrapper={ApolloWrapper} before={<ScrollRestoration />}>
