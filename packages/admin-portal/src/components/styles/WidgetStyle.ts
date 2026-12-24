@@ -75,7 +75,7 @@ export const StyledIconButton = styled(IconButton)(({theme}) => ({
 export const LogsBox = styled(Box)({
     display: "flex",
     flexDirection: "column",
-    maxHeight: "101px",
+    maxHeight: "144px",
     overflowY: "auto",
     padding: "auto 0",
 })

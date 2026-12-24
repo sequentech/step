@@ -39,6 +39,18 @@ const PublishGenerateStyled = {
         align-items: flex-start;
         gap: 8px;
     `,
+    // The list toolbar draws a line and its own spacing, which don't fit next to a title
+    TitleActions: styled("div")`
+        flex: none;
+        & .list-actions {
+            padding: 0 !important;
+        }
+        & .list-actions .MuiToolbar-root {
+            border-right: 0;
+            min-height: 0;
+            padding: 0;
+        }
+    `,
     AccordionHeaderTitle: styled("span")`
         font-family: Roboto;
         font-size: 24px;
@@ -175,10 +187,10 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                             </PublishGenerateStyled.Note>
                         ) : null}
                     </Box>
-                    {readOnly ? (
-                        <PublishExport ballotPublicationId={ballotPublicationId} />
-                    ) : !isGenerating ? (
-                        <Box sx={{flex: "none"}}>
+                    <PublishGenerateStyled.TitleActions>
+                        {readOnly ? (
+                            <PublishExport ballotPublicationId={ballotPublicationId} />
+                        ) : !isGenerating ? (
                             <PublishActions
                                 ballotPublicationId={ballotPublicationId}
                                 status={status}
@@ -195,8 +207,8 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                                 data={data}
                                 type={EPublishActionsType.Generate}
                             />
-                        </Box>
-                    ) : null}
+                        ) : null}
+                    </PublishGenerateStyled.TitleActions>
                 </PublishGenerateStyled.TitleWrapper>
 
                 {isGenerating ? (
