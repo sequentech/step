@@ -15,7 +15,9 @@
 //! ballots, and nothing casts, opens or tallies them, until the normal
 //! Publish, which still requires verified election keys.
 
-use super::configuration::{canonical_text, target_key};
+use super::configuration::{
+    canonical_text, ensure_no_newer_publication_is_being_signed, target_key,
+};
 use super::{event_ids, gate, refuse, refuse_with_reasons, EffectProgress};
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
 use crate::postgres::signing::SigningRequestRow;
@@ -96,6 +98,22 @@ pub async fn gate_design_publication(
         tenant,
         event,
         || async move {
+            let election_id = publication.election_id.as_deref();
+            let scope = RequestScope {
+                tenant_id: tenant,
+                election_event_id: event,
+                election_id: election_id.and_then(|id| Uuid::parse_str(id).ok()),
+                area_id: None,
+                trustee_id: None,
+                subject_key: Some(format!("design:{}", target_key(election_id))),
+            };
+            ensure_no_newer_publication_is_being_signed(
+                hasura_transaction,
+                ACTION,
+                &scope,
+                &publication,
+            )
+            .await?;
             let subject = current_subject(
                 hasura_transaction,
                 tenant_id,
@@ -104,17 +122,9 @@ pub async fn gate_design_publication(
             )
             .await
             .map_err(|error| SigningError::invalid(InvalidReason::Transition, error.to_string()))?;
-            let election_id = publication.election_id.as_deref();
             Ok(GuardRequest {
                 action: ACTION,
-                scope: RequestScope {
-                    tenant_id: tenant,
-                    election_event_id: event,
-                    election_id: election_id.and_then(|id| Uuid::parse_str(id).ok()),
-                    area_id: None,
-                    trustee_id: None,
-                    subject_key: Some(format!("design:{}", target_key(election_id))),
-                },
+                scope,
                 subject,
                 document: None,
                 config_revision: None,

@@ -22,7 +22,7 @@ Generating a ballot publication and importing voters now report what they are do
 
 Administrators can leave the review screen while the ballots are generated and publish them later from Publish History. The list shows the status of every publication: generating, not published, published, replaced, failed or not generated.
 
-Publishing a publication replaces the earlier ones that include any of the same elections. An older publication can't be published over a later one that is already published. [Publish later](../../02-election_managers/02-reference/02-election-event/09-election_management_election-event_publish.md#publish-later).
+Publishing a publication replaces the earlier ones that include any of the same elections. An older publication can't be published over a later one that is already published or, if publishing needs signatures, that is waiting for them. [Publish later](../../02-election_managers/02-reference/02-election-event/09-election_management_election-event_publish.md#publish-later).
 
 ## Before upgrading
 

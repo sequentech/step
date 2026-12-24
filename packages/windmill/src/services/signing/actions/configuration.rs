@@ -23,11 +23,13 @@
 use super::{event_ids, gate, refuse, refuse_with_reasons, subject_of, EffectProgress};
 use crate::adapters::publication_files::PgPublicationRows;
 use crate::ports::publication_files::PublicationRows;
-use crate::postgres::ballot_publication::get_ballot_publication_by_id;
+use crate::postgres::ballot_publication::{
+    get_ballot_publication_by_id, get_newer_published_ballot_publication,
+};
 use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::signing::{
-    list_signing_rules, list_waiting_signing_requests, lock_signing_event,
-    lock_waiting_signing_request, SigningRequestRow,
+    find_unexecuted_signing_request, list_signing_rules, list_waiting_signing_requests,
+    lock_signing_event, lock_waiting_signing_request, SigningRequestRow,
 };
 use crate::postgres::signing_actions::{
     count_published_configuration_versions, count_scheduled_events_since, last_published_at,
@@ -42,14 +44,17 @@ use crate::services::scheduled_outcome::{
     lifecycle_snapshot, post_channels_of, PublicationLifecycle,
 };
 use crate::services::signing::guard::{GuardOutcome, GuardRequest, RequestScope};
-use crate::services::signing::requests::cancel_request;
+use crate::services::signing::log::Actor;
+use crate::services::signing::requests::{cancel_request, is_overdue};
 use crate::services::signing::{SigningCaller, SigningError, SigningResult};
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
 use futures::TryStreamExt;
 use sequent_core::ballot::{EInitializeReportPolicy, LifecyclePolicies};
 use sequent_core::election_config::manifest::approved_template_sha256;
-use sequent_core::signing::{CancelReason, SigningAction, SigningRequirement, SigningRule};
+use sequent_core::signing::{
+    CancelReason, SigningAction, SigningRequestStatus, SigningRequirement, SigningRule,
+};
 use sequent_core::types::hasura::core::BallotPublication;
 use sequent_core::types::scheduled_outcome::{
     LifecycleSnapshot, RuleSnapshot, ScheduledTransition,
@@ -396,6 +401,134 @@ pub async fn configuration_subject(
     })
 }
 
+/// Refuses `publication` while a request for one created later has the same
+/// `scope`: a new request would cancel that one, with the signatures it already
+/// has. A later publication does replace the request of an earlier one. It takes
+/// the event's signing lock first.
+pub(super) async fn ensure_no_newer_publication_is_being_signed(
+    hasura_transaction: &Transaction<'_>,
+    action: SigningAction,
+    scope: &RequestScope,
+    publication: &BallotPublication,
+) -> SigningResult<()> {
+    let (tenant_id, election_event_id) = (scope.tenant_id, scope.election_event_id);
+    let scope_key = scope.scope_key();
+    lock_signing_event(hasura_transaction, tenant_id, election_event_id).await?;
+    let signed = find_unexecuted_signing_request(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        action,
+        &scope_key,
+    )
+    .await?;
+    let waiting = lock_waiting_signing_request(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        action,
+        &scope_key,
+    )
+    .await?;
+    for request in [signed, waiting].into_iter().flatten() {
+        let is_signed = request.status == SigningRequestStatus::Completed;
+        // The guard expires a request whose time is up.
+        if !is_signed && is_overdue(hasura_transaction, &request).await? {
+            continue;
+        }
+        let Some(other_id) = publication_of(&request) else {
+            continue;
+        };
+        let other = get_ballot_publication_by_id(
+            hasura_transaction,
+            &tenant_id.to_string(),
+            &election_event_id.to_string(),
+            other_id,
+        )
+        .await?;
+        let is_newer = other.is_some_and(|other| {
+            other.deleted_at.is_none() && other.created_at > publication.created_at
+        });
+        if is_newer {
+            return Err(SigningError::invalid(
+                crate::services::signing::InvalidReason::Transition,
+                if is_signed {
+                    format!("Publication {other_id}, created later, is signed and about to be published.")
+                } else {
+                    format!("Publication {other_id}, created later, is waiting for signatures. Cancel its request before publishing this one.")
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The publication a Publish or Design Publish request signs.
+fn publication_of(request: &SigningRequestRow) -> Option<&str> {
+    request
+        .subject
+        .get("ballot_publication_id")
+        .and_then(Value::as_str)
+}
+
+/// Cancels (Superseded) the requests waiting to publish what can't be published
+/// any more, now that a later publication is: nobody is asked to sign them. It
+/// takes the event's signing lock first. How many it cancelled.
+pub async fn cancel_unpublishable_requests(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    by: &Actor,
+) -> Result<usize> {
+    let Some((tenant_id, election_event_id)) = event_ids(tenant_id, election_event_id) else {
+        return Ok(0);
+    };
+    lock_signing_event(hasura_transaction, tenant_id, election_event_id).await?;
+    let waiting = list_waiting_signing_requests(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        SigningAction::ApproveConfiguration,
+    )
+    .await?;
+    let mut cancelled = 0;
+    for candidate in &waiting {
+        let Some(publication_id) = publication_of(candidate) else {
+            continue;
+        };
+        let newer = get_newer_published_ballot_publication(
+            hasura_transaction,
+            &tenant_id.to_string(),
+            &election_event_id.to_string(),
+            publication_id,
+        )
+        .await?;
+        if newer.is_none() {
+            continue;
+        }
+        if let Some(request) = lock_waiting_signing_request(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            SigningAction::ApproveConfiguration,
+            &candidate.scope_key,
+        )
+        .await?
+        {
+            cancel_request(
+                hasura_transaction,
+                &request,
+                CancelReason::Superseded,
+                by.clone(),
+                Some("A ballot publication created later was published."),
+            )
+            .await?;
+            cancelled += 1;
+        }
+    }
+    Ok(cancelled)
+}
+
 /// Whether publishing a ballot publication runs now; see [`super::gate`].
 pub async fn gate_publication(
     hasura_transaction: &Transaction<'_>,
@@ -457,6 +590,18 @@ pub async fn gate_publication(
                         Err(error) => SigningError::from(error),
                     },
                 )?;
+            let scope = scope(
+                tenant_id,
+                election_event_id,
+                publication.election_id.as_deref(),
+            );
+            ensure_no_newer_publication_is_being_signed(
+                hasura_transaction,
+                SigningAction::ApproveConfiguration,
+                &scope,
+                &publication,
+            )
+            .await?;
             let subject = configuration_subject(
                 hasura_transaction,
                 tenant_id,
@@ -495,11 +640,7 @@ pub async fn gate_publication(
             };
             Ok(GuardRequest {
                 action: SigningAction::ApproveConfiguration,
-                scope: scope(
-                    tenant_id,
-                    election_event_id,
-                    publication.election_id.as_deref(),
-                ),
+                scope,
                 subject: subject_json,
                 document: None,
                 config_revision: Some(version.to_string()),
@@ -716,6 +857,16 @@ pub async fn publish(
     )
     .await
     .map_err(publication_refusal)?;
+    cancel_unpublishable_requests(
+        hasura_transaction,
+        &request.tenant_id.to_string(),
+        &request.election_event_id.to_string(),
+        &Actor {
+            user_id: request.requested_by.clone(),
+            username: request.requested_by_username.clone(),
+        },
+    )
+    .await?;
     Ok(json!({
         "ballot_publication_id": signed.ballot_publication_id,
         "digest": signed.digest,

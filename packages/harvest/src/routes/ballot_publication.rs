@@ -40,7 +40,8 @@ use windmill::{
     },
     services::election_event_status::SkippedElection,
     services::signing::actions::configuration::{
-        cancel_for_new_publication, gate_publication,
+        cancel_for_new_publication, cancel_unpublishable_requests,
+        gate_publication,
     },
     services::signing::actions::design::{
         design_publish, gate_design_publication,
@@ -564,15 +565,25 @@ pub async fn publish_ballot(
         )
         .await
         {
-            Ok(()) => {
-                windmill::services::scheduled_outcome::recompute_predictions(
-                    &hasura_transaction,
-                    &recompute_tenant_id,
-                    &input.election_event_id,
-                    &publisher,
-                )
-                .await
-            }
+            Ok(()) => match cancel_unpublishable_requests(
+                &hasura_transaction,
+                &recompute_tenant_id,
+                &input.election_event_id,
+                &publisher,
+            )
+            .await
+            {
+                Ok(_) => {
+                    windmill::services::scheduled_outcome::recompute_predictions(
+                        &hasura_transaction,
+                        &recompute_tenant_id,
+                        &input.election_event_id,
+                        &publisher,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         },
     };

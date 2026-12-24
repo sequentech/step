@@ -117,6 +117,11 @@ A publication of the whole Election Event also can't be published while a later
 one is published for any Election, because that Election would be left without
 ballots. Select **Regenerate** to publish the latest changes.
 
+If publishing needs signatures, an older publication can't be published, or
+design published, while a later one for the same Election or Election Event is
+waiting for them. Cancel the later one's request first. Publishing a later
+publication cancels the requests of the ones that can't be published any more.
+
 ### Additional Actions
 
 - **Regenerate**: Regenerate the diff files.
