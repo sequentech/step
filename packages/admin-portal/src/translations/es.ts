@@ -1864,7 +1864,6 @@ const spanishTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Creando votantes",
-                    optimizing: "Optimizando la base de datos",
                 },
             },
             widget: {

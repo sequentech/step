@@ -1422,7 +1422,6 @@ const dutchTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Kiezers aanmaken",
-                    optimizing: "Database optimaliseren",
                 },
             },
             widget: {

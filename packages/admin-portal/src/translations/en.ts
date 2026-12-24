@@ -2000,7 +2000,6 @@ const englishTranslation = {
                 },
                 importVoters: {
                     creating: "Creating voters",
-                    optimizing: "Optimizing the database",
                 },
             },
             widget: {

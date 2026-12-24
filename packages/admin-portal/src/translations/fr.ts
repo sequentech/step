@@ -1422,7 +1422,6 @@ const frenchTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Création des électeurs",
-                    optimizing: "Optimisation de la base de données",
                 },
             },
             widget: {

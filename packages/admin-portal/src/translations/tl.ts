@@ -1427,7 +1427,6 @@ const tagalogTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Nililikha ang mga botante",
-                    optimizing: "Ino-optimize ang database",
                 },
             },
             widget: {

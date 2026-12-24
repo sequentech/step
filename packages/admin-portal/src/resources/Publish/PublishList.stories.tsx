@@ -5,7 +5,13 @@ import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import type {Identifier} from "react-admin"
-import {EInitializeReportPolicy, EVotingStatus, browserTimeZone, i18n} from "@sequentech/ui-core"
+import {
+    EInitializeReportPolicy,
+    ETaskExecutionStatus,
+    EVotingStatus,
+    browserTimeZone,
+    i18n,
+} from "@sequentech/ui-core"
 import {formatZoned} from "@/lib/timezones/zonedFormat"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
@@ -23,12 +29,16 @@ interface Scenario {
     roles: string[]
     /** Whether the event has any publication. */
     publications: boolean
+    /** Whether they include one in each state. */
+    everyState: boolean
     /** Lists the publications of the council election only. */
     election: boolean
     gold: boolean
     reauthenticate: (url: string) => Promise<void>
     onGenerate: () => void
-    setBallotPublicationId: (id: Identifier) => void
+    onView: (id: Identifier) => void
+    onFollow: (id: Identifier) => void
+    onReview: (id: Identifier) => void
     onPreview: (id: Identifier) => void
 }
 
@@ -39,7 +49,13 @@ const PUBLICATION_IDS = {
     first: storyId(8, 1),
     latest: storyId(8, 2),
     otherElection: storyId(8, 3),
+    replaced: storyId(8, 4),
+    generating: storyId(8, 5),
+    failed: storyId(8, 6),
+    notGenerated: storyId(8, 7),
+    designPublished: storyId(8, 8),
 }
+const TASK_IDS = {generating: storyId(10, 1), failed: storyId(10, 2)}
 
 const publication = (
     id: string,
@@ -73,6 +89,48 @@ const PUBLICATIONS = [
     }),
 ]
 
+/** One publication in each state, besides those above. */
+const EVERY_STATE = [
+    ...PUBLICATIONS,
+    publication(PUBLICATION_IDS.replaced, "2026-01-09T09:00:00Z", {
+        deleted_at: "2026-01-10T09:30:00Z",
+    }),
+    publication(PUBLICATION_IDS.generating, "2026-01-20T09:00:00Z", {
+        is_generated: false,
+        annotations: {task_execution_id: TASK_IDS.generating},
+    }),
+    publication(PUBLICATION_IDS.failed, "2026-01-19T09:00:00Z", {
+        is_generated: false,
+        annotations: {task_execution_id: TASK_IDS.failed},
+    }),
+    publication(PUBLICATION_IDS.notGenerated, "2026-01-18T09:00:00Z", {is_generated: false}),
+    publication(PUBLICATION_IDS.designPublished, "2026-01-17T09:00:00Z", {
+        design_published_at: "2026-01-17T09:30:00Z",
+    }),
+]
+
+const TASKS = [
+    {
+        id: TASK_IDS.generating,
+        execution_status: ETaskExecutionStatus.IN_PROGRESS,
+        logs: [],
+        progress: {
+            percentage: 47,
+            message: {key: "ballotPublication.uploading", text: "Uploading ballot files"},
+            unit: "files",
+            done: 38400,
+            total: 154000,
+            updated_at: "2026-01-20T09:01:00Z",
+        },
+    },
+    {
+        id: TASK_IDS.failed,
+        execution_status: ETaskExecutionStatus.FAILED,
+        logs: [{created_date: "2026-01-19T09:01:00Z", log_text: "The ballot is too long"}],
+        progress: null,
+    },
+]
+
 const ALL_ROLES = [
     IPermissions.PUBLISH_READ,
     IPermissions.PUBLISH_WRITE,
@@ -93,31 +151,36 @@ const meta = {
     args: {
         roles: ALL_ROLES,
         publications: true,
+        everyState: false,
         election: false,
         gold: true,
         reauthenticate: fn(async () => {}),
         onGenerate: fn(),
-        setBallotPublicationId: fn(),
+        onView: fn(),
+        onFollow: fn(),
+        onReview: fn(),
         onPreview: fn(),
     },
     argTypes: {
         reauthenticate: {table: {disable: true}},
         onGenerate: {table: {disable: true}},
-        setBallotPublicationId: {table: {disable: true}},
+        onView: {table: {disable: true}},
+        onFollow: {table: {disable: true}},
+        onReview: {table: {disable: true}},
         onPreview: {table: {disable: true}},
-    },
-    parameters: {
-        expectedFailure: {
-            reason: "The view and preview row actions are icon buttons with no accessible name.",
-            a11y: ["button-name"],
-        },
     },
     beforeEach: ({args}) => {
         sessionStorage.removeItem("pendingPublishAction")
         data = resourceBoundary({
-            sequent_backend_ballot_publication: args.publications ? PUBLICATIONS : [],
+            sequent_backend_ballot_publication: !args.publications
+                ? []
+                : args.everyState
+                  ? EVERY_STATE
+                  : PUBLICATIONS,
         })
-        graphql = graphqlBoundary({})
+        graphql = graphqlBoundary({
+            GetPublicationTasks: () => ({data: {sequent_backend_tasks_execution: TASKS}}),
+        })
         return () => sessionStorage.removeItem("pendingPublishAction")
     },
     render: (args) => (
@@ -148,7 +211,9 @@ const meta = {
                 changingStatus={false}
                 onGenerate={args.onGenerate}
                 onChangeStatus={() => {}}
-                setBallotPublicationId={args.setBallotPublicationId}
+                onView={args.onView}
+                onFollow={args.onFollow}
+                onReview={args.onReview}
                 onPreview={args.onPreview}
             />
         </AdminStoryProvider>
@@ -173,11 +238,11 @@ export const Populated: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Publish History")).toBeVisible()
         const latest = await row(canvasElement, PUBLICATION_IDS.latest)
-        // Not yet published nor design published; created at, with its zone
+        // Ready but not yet published nor design published; created at, with its zone
         // label (the viewer's, outside the event).
         expect(cells(latest).slice(0, 5)).toEqual([
             PUBLICATION_IDS.latest,
-            "",
+            "Not published",
             "",
             "",
             formatZoned("2026-01-15T11:00:00Z", browserTimeZone(), {
@@ -224,7 +289,7 @@ export const ViewAPublication: Story = {
     play: async ({canvasElement, args}) => {
         const first = await row(canvasElement, PUBLICATION_IDS.first)
         await userEvent.click(rowAction(first, "publish-visibility-icon"))
-        expect(args.setBallotPublicationId).toHaveBeenCalledWith(PUBLICATION_IDS.first)
+        expect(args.onView).toHaveBeenCalledWith(PUBLICATION_IDS.first)
         expect(args.onPreview).not.toHaveBeenCalled()
     },
 }
@@ -234,7 +299,51 @@ export const PreviewAPublication: Story = {
         const latest = await row(canvasElement, PUBLICATION_IDS.latest)
         await userEvent.click(rowAction(latest, "publish-preview-icon"))
         expect(args.onPreview).toHaveBeenCalledWith(PUBLICATION_IDS.latest)
-        expect(args.setBallotPublicationId).not.toHaveBeenCalled()
+        expect(args.onView).not.toHaveBeenCalled()
+    },
+}
+
+/** Each state in words, the live progress of the one being generated, and who can be published. */
+export const EveryState: Story = {
+    args: {everyState: true},
+    play: async ({canvasElement, args}) => {
+        const generating = await row(canvasElement, PUBLICATION_IDS.generating)
+        await waitFor(() =>
+            expect(within(generating).getByRole("progressbar")).toHaveAttribute(
+                "aria-valuenow",
+                "47"
+            )
+        )
+        const states = {
+            [PUBLICATION_IDS.first]: "Published",
+            [PUBLICATION_IDS.latest]: "Not published",
+            [PUBLICATION_IDS.replaced]: "Replaced",
+            [PUBLICATION_IDS.failed]: "Failed",
+            [PUBLICATION_IDS.notGenerated]: "Not generated",
+            // The signed design is recorded, and its ballots can still be published.
+            [PUBLICATION_IDS.designPublished]: "Not published",
+        }
+        for (const [id, state] of Object.entries(states)) {
+            const element = await row(canvasElement, id)
+            expect(cells(element)[1]).toBe(state)
+            expect(Boolean(rowAction(element, "publish-publish-icon"))).toBe(
+                state === "Not published"
+            )
+        }
+        expect(rowAction(generating, "publish-publish-icon")).toBeUndefined()
+        await userEvent.click(rowAction(generating, "publish-visibility-icon"))
+        expect(args.onFollow).toHaveBeenCalledWith(PUBLICATION_IDS.generating)
+        expect(args.onView).not.toHaveBeenCalled()
+    },
+}
+
+/** The icon opens the review: nothing is published from the list. */
+export const PublishASavedPublication: Story = {
+    play: async ({canvasElement, args}) => {
+        const latest = await row(canvasElement, PUBLICATION_IDS.latest)
+        await userEvent.click(rowAction(latest, "publish-publish-icon"))
+        expect(args.onReview).toHaveBeenCalledWith(PUBLICATION_IDS.latest)
+        expect(graphql.calls).toEqual([])
     },
 }
 
@@ -242,7 +351,6 @@ export const WithoutRowActions: Story = {
     args: {
         roles: [IPermissions.PUBLISH_READ, IPermissions.PUBLISH_WRITE],
     },
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const latest = await row(canvasElement, PUBLICATION_IDS.latest)
         expect(within(latest).queryByRole("button")).toBeNull()
@@ -252,7 +360,7 @@ export const WithoutRowActions: Story = {
 
 export const GenerateTheFirstPublication: Story = {
     args: {publications: false},
-    parameters: {expectedFailure: null, widgets: ["EmptyWithStatus"]},
+    parameters: {widgets: ["EmptyWithStatus"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("No Publication Yet.")).toBeVisible()
@@ -264,7 +372,6 @@ export const GenerateTheFirstPublication: Story = {
 
 export const GenerationAsksForReauthentication: Story = {
     args: {publications: false, gold: false},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await userEvent.click(await canvas.findByRole("button", {name: "Generate Publication"}))
@@ -287,7 +394,6 @@ const SBEI_ROLES = [
 /** sequentech/meta#15537: an SBEI generates its own Post's first publication. */
 export const SbeiGeneratesItsOwnPost: Story = {
     args: {publications: false, election: true, roles: SBEI_ROLES},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await userEvent.click(await canvas.findByRole("button", {name: "Generate Publication"}))
@@ -298,7 +404,6 @@ export const SbeiGeneratesItsOwnPost: Story = {
 /** The same SBEI on the whole event's Publish tab: nothing to generate. */
 export const SbeiCannotGenerateTheEvent: Story = {
     args: {publications: false, election: false, roles: SBEI_ROLES},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("No Publication Yet.")).toBeVisible()
@@ -308,7 +413,6 @@ export const SbeiCannotGenerateTheEvent: Story = {
 
 export const WithoutReadPermission: Story = {
     args: {roles: []},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByText("No Publication Yet.")).toBeVisible()

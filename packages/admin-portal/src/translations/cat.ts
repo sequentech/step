@@ -913,7 +913,6 @@ const catalanTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Creant votants",
-                    optimizing: "Optimitzant la base de dades",
                 },
             },
             widget: {

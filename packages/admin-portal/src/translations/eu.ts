@@ -1415,7 +1415,6 @@ const basqueTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Bozkatzaileak sortzen",
-                    optimizing: "Datu-basea optimizatzen",
                 },
             },
             widget: {

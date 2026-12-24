@@ -1412,7 +1412,6 @@ const galegoTranslation: TranslationType = {
                 },
                 importVoters: {
                     creating: "Creando votantes",
-                    optimizing: "Optimizando a base de datos",
                 },
             },
             widget: {
