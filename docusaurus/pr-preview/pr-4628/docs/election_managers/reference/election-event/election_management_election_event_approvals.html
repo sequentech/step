@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Approvals | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Approvals | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Approvals","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -79,24 +79,20 @@ enrollment needs review. Each step of an enrollment&#x27;s approval (the request
 completed approval and its result) is in the election event&#x27;s <strong>Logs</strong> with the enrollment&#x27;s ID and
 support reference, and in the voter&#x27;s <strong>User&#x27;s Logs</strong>.</p>
 <p>The registry comparison on this page ignores capital letters, accents and hyphens in the same way
-the rules do, and compares first and middle name together for a driver&#x27;s license, a seafarer&#x27;s
-book and a passport read by the scanner. A passport that doesn&#x27;t give the middle name is matched
-by the first name alone.</p>
+the rules do, and lists and compares the first name and the middle name apart for every ID type.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="approval-matrix">Approval matrix<a href="#approval-matrix" class="hash-link" aria-label="Direct link to Approval matrix" title="Direct link to Approval matrix" translate="no">​</a></h2>
 <p>Select <strong>Approval matrix</strong> in the toolbar of the Approvals tab to see the matrix in force. The page
 shows its version and who saved it, and has three parts.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="what-we-compare">What we compare<a href="#what-we-compare" class="hash-link" aria-label="Direct link to What we compare" title="Direct link to What we compare" translate="no">​</a></h3>
 <p>The voter details that are compared with the registry voter, for example first name, middle name,
-last name, date of birth and embassy. Names ignore capital letters, accents and hyphens. For a
-driver&#x27;s license and a seafarer&#x27;s book, first and middle name are compared together: the first name
-carries the result and the middle name has none of its own. So are those of a passport read by the
-scanner, which reads the single given names field of its machine-readable zone. A Philippine
-passport prints the middle name only above that zone, so the scanner doesn&#x27;t read it; other
-passports write every given name there. The given names of a passport therefore match the registry
-voter&#x27;s first name, alone or joined with the middle name: <code>JUAN CARLOS</code> and <code>JUAN CARLOS SANTOS</code>
-both match the voter Juan Carlos, middle name Santos, and <code>JUAN CARLOS REYES</code> doesn&#x27;t. Two registry
-voters who differ only in the middle name both match such a passport, and the enrollment goes to a
-person. A passport enrollment with a middle name of its own, typed apart, compares the two apart.</p>
+last name, date of birth and embassy. Names ignore capital letters, accents, hyphens and dots. The
+middle name is always compared on its own, for every ID type, and gives its own result: a registry
+voter with a middle name doesn&#x27;t match an enrollment without one or with another, and a voter and
+an enrollment without a middle name match. A middle name that differs counts as one of the details
+that differ. It never keeps the enrollment from finding the registry voter: the enrollment is
+compared with the voter and goes to the rules with that difference, for example to a person.
+Approving a passport enrollment never changes the voter&#x27;s first and middle names: the voter keeps
+the registry&#x27;s names, which the voter&#x27;s details, this review and the reports show.</p>
 <p>Select a detail to stop or start comparing it, and <strong>Compare another detail</strong> to add any other
 voter attribute. Conditions on a detail that is no longer compared are removed from the rules.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="rules">Rules<a href="#rules" class="hash-link" aria-label="Direct link to Rules" title="Direct link to Rules" translate="no">​</a></h3>
@@ -105,6 +101,10 @@ fits, the last rule, <strong>Otherwise</strong>, applies. Each rule reads as a s
 hold, <strong>Then</strong> its decision, with what the voter is told.</p>
 <p>A rule can have any of these conditions; a condition that doesn&#x27;t matter is left out:</p>
 <table><thead><tr><th>Condition</th><th>Values</th></tr></thead><tbody><tr><td>Identity check</td><td>Verified by ID scan, or typed by hand</td></tr><tr><td>Voter in the registry</td><td>Yes or no</td></tr><tr><td>Already enrolled</td><td>Yes or no</td></tr><tr><td>ID type</td><td>The type of identity document presented</td></tr><tr><td>Details that differ</td><td>None, exactly 1, at most 1, exactly 2, at most 2, 3 or more</td></tr><tr><td>Each compared detail</td><td>Same or different</td></tr></tbody></table>
+<p>A voter is already enrolled when they have an approved enrollment in the election event, or
+when an enrollment verified their identity (<code>sequent.read-only.id-card-number-validated</code> is set).
+An email or mobile number on the voter doesn&#x27;t make them enrolled: an election manager can type
+those on a voter who never enrolled.</p>
 <p>A rule decides one of:</p>
 <table><thead><tr><th>Decision</th><th>Result</th><th>What the voter is told</th></tr></thead><tbody><tr><td>Approve automatically</td><td>Approved</td><td>Nothing</td></tr><tr><td>Send to a person</td><td>Needs review</td><td>Required</td></tr><tr><td>Reject</td><td>Rejected</td><td>Required</td></tr></tbody></table>
 <p>What the voter is told is one of: No matching voter, Already approved, Missing data, Identity not
@@ -189,9 +189,6 @@ recorded:</p>
 <li class="">A compared detail that the decision didn&#x27;t record, for example one compared only since, is shown
 as <strong>Not recorded</strong>. It is never assumed to be the same: the rules treat it as differing in
 conditions on that detail, and don&#x27;t count it among the details that differ.</li>
-<li class="">When the enrollment&#x27;s ID gives first and middle name together (seafarer&#x27;s book, driver&#x27;s
-license, passport without a middle name), the middle name shows <strong>Compared with the first
-name</strong>. This follows the enrollment&#x27;s ID type as it is now.</li>
 <li class="">When the recorded decision can&#x27;t be read, the panel says so first and simulates the sample
 enrollment, headed <strong>Sample enrollment — not their recorded details</strong>.</li>
 </ul>
@@ -237,10 +234,12 @@ Enrollments decided before this information was recorded don&#x27;t show a rule.
 version 1 of the new election event. Earlier versions are not exported.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="enrollments-that-match-no-voter">Enrollments that match no voter<a href="#enrollments-that-match-no-voter" class="hash-link" aria-label="Direct link to Enrollments that match no voter" title="Direct link to Enrollments that match no voter" translate="no">​</a></h2>
 <p>An enrollment that matches <strong>no voter of the registry</strong> is decided by the approval matrix like any
-other, and its built-in rules reject it. An election event&#x27;s realm can send it to review instead,
-whatever the matrix decides, with the <code>no-matching-voter-policy</code> setting of its census lookup
-(<code>lookup-and-update-user</code>) set to <code>PENDING_APPROVAL</code>: it then waits in the queue with the reason
-<em>no matching voter</em>. The COMELEC template does this. See
+other, and its built-in rules reject it. The <code>no-matching-voter-policy</code> setting of the census
+lookup (<code>lookup-and-update-user</code>) is <code>REJECT</code> by default: the rejection stands and the applicant
+gets the rejection notice. The COMELEC template keeps <code>REJECT</code>, because COMELEC&#x27;s validation matrix
+(Annex B) requires such an applicant to be disapproved automatically, with notice. A deployment that
+wants these enrollments reviewed sets it to <code>PENDING_APPROVAL</code>: they then wait in the queue with the
+reason <em>no matching voter</em>. See
 <a class="" href="/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_identity_verification_guide#after-the-identity-verification">Scanovate Identity Verification</a>.</p>
 <p>A voter who isn&#x27;t in the registry yet has to be added to it before the enrollment can be approved;
 otherwise, reject it.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_scheduled_events"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Scheduled Events</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_certificates"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Certificates</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#the-queue" class="table-of-contents__link toc-highlight">The queue</a></li><li><a href="#review-an-enrollment" class="table-of-contents__link toc-highlight">Review an enrollment</a></li><li><a href="#approval-matrix" class="table-of-contents__link toc-highlight">Approval matrix</a><ul><li><a href="#what-we-compare" class="table-of-contents__link toc-highlight">What we compare</a></li><li><a href="#rules" class="table-of-contents__link toc-highlight">Rules</a></li><li><a href="#what-a-matrix-can-never-do" class="table-of-contents__link toc-highlight">What a matrix can never do</a></li><li><a href="#simulate-an-enrollment" class="table-of-contents__link toc-highlight">Simulate an enrollment</a></li><li><a href="#change-the-matrix" class="table-of-contents__link toc-highlight">Change the matrix</a></li></ul></li><li><a href="#why-an-enrollment-was-decided" class="table-of-contents__link toc-highlight">Why an enrollment was decided</a></li><li><a href="#election-event-exports" class="table-of-contents__link toc-highlight">Election event exports</a></li><li><a href="#enrollments-that-match-no-voter" class="table-of-contents__link toc-highlight">Enrollments that match no voter</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>

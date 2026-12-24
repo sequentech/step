@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Voters | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_voters"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Voters | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_voters"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_voters" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_voters" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Voters","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_voters"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -32,8 +32,8 @@
 <p>The <strong>Elections</strong> column shows the Elections each voter is authorized for. It appears when the voter profile has the <code>authorized-election-ids</code> attribute.</p>
 <ul>
 <li class="">A voter whose attribute lists Elections shows those Elections. Each value is matched to an Election by its external ID, or by its ID when the Election has no external ID.</li>
-<li class="">A voter without the attribute, or with an empty (null) value, shows every Election linked to their Area, because that voter is authorized for all of them.</li>
-<li class="">A voter with no Area shows no Elections.</li>
+<li class="">A voter without the attribute, or whose attribute is empty or holds only null values, shows every Election linked to their Area, because that voter is authorized for all of them. A null value next to listed Elections is ignored.</li>
+<li class="">A voter who has no listed Elections and no Area shows no Elections. A voter with listed Elections shows them with or without an Area.</li>
 </ul>
 <p>See <a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election/election_management_election_voters#restricting-voters-to-specific-elections">Restricting voters to specific Elections</a> for how the attribute works.</p>
 <hr>

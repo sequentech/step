@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Reports | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_reports"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Reports | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_reports"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_reports" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_reports" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Reports","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_reports"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -61,10 +61,14 @@ formats gives a ZIP with the PDF and the CSV.</li>
 voters. A report without a Post needs every Post&#x27;s permission label.</p>
 <p>What the list contains:</p>
 <ul>
-<li class=""><strong>Who voted, not when or how.</strong> For each Post and each of its areas: number,
-name (last name, first name, suffix, middle name) and username. It never
-shows a ballot time, channel, ballot ID or choice. The 2025 report&#x27;s <em>Date
-voted</em> column is not printed.</li>
+<li class=""><strong>Who voted and on which date, not how.</strong> For each Post and each of its
+areas: number, name (last name, first name, suffix, middle name), username
+and <em>Date voted</em>: the date the voter&#x27;s first accepted ballot in the Post was
+accepted, in the Post&#x27;s timezone. It never shows a channel, ballot ID or
+choice. In events whose ballots carry pseudonyms the date is shown as <code>-</code>:
+the system records that a voter voted, but not when.</li>
+<li class=""><strong>TEST elections are left out.</strong> A list of all Posts leaves out each Post&#x27;s
+TEST election, and a vote in a TEST election never dates a voter.</li>
 <li class=""><strong>Accepted ballots only.</strong> A voter who revoted is listed once. Ballots
 waiting for an external confirmation (pending) and rejected ballots are not
 accepted votes.</li>
@@ -72,6 +76,11 @@ accepted votes.</li>
 total. Voters whose account is in no area of the Post close the Post&#x27;s list,
 and a voter whose account no longer exists is shown as <em>(voter record not
 found)</em>.</li>
+<li class=""><strong>No. of EBs with Voting Privilege who voted</strong> (proposed reading, pending
+confirmation): the voters who voted at the Post although their account is in
+none of its areas, as electoral board members may vote where they serve.
+Each area shows 0; the closing list of voters in no area of the Post shows
+how many of them have an account.</li>
 <li class=""><strong>Large lists</strong> print the PDF in parts (by default 1,000 voters per part,
 the template&#x27;s <em>Max items per report</em>), delivered in a ZIP. The CSV holds
 every voter.</li>
@@ -100,6 +109,49 @@ code with a script prints an empty space there.</p>
 <code>number</code>, <code>last_name</code>, <code>first_name</code>, <code>middle_name</code>, <code>suffix</code>, <code>username</code> and
 <code>record</code> (<code>found</code> or <code>missing</code>). A cell that starts with <code>=</code>, <code>+</code>, <code>-</code> or <code>@</code>
 is written after a <code>&#x27;</code>, so a spreadsheet does not run it as a formula.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="all-posts-one-post-or-one-country">All Posts, one Post or one country<a href="#all-posts-one-post-or-one-country" class="hash-link" aria-label="Direct link to All Posts, one Post or one country" title="Direct link to All Posts, one Post or one country" translate="no">​</a></h3>
+<p>Leave <strong>Election</strong> blank for <strong>All Posts</strong>, or choose one Post. To keep one
+country&#x27;s areas in each Post, set <code>country</code> in the <strong>Report Options</strong> of the
+report&#x27;s template (Templates tab), for example <code>{&quot;country&quot;: &quot;Japan&quot;}</code>. The
+country is matched against each area&#x27;s country annotation, its name or its
+id, ignoring case. A country that none of the report&#x27;s Posts has an area of is
+refused rather than widened to every area.</p>
+<ul>
+<li class=""><strong>Statistical Report:</strong> with a <code>country</code>, each Post&#x27;s turnout and contest
+totals, and the totals at the top, count that country&#x27;s areas only, and the
+report names the country. <code>{&quot;by_country&quot;: true}</code> instead adds each Post&#x27;s
+figures per country.</li>
+<li class=""><strong>Ballot Receipt:</strong> generated from its row after the tally, it prints the
+receipt of every counted ballot of its Post, or of every Post. Each receipt
+names its Post and the country of its area; with a <code>country</code>, only the
+ballots of that country&#x27;s areas are printed.</li>
+<li class=""><strong>List of Voters who Actually Voted:</strong> with a <code>country</code>, each Post lists
+only that country&#x27;s areas, and the PDF names the country.</li>
+<li class=""><strong>Ballot images and VVPAT:</strong> generated from the tally&#x27;s results. The event&#x27;s
+<strong>Actions</strong> menu generates them for All Posts, a Post&#x27;s menu for that Post.
+A run follows the Post&#x27;s report row (encryption included), else the row
+without an election; All Posts follows the row without an election. If a
+Post&#x27;s row encrypts its file and that row does not, All Posts is refused:
+generate it per Post, or encrypt the row without an election too.</li>
+<li class=""><strong>Activity Logs:</strong> with a <code>country</code>, the entries of that country&#x27;s areas.
+<code>{&quot;log_view&quot;: &quot;TALLY_AUTHORIZATION&quot;}</code> prints each tally and closure of
+voting with the SBEI signatures that authorized it.</li>
+</ul>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="enrollment-status-list-and-ems-ov-configuration-report">Enrollment Status List and EMS-OV Configuration Report<a href="#enrollment-status-list-and-ems-ov-configuration-report" class="hash-link" aria-label="Direct link to Enrollment Status List and EMS-OV Configuration Report" title="Direct link to Enrollment Status List and EMS-OV Configuration Report" translate="no">​</a></h3>
+<p>Besides each application&#x27;s status, portal, mode of approval, reason and
+officer, a template for these reports can print:</p>
+<ul>
+<li class=""><strong>Enrollment Status List:</strong> <code>election_event_name</code>, the election event&#x27;s
+name. Each area (<code>areas</code>) has its <code>sbei_members</code>, each with a <code>name</code> and a
+<code>role</code>, from the SBEI users the area&#x27;s annotations name. Each application
+(<code>rows</code>) has <code>decided_at</code>, the time of its decision as shown in the
+Approvals tab, as an RFC 3339 instant: <code>{{datetime_zone decided_at}}</code> prints
+it in the election event&#x27;s time zone. An application awaiting a manual
+verification has none. The CSV ends with a <code>decided_at</code> column, <code>-</code> for an
+application not decided yet.</li>
+<li class=""><strong>EMS-OV Configuration Report:</strong> <code>sections</code>, each with its <code>section</code> name
+and its <code>count</code> of rows, in the order the rows list the sections.</li>
+</ul>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="repeatable-reports">Repeatable Reports<a href="#repeatable-reports" class="hash-link" aria-label="Direct link to Repeatable Reports" title="Direct link to Repeatable Reports" translate="no">​</a></h3>
 <p>Enabling the <strong>Repeatable</strong> option allows generating and sending reports repeatedly according to a schedule (Cron expression).</p>
 <ol>
@@ -153,6 +205,6 @@ is written after a <code>&#x27;</code>, so a spreadsheet does not run it as a fo
 <p><strong>Note:</strong> Encrypted reports retain their encryption when exported and re-imported. The same password must be used to decrypt them regardless of context.</p>
 </blockquote>
 <hr>
-<p>With these instructions, users can configure one-off or scheduled reports, and choose to encrypt sensitive report outputs. Adjust terminology or examples according to your UI labels and workflow.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/13-01-election_management_election-event_reports.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_transmission_manual_receipt"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Transmission by Manual Receipt</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_templates"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Templates</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#adding-a-report-configuration" class="table-of-contents__link toc-highlight">Adding a Report Configuration</a></li><li><a href="#generating-and-previewing" class="table-of-contents__link toc-highlight">Generating and previewing</a></li><li><a href="#list-of-voters-who-actually-voted" class="table-of-contents__link toc-highlight">List of Voters who Actually Voted</a></li><li><a href="#repeatable-reports" class="table-of-contents__link toc-highlight">Repeatable Reports</a></li><li><a href="#encrypted-reports" class="table-of-contents__link toc-highlight">Encrypted Reports</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+<p>With these instructions, users can configure one-off or scheduled reports, and choose to encrypt sensitive report outputs. Adjust terminology or examples according to your UI labels and workflow.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/13-01-election_management_election-event_reports.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_transmission_manual_receipt"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Transmission by Manual Receipt</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_templates"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Templates</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#adding-a-report-configuration" class="table-of-contents__link toc-highlight">Adding a Report Configuration</a></li><li><a href="#generating-and-previewing" class="table-of-contents__link toc-highlight">Generating and previewing</a></li><li><a href="#list-of-voters-who-actually-voted" class="table-of-contents__link toc-highlight">List of Voters who Actually Voted</a></li><li><a href="#all-posts-one-post-or-one-country" class="table-of-contents__link toc-highlight">All Posts, one Post or one country</a></li><li><a href="#enrollment-status-list-and-ems-ov-configuration-report" class="table-of-contents__link toc-highlight">Enrollment Status List and EMS-OV Configuration Report</a></li><li><a href="#repeatable-reports" class="table-of-contents__link toc-highlight">Repeatable Reports</a></li><li><a href="#encrypted-reports" class="table-of-contents__link toc-highlight">Encrypted Reports</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>

@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Monitoring | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_monitoring"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Monitoring | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_monitoring"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_monitoring" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_monitoring" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monitoring","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_monitoring"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -70,8 +70,9 @@ its history; switching again shows the same dashboards.</p>
 <ul>
 <li class="">the name of the preset the event&#x27;s dashboards came from (for example
 <strong>COMELEC overseas voting</strong>, marked <strong>Dashboard preset</strong>), with <strong>Export</strong>,
-to export the dashboard&#x27;s data, and <strong>Edit dashboard</strong>, for users who may
-configure monitoring;</li>
+to export the dashboard&#x27;s data, <strong>Helpdesk issues</strong>, for users who may
+record <a href="#helpdesk-issues" class="">helpdesk issues</a>, and <strong>Edit dashboard</strong>, for
+users who may configure monitoring;</li>
 <li class="">the <strong>Dashboard</strong> menu, to switch to another dashboard of the event, each
 listed under the heading of its section, then the
 <a href="#dashboard-selectors" class="">dashboard selectors</a>, and on the right <strong>Updated</strong>
@@ -133,6 +134,37 @@ application was accepted, and those imported without an application.</p>
 and by kind: a valid user whose authentication failed, or a username that
 names no account. Forgot-password requests (a new password sent) are shown
 beside the passwords reset.</p>
+<p><strong>Attack detections</strong> are counted from the same sign-in events by Step&#x27;s
+own rules, until an attack detection feed is connected. A detection is one
+of:</p>
+<ul>
+<li class=""><strong>Brute force</strong>: an account Keycloak locks after repeated failed
+sign-ins. The realm&#x27;s brute-force protection settings decide when that
+happens.</li>
+<li class=""><strong>Credential stuffing</strong>: a quarter hour in which sign-ins fail at least 20
+times for usernames that match no account.</li>
+<li class=""><strong>OTP abuse</strong>: a quarter hour in which at least 20 password resets are
+requested, each a code or a new password sent by message.</li>
+</ul>
+<p>The quarter hours are those of UTC. Both thresholds default to 20; the
+event&#x27;s
+<a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/monitoring_configuration#attack-detection-thresholds">monitoring settings</a>
+can set others. The widget says under its chart &quot;Interim figures:
+detections are counted from sign-in events by Step&#x27;s own rules until an
+attack detection feed is connected.&quot; When the settings name who delivers
+the feed, the notice names them. Detections cover the whole event, so the
+Region, Post and Country selectors do not narrow them. A user limited to
+some Posts sees the detections from the sign-ins they could see in Access
+and security: attempts naming no account, and those of accounts whose area
+votes in their Posts. A wrong one-time code and a wrong password are both
+failed sign-ins and look alike here; both count towards Keycloak&#x27;s
+lockouts.</p>
+<p><strong>Helpdesk</strong> figures are the <a href="#helpdesk-issues" class="">issues recorded in Step</a>,
+until a helpdesk system is connected. The widgets say so under their
+charts: &quot;Interim figures: issues recorded in Step until a helpdesk system
+is connected.&quot; <strong>Issues</strong> counts every issue in scope, and <strong>Pending
+issues</strong> those not resolved yet. An issue logged without a Post counts for
+the whole event only, and only for users who see every Post.</p>
 <p>The counting rules belong to the data sources and are the same on every
 dashboard:</p>
 <ul>
@@ -175,9 +207,16 @@ read.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="widget-states">Widget states<a href="#widget-states" class="hash-link" aria-label="Direct link to Widget states" title="Direct link to Widget states" translate="no">​</a></h3>
 <p>A widget that cannot show a chart says why:</p>
 <table><thead><tr><th>Message</th><th>Meaning</th></tr></thead><tbody><tr><td><strong>Not connected</strong> · reason. Nothing is shown until it is.</td><td>The data source&#x27;s producer is not available yet. The widget never shows zero in its place.</td></tr><tr><td><strong>Not counted yet</strong></td><td>No snapshot exists yet. The widget updates on its own.</td></tr><tr><td><strong>Counting this selection</strong></td><td>This combination of allowed elections has not been counted yet; it is counted in the next pass, within about a minute.</td></tr><tr><td><strong>The chart could not be drawn</strong></td><td>The chart engine failed or took too long. The figures are shown as a table instead.</td></tr><tr><td><strong>This widget cannot be shown</strong></td><td>Its configuration has a problem.</td></tr><tr><td><strong>This widget could not be loaded</strong></td><td>The request failed. It is tried again when the dashboard updates.</td></tr></tbody></table>
-<p>Four data sources are declared but not connected yet, so their widgets show
-<strong>Not connected</strong> with one of these reasons:</p>
-<table><thead><tr><th>Data source</th><th>Reason</th></tr></thead><tbody><tr><td>Test voting</td><td>Test elections cannot be marked yet.</td></tr><tr><td>Final testing and lockdown</td><td>Final testing and lockdown are not recorded yet.</td></tr><tr><td>Attack detections</td><td>No attack detection feed is connected.</td></tr><tr><td>Helpdesk</td><td>No helpdesk system is connected.</td></tr></tbody></table>
+<p>Every data source the platform ships is counted now, so no widget of the
+shipped presets shows <strong>Not connected</strong>. It would show only for a data
+source declared before what feeds it exists, and its widget would then show
+no figure, not even zero.</p>
+<p><strong>Test voting</strong> counts the pre-enrolled voters who cast a ballot in an ERT
+test election, under the Post the test election copies. Those test ballots
+never count as votes in <strong>Voter turnout</strong> or the activity widgets.</p>
+<p><strong>Final testing and lockdown</strong> shows each Post as <strong>Not tested</strong>, <strong>Tested</strong>
+once its final testing window has closed, or <strong>Locked down</strong> once tested
+while the event is locked down.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="view-data">View data<a href="#view-data" class="hash-link" aria-label="Direct link to View data" title="Direct link to View data" translate="no">​</a></h3>
 <p><strong>View data</strong> in a widget&#x27;s ⋯ menu opens a table of the rows the widget&#x27;s
 query returned, with exact values, for the snapshot and selections on
@@ -217,6 +256,42 @@ only, so it can differ from what an unrestricted user sees;</li>
 </ul>
 <p>The first time a combination of allowed elections is viewed, its widgets
 show <strong>Counting this selection</strong> until the next pass has counted it.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="helpdesk-issues">Helpdesk issues<a href="#helpdesk-issues" class="hash-link" aria-label="Direct link to Helpdesk issues" title="Direct link to Helpdesk issues" translate="no">​</a></h2>
+<p>Until a helpdesk system is connected, the Helpdesk figures count the issues
+recorded in Step. Users with the <code>monitoring-helpdesk-write</code> permission
+record them: <strong>Helpdesk issues</strong> in the dashboard header opens the event&#x27;s
+issue log, where they can:</p>
+<ul>
+<li class="">list the issues, newest first, showing <strong>All</strong>, <strong>Pending</strong> or
+<strong>Resolved</strong>;</li>
+<li class="">log an issue;</li>
+<li class="">mark an issue <strong>In progress</strong> or <strong>Resolved</strong>, or reopen a resolved one.</li>
+</ul>
+<p>An issue has:</p>
+<ul>
+<li class="">a <strong>Post</strong>, the election it is about. It is optional: an issue without a
+Post is the whole event&#x27;s;</li>
+<li class="">a <strong>region</strong>, also optional. Choosing a Post fills in its region. Left
+empty, the issue counts in its Post&#x27;s region;</li>
+<li class="">a <strong>category</strong>, in free text of up to 100 characters. Charts by category
+show it as written, so use the same words for the same kind of issue;</li>
+<li class="">a <strong>status</strong>. A new issue is open unless another status is chosen, such
+as <strong>Resolved</strong> for one already solved;</li>
+<li class="">a <strong>reference</strong>, optional: the issue&#x27;s number in another helpdesk system.
+A reference belongs to one issue of the event. A helpdesk system can
+record its tickets in the same log, each under its own reference.</li>
+</ul>
+<p>Users limited to some Posts see and change only their Posts&#x27; issues. An
+issue without a Post counts for the whole event only, and only users who
+see every Post can see, log or change it. On an election&#x27;s own Dashboard
+tab the log holds that election&#x27;s issues only, and new issues are logged
+for it.</p>
+<p>An issue is pending until it is resolved, and again once reopened. The
+dashboards count a change at the next snapshot pass (see
+<a href="#freshness" class="">Freshness</a>), so the figures follow within one interval, not at
+once. Every change is recorded in the event&#x27;s
+<a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_logs">Logs</a> under the name of
+the user who made it.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="configuring-dashboards">Configuring dashboards<a href="#configuring-dashboards" class="hash-link" aria-label="Direct link to Configuring dashboards" title="Direct link to Configuring dashboards" translate="no">​</a></h2>
 <p>Users who may configure monitoring see <strong>Edit dashboard</strong> in the header and
 <strong>Configure widget</strong> and <strong>Duplicate</strong> in each widget&#x27;s menu. Configuring
@@ -309,11 +384,12 @@ because widgets shown outside a dashboard use it.</p>
 <p><strong>Reset to preset</strong> replaces every dashboard, widget and theme of the event,
 and its settings, with the chosen preset&#x27;s. The current configuration stays
 in the history. The event&#x27;s <strong>settings</strong> (time zone, where region and country
-are read, who counts as pre-enrolled, the voter dimensions) can only be
-changed this way, because they decide who is counted.</p>
+are read, who counts as pre-enrolled, the voter dimensions, the attack
+detection thresholds) can only be changed this way, because they decide who
+and what is counted.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="permissions">Permissions<a href="#permissions" class="hash-link" aria-label="Direct link to Permissions" title="Direct link to Permissions" translate="no">​</a></h2>
-<table><thead><tr><th>Permission</th><th>Allows</th></tr></thead><tbody><tr><td><code>admin-dashboard-view</code></td><td>The event&#x27;s Dashboard tab, standard or monitoring.</td></tr><tr><td><code>monitoring-view</code></td><td>See the monitoring dashboards, view a widget&#x27;s data and export it.</td></tr><tr><td><code>monitoring-configure</code></td><td>Edit widgets, dashboards and themes, and reset the event to a preset. Also needs <code>election-event-write</code>.</td></tr></tbody></table>
+<table><thead><tr><th>Permission</th><th>Allows</th></tr></thead><tbody><tr><td><code>admin-dashboard-view</code></td><td>The event&#x27;s Dashboard tab, standard or monitoring.</td></tr><tr><td><code>monitoring-view</code></td><td>See the monitoring dashboards, view a widget&#x27;s data and export it.</td></tr><tr><td><code>monitoring-configure</code></td><td>Edit widgets, dashboards and themes, and reset the event to a preset. Also needs <code>election-event-write</code>.</td></tr><tr><td><code>monitoring-helpdesk-write</code></td><td>Record helpdesk issues and change their status, from <strong>Helpdesk issues</strong> in the header.</td></tr></tbody></table>
 <p>See <a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions#monitoring-dashboard-permissions">Permissions</a>
-for which roles receive them.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/02-election_management_election-event_monitoring.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_dashboard"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Dashboard</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_data"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Data</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#standard-dashboard-or-monitoring" class="table-of-contents__link toc-highlight">Standard dashboard or monitoring</a></li><li><a href="#viewing-a-dashboard" class="table-of-contents__link toc-highlight">Viewing a dashboard</a><ul><li><a href="#header" class="table-of-contents__link toc-highlight">Header</a></li><li><a href="#dashboard-selectors" class="table-of-contents__link toc-highlight">Dashboard selectors</a></li><li><a href="#widgets" class="table-of-contents__link toc-highlight">Widgets</a></li><li><a href="#how-figures-are-counted" class="table-of-contents__link toc-highlight">How figures are counted</a></li><li><a href="#freshness" class="table-of-contents__link toc-highlight">Freshness</a></li><li><a href="#widget-states" class="table-of-contents__link toc-highlight">Widget states</a></li><li><a href="#view-data" class="table-of-contents__link toc-highlight">View data</a></li><li><a href="#export" class="table-of-contents__link toc-highlight">Export</a></li><li><a href="#what-a-restricted-user-sees" class="table-of-contents__link toc-highlight">What a restricted user sees</a></li></ul></li><li><a href="#configuring-dashboards" class="table-of-contents__link toc-highlight">Configuring dashboards</a><ul><li><a href="#how-a-change-is-saved" class="table-of-contents__link toc-highlight">How a change is saved</a></li><li><a href="#configure-widget" class="table-of-contents__link toc-highlight">Configure widget</a></li><li><a href="#edit-dashboard" class="table-of-contents__link toc-highlight">Edit dashboard</a></li><li><a href="#theme-editor" class="table-of-contents__link toc-highlight">Theme editor</a></li><li><a href="#reset-to-preset" class="table-of-contents__link toc-highlight">Reset to preset</a></li></ul></li><li><a href="#permissions" class="table-of-contents__link toc-highlight">Permissions</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+for which roles receive them.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/02-election_management_election-event_monitoring.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_dashboard"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Dashboard</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_data"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Data</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#standard-dashboard-or-monitoring" class="table-of-contents__link toc-highlight">Standard dashboard or monitoring</a></li><li><a href="#viewing-a-dashboard" class="table-of-contents__link toc-highlight">Viewing a dashboard</a><ul><li><a href="#header" class="table-of-contents__link toc-highlight">Header</a></li><li><a href="#dashboard-selectors" class="table-of-contents__link toc-highlight">Dashboard selectors</a></li><li><a href="#widgets" class="table-of-contents__link toc-highlight">Widgets</a></li><li><a href="#how-figures-are-counted" class="table-of-contents__link toc-highlight">How figures are counted</a></li><li><a href="#freshness" class="table-of-contents__link toc-highlight">Freshness</a></li><li><a href="#widget-states" class="table-of-contents__link toc-highlight">Widget states</a></li><li><a href="#view-data" class="table-of-contents__link toc-highlight">View data</a></li><li><a href="#export" class="table-of-contents__link toc-highlight">Export</a></li><li><a href="#what-a-restricted-user-sees" class="table-of-contents__link toc-highlight">What a restricted user sees</a></li></ul></li><li><a href="#helpdesk-issues" class="table-of-contents__link toc-highlight">Helpdesk issues</a></li><li><a href="#configuring-dashboards" class="table-of-contents__link toc-highlight">Configuring dashboards</a><ul><li><a href="#how-a-change-is-saved" class="table-of-contents__link toc-highlight">How a change is saved</a></li><li><a href="#configure-widget" class="table-of-contents__link toc-highlight">Configure widget</a></li><li><a href="#edit-dashboard" class="table-of-contents__link toc-highlight">Edit dashboard</a></li><li><a href="#theme-editor" class="table-of-contents__link toc-highlight">Theme editor</a></li><li><a href="#reset-to-preset" class="table-of-contents__link toc-highlight">Reset to preset</a></li></ul></li><li><a href="#permissions" class="table-of-contents__link toc-highlight">Permissions</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>

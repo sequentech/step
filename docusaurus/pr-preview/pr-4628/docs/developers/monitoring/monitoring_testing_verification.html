@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Testing and Verifying Monitoring Dashboards | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/monitoring/monitoring_testing_verification"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Testing and Verifying Monitoring Dashboards | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/monitoring/monitoring_testing_verification"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/monitoring/monitoring_testing_verification" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/monitoring/monitoring_testing_verification" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Testing and verification","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/monitoring/monitoring_testing_verification"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -61,16 +61,17 @@ from <code>packages/</code>, unless the <code>full</code> mode already started i
 After switching to a branch with new monitoring migrations or actions, apply
 them and check consistency:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token builtin class-name" style="color:rgb(255, 203, 107)">cd</span><span class="token plain"> hasura</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">hasura migrate apply --database-name backend-db </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--endpoint</span><span class="token plain"> http://graphql-engine:8080 --admin-secret admin --skip-update-check</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">hasura metadata apply </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--endpoint</span><span class="token plain"> http://graphql-engine:8080 --admin-secret admin --skip-update-check</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">hasura metadata inconsistency list </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--endpoint</span><span class="token plain"> http://graphql-engine:8080 --admin-secret admin --skip-update-check</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">hasura migrate status --database-name backend-db </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--endpoint</span><span class="token plain"> http://graphql-engine:8080 --admin-secret admin --skip-update-check </span><span class="token operator" style="color:rgb(137, 221, 255)">|</span><span class="token plain"> </span><span class="token function" style="color:rgb(130, 170, 255)">grep</span><span class="token plain"> monitoring</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token builtin class-name" style="color:rgb(255, 203, 107)">cd</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">..</span><br></span></code></pre></div></div>
-<p>Expect <code>metadata is consistent</code>, and <code>create_monitoring_tables</code> and
-<code>monitoring_snapshot_indexes</code> <code>Present</code> in both columns. From the host, use
+<p>Expect <code>metadata is consistent</code>, and every monitoring migration, from
+<code>create_monitoring_tables</code> to <code>monitoring_helpdesk_issue</code>, <code>Present</code> in both
+columns. From the host, use
 <code>http://127.0.0.1:8080</code> instead of <code>http://graphql-engine:8080</code>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="permissions">Permissions<a href="#permissions" class="hash-link" aria-label="Direct link to Permissions" title="Direct link to Permissions" translate="no">​</a></h3>
-<table><thead><tr><th>Permission</th><th>Allows</th><th>Default tenant realm (<code>.devcontainer/keycloak/import/tenant-90505c8a-…json</code>)</th></tr></thead><tbody><tr><td><code>monitoring-view</code></td><td>See the dashboards, View data, export.</td><td><code>admin</code>, <code>admin-light</code></td></tr><tr><td><code>monitoring-configure</code></td><td>Configure widget, Edit dashboard, theme, Duplicate, Reset to preset, set mode. Also needs <code>election-event-write</code>.</td><td><code>admin</code></td></tr></tbody></table>
+<table><thead><tr><th>Permission</th><th>Allows</th><th>Default tenant realm (<code>.devcontainer/keycloak/import/tenant-90505c8a-…json</code>)</th></tr></thead><tbody><tr><td><code>monitoring-view</code></td><td>See the dashboards, View data, export.</td><td><code>admin</code>, <code>admin-light</code></td></tr><tr><td><code>monitoring-configure</code></td><td>Configure widget, Edit dashboard, theme, Duplicate, Reset to preset, set mode. Also needs <code>election-event-write</code>.</td><td><code>admin</code></td></tr><tr><td><code>monitoring-helpdesk-write</code></td><td><strong>Helpdesk issues</strong>: list issues, log them and change their status.</td><td><code>admin</code></td></tr></tbody></table>
 <p>The event&#x27;s Dashboard tab also needs <code>admin-dashboard-view</code>, and an
 election&#x27;s needs <code>election-dashboard-tab</code> (<code>admin</code> has both; <code>admin-light</code>
 lacks <code>election-dashboard-tab</code>). Keycloak imports the realm only when it does
-not exist yet: on an older dev volume, add the two roles to the groups by
-hand in the Keycloak console (<a href="http://127.0.0.1:8090" target="_blank" rel="noopener noreferrer" class="">http://127.0.0.1:8090</a>, <code>admin</code> / <code>admin</code>).</p>
+not exist yet: on an older dev volume, add the roles to the groups by hand
+in the Keycloak console (<a href="http://127.0.0.1:8090" target="_blank" rel="noopener noreferrer" class="">http://127.0.0.1:8090</a>, <code>admin</code> / <code>admin</code>).</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="a-scenario-event">A scenario event<a href="#a-scenario-event" class="hash-link" aria-label="Direct link to A scenario event" title="Direct link to A scenario event" translate="no">​</a></h3>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/dev/step-dev scenario list</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/dev/step-dev scenario up completed-ceremony</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/dev/step-dev scenario urls completed-ceremony</span><br></span></code></pre></div></div>
 <p><code>completed-ceremony</code> imports a synthetic event with keys, published ballots
@@ -136,50 +137,95 @@ two SQL queries at hand:</p>
 the write protocols.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="opt-in-and-see-figures">Opt in and see figures<a href="#opt-in-and-see-figures" class="hash-link" aria-label="Direct link to Opt in and see figures" title="Direct link to Opt in and see figures" translate="no">​</a></h3>
 <ol>
-<li class=""><strong>Before opting in.</strong> Open the event&#x27;s <strong>Dashboard</strong> tab.
+<li class="">
+<p><strong>Before opting in.</strong> Open the event&#x27;s <strong>Dashboard</strong> tab.
 <em>Expect</em> the standard dashboard, and no <code>monitoring*</code> request in the
-browser&#x27;s network tab. <code>monitoring_event</code> has no row for the event.</li>
-<li class=""><strong>Opt in</strong> by resetting to the <code>comelec</code> preset:<!-- -->
+browser&#x27;s network tab. <code>monitoring_event</code> has no row for the event.</p>
+</li>
+<li class="">
+<p><strong>Opt in</strong> by resetting to the <code>comelec</code> preset:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gql </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;mutation ($event: uuid!) { monitoringResetToPreset(election_event_id: $event, preset_id: &quot;comelec&quot;) { generation warnings { code path message } } }&#x27;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;{</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">event</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">: </span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$EVENT</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">}&quot;</span><br></span></code></pre></div></div>
-<em>Expect</em> a <code>generation</code>, and <code>CONFIGURED</code>, <code>comelec</code>, version 2 in
-<code>monitoring_event</code>. On an event that already shows monitoring, <strong>Edit
-dashboard → Reset to preset</strong> does the same from the portal.</li>
-<li class=""><strong>First snapshot.</strong> Within about 30 seconds a <code>COMPLETE</code> run appears and
+<p><em>Expect</em> a <code>generation</code>, and <code>CONFIGURED</code>, <code>comelec</code> and the <code>version</code>
+of the preset&#x27;s <code>preset.yaml</code> in <code>monitoring_event</code>. On an event that
+already shows monitoring, <strong>Edit dashboard → Reset to preset</strong> does the
+same from the portal.</p>
+</li>
+<li class="">
+<p><strong>First snapshot.</strong> Within about 30 seconds a <code>COMPLETE</code> run appears and
 <code>live_snapshot_revision</code> points at it; the Windmill log shows
 <code>Monitoring snapshot pass, outcome=Completed { revision: …, figures_written: … }</code>.
 Reload the Dashboard tab. <em>Expect</em> the <strong>Overview</strong> dashboard, <strong>Updated</strong>
 and a time in the event&#x27;s primary timezone (Asia/Manila when the event is
 set up like the comelec fixture) in the header, and
 widgets drawn. Before the first run completes the header says <strong>Not
-counted yet</strong>.</li>
-<li class=""><strong>Unchanged passes.</strong> Wait for two more beats without changing anything.
+counted yet</strong>.</p>
+</li>
+<li class="">
+<p><strong>Unchanged passes.</strong> Wait for two more beats without changing anything.
 <em>Expect</em> no new revision: the live run&#x27;s <code>checked_at</code> moves forward
 instead, and the Windmill log shows <code>Unchanged { …, recount: Skipped }</code>
 (nothing the pass counts from moved, so it did not count; <code>Done</code> when
-something moved and counting gave the same figures).</li>
-<li class=""><strong>Figures and ratios.</strong> On <strong>Voter turnout</strong>, with no vote cast: Registered
+something moved and counting gave the same figures).</p>
+</li>
+<li class="">
+<p><strong>Figures and ratios.</strong> On <strong>Voter turnout</strong>, with no vote cast: Registered
 8, Pre-enrolled 0, Voted 0. The synthetic voters are not pre-enrolled
 (comelec reads <code>sequent.read-only.id-card-number-validated</code> = <code>VERIFIED</code>),
 so <strong>Voted of pre-enrolled</strong> and every ratio over pre-enrolled show <strong>—</strong>,
 never 0%; <strong>Pre-enrolled of registered</strong> shows 0.0%. The same through
-GraphQL:<!-- -->
+GraphQL:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gql </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;query ($event: uuid!) { monitoringRenderWidget(election_event_id: $event, dashboard_id: &quot;overview&quot;, widget_id: &quot;turnout-summary&quot;) { state snapshot_revision tables { query table } } }&#x27;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;{</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">event</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">: </span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$EVENT</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">}&quot;</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;.data.monitoringRenderWidget | {state, snapshot_revision, tables: [.tables[] | {query, rows: .table.rows}]}&#x27;</span><br></span></code></pre></div></div>
 </li>
-<li class=""><strong>Votes move the figures.</strong> Sign in to the voting link from <code>scenario urls</code>
+<li class="">
+<p><strong>Votes move the figures.</strong> Sign in to the voting link from <code>scenario urls</code>
 as two voters of area A and one of area B and cast ballots. <em>Expect</em>,
 within one interval, a new revision and Voted 3, Voted of registered
-37.5%. A voter who votes again is still counted once.</li>
-<li class=""><strong>Sign-ins move the figures.</strong> Sign in once with a wrong password and once
+37.5%. A voter who votes again is still counted once.</p>
+</li>
+<li class="">
+<p><strong>Sign-ins move the figures.</strong> Sign in once with a wrong password and once
 correctly. <em>Expect</em> <strong>Access and security</strong> (and <strong>Login outcomes</strong> on its
-dashboard) to count attempts, not people, in <code>monitoring_login_counter</code>:<!-- -->
+dashboard) to count attempts, not people, in <code>monitoring_login_counter</code>:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">psql_dev </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-c</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;SELECT bucket_start, event_type, registration, attempts</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  FROM sequent_backend.monitoring_login_counter</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  WHERE election_event_id = :&#x27;event&#x27; ORDER BY bucket_start DESC LIMIT 10;&quot;</span><br></span></code></pre></div></div>
-<!-- -->An unknown username counts as <code>UNREGISTERED</code>, for the whole event only,
-and the widget says so.</li>
-<li class=""><strong>Not connected sources.</strong> <em>Expect</em> <strong>Helpdesk issues</strong> on the Overview
-to show &quot;Not connected · no helpdesk system is connected&quot; and &quot;Nothing is
-shown until it is.&quot;, never a zero; the same for test voting, voting
-credentials, final testing and lockdown and attack detections on their
-dashboards. <code>monitoring_snapshot_source</code> records them:<!-- -->
+<p>An unknown username counts as <code>UNREGISTERED</code>, for the whole event only,
+and the widget says so.</p>
+</li>
+<li class="">
+<p><strong>Interim sources.</strong> Helpdesk and attack detections are counted by
+interim rules, and their widgets say so under the chart.</p>
+<ul>
+<li class=""><strong>Helpdesk.</strong> Choose <strong>Helpdesk issues</strong> in the dashboard header and
+log an issue for the main election, with a category such as
+<code>Sign-in</code>. <em>Expect</em> it under <strong>Pending</strong>. After the next pass,
+<strong>Helpdesk issues</strong> (on the Overview and the <strong>Helpdesk</strong> dashboard)
+shows Issues reported 1 and Still open 100.0%, <strong>Pending issues by
+Post</strong> shows the main election with 1, and both show &quot;Interim figures:
+issues recorded in Step until a helpdesk system is connected.&quot; Mark
+the issue <strong>Resolved</strong>. <em>Expect</em> it under <strong>Resolved</strong> at once, and
+after the next pass Still open 0.0%, Issues reported still 1, and the
+election&#x27;s pending count at 0. The same list through GraphQL, where
+<code>resolved_at</code> is set exactly when <code>status</code> is <code>RESOLVED</code>:<!-- -->
+<div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gql </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;query ($event: uuid!) { monitoringListHelpdeskIssues(election_event_id: $event) { total issues { post category status reported_at resolved_at } } }&#x27;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;{</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">event</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">: </span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$EVENT</span><span class="token string entity" style="color:rgb(195, 232, 141)">\&quot;</span><span class="token string" style="color:rgb(195, 232, 141)">}&quot;</span><br></span></code></pre></div></div>
+</li>
+<li class=""><strong>Attack detections.</strong> Sign in to the voting link with a username
+that matches no account 20 times (the default
+<code>credential_stuffing_failures</code>), all within one quarter hour of UTC.
+Or fail one voter&#x27;s password until Keycloak locks the account; the
+event realm&#x27;s brute-force detection (Keycloak console, <strong>Realm
+settings</strong> &gt; <strong>Security defenses</strong>) says after how many failures.
+<em>Expect</em>, after the next pass, <strong>Attack detections</strong> on its dashboard
+to count 1 detection, under <strong>Credential stuffing</strong> or <strong>Brute
+force</strong>, with &quot;Interim figures: detections are counted from sign-in
+events by Step&#x27;s own rules until …&#x27;s attack detection feed is
+connected.&quot; naming the owner the comelec preset sets. In
+<code>monitoring_login_counter</code> (the query of step 7) the failures are one
+<code>bucket_start</code> with 20 or more <code>LOGIN_ERROR</code> <code>UNREGISTERED</code> attempts,
+and the lockout a <code>USER_DISABLED_BY_TEMPORARY_LOCKOUT</code> row.</li>
+</ul>
+<p>Test voting and final testing and lockdown are counted too: with no ERT
+test election and no closed final testing window they show zero test
+votes and every Post <strong>Not tested</strong>. <code>monitoring_snapshot_source</code>
+records each source&#x27;s state; <em>expect</em> every source <code>CONNECTED</code>:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">psql_dev </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-c</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;SELECT s.source, s.election_set_key, s.producer_status, s.reason</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  FROM sequent_backend.monitoring_snapshot_source s</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  JOIN sequent_backend.monitoring_snapshot_state st USING (tenant_id, election_event_id)</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  WHERE s.election_event_id = :&#x27;event&#x27; AND s.revision = st.live_snapshot_revision</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token string" style="color:rgb(195, 232, 141)">  ORDER BY s.producer_status, s.source;&quot;</span><br></span></code></pre></div></div>
 </li>
 </ol>

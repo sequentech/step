@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Scanovate On-Premise Services | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_on_premise_guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Scanovate On-Premise Services | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_on_premise_guide"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_on_premise_guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_on_premise_guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Scanovate On-Premise Services","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/integrations/scanovate_on_premise_guide"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -438,10 +438,10 @@ reach its window. It changes what that page asks the browser for when it
 opens the camera (<code>keycloak-ui</code>, <code>login/scanovate/camera.ts</code>): a request
 that names a side gets the front one, as a preference, and no longer
 requires the rear camera the page picked. For the front camera it also
-shows that camera as a mirror, and zooms an ultra wide one in (see below).
-Nothing else of Scanovate&#x27;s page is copied or changed. <strong>With Scanovate&#x27;s
-pages on another origin the browser allows none of it, and the choice isn&#x27;t
-offered.</strong></li>
+shows that camera as a mirror, and zooms an ultra wide one in (see below),
+and it shows either camera filling the window (see below). Nothing else of
+Scanovate&#x27;s page is copied or changed. <strong>With Scanovate&#x27;s pages on another
+origin the browser allows none of it, and the choice isn&#x27;t offered.</strong></li>
 <li class="">It follows what <code>version_3.9.0_bec7df8_295</code> asks the browser for, and how
 it shows the camera: the video in a box of its own (<code>div.video-container</code>,
 which has no transform), with the canvas of the photo and the frame of the
@@ -461,6 +461,16 @@ other parts, such as the frame the document goes in, are turned back where
 they were. Scanovate&#x27;s page only gets attributes and a style of the login
 page&#x27;s: nothing is added to it or moved in it. A video with no box of its
 own is mirrored itself.</li>
+<li class="">Scanovate&#x27;s page fits its camera into its window whole, so a camera held
+upright, as on a tablet in portrait, leaves wide bands at its sides. The
+login page scales the box the video is in up, about the middle of the
+window, until the camera covers the window, and the frame the document goes
+in grows with it, as far as that frame stays 120 px clear of the top and
+bottom of the window, where Scanovate draws its title and its tips
+(<code>fillFrame</code> in <code>login/scanovate/camera.ts</code>). In landscape that frame
+usually stops the growth early. Only what is shown changes: the frames sent
+to the service stay as the camera gives them. The face check is left as
+Scanovate draws it.</li>
 <li class="">A front camera usually has a lower resolution and a fixed focus. Scanovate
 advises a rear camera for documents: expect more failed scans, and don&#x27;t
 relax the document checks to make up for it.</li>
@@ -502,10 +512,12 @@ results the services post to it.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="choosing-the-camera">Choosing the camera<a href="#choosing-the-camera" class="hash-link" aria-label="Direct link to Choosing the camera" title="Direct link to Choosing the camera" translate="no">​</a></h3>
 <p>Each step&#x27;s camera is opened by whichever page owns the step:</p>
 <table><thead><tr><th>Step</th><th>Opened by</th><th>Camera</th><th>Switch</th></tr></thead><tbody><tr><td>Scan your ID</td><td>OCR&#x27;s own page (in the iframe)</td><td>The rear camera on phones and tablets, or the front one once chosen on the device</td><td><strong>Use the front camera</strong> / <strong>Use the rear camera</strong>: see <a href="#which-camera-scans-the-document" class="">Which camera scans the document</a></td></tr><tr><td>Check your face</td><td>Liveness Plus&#x27;s own page (in the iframe)</td><td>Scanovate&#x27;s choice</td><td>None: see below</td></tr><tr><td>Photo holding the ID</td><td>Our capture page (<code>scanovate/HoldingCamera.tsx</code>)</td><td>The front camera first (<code>HOLDING_CAMERA</code> in <code>scanovate/cameraSession.ts</code>)</td><td>Yes, whenever the browser gives more than one camera</td></tr></tbody></table>
-<p>The document scan and the holding photo show the same switch button, in the
-same place: top left, across from the close button, and under the Sequent mark
-where that corner shows it (windows wider than 720 px). It is placed in the
-window, over the camera, and keeps its place when the device is turned.</p>
+<p>The document scan and the holding photo show the same switch button, at the
+top left, across from the close button. On the document scan it sits beside
+the Sequent mark, in a slim bar across the top of the window, above
+Scanovate&#x27;s page and its camera; on the holding photo it sits under the mark,
+over the camera. It is placed in the window and keeps its place when the
+device is turned.</p>
 <p>On the holding photo, the switch appears only when the browser lists more than one camera the page can
 open, whatever the device or browser, without looking at the user agent: a
 phone or tablet in Chrome or Safari, or a computer with an external webcam.
@@ -538,12 +550,12 @@ names the camera so (&quot;Front Ultra Wide Camera&quot;) and lets the page zoom
 is zoomed in to 2× (<code>NORMAL_FIELD_ZOOM</code>), about the field of a phone&#x27;s front
 camera, for the photo holding the document and for the document scan alike:
 the preview and the photo show the same. Any other camera keeps its field.</p>
-<p>The face check&#x27;s camera is zoomed in the same way. Liveness Plus opens it by
-itself, and how it does is left as it is (see below): the login page finds
-the camera in the video the page shows, inside the page&#x27;s own elements too
-where they are open (open shadow roots), and asks it for the zoom once
-(<code>keepFrameField</code>). Where it can&#x27;t find the video, the face check keeps the
-whole field, as before.</p>
+<p>The face check&#x27;s camera is not zoomed, nor touched in any other way: the
+login page leaves the camera Liveness Plus opens exactly as it opens it. Even
+a zoom asked of that open camera from outside makes injection attack detection
+fail genuine voters: on an iPad mini&#x27;s ultra wide front camera, zoomed 2×,
+IAD scored 0.0 in every session (sequentech/meta#15653). On such a tablet the
+voter looks smaller in the face check than in the document scan.</p>
 <p>The OCR and Liveness Plus pages are Scanovate&#x27;s, served from their images, and
 open the camera themselves inside the iframe. Their configuration
 (<code>video_config</code>, <code>ui_theme</code>, texts, URL parameters) has no setting to choose
@@ -559,8 +571,8 @@ genuine voters fail or weaken the check. A camera choice for the face check
 has to come from Scanovate, as a supported setting (a <code>video_config</code> key or a
 page URL parameter for the side or the device) or a switch in their page,
 that keeps IAD&#x27;s checks as they are. Until then, a tablet that opens its rear
-camera for the face check can&#x27;t be corrected from our page. Only the zoom of
-the camera it opened is set, as any page may set it for a camera it shows.</p>
+camera for the face check can&#x27;t be corrected from our page, and neither can
+the field of an ultra wide front camera.</p>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-document-page-after-the-device-is-turned">The document page after the device is turned<a href="#the-document-page-after-the-device-is-turned" class="hash-link" aria-label="Direct link to The document page after the device is turned" title="Direct link to The document page after the device is turned" translate="no">​</a></h4>
 <p>OCR&#x27;s page fits its camera, and the frame that shows where to put the
 document, to its window when the camera starts and again 50 ms after each
@@ -638,14 +650,55 @@ the given names (<code>JUAN&lt;CARLOS</code> gives <code>JUAN CARLOS</code>). Th
 field, and the service can&#x27;t extract one: a Philippine passport prints the
 middle name (the mother&#x27;s maiden surname) only in the visual zone, while other
 issuers write every given name in the MRZ (<code>JUAN&lt;CARLOS&lt;SANTOS</code>). Store
-<code>first_name_english</code> in <code>firstName</code> and no <code>middleName</code>: the registry lookup
-then compares the passport&#x27;s given names with the voter&#x27;s first name, alone or
-joined with the middle name (see
-<a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals#what-we-compare">Approvals</a>).
-A voter with a middle name in the registry is matched by either form, and given
-names with another middle name aren&#x27;t. The middle name itself isn&#x27;t checked
-when the passport leaves it out: registry voters who differ only in it both
-match, and the enrollment goes to manual review.</p>
+<code>first_name_english</code> in <code>firstName</code> and no <code>middleName</code>. Approvals compare the
+middle name on its own for every ID (see
+<a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals#what-we-compare">Approvals</a>):
+without a viz-ocr reading it is the one the voter typed, and a registry middle
+name the enrollment lacks or spells another way is one difference, which goes
+to manual review. Given names that carry the middle name, as other issuers&#x27;
+MRZ does, differ from the registry&#x27;s first name the same way. Approving the enrollment,
+automatically or by hand, never writes a passport&#x27;s given names over the
+voter&#x27;s first and middle names, nor a blank name over the registry&#x27;s: the voter
+keeps the registry&#x27;s middle name.</p>
+<p>The <code>passport</code> type returns only these MRZ fields: <code>document_type</code>,
+<code>document_number</code>, <code>issuing_country_code</code>, <code>nationality_code</code>,
+<code>last_name_english</code>, <code>first_name_english</code>, <code>date_of_birth</code>, <code>date_of_expiry</code>,
+<code>gender</code>, <code>personal_number</code>, <code>mrz_type</code> and <code>mrz_text</code>, the field names of its
+<code>passport</code> type in OCR&#x27;s <code>locales</code> file. None of them is read from the visual
+zone. To check what a given passport returns without showing anyone&#x27;s data,
+compare the field names, not the values, of a result: see
+<a href="#checking-a-passports-fields" class="">Checking a passport&#x27;s fields</a>.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="checking-a-passports-fields">Checking a passport&#x27;s fields<a href="#checking-a-passports-fields" class="hash-link" aria-label="Direct link to Checking a passport&#x27;s fields" title="Direct link to Checking a passport&#x27;s fields" translate="no">​</a></h4>
+<p>Keycloak logs what each reading holds without any value: the sorted names of
+the fields and the number of words of each name, e.g. <code>capture: ocr fields of &lt;case id&gt;: [date_of_birth, ..., first_name_english=2w, last_name_english=2w, ...]</code>. To check a passport, such as whether a Philippine passport gives a
+middle name:</p>
+<ol>
+<li class="">
+<p>Enroll with it in the voting portal, choosing the passport as the document,
+up to Keycloak&#x27;s <strong>Confirm your details</strong> page (<code>scanovate-confirmation</code>)
+after the capture. That page shows the first name Keycloak stored: the
+given names of the MRZ.</p>
+</li>
+<li class="">
+<p>On the server, print only the summary lines of the last 30 minutes. They
+hold no name, number or date:</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">k3s kubectl </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-n</span><span class="token plain"> step-infra logs </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-l</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">app</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">keycloak </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--since</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">30m </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--tail</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">-1 </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token operator" style="color:rgb(137, 221, 255)">|</span><span class="token plain"> </span><span class="token function" style="color:rgb(130, 170, 255)">grep</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-oE</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&#x27;capture: ocr fields of [^ ]+: \[[^]]*\]&#x27;</span><br></span></code></pre></div></div>
+<p>In the dev container: <code>docker compose logs keycloak | grep -oE &#x27;capture: ocr fields of [^ ]+: \[[^]]*\]&#x27;</code>.</p>
+</li>
+<li class="">
+<p>A middle name field, or a visual zone field, would appear as a name
+besides the twelve above. If <code>first_name_english</code> has more words than the
+holder&#x27;s given names on the passport&#x27;s photo page, the MRZ also carries the
+middle name.</p>
+</li>
+<li class="">
+<p>Finish or abandon the enrollment, then check in the admin portal, in the
+election event&#x27;s <strong>Voters</strong>, that the voter still has the registry&#x27;s
+middle name, and in <strong>Approvals</strong>, that the enrollment was approved or sent
+to review as <a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_approvals#what-we-compare">Approvals</a>
+says.</p>
+</li>
+</ol>
 <p>The service reads the MRZ in the OCR-B typeface. With the <code>passport</code> type,
 <code>template_matching_valid</code> and <code>document_in_frame_valid</code> are always <code>true</code>: they
 don&#x27;t check the document&#x27;s authenticity: Document Liveness checks that it is
@@ -679,7 +732,12 @@ cropped from it (<code>face_image</code>). Otherwise <code>status</code> is <cod
 <code>liveness_check_passed</code>, <code>presentation_attack_check_passed</code> and
 <code>injection_attack_check_passed</code> are all <code>true</code>, with the frame (or, without
 it, the cropped face), which is what Face Match compares. Otherwise the attempt
-fails with <code>scanovateLivenessError</code>.</p>
+fails with <code>scanovateLivenessError</code>. An election event can make the injection
+attack check advisory instead (see <a href="#injection-attacks" class="">Injection attacks</a>).</p>
+<p>Keycloak logs each result with its verdict, the injection check&#x27;s verdict
+(<code>true</code>, <code>false</code>, <code>missing</code> when it didn&#x27;t run, or <code>invalid</code>), the numbers
+under the result&#x27;s injection fields, and the injection check policy, e.g.
+<code>record: liveness session of case ... ended with completed, passed=true, injection=false, injection scores=[injection_attack_probability=0.0000], injection policy=ADVISORY</code>.</p>
 <p>If either result doesn&#x27;t arrive within <code>liveness-result-wait-seconds</code> (15) of
 the capture, the voter gets a retryable <code>scanovateInternalError</code>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="face-match-1">Face Match<a href="#face-match-1" class="hash-link" aria-label="Direct link to Face Match" title="Direct link to Face Match" translate="no">​</a></h3>
@@ -712,7 +770,18 @@ real camera, and not from a virtual camera, an emulator or a tampered browser.
 It needs the frames encrypted by Scanovate&#x27;s own capture client, which is part
 of its Liveness Plus page: that is why we embed the page instead of sending
 frames from ours. Liveness Plus runs in <code>full</code> mode, with the IAD server, and
-Keycloak requires <code>injection_attack_check_passed</code> to be <code>true</code>.</p>
+by default Keycloak requires <code>injection_attack_check_passed</code> to be <code>true</code>.</p>
+<p>Each election event chooses how the injection check counts with the realm
+attribute <code>scanovate-injection-check-policy</code>, set in the election Excel with a
+row of the Parameters sheet:</p>
+<table><thead><tr><th>type</th><th>key</th><th>value</th></tr></thead><tbody><tr><td><code>event</code></td><td><code>keycloak_event_realm.attributes.scanovate-injection-check-policy</code></td><td><code>ADVISORY</code></td></tr></tbody></table>
+<table><thead><tr><th>Value</th><th>Effect</th></tr></thead><tbody><tr><td><code>REQUIRED</code> (default)</td><td>The injection check must pass, as described above.</td></tr><tr><td><code>ADVISORY</code></td><td>An injection check that failed or didn&#x27;t run doesn&#x27;t fail the attempt on its own. The session must still be <code>completed</code>, pass the presentation attack check (PAD and the deepfake pipeline) and have the frame, and the face must still match the document and the holding photo. When the injection check did pass, <code>liveness_check_passed</code> must be <code>true</code> too.</td></tr></tbody></table>
+<p>The value is read in any case. A missing or empty value is <code>REQUIRED</code>, and so
+is an unknown one, with a warning in Keycloak&#x27;s log. Keycloak reads the policy
+when it opens the voter&#x27;s Liveness Plus page, so a change applies to the
+captures started after it. An attempt whose injection check didn&#x27;t pass
+records the check&#x27;s verdict, score and policy in its event (see
+<a class="" href="/docusaurus/pr-preview/pr-4628/docs/developers/keycloak/scanovate_diagnostics">Scanovate diagnostics</a>).</p>
 <p>On top of IAD:</p>
 <ul>
 <li class="">The frame must pass PAD and the deepfake pipeline at the configured
@@ -735,12 +804,17 @@ service and make it the default:</p>
 theme, from <code>packages/keycloak-ui/src/login/auth.css</code>, so that the pages look
 like the card around them: primary teal <code>#0d796a</code> (hover <code>#086b5e</code>) for
 buttons, the spinner, the shield icon of the loading screen and the
-instruction banner (<code>rgba(13,121,106,0.85)</code> over the camera), accent green
+instruction banner (<code>rgba(13,121,106,0.85)</code> over the camera; <code>0.95</code> in the
+document scan, where its white text has to read over any document), accent green
 <code>#43e3a1</code> for progress segments and checkmarks, <code>#173449</code>, <code>#5b6e7b</code> and
 <code>#7c8d98</code> for text, <code>#e3eaee</code> for borders and <code>#f4f7f8</code> for light backgrounds,
 and Roboto, the font behind the login theme&#x27;s <em>Sequent Sans</em>, through the
 <code>Roboto-Regular</code>, <code>Roboto-Medium</code> and <code>Roboto-Bold</code> families that the services&#x27;
-own CSS declares. To change a theme, start from the image&#x27;s <code>default_ui.json</code>
+own CSS declares. The document scan (<code>video_ocr</code>) is black around the camera,
+which Keycloak&#x27;s page grows over most of the window and fades into black under
+its own mark, camera switch and note, and its title is on the dark blue of that
+mark (<code>rgba(23,52,73,0.88)</code>), so that it reads over the camera. To change a
+theme, start from the image&#x27;s <code>default_ui.json</code>
 (e.g. <code>docker run --rm --entrypoint cat &lt;image&gt; /app/config/default_ui.json</code>)
 so that no key is missing, and recreate the service: it reads the file when it
 creates a session.</p>

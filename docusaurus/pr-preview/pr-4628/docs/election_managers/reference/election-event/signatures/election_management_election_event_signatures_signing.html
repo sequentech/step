@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Signing a protected action | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_signing"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Signing a protected action | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_signing"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_signing" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_signing" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Signing a protected action","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_signing"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -129,6 +129,12 @@ code; this closing record goes into the log. Pausing and whole-event manual cont
 do not open this signing dialog. Scheduled opening or closing is refused and logged
 when the corresponding action requires signatures; people must complete the protected
 transition instead.</p>
+<p>While <strong>Close voting</strong> needs signatures, voting that has closed at a Post stays closed.
+The Post&#x27;s own <strong>Start voting</strong> is refused. Starting or resuming the whole event leaves
+those Posts closed and opens the others, and the Publish tab lists them under <strong>Some
+elections stay closed</strong> (on events with <strong>Do not seal</strong>, with the reason
+<code>closed-under-signatures</code>). On events with Do not seal, a whole-event start that would
+open no Post in a channel is refused and changes nothing.</p>
 <p><strong>Generate election returns and other reports.</strong> In <strong>Reports</strong>, the <strong>Signatures</strong> column
 says how many signatures each report needs (&quot;Needs 3&quot;) or <strong>Off</strong>. The tally produces
 election returns per Post and country and Initialization Reports per Post; when signatures

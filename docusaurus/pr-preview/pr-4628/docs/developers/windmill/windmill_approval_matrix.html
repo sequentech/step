@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Enrollment approval matrix | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_approval_matrix"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Enrollment approval matrix | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_approval_matrix"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_approval_matrix" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_approval_matrix" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Enrollment approval matrix","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_approval_matrix"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -146,9 +146,8 @@ compared) make the record unreadable: the panel says so and the sample is used i
 unknown, not unreadable: the recorded inputs are still replayed, but with an unknown number of
 compared candidates the decisions aren&#x27;t compared. A
 compared field without a recorded result is sent without one (as the backend decides it) and
-shown as not recorded; the middle name of an ID that gives first and middle name together
-(<code>GivenNames::TOGETHER</code>, or <code>GivenNames::MACHINE_READABLE</code> for a passport, whose given names also
-match the voter&#x27;s first name alone) has no result of its own. The decisions are compared only when the
+shown as not recorded, like the middle name of a decision recorded before every ID compared it on
+its own. The decisions are compared only when the
 applied example replays the record exactly and one candidate or none was compared.</li>
 </ul>
 <p>The panel&#x27;s source is in-session state of <code>EditElectionEventApprovals</code>, scoped to the tenant and

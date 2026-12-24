@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">List of voters who actually voted | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_voters_who_voted"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="List of voters who actually voted | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_voters_who_voted"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_voters_who_voted" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_voters_who_voted" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"List of voters who actually voted","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/developers/windmill/windmill_voters_who_voted"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -19,10 +19,17 @@ accepted ballot, by area. It writes a PDF and a CSV from one in-memory list,
 read once per generation, so both formats hold the same voters in the same
 order. The type name is the one release/9.0 stored, so its report rows import.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="who-is-listed">Who is listed<a href="#who-is-listed" class="hash-link" aria-label="Direct link to Who is listed" title="Direct link to Who is listed" translate="no">​</a></h2>
-<table><thead><tr><th>Event identity mode</th><th>Source of the voters</th><th>Accepted means</th></tr></thead><tbody><tr><td><code>voter-id</code></td><td><code>PostgresStore::accepted_voters</code>: distinct <code>voter_id</code> of the Post&#x27;s ballots with status <code>valid</code></td><td><code>valid</code></td></tr><tr><td><code>pseudonym</code></td><td><code>PostgresStore::participating_voters</code>: the private participation flags mapped to voter IDs</td><td>flags equal to the Post&#x27;s valid ballots</td></tr></tbody></table>
-<p>Neither read selects a ballot time, channel, content or ballot ID. The
-pseudonymous path uses only the privacy adapter&#x27;s participation reads; it does
-not join the pseudonym mapping to ballots.</p>
+<table><thead><tr><th>Event identity mode</th><th>Source of the voters</th><th>Accepted means</th></tr></thead><tbody><tr><td><code>voter-id</code></td><td><code>first_accepted_ballots</code>: distinct <code>voter_id</code> of the Post&#x27;s ballots with status <code>valid</code>, each with the earliest <code>accepted_at</code> of those ballots</td><td><code>valid</code></td></tr><tr><td><code>pseudonym</code></td><td><code>PostgresStore::participating_voters</code>: the private participation flags mapped to voter IDs</td><td>flags equal to the Post&#x27;s valid ballots</td></tr></tbody></table>
+<p>Neither read selects a ballot channel, content or ballot ID. The voter-id read
+gives each voter&#x27;s date voted: the time of their first accepted ballot in the
+Post, as RFC 3339 in the Post&#x27;s timezone (<code>election_time_zone</code>) in
+<code>date_voted</code>. A ballot in any other election, such as the Post&#x27;s TEST
+election, never dates a voter. The pseudonymous path uses only the privacy
+adapter&#x27;s participation reads, which carry no time, and does not join the
+pseudonym mapping to ballots: its voters&#x27; <code>date_voted</code> is <code>-</code> (<code>NO_DATE</code>).</p>
+<p>A list of every Post leaves out the TEST elections (ERT test twins,
+<code>annotations.test_copy_of</code>, by <code>is_test_copy</code>); a report that names one lists
+it.</p>
 <p>A participation flag is set by a <code>valid</code> or <code>pending</code> ballot and is never
 removed, and every valid ballot sets one. <code>check_population</code> therefore
 compares three counts per Post: the distinct identities with a valid ballot
@@ -39,6 +46,16 @@ listed after the areas, with no area.</li>
 voters of the area authorized for the Post, as the tally&#x27;s electorate.
 <code>not_voted</code> is <code>registered</code> minus the enabled voters listed; <code>total</code> adds the
 voters who voted with an account disabled since.</li>
+<li class=""><code>voting_privilege_voted</code> per area is a proposed reading of the 2025
+template&#x27;s &quot;No. of EBs with Voting Privilege who voted&quot;, pending
+confirmation: voters whose account was found but carries none of the Post&#x27;s
+areas, who voted where they are not registered, as the electoral boards&#x27;
+voting privilege allows (BP 881 section 169; RA 9189 section 26 as amended
+by RA 10590). So the areas count none and the voters in none of them their
+found accounts.</li>
+<li class=""><code>time_zone</code> per area is the Post&#x27;s IANA timezone, for printing the dates:
+<code>{{datetime_zone date_voted ../time_zone output_format=&quot;%b %d, %Y&quot; style=&quot;plain&quot;}}</code>.
+The 2025 line <code>{{datetime from_rfc3339=date_voted ...}}</code> still draws, in UTC.</li>
 <li class="">Accounts are read with <code>fetch_voter_records</code> in batches of 1,000 IDs: names,
 username, <code>enabled</code>, <code>area-id</code>, <code>middleName</code> and <code>suffix</code>; no other attribute.</li>
 <li class="">Order: Posts by title, areas by name, voters by name ignoring case, then by
@@ -49,8 +66,9 @@ exact name, username and voter ID, so equal names list the same way each time.</
 <code>max_items_per_report</code> voters (default 1,000; at least 1) and parts otherwise,
 delivered in a ZIP; each part keeps its areas&#x27; totals and says which rows it
 holds. The CSV (<code>write_format</code>) writes every row with <code>csv_export_writer</code>, so
-a signed configuration&#x27;s stamp line comes first. Every cell goes through
-<code>defuse_formula</code>. Its columns are not COMELEC&#x27;s schema, which is still an open
+a signed configuration&#x27;s stamp line comes first. Every cell but the last goes
+through <code>defuse_formula</code>; the last, <code>date_voted</code>, is the list&#x27;s own RFC 3339
+text or <code>-</code>, written as it is. Its columns are not COMELEC&#x27;s schema, which is still an open
 decision (VOTE-REPORTS D3); SQL output is not offered.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="access">Access<a href="#access" class="hash-link" aria-label="Direct link to Access" title="Direct link to Access" translate="no">​</a></h2>
 <p><code>/generate-report</code> authorizes the tenant the request names, needs

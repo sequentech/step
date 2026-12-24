@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Publish | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_publish"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Publish | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4628/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_publish"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_publish" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_publish" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Publish","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_publish"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4628/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.5eea6a2b.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.1ab1a21c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/runtime~main.b2549b57.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4628/assets/js/main.2f5f81eb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -26,6 +26,14 @@
 <li class=""><strong>Stop Election</strong>: End the Election Event.</li>
 <li class=""><strong>Publish Changes</strong>: Apply any changes to this Election Event.</li>
 </ul>
+<p>Start and Stop change the selected channel in every Election except those where it is already in the new status, which keep it as it is. Starting or stopping Online also closes Early voting that has started, in every Election. Pause changes only the Election Event&#x27;s status. What each status means for ballots: <a class="" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election/election_management_election_ballot_acceptance">When Ballots Are Accepted</a>.</p>
+<p><strong>Start Election</strong>, or resuming a paused Election Event, opens only the
+Elections that have published ballots, so no voter signs in to an Election with
+no ballot. It leaves the other Elections as they were and lists them, each with
+the reason. Once an Election&#x27;s ballots are published, start it from its own
+Publish tab. If no Election would open, because none has published ballots or
+those that have stay closed, the Election Event doesn&#x27;t start. Elections whose
+voting is already open are left as they are.</p>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="publish-changes--preview">Publish Changes / Preview<a href="#publish-changes--preview" class="hash-link" aria-label="Direct link to Publish Changes / Preview" title="Direct link to Publish Changes / Preview" translate="no">​</a></h2>
 <p>Changing settings in the Admin Portal will not apply them until they have been published. Publishing changes is done by selecting <strong>Publish Changes</strong> in the Publish tab.</p>
@@ -33,6 +41,27 @@
 with only <code>publish-election-write</code> publishes each Election on its own, from the
 Election&#x27;s Publish tab, and this tab doesn&#x27;t offer <strong>Generate Publication</strong> or
 <strong>Publish Changes</strong> to it.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="elections-whose-keys-arent-ready">Elections whose keys aren&#x27;t ready<a href="#elections-whose-keys-arent-ready" class="hash-link" aria-label="Direct link to Elections whose keys aren&#x27;t ready" title="Direct link to Elections whose keys aren&#x27;t ready" translate="no">​</a></h3>
+<p>An Election&#x27;s ballots are only published with the public key of its keys
+ceremony. When some Elections of the Election Event have finished their keys
+ceremony and others haven&#x27;t, <strong>Generate Publication</strong> on this tab leaves out
+the Elections whose keys aren&#x27;t ready and lists them, each with the reason:</p>
+<ul>
+<li class=""><strong>No keys ceremony</strong>: the Election Event runs its keys ceremonies manually,
+and the Election has none yet.</li>
+<li class=""><strong>Keys ceremony not finished</strong>: the Election&#x27;s keys ceremony hasn&#x27;t completed
+with a verified public key.</li>
+</ul>
+<p>Publishing that publication publishes the other Elections. Once a left-out
+Election&#x27;s keys ceremony has finished, generate the Election Event&#x27;s
+publication again, or publish the Election from its own Publish tab. An
+Election whose voting has started on published ballots is never left out. If a
+left-out Election starts voting on published ballots before you publish,
+<strong>Publish Changes</strong> refuses the publication and names that Election, so those
+ballots stay published: generate the publication again.</p>
+<p>When no Election&#x27;s keys are ready, the publication includes every Election. It
+serves the design review, but <strong>Publish Changes</strong> refuses it until the keys
+ceremonies have finished.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="steps-to-publish-changes">Steps to Publish Changes<a href="#steps-to-publish-changes" class="hash-link" aria-label="Direct link to Steps to Publish Changes" title="Direct link to Steps to Publish Changes" translate="no">​</a></h3>
 <ol>
 <li class="">Select <strong>Publish Changes</strong>.</li>
@@ -45,6 +74,6 @@ Election&#x27;s Publish tab, and this tab doesn&#x27;t offer <strong>Generate Pu
 <ul>
 <li class=""><strong>Regenerate</strong>: Regenerate the diff files.</li>
 <li class=""><strong>Export</strong>: Export the diff files.</li>
-</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/09-election_management_election-event_publish.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/08-03-election_management_election-event_tally-sheet-imports"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Tally Sheet Imports</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_tasks"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Tasks</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#table-options" class="table-of-contents__link toc-highlight">Table Options</a></li><li><a href="#actions" class="table-of-contents__link toc-highlight">Actions</a></li><li><a href="#publish-changes--preview" class="table-of-contents__link toc-highlight">Publish Changes / Preview</a><ul><li><a href="#steps-to-publish-changes" class="table-of-contents__link toc-highlight">Steps to Publish Changes</a></li><li><a href="#additional-actions" class="table-of-contents__link toc-highlight">Additional Actions</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/02-election-event/09-election_management_election-event_publish.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/08-03-election_management_election-event_tally-sheet-imports"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Tally Sheet Imports</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4628/docs/election_managers/reference/election-event/election_management_election_event_tasks"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Tasks</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#table-options" class="table-of-contents__link toc-highlight">Table Options</a></li><li><a href="#actions" class="table-of-contents__link toc-highlight">Actions</a></li><li><a href="#publish-changes--preview" class="table-of-contents__link toc-highlight">Publish Changes / Preview</a><ul><li><a href="#elections-whose-keys-arent-ready" class="table-of-contents__link toc-highlight">Elections whose keys aren&#39;t ready</a></li><li><a href="#steps-to-publish-changes" class="table-of-contents__link toc-highlight">Steps to Publish Changes</a></li><li><a href="#additional-actions" class="table-of-contents__link toc-highlight">Additional Actions</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
