@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useContext, useEffect, useState} from "react"
-import {useTreeMenuData} from "@/components/menu/items/use-tree-menu-hook"
+import {useRefetchTreeMenu} from "@/components/menu/items/use-tree-menu-hook"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {Box, Typography, styled} from "@mui/material"
 import {
@@ -60,7 +60,7 @@ export const CreateElection: React.FC = () => {
         id: tenantId,
     })
 
-    const {refetch} = useTreeMenuData(false)
+    const refetchTreeMenu = useRefetchTreeMenu()
 
     const {setLastCreatedResource} = useContext(NewResourceContext)
 
@@ -133,7 +133,7 @@ export const CreateElection: React.FC = () => {
             })
             let id = data?.create_election?.id
             if (id) {
-                refetch()
+                void refetchTreeMenu()
                 setLastCreatedResource({id: id, type: "sequent_backend_election"})
                 setElectionIdFlag(id)
                 redirect(`/sequent_backend_election/${id}`)
