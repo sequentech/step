@@ -314,19 +314,6 @@ struct CastVoteParticipationStats {
     votes_count: i64,
 }
 
-fn get_authorized_election_alias(election: &Election, language: &str) -> Option<String> {
-    election
-        .presentation
-        .as_ref()
-        .and_then(|presentation| presentation.get("i18n"))
-        .and_then(|i18n| i18n.get(language))
-        .and_then(|translation| translation.get("alias"))
-        .and_then(|alias| alias.as_str())
-        .map(str::trim)
-        .filter(|alias| !alias.is_empty())
-        .map(str::to_string)
-}
-
 impl ParticipationReportTemplate {
     pub fn new(ids: ReportOrigins) -> Self {
         ParticipationReportTemplate { ids }
@@ -541,7 +528,6 @@ impl ParticipationReportTemplate {
         hasura_transaction: &Transaction<'_>,
         keycloak_transaction: &Transaction<'_>,
         realm: &str,
-        election_alias: Option<String>,
     ) -> Result<i64> {
         match &self.ids.election_id {
             Some(election_id) => {
@@ -551,7 +537,6 @@ impl ParticipationReportTemplate {
                     election_id: Some(election_id.clone()),
                     realm: realm.to_string(),
                     enabled: Some(true),
-                    authorized_to_election_alias: election_alias,
                     ..ListUsersFilter::default()
                 };
 
@@ -640,9 +625,6 @@ impl TemplateRenderer for ParticipationReportTemplate {
         let election_name = election
             .as_ref()
             .map(|election| election.get_name(&election_language));
-        let election_alias = election
-            .as_ref()
-            .and_then(|election| get_authorized_election_alias(election, &election_language));
 
         let report_options = self
             .user_tpl_and_extra_cfg_provider(hasura_transaction)
@@ -671,12 +653,7 @@ impl TemplateRenderer for ParticipationReportTemplate {
             None => {
                 let cast_vote_stats = self.get_cast_vote_stats(hasura_transaction).await?;
                 let total_voters = self
-                    .get_total_voters(
-                        hasura_transaction,
-                        keycloak_transaction,
-                        &realm,
-                        election_alias,
-                    )
+                    .get_total_voters(hasura_transaction, keycloak_transaction, &realm)
                     .await?;
                 TopLine::new(
                     total_voters,

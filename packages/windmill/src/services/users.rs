@@ -8,6 +8,7 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::keycloak_realm::find_realm_id;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::cast_votes::get_users_with_vote_info_in_elections;
+use crate::services::ceremonies::tally_boards::election_voter_authorization_alias;
 use crate::services::database::PgConfig;
 use crate::services::signing::context::SigningCaller;
 use anyhow::{anyhow, Context, Result};
@@ -1340,10 +1341,10 @@ impl ElectionAreaColumns {
     }
 }
 
-/// The WHERE conditions of `authorized_to_election_alias` and of
-/// [`ListUsersFilter::election_areas`] (a voter with an area of one of the
-/// pairs, authorized for that pair's election), shared by the voter count and
-/// listing queries so both select the same voters. Pushes their parameters
+/// The WHERE conditions of `alias`, the key [`authorized_election_key`] finds,
+/// and of [`ListUsersFilter::election_areas`] (a voter with an area of one of
+/// the pairs, authorized for that pair's election), shared by the voter count
+/// and listing queries so both select the same voters. Pushes their parameters
 /// onto `params`, numbered from `next_param_number` on.
 fn election_authorization_clause<'a>(
     alias: Option<&'a String>,
@@ -1529,6 +1530,56 @@ mod privacy_sort_regressions {
     }
 }
 
+/// The `authorized-election-ids` filter of a voter query.
+enum AuthorizedElectionKey {
+    /// Filter by this value, or not at all when `None`.
+    Filter(Option<String>),
+    /// The query names an election that doesn't exist, so no voter matches.
+    UnknownElection,
+}
+
+/// The `authorized-election-ids` value that authorizes a voter for the election
+/// the filter is scoped to: its external id, or its id when it has none, as the
+/// Keycloak mapper and the tally census read it. Without an election, the
+/// caller's alias is used as given. An alias naming another election widens
+/// nothing: [`ListUsersFilter::election_areas`], which harvest derives from the
+/// alias, still keeps a Post-limited caller to that alias's voters.
+async fn authorized_election_key(
+    hasura_transaction: &Transaction<'_>,
+    filter: &ListUsersFilter,
+) -> Result<AuthorizedElectionKey> {
+    let (Some(election_event_id), Some(election_id)) =
+        (&filter.election_event_id, &filter.election_id)
+    else {
+        return Ok(AuthorizedElectionKey::Filter(
+            filter.authorized_to_election_alias.clone(),
+        ));
+    };
+    let election_uuid = parse_uuid_v4(election_id)?;
+    let Some(row) = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT external_id
+            FROM sequent_backend.election
+            WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3
+            "#,
+            &[
+                &parse_uuid_v4(&filter.tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &election_uuid,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the election's external id: {err}"))?
+    else {
+        return Ok(AuthorizedElectionKey::UnknownElection);
+    };
+    let external_id: Option<String> = row.try_get("external_id")?;
+    Ok(AuthorizedElectionKey::Filter(Some(
+        election_voter_authorization_alias(&election_uuid.to_string(), external_id.as_deref()),
+    )))
+}
+
 #[instrument(skip(hasura_transaction, keycloak_transaction, filter), err)]
 pub async fn count_keycloak_users(
     hasura_transaction: &Transaction<'_>,
@@ -1599,9 +1650,14 @@ pub async fn count_keycloak_users(
         next_param_number += 1;
     }
 
+    let AuthorizedElectionKey::Filter(election_alias) =
+        authorized_election_key(hasura_transaction, &filter).await?
+    else {
+        return Ok(0);
+    };
     let election_area_columns = ElectionAreaColumns::of(filter.election_areas.as_ref());
     let authorization_where_clause = election_authorization_clause(
-        filter.authorized_to_election_alias.as_ref(),
+        election_alias.as_ref(),
         election_area_columns.as_ref(),
         &mut params,
         &mut next_param_number,
@@ -1760,9 +1816,14 @@ async fn list_users_page(
         next_param_number += 1;
     }
 
+    let AuthorizedElectionKey::Filter(election_alias) =
+        authorized_election_key(hasura_transaction, &filter).await?
+    else {
+        return Ok((Vec::new(), 0));
+    };
     let election_area_columns = ElectionAreaColumns::of(filter.election_areas.as_ref());
     let authorization_where_clause = election_authorization_clause(
-        filter.authorized_to_election_alias.as_ref(),
+        election_alias.as_ref(),
         election_area_columns.as_ref(),
         &mut params,
         &mut next_param_number,
@@ -3423,4 +3484,96 @@ mod tests {
         transaction.rollback().await?;
         Ok(())
     }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn authorized_election_filter_accepts_the_key_null_or_no_value() -> Result<()> {
+        let tenant = Uuid::new_v4().to_string();
+        let realm = format!("tenant-{tenant}");
+
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(&format!(
+                r#"
+                CREATE TEMP TABLE realm (id TEXT PRIMARY KEY, name TEXT) ON COMMIT DROP;
+                CREATE TEMP TABLE user_entity (
+                    id TEXT PRIMARY KEY,
+                    realm_id TEXT,
+                    username TEXT,
+                    email TEXT,
+                    email_verified BOOLEAN,
+                    enabled BOOLEAN,
+                    first_name TEXT,
+                    last_name TEXT,
+                    created_timestamp BIGINT,
+                    service_account_client_link TEXT
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_attribute (
+                    id SERIAL PRIMARY KEY,
+                    user_id TEXT,
+                    name TEXT,
+                    value TEXT
+                ) ON COMMIT DROP;
+                INSERT INTO realm (id, name) VALUES ('realm', '{realm}');
+                INSERT INTO user_entity (id, realm_id, username, enabled, email_verified)
+                VALUES ('unrestricted', 'realm', 'unrestricted', true, false),
+                       ('key', 'realm', 'key', true, false),
+                       ('other-election', 'realm', 'other-election', true, false),
+                       ('null-value', 'realm', 'null-value', true, false),
+                       ('empty-value', 'realm', 'empty-value', true, false),
+                       ('null-and-key', 'realm', 'null-and-key', true, false),
+                       ('null-and-other', 'realm', 'null-and-other', true, false);
+                INSERT INTO user_attribute (user_id, name, value)
+                SELECT id, '{AREA_ID_ATTR_NAME}', 'area' FROM user_entity;
+                INSERT INTO user_attribute (user_id, name, value)
+                VALUES ('key', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-a'),
+                       ('other-election', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-b'),
+                       ('null-value', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
+                       ('empty-value', '{AUTHORIZED_ELECTION_IDS_NAME}', ''),
+                       ('null-and-key', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
+                       ('null-and-key', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-a'),
+                       ('null-and-other', '{AUTHORIZED_ELECTION_IDS_NAME}', NULL),
+                       ('null-and-other', '{AUTHORIZED_ELECTION_IDS_NAME}', 'election-b');
+                "#
+            ))
+            .await?;
+
+        let filter = ListUsersFilter {
+            authorized_to_election_alias: Some("election-a".to_string()),
+            ..ListUsersFilter::new(&tenant, &realm)
+        };
+        let count = count_keycloak_users(&transaction, &transaction, filter.clone()).await?;
+        let (users, total) = list_users(&transaction, &transaction, filter).await?;
+        let mut ids: Vec<String> = users.into_iter().filter_map(|user| user.id).collect();
+        ids.sort();
+        let census = count_keycloak_enabled_voters_of_areas(
+            &transaction,
+            &realm,
+            &["area".to_string()],
+            &[],
+            "election-a",
+        )
+        .await?;
+        transaction.rollback().await?;
+
+        assert_eq!(
+            ids,
+            vec![
+                "empty-value",
+                "key",
+                "null-and-key",
+                "null-value",
+                "unrestricted"
+            ]
+        );
+        assert_eq!(total, count);
+        assert_eq!(u64::try_from(count)?, census);
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+#[path = "users_election_scope_tests.rs"]
+mod election_scope_tests;
