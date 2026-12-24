@@ -3,12 +3,48 @@
 
 import {test, expect, eventPath, IDS} from "./fixtures"
 
-for (const legacyName of [undefined, "Practice without legacy marker"]) {
+const COUNCIL_EXTERNAL_ID = "post-community-council"
+
+// A test ballot is the election whose test_copy_of annotation names the real
+// one, by its external id or by its id. Its name and its legacy name don't count.
+for (const {scenario, testCopyOf, name = "TEST Practice", legacyName, open = true, gates} of [
+    {
+        scenario: "a test copy by external id",
+        testCopyOf: COUNCIL_EXTERNAL_ID,
+        gates: true,
+    },
+    {
+        scenario: "a test copy by id, named without TEST",
+        testCopyOf: IDS.election,
+        name: "Rehearsal",
+        legacyName: "Practice without legacy marker",
+        gates: true,
+    },
+    {
+        scenario: "a test copy that isn't open",
+        testCopyOf: COUNCIL_EXTERNAL_ID,
+        open: false,
+        gates: false,
+    },
+    {
+        scenario: "a test copy of another election",
+        testCopyOf: "post-another-council",
+        gates: false,
+    },
+    {
+        scenario: "an election only named TEST",
+        legacyName: "TEST Practice",
+        gates: false,
+    },
+]) {
     for (const completedPractice of [false, true]) {
-        test(`TEST election gates the actual ballot until a practice vote exists: ${completedPractice}, legacy=${legacyName}`, async ({
+        const held = gates && !completedPractice
+        test(`${scenario} ${held ? "holds" : "doesn't hold"} the actual ballot, practice vote cast: ${completedPractice}`, async ({
             page,
             portal,
         }) => {
+            Object.assign(portal.data.election, {external_id: COUNCIL_EXTERNAL_ID})
+            portal.publish()
             const practiceElectionId = "30000000-0000-4000-8000-000000000002"
             const practiceStyleId = "50000000-0000-4000-8000-000000000002"
             const practiceElection = {
@@ -17,7 +53,13 @@ for (const legacyName of [undefined, "Practice without legacy marker"]) {
                 election_id: practiceElectionId,
                 presentation: {
                     ...portal.data.election.presentation,
-                    i18n: {en: {name: "TEST Practice", description: "Practice before voting"}},
+                    i18n: {en: {name, description: "Practice before voting"}},
+                },
+                external_id: "post-practice",
+                annotations: testCopyOf ? {test_copy_of: testCopyOf} : {},
+                status: {
+                    ...portal.data.election.status,
+                    ...(open ? {} : {voting_status: "CLOSED", kiosk_voting_status: "CLOSED"}),
                 },
             }
             if (legacyName) Object.assign(practiceElection, {name: legacyName})
@@ -86,15 +128,13 @@ for (const legacyName of [undefined, "Practice without legacy marker"]) {
                 .getByRole("heading", {name: "Community Council"})
                 .locator("..")
                 .locator("..")
-            const practice = page
-                .getByRole("heading", {name: "TEST Practice"})
-                .locator("..")
-                .locator("..")
-            await expect(practice.getByRole("button", {name: /click to vote/i})).toBeEnabled()
-            if (completedPractice)
-                await expect(community.getByRole("button", {name: /click to vote/i})).toBeEnabled()
-            else
-                await expect(community.getByRole("button", {name: /click to vote/i})).toBeDisabled()
+            const practice = page.getByRole("heading", {name}).locator("..").locator("..")
+            const practiceVote = practice.getByRole("button", {name: /click to vote/i})
+            if (open) await expect(practiceVote).toBeEnabled()
+            else await expect(practiceVote).toHaveCount(0)
+            const actualVote = community.getByRole("button", {name: /click to vote/i})
+            if (held) await expect(actualVote).toBeDisabled()
+            else await expect(actualVote).toBeEnabled()
             expect(portal.graphql.callsTo("InsertCastVote")).toEqual([])
         })
     }
