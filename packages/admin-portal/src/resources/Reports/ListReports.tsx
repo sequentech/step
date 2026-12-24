@@ -252,7 +252,11 @@ const ListReports: React.FC<ListReportsProps> = ({electionEventId}) => {
         await handleGenerateReport(id, mode)
     }
 
-    const handleGenerateReport = async (id: Identifier, mode: EGenerateReportMode) => {
+    const handleGenerateReport = async (
+        id: Identifier,
+        mode: EGenerateReportMode,
+        needsSignatures = false
+    ) => {
         setDocumentId(undefined)
         const currWidget: WidgetProps = addWidget(ETasksExecution.GENERATE_REPORT, undefined)
         try {
@@ -274,7 +278,8 @@ const ListReports: React.FC<ListReportsProps> = ({electionEventId}) => {
                 setDocumentId(undefined)
                 return
             }
-            setDocumentId(generatedDocumentId)
+            // A report to sign has nothing to download until it's released
+            setDocumentId(needsSignatures ? undefined : generatedDocumentId)
             setWidgetTaskId(currWidget.identifier, taskId)
             setReportTaskId(taskId ?? null)
         } catch (e) {
@@ -630,7 +635,7 @@ const ListReports: React.FC<ListReportsProps> = ({electionEventId}) => {
                         const report = signedGenerate
                         setSignedGenerate(null)
                         if (generate) {
-                            void handleGenerateReport(report.id, EGenerateReportMode.REAL)
+                            void handleGenerateReport(report.id, EGenerateReportMode.REAL, true)
                         }
                     }}
                 />
