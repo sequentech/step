@@ -3041,18 +3041,15 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn publication_styles_are_read_once_a_page_at_a_time() -> Result<()> {
-        use deadpool_postgres::{Manager, Pool};
+        use crate::services::database::ThrowawayDatabase;
         use std::collections::BTreeSet;
         use uuid::Uuid;
 
-        let config = std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
-        let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
-            .max_size(1)
-            .build()?;
-        let mut db = pool.get().await?;
-        db.batch_execute("DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+        let database = ThrowawayDatabase::create().await?;
+        let mut db = database.pool.get().await?;
+        db.batch_execute("CREATE SCHEMA sequent_backend;
             CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY, tenant_id uuid, election_event_id uuid, election_id uuid, area_id uuid, ballot_eml text, ballot_publication_id uuid);").await?;
         db.batch_execute(include_str!(
             "../../../../../hasura/migrations/backend-db/1788909000000_ballot_publication_style_index/up.sql"
@@ -3159,18 +3156,15 @@ mod tests {
         Ok(())
     }
 
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     #[tokio::test]
     async fn paged_decoding_check_says_what_keeping_every_style_said() -> Result<()> {
-        use deadpool_postgres::{Manager, Pool};
+        use crate::services::database::ThrowawayDatabase;
 
         const AREAS: usize = 150;
-        let config = std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
-        let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
-            .max_size(1)
-            .build()?;
-        let mut db = pool.get().await?;
-        db.batch_execute("DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+        let database = ThrowawayDatabase::create().await?;
+        let mut db = database.pool.get().await?;
+        db.batch_execute("CREATE SCHEMA sequent_backend;
             CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY, tenant_id uuid, election_event_id uuid, election_id uuid, area_id uuid, ballot_eml text, ballot_publication_id uuid);").await?;
         let tx = db.transaction().await?;
         let (tenant, event, election) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
