@@ -28,6 +28,10 @@ relies on the password to uniquely identify one of them. Configuring a second at
 a national ID) narrows the candidate set before the password check, and is recommended whenever a
 second identifying attribute is available.
 
+To identify voters by attributes without any password on the page, leaving authentication to a
+later step such as a one-time code, see
+[Identifying Voters by Attributes Without a Username or Password](./103-admin_portal_tutorials_multi-attribute-identify-login.md).
+
 > ⚠️ **We strongly advise against logging voters in with a date of birth and a PIN.** A date of
 > birth is neither secret nor unique, so the login can't tell an outsider's attempt from a voter's.
 > Every limit on wrong PINs for a birth date lets anyone lock out all voters born that day, and

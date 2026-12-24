@@ -8,20 +8,13 @@ import com.google.auto.service.AutoService;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.authentication.AuthenticationFlowContext;
-import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.AuthenticatorFactory;
-import org.keycloak.authentication.authenticators.directgrant.AbstractDirectGrantAuthenticator;
 import org.keycloak.events.Errors;
-import org.keycloak.models.AuthenticationExecutionModel.Requirement;
 import org.keycloak.models.AuthenticatorConfigModel;
-import org.keycloak.models.KeycloakSession;
-import org.keycloak.models.RealmModel;
-import org.keycloak.models.UserModel;
 import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.provider.ProviderConfigProperty;
 
@@ -45,7 +38,7 @@ import org.keycloak.provider.ProviderConfigProperty;
 @JBossLog
 @AutoService(AuthenticatorFactory.class)
 public class MultiAttributePasswordDirectGrantAuthenticator
-    extends AbstractDirectGrantAuthenticator {
+    extends AbstractMultiAttributeDirectGrantAuthenticator {
   /**
    * Must stay at or under 36 characters: Keycloak persists a flow step's authenticator in {@code
    * AUTHENTICATION_EXECUTION.AUTHENTICATOR}, which is {@code varchar(36)}. A longer id registers
@@ -54,32 +47,6 @@ public class MultiAttributePasswordDirectGrantAuthenticator
    * import alike.
    */
   public static final String PROVIDER_ID = "multi-attribute-password-direct";
-
-  /**
-   * Config keys read by {@code ivr-config-provider}'s {@code Constants} - kept in sync manually
-   * since the two modules intentionally don't share a compile-time dependency.
-   */
-  public static final String CONFIG_FIELD = "field";
-
-  public static final String CONFIG_MAX_DIGITS = "max_digits";
-  public static final String CONFIG_KIND = "kind";
-  public static final String CONFIG_MAPS_TO = "maps_to";
-  public static final String CONFIG_PROMPT_KEY = "prompt_key";
-
-  /**
-   * Authenticator-internal only - not part of the {@code ivr-config-provider} contract, so it's not
-   * subject to that module's strict field-count validation. Optional, {@code ##}-separated, aligned
-   * by index with the {@code identifier}-kind fields in the order they appear (i.e. with {@code
-   * matchAttributes}, not the full field list) - e.g. {@code "MMDDYYYY"} for the raw digit order
-   * IVR DTMF collection uses for a date. Missing/blank entries mean "no normalization" for that
-   * field.
-   */
-  public static final String CONFIG_DATE_FORMAT = "date_format";
-
-  public static final String KIND_IDENTIFIER = "identifier";
-  public static final String KIND_SECRET = "secret";
-
-  public static final Requirement[] REQUIREMENT_CHOICES = {Requirement.REQUIRED};
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
@@ -162,49 +129,6 @@ public class MultiAttributePasswordDirectGrantAuthenticator
   }
 
   /**
-   * Normalizes date-typed identifier values from the raw digit order the IVR Lambda collects (per
-   * the optional {@link #CONFIG_DATE_FORMAT} config, aligned by index with {@code matchAttributes})
-   * into the canonical {@code YYYY-MM-DD} storage format - see {@link Utils#normalizeDate}. Without
-   * this, IVR-collected digits in any order other than YYYY-MM-DD never match a stored value.
-   */
-  protected Map<String, String> collectSubmittedValues(
-      AuthenticatorConfigModel authConfig,
-      List<String> matchAttributes,
-      MultivaluedMap<String, String> formData) {
-    List<String> dateFormats = Utils.getMultivalueString(authConfig, CONFIG_DATE_FORMAT, List.of());
-    Map<String, String> submittedValues = new HashMap<>();
-    for (int i = 0; i < matchAttributes.size(); i++) {
-      String attribute = matchAttributes.get(i);
-      String rawValue = formData.getFirst(attribute);
-      String format = i < dateFormats.size() ? dateFormats.get(i) : "";
-      if (format != null && !format.isBlank()) {
-        rawValue = Utils.normalizeDate(rawValue, format);
-      }
-      submittedValues.put(attribute, rawValue);
-    }
-    return submittedValues;
-  }
-
-  /**
-   * The admin-visible config alias (e.g. as shown next to the flow step in the Admin Console), or a
-   * placeholder when no config is attached - the only way a log line can point an operator at which
-   * specific authenticator config to fix, since a realm can have more than one.
-   */
-  private static String configAlias(AuthenticatorConfigModel authConfig) {
-    return authConfig == null || authConfig.getAlias() == null ? "(none)" : authConfig.getAlias();
-  }
-
-  private void fail(AuthenticationFlowContext context) {
-    context.getEvent().error(Errors.INVALID_USER_CREDENTIALS);
-    Response challengeResponse =
-        errorResponse(
-            Response.Status.BAD_REQUEST.getStatusCode(),
-            "invalid_grant",
-            "Invalid user credentials");
-    context.failure(AuthenticationFlowError.INVALID_USER, challengeResponse);
-  }
-
-  /**
    * Mirrors the stock {@code ValidateUsername} Direct Grant authenticator's brute-force handling:
    * uses {@code forceChallenge} rather than {@code failure} so the flow engine doesn't log yet
    * another failure against an account that's already locked out.
@@ -222,24 +146,6 @@ public class MultiAttributePasswordDirectGrantAuthenticator
   }
 
   @Override
-  public boolean requiresUser() {
-    return false;
-  }
-
-  @Override
-  public boolean configuredFor(KeycloakSession session, RealmModel realm, UserModel user) {
-    return true;
-  }
-
-  @Override
-  public void setRequiredActions(KeycloakSession session, RealmModel realm, UserModel user) {}
-
-  @Override
-  public boolean isUserSetupAllowed() {
-    return false;
-  }
-
-  @Override
   public String getDisplayType() {
     return "Multi-Attribute + Password (Direct Grant)";
   }
@@ -247,16 +153,6 @@ public class MultiAttributePasswordDirectGrantAuthenticator
   @Override
   public String getReferenceCategory() {
     return PasswordCredentialModel.TYPE;
-  }
-
-  @Override
-  public boolean isConfigurable() {
-    return true;
-  }
-
-  @Override
-  public Requirement[] getRequirementChoices() {
-    return REQUIREMENT_CHOICES;
   }
 
   @Override
@@ -291,19 +187,8 @@ public class MultiAttributePasswordDirectGrantAuthenticator
     return List.of(
         EncryptedAttributeCredential.policyProperty(),
         EncryptedAttributeCredential.attributeProperty(),
-        new ProviderConfigProperty(
-            CONFIG_FIELD,
-            "IVR field labels",
-            "One label per collected field, in order (e.g. dob, pin). Shown to the IVR Lambda"
-                + " only, not used for resolution.",
-            ProviderConfigProperty.MULTIVALUED_STRING_TYPE,
-            null),
-        new ProviderConfigProperty(
-            CONFIG_MAX_DIGITS,
-            "Max digits per field",
-            "Maximum DTMF digits per field, same order as the other field lists (e.g. 8).",
-            ProviderConfigProperty.MULTIVALUED_STRING_TYPE,
-            null),
+        fieldProperty(),
+        maxDigitsProperty(),
         new ProviderConfigProperty(
             CONFIG_KIND,
             "Kind per field",
@@ -320,23 +205,8 @@ public class MultiAttributePasswordDirectGrantAuthenticator
                 + " matched against; the \"secret\" field's value should normally be \"password\".",
             ProviderConfigProperty.MULTIVALUED_STRING_TYPE,
             null),
-        new ProviderConfigProperty(
-            CONFIG_PROMPT_KEY,
-            "IVR prompt key per field (optional)",
-            "Overrides the IVR Lambda's default prompt key per field, same order. Leave empty to"
-                + " use the Lambda's well-known defaults.",
-            ProviderConfigProperty.MULTIVALUED_STRING_TYPE,
-            null),
-        new ProviderConfigProperty(
-            CONFIG_DATE_FORMAT,
-            "Date format per identifier field (optional)",
-            "For date-valued identifier fields only (e.g. a date of birth collected as raw DTMF"
-                + " digits): the digit order the IVR Lambda collects it in, e.g. \"MMDDYYYY\"."
-                + " Aligned by index with the identifier fields only (not the secret field) -"
-                + " leave an entry empty for identifier fields that aren't dates. Normalizes into"
-                + " the canonical YYYY-MM-DD storage format before matching.",
-            ProviderConfigProperty.MULTIVALUED_STRING_TYPE,
-            null),
+        promptKeyProperty(),
+        dateFormatProperty(),
         new ProviderConfigProperty(
             Utils.MAX_CANDIDATES,
             "Max candidates per request",
