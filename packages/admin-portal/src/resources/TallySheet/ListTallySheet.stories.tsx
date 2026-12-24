@@ -47,14 +47,6 @@ const meta = {
     component: ListTallySheet,
     args: {roles: ALL_ROLES, sheets: true, reviewFails: false, doAction: fn()},
     argTypes: {doAction: {table: {disable: true}}},
-    parameters: {
-        expectedFailure: {
-            reason:
-                "The ballot box actions are icon buttons named only by a tooltip on their " +
-                "hidden icon.",
-            a11y: ["button-name"],
-        },
-    },
     beforeEach: async ({args}) => {
         localStorage.setItem("tallySheetData", JSON.stringify(TALLY_SHEETS[0]))
         data = resourceBoundary({
@@ -108,14 +100,13 @@ const cells = (row: HTMLElement) =>
         .getAllByRole("cell")
         .map((cell) => cell.textContent)
 
-/** The row action whose tooltip has this title. */
-const action = (row: HTMLElement, title: string) =>
-    within(row).getByLabelText(title).closest("button") as HTMLButtonElement
+/** The row action with this name. */
+const action = (row: HTMLElement, title: string) => within(row).getByRole("button", {name: title})
 
 async function reviewLatestPaperVersion(canvasElement: HTMLElement, decision: string) {
     await userEvent.click(action(await ballotBox(canvasElement, "PAPER"), "Versions"))
     const latest = await within(canvasElement).findByRole("row", {name: /^3 /})
-    await userEvent.click(within(latest).getByLabelText(decision).closest("button")!)
+    await userEvent.click(within(latest).getByRole("button", {name: decision}))
     const dialog = await within(document.body).findByRole("dialog")
     await userEvent.click(within(dialog).getByRole("button", {name: decision}))
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
@@ -199,7 +190,7 @@ export const CancelAReview: Story = {
     play: async ({canvasElement}) => {
         await userEvent.click(action(await ballotBox(canvasElement, "PAPER"), "Versions"))
         const latest = await within(canvasElement).findByRole("row", {name: /^3 /})
-        await userEvent.click(within(latest).getByLabelText("Approve").closest("button")!)
+        await userEvent.click(within(latest).getByRole("button", {name: "Approve"}))
         const dialog = await within(document.body).findByRole("dialog")
         await userEvent.click(within(dialog).getByRole("button", {name: "Cancel"}))
         await waitFor(() => expect(dialog).not.toBeInTheDocument())
@@ -209,7 +200,6 @@ export const CancelAReview: Story = {
 
 export const Empty: Story = {
     args: {sheets: false},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("No Tally Sheet Yet.")).toBeVisible()
@@ -220,7 +210,6 @@ export const Empty: Story = {
 
 export const WithoutViewPermission: Story = {
     args: {roles: []},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByText("No Tally Sheet Yet.")).toBeVisible()
