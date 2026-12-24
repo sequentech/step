@@ -26,7 +26,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::{env, error::Error};
 use tempfile::{NamedTempFile, TempPath};
-use tokio::io::{self, AsyncReadExt};
+use tokio::io::{self, AsyncRead, AsyncReadExt};
 use tracing::{info, instrument, warn};
 
 const MAX_CHUNK_SIZE: u64 = 16 * 1024 * 1024;
@@ -393,19 +393,27 @@ pub async fn get_object_into_temp_file(
     let mut temp_file = generate_temp_file(prefix, suffix)
         .with_context(|| "Error creating temp file")?;
     let mut stream = response.body.into_async_read();
-    let mut buffer = [0u8; 1024]; // Adjust buffer size as needed
-
-    while let Ok(size) = stream.read(&mut buffer).await {
-        if size == 0 {
-            break; // End of file
-        }
-        temp_file
-            .write_all(&buffer[..size])
-            .with_context(|| "Error writting to the text file")?;
-    }
+    write_stream(&mut stream, &mut temp_file)
+        .await
+        .with_context(|| "Error downloading the object from S3")?;
 
     // The file is now downloaded to a temporary file
     Ok(temp_file)
+}
+
+/// Copies a stream to its end, failing if it breaks before that.
+async fn write_stream(
+    stream: &mut (impl AsyncRead + Unpin),
+    file: &mut impl Write,
+) -> io::Result<()> {
+    let mut buffer = [0u8; 1024]; // Adjust buffer size as needed
+    loop {
+        let size = stream.read(&mut buffer).await?;
+        if size == 0 {
+            return Ok(());
+        }
+        file.write_all(&buffer[..size])?;
+    }
 }
 
 /// Uploads a file path to S3 and switches to multipart uploads only when the
@@ -875,6 +883,38 @@ mod tests {
     };
     use std::env;
     use std::ffi::OsString;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::io::{self, AsyncRead, AsyncReadExt, ReadBuf};
+
+    struct BrokenConnection;
+
+    impl AsyncRead for BrokenConnection {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_that_breaks_is_an_error() {
+        let rows = b"key,value\n1,a\n".repeat(200);
+
+        let mut file = Vec::new();
+        super::write_stream(&mut rows.as_slice(), &mut file)
+            .await
+            .unwrap();
+        assert_eq!(file, rows);
+
+        let mut broken = rows.as_slice().chain(BrokenConnection);
+        let error = super::write_stream(&mut broken, &mut Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+    }
 
     /// Sets environment variables and restores their previous values on drop.
     struct EnvGuard(Vec<(&'static str, Option<OsString>)>);
