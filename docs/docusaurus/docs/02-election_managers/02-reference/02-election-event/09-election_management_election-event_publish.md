@@ -13,6 +13,17 @@ To commit any changes to an Election Event, they must be published using this ta
 
 All publications and their respective changes can be viewed in the table using the "eye" icon.
 
+### Publish History
+
+The table lists every publication. **Status** says what can be done with each one:
+
+- **Generating**, shown as a progress bar with what is being done: its ballots are being prepared.
+- **Not published**: its ballots are ready, and you can still publish it.
+- **Published**: it was published on the date shown.
+- **Replaced**: a later publication took its place, so it can't be published anymore.
+- **Failed**: its ballots couldn't be generated. Hover over the status to see the reason.
+- **Not generated**: it has no ballots, and no task is preparing them.
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.
@@ -79,6 +90,26 @@ ceremonies have finished.
 3. Review the changes.
 4. (Optional) Select **Preview** to open the Voting Portal changes in a separate tab (per Area).
 5. Select **Publish Changes** again to apply the changes.
+
+### Publish Later
+
+Generating the ballots of a large Election Event can take several minutes. The
+review screen shows the progress, and you can leave it: the task keeps running.
+
+To publish the result later:
+
+1. In **Publish History**, find the publication with the status **Not published**.
+2. Select its publish icon, **Publish these changes**. You may need to confirm with your second factor.
+3. Review the changes. The screen says when the publication was created: changes made after that are not included. To include them, select **Regenerate**.
+4. Select **Publish Changes**.
+
+Nothing is published from the list itself: publishing always goes through the
+review, with the same permissions and signatures as **Publish Changes**.
+
+Publishing a publication replaces the ones created before it that include any
+of the same Elections. A publication created after it stays available. A
+publication can't be published once a later one with any of the same Elections
+is already published, because that would bring back older ballots.
 
 ### Additional Actions
 

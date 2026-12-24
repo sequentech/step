@@ -13,6 +13,9 @@ To commit any changes to an Election, they must be published using this tab. Add
 
 All publications and their respective changes can be viewed in the table using the "eye" icon.
 
+The **Status** column is explained in
+[Publish History](../02-election-event/09-election_management_election-event_publish.md#publish-history).
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.
@@ -45,6 +48,12 @@ publication.
 3. Review the changes.
 4. (Optional) Select **Preview** to open the Voting Portal changes in a separate tab (per Area).
 5. Select **Publish Changes** again to apply the changes.
+
+### Publish Later
+
+You can leave the review screen while the ballots are generated, and publish
+the result later from the table. See
+[Publish Later](../02-election-event/09-election_management_election-event_publish.md#publish-later).
 
 ### Additional Actions
 

@@ -17,7 +17,7 @@ Every time an administrator modifies data at the electoral event, election, cont
 
 1.  Select the **Electoral Event** you wish to update from the sidebar.
 2.  Navigate to the **Publish** menu in the top navigation bar.
-3.  The **Publish History** screen will display a log of all previous publications, including dates and generation status.
+3.  The **Publish History** screen will display a log of all previous publications, including dates and the status of each one.
 
 ![Publish History Screen](./assets/publish_history_log.png)
 
@@ -39,6 +39,8 @@ To synchronize the Admin Portal's state with the live voting environment:
 2.  **Authentication:** For security and to prevent accidental updates, you must confirm the action with your second factor: the code from your authenticator app, or your passkey.
 3.  Review the comparison view. The system highlights changes in **green** (newly added or modified data) compared to the current live state.
 4.  Confirm the final prompt. Once the task status reaches **Success**, the updates are live for all voters.
+
+Preparing the ballots can take several minutes. You can leave the page while they are generated and publish them later from **Publish History**, with the publish icon of the publication.
 
 ![Publish Comparison View](./assets/publish_diff.png)
 
