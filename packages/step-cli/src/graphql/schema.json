@@ -50421,6 +50421,41 @@
       },
       {
         "kind": "INPUT_OBJECT",
+        "name": "sequent_backend_ballot_publication_obj_rel_insert_input",
+        "description": "input type for inserting object relation for remote table \"sequent_backend.ballot_publication\"",
+        "fields": null,
+        "inputFields": [
+          {
+            "name": "data",
+            "description": null,
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "INPUT_OBJECT",
+                "name": "sequent_backend_ballot_publication_insert_input",
+                "ofType": null
+              }
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "on_conflict",
+            "description": "upsert condition",
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "sequent_backend_ballot_publication_on_conflict",
+              "ofType": null
+            },
+            "defaultValue": null
+          }
+        ],
+        "interfaces": null,
+        "enumValues": null,
+        "possibleTypes": null
+      },
+      {
+        "kind": "INPUT_OBJECT",
         "name": "sequent_backend_ballot_publication_on_conflict",
         "description": "on_conflict condition type for table \"sequent_backend.ballot_publication\"",
         "fields": null,
@@ -51328,6 +51363,18 @@
             "deprecationReason": null
           },
           {
+            "name": "ballot_publication",
+            "description": "An object relationship",
+            "args": [],
+            "type": {
+              "kind": "OBJECT",
+              "name": "sequent_backend_ballot_publication",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "ballot_publication_id",
             "description": null,
             "args": [],
@@ -51761,6 +51808,16 @@
             "defaultValue": null
           },
           {
+            "name": "ballot_publication",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "sequent_backend_ballot_publication_bool_exp",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "ballot_publication_id",
             "description": null,
             "type": {
@@ -52053,6 +52110,16 @@
             "type": {
               "kind": "SCALAR",
               "name": "String",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "ballot_publication",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "sequent_backend_ballot_publication_obj_rel_insert_input",
               "ofType": null
             },
             "defaultValue": null
@@ -52618,6 +52685,16 @@
             "type": {
               "kind": "ENUM",
               "name": "order_by",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "ballot_publication",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "sequent_backend_ballot_publication_order_by",
               "ofType": null
             },
             "defaultValue": null

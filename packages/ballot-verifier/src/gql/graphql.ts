@@ -7525,6 +7525,13 @@ export type Sequent_Backend_Ballot_Publication_Mutation_Response = {
     returning: Array<Sequent_Backend_Ballot_Publication>
 }
 
+/** input type for inserting object relation for remote table "sequent_backend.ballot_publication" */
+export type Sequent_Backend_Ballot_Publication_Obj_Rel_Insert_Input = {
+    data: Sequent_Backend_Ballot_Publication_Insert_Input
+    /** upsert condition */
+    on_conflict?: InputMaybe<Sequent_Backend_Ballot_Publication_On_Conflict>
+}
+
 /** on_conflict condition type for table "sequent_backend.ballot_publication" */
 export type Sequent_Backend_Ballot_Publication_On_Conflict = {
     constraint: Sequent_Backend_Ballot_Publication_Constraint
@@ -7682,6 +7689,8 @@ export type Sequent_Backend_Ballot_Style = {
     annotations?: Maybe<Scalars["jsonb"]["output"]>
     area_id?: Maybe<Scalars["uuid"]["output"]>
     ballot_eml?: Maybe<Scalars["String"]["output"]>
+    /** An object relationship */
+    ballot_publication?: Maybe<Sequent_Backend_Ballot_Publication>
     ballot_publication_id: Scalars["uuid"]["output"]
     ballot_signature?: Maybe<Scalars["bytea"]["output"]>
     created_at?: Maybe<Scalars["timestamptz"]["output"]>
@@ -7744,6 +7753,7 @@ export type Sequent_Backend_Ballot_Style_Bool_Exp = {
     annotations?: InputMaybe<Jsonb_Comparison_Exp>
     area_id?: InputMaybe<Uuid_Comparison_Exp>
     ballot_eml?: InputMaybe<String_Comparison_Exp>
+    ballot_publication?: InputMaybe<Sequent_Backend_Ballot_Publication_Bool_Exp>
     ballot_publication_id?: InputMaybe<Uuid_Comparison_Exp>
     ballot_signature?: InputMaybe<Bytea_Comparison_Exp>
     created_at?: InputMaybe<Timestamptz_Comparison_Exp>
@@ -7788,6 +7798,7 @@ export type Sequent_Backend_Ballot_Style_Insert_Input = {
     annotations?: InputMaybe<Scalars["jsonb"]["input"]>
     area_id?: InputMaybe<Scalars["uuid"]["input"]>
     ballot_eml?: InputMaybe<Scalars["String"]["input"]>
+    ballot_publication?: InputMaybe<Sequent_Backend_Ballot_Publication_Obj_Rel_Insert_Input>
     ballot_publication_id?: InputMaybe<Scalars["uuid"]["input"]>
     ballot_signature?: InputMaybe<Scalars["bytea"]["input"]>
     created_at?: InputMaybe<Scalars["timestamptz"]["input"]>
@@ -7856,6 +7867,7 @@ export type Sequent_Backend_Ballot_Style_Order_By = {
     annotations?: InputMaybe<Order_By>
     area_id?: InputMaybe<Order_By>
     ballot_eml?: InputMaybe<Order_By>
+    ballot_publication?: InputMaybe<Sequent_Backend_Ballot_Publication_Order_By>
     ballot_publication_id?: InputMaybe<Order_By>
     ballot_signature?: InputMaybe<Order_By>
     created_at?: InputMaybe<Order_By>
