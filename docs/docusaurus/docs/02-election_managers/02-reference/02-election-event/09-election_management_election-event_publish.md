@@ -24,6 +24,8 @@ The table lists every publication. **Status** says what can be done with each on
 - **Failed**: its ballots couldn't be generated. Hover over the status to see the reason.
 - **Not generated**: it has no ballots, and no task is preparing them.
 
+Only publications with ballots can be previewed.
+
 ### Table Options
 
 - **Columns**: Enable or disable specific columns for display.
@@ -110,6 +112,10 @@ Publishing a publication replaces the ones created before it that include any
 of the same Elections. A publication created after it stays available. A
 publication can't be published once a later one with any of the same Elections
 is already published, because that would bring back older ballots.
+
+A publication of the whole Election Event can't be published either once any
+later publication of the event is published, even one for other Elections. Select
+**Regenerate** to publish the latest changes.
 
 ### Additional Actions
 
