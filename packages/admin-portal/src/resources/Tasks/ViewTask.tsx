@@ -14,7 +14,7 @@ import {theme, Dialog} from "@sequentech/ui-essentials"
 import {WizardStyles} from "@/components/styles/WizardStyles"
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
-import {Accordion, AccordionSummary, CircularProgress} from "@mui/material"
+import {Accordion, AccordionSummary, Box, CircularProgress} from "@mui/material"
 import Table from "@mui/material/Table"
 import TableBody from "@mui/material/TableBody"
 import TableCell from "@mui/material/TableCell"
@@ -24,10 +24,12 @@ import Paper from "@mui/material/Paper"
 import {Button, Identifier, useNotify} from "react-admin"
 import {Logs} from "@/components/Logs"
 import {AdminDateTime} from "@/components/AdminDateTime"
+import {TaskProgressPanel} from "@/components/TaskProgress"
 import {ETaskExecutionStatus} from "@sequentech/ui-core"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {useLazyQuery, useQuery} from "@apollo/client"
 import {GET_TASK_BY_ID} from "@/queries/GetTaskById"
+import {isTaskRunning} from "@/services/taskProgress"
 import {GET_DOCUMENT_PASSWORD} from "@/queries/DocumentPassword"
 import {CancelButton} from "../Tally/styles"
 import {useTasksPermissions} from "./useTasksPermissions"
@@ -73,6 +75,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     const [exportDocumentId, setExportDocumentId] = useState<string | undefined>(undefined)
     const [downloading, setDownloading] = useState<boolean>(false)
     const [pdfPassword, setPdfPassword] = useState<string>()
+    const [knownStatus, setKnownStatus] = useState<string>()
 
     const {showTasksBackButton, canReadDocumentPassword} = useTasksPermissions()
     const [getDocumentPassword, {loading: passwordLoading}] =
@@ -91,18 +94,32 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
         setDownloading(false)
     }, [currTaskId])
 
+    const getPollInterval = () => {
+        if (knownStatus === ETaskExecutionStatus.SUCCESS) {
+            // Its document, end date and last logs are stored together with this status
+            return 0
+        }
+        // The workers can retry a failed task, which may then end well
+        return !knownStatus || isTaskRunning(knownStatus)
+            ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
+            : globalSettings.QUERY_POLL_INTERVAL_MS
+    }
+
     const {data: taskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
         variables: {task_id: currTaskId},
         skip: !currTaskId,
         context: taskRole ? {headers: {"x-hasura-role": taskRole}} : undefined,
-        pollInterval: globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+        pollInterval: getPollInterval(),
     })
 
     const task = taskData?.sequent_backend_tasks_execution[0]
 
+    useEffect(() => setKnownStatus(task?.execution_status), [task?.execution_status])
+
     if (!task) {
         return <CircularProgress />
     }
+    const taskName = task.type ? String(t(`tasksScreen.tasksExecution.${task.type}`)) : ""
     const isVoterInformationLetter = task.type === ETasksExecution.VOTER_INFORMATION_LETTER
     const voterInformationLetterDocumentId = task.annotations?.document_id
     const canAccessVoterInformationLetterDocument =
@@ -170,6 +187,15 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
                     />
                 </AccordionSummary>
                 <WizardStyles.AccordionDetails>
+                    {task.progress ? (
+                        <Box sx={{"marginBottom": "16px", "&:empty": {display: "none"}}}>
+                            <TaskProgressPanel
+                                status={task.execution_status}
+                                progress={task.progress}
+                                label={taskName}
+                            />
+                        </Box>
+                    ) : null}
                     <TableContainer component={Paper}>
                         <Table aria-label="task details table">
                             <TableBody>
@@ -177,9 +203,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
                                     <TableCell sx={{fontWeight: "500", width: "40%"}}>
                                         {t("tasksScreen.column.type")}
                                     </TableCell>
-                                    <TableCell>
-                                        {task?.type && t(`tasksScreen.tasksExecution.${task.type}`)}
-                                    </TableCell>
+                                    <TableCell>{taskName}</TableCell>
                                 </TableRow>
                                 <TableRow>
                                     <TableCell align="left" sx={{fontWeight: "500"}}>

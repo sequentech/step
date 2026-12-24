@@ -70,8 +70,8 @@ const meta = {
     argTypes: {configuration: {control: "inline-radio", options: Object.keys(PRIMARIES)}},
     parameters: {
         expectedFailure: {
-            reason: "White status chip labels lack contrast; the row's view action is an icon button without an accessible name.",
-            a11y: ["button-name", "color-contrast"],
+            reason: "White status chip labels lack contrast.",
+            a11y: ["color-contrast"],
         },
     },
     beforeEach: async ({args}) => {

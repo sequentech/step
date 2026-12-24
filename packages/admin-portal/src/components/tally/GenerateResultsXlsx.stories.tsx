@@ -138,7 +138,7 @@ export const StoredSpreadsheetIsDownloaded: Story = {
 }
 
 export const MissingSpreadsheetIsExported: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement}) => {
         await userEvent.click(within(canvasElement).getByRole("menuitem", {name: itemLabel}))
         await waitFor(() =>
@@ -166,7 +166,6 @@ export const MissingSpreadsheetIsExported: Story = {
 }
 
 export const ExportFailureMarksTheTaskFailed: Story = {
-    parameters: taskWidgetDefects("FAILED"),
     beforeEach: () => {
         exportFails = true
     },

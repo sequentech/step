@@ -6,7 +6,7 @@
 //! their receipt and the source of their signed electoral-log entry.
 
 use crate::postgres::audit_log_outbox::NewAuditLogEntry;
-use crate::postgres::tasks_execution::merge_task_execution_annotations;
+use crate::postgres::tasks_execution::{append_logs_sql, merge_task_execution_annotations};
 use crate::services::audit_log::{stage_entry, AuditActor};
 use crate::services::task_audit;
 use anyhow::{Context, Result};
@@ -192,11 +192,14 @@ pub async fn fail_import_task(
         .transpose()?;
     let changed = tx
         .execute(
-            "UPDATE sequent_backend.tasks_execution
-         SET execution_status = 'FAILED', end_at = now(), logs = $1,
-             annotations = COALESCE(annotations, '{}'::jsonb) || $2::jsonb
+            &format!(
+                "UPDATE sequent_backend.tasks_execution
+         SET execution_status = 'FAILED', end_at = now(), logs = {},
+             annotations = COALESCE(annotations, '{{}}'::jsonb) || $2::jsonb
          WHERE tenant_id = $3 AND id = $4 AND election_event_id IS NOT DISTINCT FROM $5
              AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS'",
+                append_logs_sql("$1")
+            ),
             &[
                 &logs,
                 &annotations,

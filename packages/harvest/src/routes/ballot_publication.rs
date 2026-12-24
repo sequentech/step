@@ -30,16 +30,18 @@ use windmill::{
         election_event::get_election_event_by_id,
     },
     services::ballot_styles::ballot_publication::{
-        get_ballot_publication_diff, prepare_ballot_publication,
-        publication_skipped_elections, update_publish_ballot,
-        BallotPublicationValidationError, PublicationDiff,
+        get_ballot_publication_diff, link_publication_to_task,
+        prepare_ballot_publication, publication_skipped_elections,
+        update_publish_ballot, BallotPublicationValidationError,
+        PublicationDiff,
     },
     services::ballot_styles::design_check::{
         review_publication_designs, DesignReview,
     },
     services::election_event_status::SkippedElection,
     services::signing::actions::configuration::{
-        cancel_for_new_publication, gate_publication,
+        cancel_for_new_publication, cancel_unpublishable_requests,
+        gate_publication,
     },
     services::signing::actions::design::{
         design_publish, gate_design_publication,
@@ -225,19 +227,29 @@ async fn generate_ballot_publication_response(
         .await
         .context("Failed to insert task execution record")
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
-    let task = match broker
-        .send_task(update_election_event_ballot_styles::new(
-            tenant_id.clone(),
-            input.election_event_id.clone(),
-            ballot_publication.id.clone(),
-            task_execution.clone(),
-        ))
-        .await
-    {
+    let linked = link_publication_to_task(
+        &hasura_transaction,
+        &ballot_publication,
+        &task_execution,
+    )
+    .await
+    .context("Failed to link the ballot publication to its task");
+    let sent = match linked {
+        Ok(()) => broker
+            .send_task(update_election_event_ballot_styles::new(
+                tenant_id.clone(),
+                input.election_event_id.clone(),
+                ballot_publication.id.clone(),
+                task_execution.clone(),
+            ))
+            .await
+            .context("Failed to enqueue ballot style generation"),
+        Err(error) => Err(error),
+    };
+    let task = match sent {
         Ok(task) => task,
-        Err(err) => {
-            let message =
-                format!("Failed to enqueue ballot style generation: {err}");
+        Err(error) => {
+            let message = format!("{error:#}");
             services
                 .ledger
                 .update_fail(&task_execution, &message)
@@ -546,15 +558,25 @@ pub async fn publish_ballot(
         )
         .await
         {
-            Ok(()) => {
-                windmill::services::scheduled_outcome::recompute_predictions(
-                    &hasura_transaction,
-                    &recompute_tenant_id,
-                    &input.election_event_id,
-                    &publisher,
-                )
-                .await
-            }
+            Ok(()) => match cancel_unpublishable_requests(
+                &hasura_transaction,
+                &recompute_tenant_id,
+                &input.election_event_id,
+                &publisher,
+            )
+            .await
+            {
+                Ok(_) => {
+                    windmill::services::scheduled_outcome::recompute_predictions(
+                        &hasura_transaction,
+                        &recompute_tenant_id,
+                        &input.election_event_id,
+                        &publisher,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         },
     };

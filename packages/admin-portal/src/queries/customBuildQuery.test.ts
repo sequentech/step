@@ -6,11 +6,13 @@ import {
     buildClientSchema,
     print,
     validate,
+    visit,
     type DocumentNode,
     type OperationDefinitionNode,
 } from "graphql"
 import {introspectSchema} from "ra-data-graphql/dist/cjs/introspection"
 import {customBuildQuery} from "./customBuildQuery"
+import {GET_TASK_BY_ID} from "./GetTaskById"
 import {electionSearchFilter} from "../services/ElectionSearch"
 import {ACTIVE_SCHEDULED_EVENTS} from "../services/ScheduledEvent"
 import {Order_By} from "@/gql/graphql"
@@ -61,6 +63,13 @@ beforeAll(async () => {
 // The builder logs each filter it drops.
 beforeEach(() => jest.spyOn(console, "log").mockImplementation(() => undefined))
 afterEach(() => jest.restoreAllMocks())
+
+/** The names of every field that a query reads. */
+const fieldsOf = (query: DocumentNode) => {
+    const fields: string[] = []
+    visit(query, {Field: ({name}) => void fields.push(name.value)})
+    return fields
+}
 
 const list = (resource: string, params: Params = {}) =>
     build("GET_LIST", resource, {
@@ -309,6 +318,19 @@ describe("task and application lists", () => {
             offset: 0,
             order_by: {start_at: "asc"},
         })
+    })
+
+    // A voter import keeps a count for every area in the annotations
+    it("doesn't read what a task keeps for its own screen, which does read it", () => {
+        const heavyFields = ["annotations", "labels", "logs"]
+        const listed = fieldsOf(list("sequent_backend_tasks_execution").query)
+        expect(listed).toEqual(
+            expect.arrayContaining(["id", "name", "start_at", "execution_status", "progress"])
+        )
+        expect(listed.filter((field) => heavyFields.includes(field))).toEqual([])
+        expect(fieldsOf(GET_TASK_BY_ID)).toEqual(expect.arrayContaining(["annotations", "logs"]))
+        // Another resource's list keeps them
+        expect(fieldsOf(list("sequent_backend_election").query)).toContain("annotations")
     })
 
     it("matches applicant data attributes, nested ones by dotted key, by containment", () => {

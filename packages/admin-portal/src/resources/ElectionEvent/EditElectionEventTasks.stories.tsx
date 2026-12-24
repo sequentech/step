@@ -56,8 +56,8 @@ const meta = {
     argTypes: {reads: {control: "inline-radio", options: ["records", "loading", "error"]}},
     parameters: {
         expectedFailure: {
-            reason: `The row's view action is an icon button without an accessible name. ${chipContrast}`,
-            a11y: ["button-name", "color-contrast"],
+            reason: chipContrast,
+            a11y: ["color-contrast"],
         },
     },
     beforeEach: async ({args}) => {

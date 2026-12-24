@@ -20,6 +20,7 @@ use crate::postgres::publication_files::{
     complete_ballot_publication_files, get_publication_elections, get_publication_event,
 };
 use crate::services::pg_lock::PgLock;
+use crate::services::task_progress::{format_amount, ProgressMessage, TaskProgressReporter};
 use anyhow::{bail, Context, Result};
 use aws_sdk_s3::primitives::ByteStream;
 use deadpool_postgres::{Pool, Transaction};
@@ -43,6 +44,9 @@ const STYLE_PAGE_SIZE: i64 = 64;
 /// publication (thousands of areas) is bound by this, not by bandwidth.
 const UPLOAD_CONCURRENCY: usize = 32;
 const VOTER_URL_LIFETIME: Duration = Duration::from_secs(300);
+/// Building the ballots takes the generation up to this percentage, and
+/// uploading them the rest.
+pub(crate) const BUILDING_END_PERCENTAGE: u8 = 30;
 
 pub struct PublicationData {
     pub(crate) event: Value,
@@ -160,9 +164,14 @@ pub(crate) fn share_event_presentation(
 async fn upload_batch(
     objects: &impl PublicationObjects,
     batch: Vec<(String, Value)>,
+    progress: &TaskProgressReporter,
 ) -> Result<()> {
     stream::iter(batch)
-        .map(|(key, value)| async move { objects.put_immutable_json(&key, &value).await })
+        .map(|(key, value)| async move {
+            objects.put_immutable_json(&key, &value).await?;
+            progress.advance(1);
+            anyhow::Ok(())
+        })
         .buffer_unordered(UPLOAD_CONCURRENCY)
         .try_collect::<Vec<_>>()
         .await?;
@@ -177,6 +186,7 @@ pub async fn prepare_publication_files(
     publication: &str,
     lease: &PgLock,
     data: PublicationData,
+    progress: &TaskProgressReporter,
 ) -> Result<()> {
     let tenant_id = Uuid::parse_str(tenant)?;
     let event_id = Uuid::parse_str(event)?;
@@ -196,6 +206,7 @@ pub async fn prepare_publication_files(
         },
         &root,
         data,
+        progress,
     )
     .await?;
     heartbeat(pool, lease).await?;
@@ -210,9 +221,30 @@ async fn write_publication_objects(
     storage: &impl PublicationStorage,
     root: &str,
     mut data: PublicationData,
+    progress: &TaskProgressReporter,
 ) -> Result<()> {
     styles.keep_alive().await?;
     let objects = storage.open().await?;
+    let ballots = u64::try_from(data.style_count)?;
+    // One object for each election, two for each ballot, and the event.
+    let files = data.elections.len() as u64 + 2 * ballots + 1;
+    progress.log(format!(
+        "Built {}",
+        format_amount(ballots, "ballot", "ballots")
+    ));
+    progress.phase(
+        ProgressMessage {
+            key: "ballotPublication.uploading",
+            text: "Uploading ballot files",
+            unit: "files",
+            log: format!(
+                "Uploading {}",
+                format_amount(files, "ballot file", "ballot files")
+            ),
+        },
+        BUILDING_END_PERCENTAGE..=100,
+        Some(files),
+    );
     for elections in data.elections.chunks(STYLE_PAGE_SIZE as usize) {
         styles.keep_alive().await?;
         let mut batch = Vec::new();
@@ -220,7 +252,7 @@ async fn write_publication_objects(
             let id = election["id"].as_str().context("Missing election id")?;
             batch.push((election_key(root, id), election.clone()));
         }
-        upload_batch(&objects, batch).await?;
+        upload_batch(&objects, batch, progress).await?;
     }
     let mut cursor: Option<Uuid> = None;
     let mut shared_presentation: Option<(String, Value)> = None;
@@ -244,7 +276,7 @@ async fn write_publication_objects(
             cursor = Some(id);
             styles_read += 1;
         }
-        upload_batch(&objects, batch).await?;
+        upload_batch(&objects, batch, progress).await?;
     }
     if styles_read != data.style_count {
         bail!("Ballot styles changed during publication upload");
@@ -253,7 +285,9 @@ async fn write_publication_objects(
         Value::String(shared_presentation.map(|(raw, _)| raw).unwrap_or_default());
     objects
         .put_immutable_json(&event_key(root), &data.event)
-        .await
+        .await?;
+    progress.advance(1);
+    Ok(())
 }
 
 /// Activates `root` unless the publication was removed, completed or taken

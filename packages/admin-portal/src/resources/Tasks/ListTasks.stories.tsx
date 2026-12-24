@@ -17,7 +17,12 @@ import {
     type RecordedDownload,
 } from "@/__stories__/downloads"
 import {ListTasks} from "./ListTasks"
-import {TASK_DOCUMENT_ID, TASK_ID, taskRecords} from "./__stories__/TasksFixture"
+import {
+    TASK_DOCUMENT_ID,
+    TASK_ID,
+    taskRecords,
+    taskRecordsInEveryProgressState,
+} from "./__stories__/TasksFixture"
 import {
     EStoryPermissions,
     readStoryGlobals,
@@ -27,6 +32,8 @@ import {
 interface Scenario {
     reads: ReadState
     empty: boolean
+    /** Shows a task in each state of the progress. */
+    everyProgress?: boolean
     /** Whether the event record has loaded. */
     withEvent: boolean
     /** Whether the export service is unreachable. */
@@ -60,14 +67,17 @@ const meta = {
     args: {reads: "records", empty: false, withEvent: true, exportFailure: false, onViewTask: fn()},
     argTypes: {reads: {control: "inline-radio", options: ["records", "loading", "error"]}},
     parameters: {
-        expectedFailure: {
-            reason: `The row's view action is an icon button without an accessible name. ${chipContrast}`,
-            a11y: ["button-name", "color-contrast"],
-        },
+        expectedFailure: {reason: chipContrast, a11y: ["color-contrast"]},
     },
     beforeEach: async ({args}) => {
         data = resourceBoundary(
-            {sequent_backend_tasks_execution: args.empty ? [] : taskRecords()},
+            {
+                sequent_backend_tasks_execution: args.empty
+                    ? []
+                    : args.everyProgress
+                      ? taskRecordsInEveryProgressState()
+                      : taskRecords(),
+            },
             {reads: args.reads}
         )
         graphql = graphqlBoundary(
@@ -116,6 +126,26 @@ export const Populated: Story = {
             permissions
         )
         expect(within(exportRow).queryAllByRole("button")).toHaveLength(canView ? 1 : 0)
+    },
+}
+
+/** Running, without a total, stalled, not reporting, failed and finished. */
+export const Progress: Story = {
+    args: {everyProgress: true},
+    play: async ({canvasElement}) => {
+        const progressbar = async (name: string) =>
+            within(await taskRow(canvasElement, name)).queryByRole("progressbar")
+        const running = await progressbar("Generate ballot publication")
+        expect(running).toHaveAttribute("aria-valuenow", "47")
+        expect(running).toHaveAttribute(
+            "aria-valuetext",
+            "47%, Uploading ballot files · 38,400 of 154,000"
+        )
+        expect(await progressbar("Audit electoral log")).not.toHaveAttribute("aria-valuenow")
+        expect(await progressbar("Stalled import")).toHaveAttribute("aria-valuenow", "30")
+        expect(await progressbar("Generate report")).toBeNull()
+        expect(await progressbar("Failed import")).toHaveAttribute("aria-valuenow", "62")
+        expect(await progressbar("Export voters")).toBeNull()
     },
 }
 

@@ -464,6 +464,7 @@ impl ResultsPublicationTasks for InMemoryResultsPublicationTasks {
             annotations: None,
             labels: None,
             logs: None,
+            progress: None,
             executed_by_user: executed_by_user.to_string(),
         };
         state.executions.push(execution.clone());

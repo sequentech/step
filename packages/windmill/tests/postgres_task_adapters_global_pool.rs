@@ -100,6 +100,7 @@ async fn fixture() -> &'static Pool {
             }
             assert_eq!(current_database(&hasura).await, database);
             assert_eq!(current_database(&keycloak).await, database);
+            publication_generation::object_store().await;
             pool
         })
         .await
@@ -303,6 +304,7 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 annotations: Some(json!({"kept": 1, "replaced": 1})),
                 labels: Some(json!({"origin": "admin"})),
                 logs: Some(logs()),
+                progress: None,
                 executed_by_user: "admin-user".into(),
             }
         );
@@ -321,6 +323,7 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "annotations": {"kept": 1, "replaced": 1},
                 "labels": {"origin": "admin"},
                 "logs": logs(),
+                "progress": null,
                 "executed_by_user": "admin-user",
                 "participation_authorization": null,
             })
@@ -419,7 +422,7 @@ fn insert_tasks_execution_rejects_an_invalid_election_event_id() {
 }
 
 #[test]
-fn update_task_execution_status_finishes_the_task_with_new_logs_and_merged_annotations() {
+fn update_task_execution_status_finishes_the_task_with_added_logs_and_merged_annotations() {
     run(async {
         let ids = ids!();
         let tenant = Tenant::new(ids.id(1)).await;
@@ -437,12 +440,16 @@ fn update_task_execution_status_finishes_the_task_with_new_logs_and_merged_annot
         .await
         .unwrap();
 
+        let all_logs = [logs(), finished_logs]
+            .iter()
+            .flat_map(|logs| logs.as_array().unwrap().clone())
+            .collect::<Value>();
         let row = stored(&task.id).await;
         assert_eq!(
             (&row["execution_status"], &row["logs"], &row["annotations"]),
             (
                 &json!("SUCCESS"),
-                &finished_logs,
+                &all_logs,
                 &json!({"kept": 1, "replaced": 2, "document_id": "document-1"})
             )
         );
@@ -475,7 +482,7 @@ fn update_task_execution_status_keeps_the_task_open_while_in_progress() {
 }
 
 #[test]
-fn update_task_execution_status_without_logs_clears_the_stored_logs() {
+fn update_task_execution_status_without_logs_keeps_the_stored_logs() {
     run(async {
         let ids = ids!();
         let tenant = Tenant::new(ids.id(1)).await;
@@ -496,7 +503,7 @@ fn update_task_execution_status_without_logs_clears_the_stored_logs() {
             (&row["execution_status"], &row["logs"], &row["annotations"]),
             (
                 &json!("FAILED"),
-                &Value::Null,
+                &logs(),
                 &json!({"kept": 1, "replaced": 1})
             )
         );
@@ -583,7 +590,7 @@ fn update_task_execution_status_if_in_progress_finishes_an_active_export() {
             (&row["execution_status"], &row["logs"], &row["annotations"]),
             (
                 &json!("SUCCESS"),
-                &Value::Null,
+                &logs(),
                 &json!({"kept": 1, "replaced": 1, "document_id": "document-1"})
             )
         );
@@ -766,3 +773,5 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
 
 #[path = "support/imported_account_mfa.rs"]
 mod imported_account_mfa;
+#[path = "support/publication_generation.rs"]
+mod publication_generation;

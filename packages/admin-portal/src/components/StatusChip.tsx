@@ -6,11 +6,12 @@ import React from "react"
 import {ITallyExecutionStatus} from "@/types/ceremonies"
 import {styled} from "@mui/material/styles"
 import {statusColor} from "@/resources/Tally/constants"
-import {Chip} from "@mui/material"
+import {Chip, ChipProps} from "@mui/material"
 import {theme} from "@sequentech/ui-essentials"
 
 interface TrusteeItemsProps {
     status: string
+    size?: ChipProps["size"]
 }
 
 const StyledChips = styled("div")`
@@ -22,11 +23,12 @@ const StyledChips = styled("div")`
 `
 
 export const StatusChip: React.FC<TrusteeItemsProps> = (props) => {
-    const {status} = props
+    const {status, size} = props
 
     return (
         <StyledChips>
             <Chip
+                size={size}
                 sx={{
                     backgroundColor: statusColor(props.status ?? ITallyExecutionStatus.STARTED),
                     color: theme.palette.background.default,

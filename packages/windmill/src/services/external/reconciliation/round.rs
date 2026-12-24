@@ -156,6 +156,7 @@ mod tests {
             annotations,
             labels: None,
             logs: None,
+            progress: None,
             executed_by_user: "user".to_string(),
         }
     }

@@ -34,7 +34,14 @@ jest.mock("react-admin", () => ({
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({t: (key: string) => key}),
 }))
-jest.mock("@sequentech/ui-core", () => ({}))
+jest.mock("@sequentech/ui-core", () =>
+    jest.requireActual("../../../../ui-core/src/types/CoreTypes")
+)
+jest.mock("@/hooks/useZonedFormat", () => ({useEventZonedFormat: () => ({format: String})}))
+jest.mock("@/resources/Tasks/ViewTask", () => ({ViewTask: () => null}))
+jest.mock("@/resources/Tasks/useTasksPermissions", () => ({
+    useTasksPermissions: () => ({canReadTasks: true}),
+}))
 jest.mock("@/lib/signing/localInitializeProfile.json", () => ({profile: "disabled"}))
 jest.mock("./usePublishPermissions", () => ({
     usePublishPermissions: () => mockPermissions,

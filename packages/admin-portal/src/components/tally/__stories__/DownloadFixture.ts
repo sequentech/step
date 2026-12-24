@@ -30,6 +30,7 @@ export function taskHandler(
                         start_at: FIXED_TIME,
                         end_at: status === "IN_PROGRESS" ? null : FIXED_TIME,
                         logs: [{created_date: FIXED_TIME, log_text: `${type} ${status}`}],
+                        progress: null,
                         annotations,
                         executed_by_user: "admin",
                     },
@@ -56,22 +57,13 @@ export const startedTask = (id: string, type: string) => ({
     type,
 })
 
-/**
- * Axe defects of the task widget that a started background task opens; the
- * status chip of a successful task also has white text below 4.5 contrast.
- */
-export const taskWidgetDefects = (status: "SUCCESS" | "FAILED") => ({
+/** The one axe defect of the widget a started task opens, once the task succeeds. */
+export const taskWidgetDefects = {
     expectedFailure: {
-        reason:
-            "The task widget's icon buttons have no accessible name and sit inside its accordion summary button" +
-            (status === "SUCCESS" ? "; its success chip has white text below 4.5 contrast." : "."),
-        a11y: [
-            "button-name",
-            ...(status === "SUCCESS" ? ["color-contrast"] : []),
-            "nested-interactive",
-        ],
+        reason: "The task widget's success chip has white text below 4.5 contrast.",
+        a11y: ["color-contrast"],
     },
-})
+}
 
 /**
  * The export menus stay mounted when closed and hide only when their exit

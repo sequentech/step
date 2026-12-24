@@ -401,3 +401,46 @@ impl Drop for ThrowawayDatabase {
         }
     }
 }
+
+/// Runs `test`, the calling test, again in a process of its own whose Hasura
+/// and Keycloak pools connect to one throwaway database, and expects it to
+/// pass. `true` in that process, where the test does its work: the pools of
+/// `get_hasura_pool` and `get_keycloak_pool` serve the whole process, so here
+/// they would reach the database that other tests share.
+#[cfg(test)]
+pub(crate) async fn has_own_database(test: &str) -> bool {
+    const CHILD: &str = "WINDMILL_OWN_DATABASE_TEST";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        return true;
+    }
+    let database = ThrowawayDatabase::create()
+        .await
+        .expect("a throwaway database");
+    let mut command = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([test, "--exact", "--include-ignored", "--nocapture"])
+        .env(CHILD, test)
+        .kill_on_drop(true);
+    for (key, _) in std::env::vars().filter(|(key, _)| key.starts_with("KEYCLOAK_DB__")) {
+        command.env_remove(key);
+    }
+    for (key, value) in std::env::vars() {
+        if let Some(setting) = key.strip_prefix("HASURA_DB__") {
+            command.env(format!("KEYCLOAK_DB__{setting}"), value);
+        }
+    }
+    command
+        .env("HASURA_DB__DBNAME", &database.name)
+        .env("KEYCLOAK_DB__DBNAME", &database.name);
+    let output = tokio::time::timeout(Duration::from_secs(300), command.output())
+        .await
+        .expect("the test takes too long")
+        .expect("the test's own process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}

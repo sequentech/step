@@ -11,6 +11,7 @@ use crate::services::electoral_log::{
 };
 use crate::services::import::rejection::reject;
 use crate::services::sql_utils::{escape_sql_identifier, escape_sql_literal};
+use crate::services::task_progress::{format_amount, ProgressMessage, TaskProgressReporter};
 use crate::services::voter_secret_attributes::{
     encrypt_attribute_values, get_secret_attribute_config,
 };
@@ -81,6 +82,11 @@ const RESERVED_COL_NAMES: [&str; 8] = [
     TENANT_ID_ATTR_NAME,
 ];
 const DEFAULT_GROUP_NAME: &str = "voter";
+/// Voters created with each query.
+const IMPORT_CHUNK_SIZE: usize = 5_000;
+/// Creating the voters takes the import up to this percentage. The rest is
+/// recording the import, which follows.
+const CREATING_END_PERCENTAGE: u8 = 95;
 static PBKDF2_ALGORITHM: pbkdf2::Algorithm = pbkdf2::PBKDF2_HMAC_SHA256;
 const CREDENTIAL_LEN: usize = digest::SHA256_OUTPUT_LEN;
 pub type Credential = [u8; CREDENTIAL_LEN];
@@ -807,7 +813,20 @@ impl ImportedUsersSummary {
     }
 }
 
-#[instrument(err, skip(hasura_transaction))]
+/// Voters in the file, without its header.
+fn count_voters(voters_file: &NamedTempFile, separator: u8) -> anyhow::Result<u64> {
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(separator)
+        .from_reader(voters_file.reopen()?);
+    let mut record = csv::ByteRecord::new();
+    let mut count = 0;
+    while reader.read_byte_record(&mut record)? {
+        count += 1;
+    }
+    Ok(count)
+}
+
+#[instrument(err, skip(hasura_transaction, progress))]
 pub async fn import_users_file(
     hasura_transaction: &Transaction<'_>,
     voters_file: &NamedTempFile,
@@ -818,6 +837,7 @@ pub async fn import_users_file(
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
     privileges: ImportUsersPrivileges,
+    progress: &TaskProgressReporter,
 ) -> Result<ImportedUsersSummary> {
     let mut keycloak_db_client = match get_keycloak_pool().await.get().await {
         Ok(client) => client,
@@ -988,7 +1008,7 @@ pub async fn import_users_file(
     let insert_user_query = match get_insert_user_query(
         tenant_id.clone(),
         realm_id,
-        voters_table,
+        voters_table.clone(),
         &voters_table_processed_columns_names,
         import_realm,
     ) {
@@ -1009,16 +1029,22 @@ pub async fn import_users_file(
         )));
     }
 
-    let sink = match keycloak_transaction.copy_in(copy_from_query.as_str()).await {
-        Ok(sink) => sink,
-        Err(err) => {
-            return Err(Error::String(format!(
-                "Error preparing COPY transaction: {err}"
-            )));
-        }
-    };
-    let writer = BinaryCopyInWriter::new(sink, &voters_table_processed_columns_types);
-    pin_mut!(writer);
+    // Known before starting, to show how far the import is. If the file can't be
+    // read, the import itself says why below.
+    let voter_count = count_voters(voters_file, separator).ok();
+    progress.phase(
+        ProgressMessage {
+            key: "importVoters.creating",
+            text: "Creating voters",
+            unit: "voters",
+            log: match voter_count {
+                Some(count) => format!("Creating {}", format_amount(count, "voter", "voters")),
+                None => "Creating voters".to_string(),
+            },
+        },
+        0..=CREATING_END_PERCENTAGE,
+        voter_count,
+    );
 
     // 1. Owned data is defined outside the loop because otherwise the
     //    lifetime wouldn't match the one required in the write() function
@@ -1036,37 +1062,53 @@ pub async fn import_users_file(
     let mut owned_data: Vec<String> = Vec::new();
     // 1-based and counting the header, so it matches what a spreadsheet shows.
     let mut row_number: usize = 1;
-    for result in rdr.records() {
-        row_number += 1;
-        let record = match result {
-            Ok(record) => record,
+    let mut records = rdr.records();
+    // Voters are created a chunk at a time, all in this transaction, so that
+    // the import advances steadily instead of ending in one very long query.
+    loop {
+        let mut chunk_rows = 0;
+        let sink = match keycloak_transaction.copy_in(copy_from_query.as_str()).await {
+            Ok(sink) => sink,
             Err(err) => {
-                let message = format!("Error reading CSV record: {err}");
-                return Err(Error::Anyhow(
-                    reject(
-                        VOTERS_FILE,
-                        import_problems::unreadable_row(row_number, &err),
-                    )
-                    .context(message),
-                ));
+                return Err(Error::String(format!(
+                    "Error preparing COPY transaction: {err}"
+                )));
             }
         };
-        owned_data.clear();
-        let user_id = Uuid::new_v4().to_string();
+        let writer = BinaryCopyInWriter::new(sink, &voters_table_processed_columns_types);
+        pin_mut!(writer);
 
-        let mut accepted_area_id: Option<String> = None;
-        let mut password_salt: Option<String> = None;
-        let mut hashed_password: Option<String> = None;
-        let mut num_of_iterations = *PBKDF2_ITERATIONS;
-        let mut password: Option<String> = None;
-        for (data, column_name) in record.iter().zip(voters_table_input_columns_names.iter()) {
-            ensure_cell_allowed(column_name, data, &tenant_id, &privileges, row_number)?;
-            let cell = input_cell(column_name);
-            // Not a temp table column: see `get_copy_from_query()`.
-            if cell == InputCell::Participation {
-                continue;
-            }
-            let mut processed_data = match column_name.as_str() {
+        for result in records.by_ref().take(IMPORT_CHUNK_SIZE) {
+            row_number += 1;
+            let record = match result {
+                Ok(record) => record,
+                Err(err) => {
+                    let message = format!("Error reading CSV record: {err}");
+                    return Err(Error::Anyhow(
+                        reject(
+                            VOTERS_FILE,
+                            import_problems::unreadable_row(row_number, &err),
+                        )
+                        .context(message),
+                    ));
+                }
+            };
+            owned_data.clear();
+            let user_id = Uuid::new_v4().to_string();
+
+            let mut accepted_area_id: Option<String> = None;
+            let mut password_salt: Option<String> = None;
+            let mut hashed_password: Option<String> = None;
+            let mut num_of_iterations = *PBKDF2_ITERATIONS;
+            let mut password: Option<String> = None;
+            for (data, column_name) in record.iter().zip(voters_table_input_columns_names.iter()) {
+                ensure_cell_allowed(column_name, data, &tenant_id, &privileges, row_number)?;
+                let cell = input_cell(column_name);
+                // Not a temp table column: see `get_copy_from_query()`.
+                if cell == InputCell::Participation {
+                    continue;
+                }
+                let mut processed_data = match column_name.as_str() {
                     column_name if column_name == AREA_ID_ATTR_NAME && !is_admin => {
                         match areas_map
                             .as_ref()
@@ -1107,99 +1149,125 @@ pub async fn import_users_file(
                     column_name if column_name == EMAIL_VERIFIED_COL_NAME => data.to_lowercase(),
                     _ => data.to_string(),
                 };
-            processed_data = stage_cell(column_name, processed_data);
+                processed_data = stage_cell(column_name, processed_data);
 
-            if column_name == AREA_ID_ATTR_NAME && !is_admin {
-                accepted_area_id = Some(processed_data.clone());
-            }
-
-            if secret_names.contains(column_name) && !processed_data.is_empty() {
-                let event_id = election_event_id.as_deref().ok_or_else(|| {
-                    anyhow!("Encrypted voter attributes require an election event")
-                })?;
-                let values = processed_data
-                    .split(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>();
-                processed_data =
-                    encrypt_attribute_values(&tenant_id, event_id, &user_id, column_name, &values)
-                        .await?
-                        .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR);
-            }
-
-            match cell {
-                InputCell::Password => password = Some(data.to_string()),
-                InputCell::Iterations => {
-                    num_of_iterations = match data.parse::<u32>() {
-                        Ok(value) => NonZeroU32::new(value).unwrap_or(*PBKDF2_ITERATIONS),
-                        Err(_) => *PBKDF2_ITERATIONS,
-                    };
+                if column_name == AREA_ID_ATTR_NAME && !is_admin {
+                    accepted_area_id = Some(processed_data.clone());
                 }
-                InputCell::Salt => password_salt = Some(data.to_string()),
-                InputCell::HashedPassword => hashed_password = Some(data.to_string()),
-                InputCell::Staged => owned_data.push(processed_data),
-                InputCell::Participation => {}
+
+                if secret_names.contains(column_name) && !processed_data.is_empty() {
+                    let event_id = election_event_id.as_deref().ok_or_else(|| {
+                        anyhow!("Encrypted voter attributes require an election event")
+                    })?;
+                    let values = processed_data
+                        .split(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>();
+                    processed_data = encrypt_attribute_values(
+                        &tenant_id,
+                        event_id,
+                        &user_id,
+                        column_name,
+                        &values,
+                    )
+                    .await?
+                    .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR);
+                }
+
+                match cell {
+                    InputCell::Password => password = Some(data.to_string()),
+                    InputCell::Iterations => {
+                        num_of_iterations = match data.parse::<u32>() {
+                            Ok(value) => NonZeroU32::new(value).unwrap_or(*PBKDF2_ITERATIONS),
+                            Err(_) => *PBKDF2_ITERATIONS,
+                        };
+                    }
+                    InputCell::Salt => password_salt = Some(data.to_string()),
+                    InputCell::HashedPassword => hashed_password = Some(data.to_string()),
+                    InputCell::Staged => owned_data.push(processed_data),
+                    InputCell::Participation => {}
+                }
             }
+
+            if let Some(some_password) = password {
+                let mut salt_bytes: Credential = Default::default();
+                thread_rng().fill(&mut salt_bytes);
+
+                password_salt = Some(BASE64_STANDARD.encode(salt_bytes));
+                hashed_password = Some(
+                    hash_password(&some_password, &salt_bytes)
+                        .with_context(|| "Error generating hashed password")?,
+                );
+            }
+
+            if voters_table_processed_columns_names
+                .iter()
+                .any(|s| s == HASHED_PASSWORD_COL_NAME)
+            {
+                owned_data.push(password_salt.ok_or_else(|| anyhow!("Password salt empty"))?);
+                owned_data.push(hashed_password.ok_or_else(|| anyhow!("Hashed password empty"))?);
+                owned_data.push(num_of_iterations.get().to_string());
+            }
+
+            if !voters_table_input_columns_names
+                .iter()
+                .any(|s| s == USERNAME_COL_NAME)
+            {
+                let username = Uuid::new_v4().to_string();
+                owned_data.push(username);
+            }
+
+            owned_data.push(user_id);
+
+            // Values go in by position: a row of any other length would put them
+            // under the wrong columns.
+            if owned_data.len() != voters_table_processed_columns_names.len() {
+                return Err(Error::String(format!(
+                    "Row {row_number}: {} values for {} voter table columns",
+                    owned_data.len(),
+                    voters_table_processed_columns_names.len()
+                )));
+            }
+
+            let row: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_data
+                .iter()
+                .map(|data| data as &(dyn tokio_postgres::types::ToSql + Sync))
+                .collect();
+
+            summary.accept(accepted_area_id.as_deref(), &area_names);
+
+            if let Err(err) = writer.as_mut().write(row.as_slice()).await {
+                return Err(Error::String(format!(
+                    "Error writing to COPY IN transaction: {err}"
+                )));
+            }
+            chunk_rows += 1;
+            progress.advance(1);
         }
 
-        if let Some(some_password) = password {
-            let mut salt_bytes: Credential = Default::default();
-            thread_rng().fill(&mut salt_bytes);
-
-            password_salt = Some(BASE64_STANDARD.encode(salt_bytes));
-            hashed_password = Some(
-                hash_password(&some_password, &salt_bytes)
-                    .with_context(|| "Error generating hashed password")?,
-            );
-        }
-
-        if voters_table_processed_columns_names
-            .iter()
-            .any(|s| s == HASHED_PASSWORD_COL_NAME)
-        {
-            owned_data.push(password_salt.ok_or_else(|| anyhow!("Password salt empty"))?);
-            owned_data.push(hashed_password.ok_or_else(|| anyhow!("Hashed password empty"))?);
-            owned_data.push(num_of_iterations.get().to_string());
-        }
-
-        if !voters_table_input_columns_names
-            .iter()
-            .any(|s| s == USERNAME_COL_NAME)
-        {
-            let username = Uuid::new_v4().to_string();
-            owned_data.push(username);
-        }
-
-        owned_data.push(user_id);
-
-        // Values go in by position: a row of any other length would put them
-        // under the wrong columns.
-        if owned_data.len() != voters_table_processed_columns_names.len() {
+        if let Err(err) = writer.finish().await {
             return Err(Error::String(format!(
-                "Row {row_number}: {} values for {} voter table columns",
-                owned_data.len(),
-                voters_table_processed_columns_names.len()
+                "Error finishing COPY IN transaction: {err}"
             )));
         }
 
-        let row: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_data
-            .iter()
-            .map(|data| data as &(dyn tokio_postgres::types::ToSql + Sync))
-            .collect();
+        let num_rows = keycloak_transaction
+            .execute(insert_user_query.as_str(), &[])
+            .await
+            .map_err(|err| anyhow!("Error executing INSERT USER transaction: {err}"))?;
 
-        summary.accept(accepted_area_id.as_deref(), &area_names);
+        info!("num_rows = {num_rows}");
 
-        if let Err(err) = writer.as_mut().write(row.as_slice()).await {
-            return Err(Error::String(format!(
-                "Error writing to COPY IN transaction: {err}"
-            )));
+        if chunk_rows < IMPORT_CHUNK_SIZE {
+            break;
         }
-    }
-
-    if let Err(err) = writer.finish().await {
-        return Err(Error::String(format!(
-            "Error finishing COPY IN transaction: {err}"
-        )));
+        keycloak_transaction
+            .batch_execute(&format!(
+                "TRUNCATE {};",
+                escape_sql_identifier(&voters_table)
+            ))
+            .await
+            .context("Error emptying the temporary voters table")?;
     }
 
     // Warn rather than refuse: the limit applies per contest area, and this file
@@ -1212,13 +1280,6 @@ pub async fn import_users_file(
              a contest area the tally will refuse to count them."
         );
     }
-
-    let num_rows = keycloak_transaction
-        .execute(insert_user_query.as_str(), &[])
-        .await
-        .map_err(|err| anyhow!("Error executing INSERT USER transaction: {err}"))?;
-
-    info!("num_rows = {num_rows}");
 
     if let Err(err) = keycloak_transaction.commit().await {
         return Err(Error::String(format!(
@@ -1965,6 +2026,128 @@ mod tests {
                 (TENANT_ID_ATTR_NAME.to_string(), vec![TENANT_ID.to_string()]),
             ]);
             assert_eq!(stored.get(&voter[0]), Some(&expected), "{}", voter[0]);
+        }
+        Ok(())
+    }
+
+    /// The tables of Keycloak that the import reads and writes.
+    const KEYCLOAK_TABLES: &str = "
+        CREATE TABLE realm(id varchar(36) PRIMARY KEY, name varchar(255), duplicate_emails_allowed boolean NOT NULL DEFAULT false);
+        CREATE TABLE user_entity(id varchar(36) PRIMARY KEY, email varchar(255), email_constraint varchar(255), email_verified boolean NOT NULL DEFAULT false, enabled boolean NOT NULL DEFAULT false, first_name varchar(255), last_name varchar(255), realm_id varchar(255), username varchar(255), created_timestamp bigint, not_before integer NOT NULL DEFAULT 0, UNIQUE (realm_id, email_constraint), UNIQUE (realm_id, username));
+        CREATE TABLE user_attribute(name varchar(255) NOT NULL, value varchar(255), user_id varchar(36) NOT NULL REFERENCES user_entity(id), id varchar(36) PRIMARY KEY);
+        CREATE TABLE credential(id varchar(36) PRIMARY KEY, type varchar(255), user_id varchar(36) REFERENCES user_entity(id), created_date bigint, user_label varchar(255), secret_data text, credential_data text, priority integer);
+        CREATE TABLE keycloak_group(id varchar(36) PRIMARY KEY, name varchar(255), realm_id varchar(36));
+        CREATE TABLE user_group_membership(group_id varchar(36) NOT NULL, user_id varchar(36) NOT NULL REFERENCES user_entity(id), membership_type varchar(255) NOT NULL, PRIMARY KEY (group_id, user_id));
+        CREATE TABLE required_action_provider(id varchar(36) PRIMARY KEY, alias varchar(255), realm_id varchar(36), enabled boolean NOT NULL DEFAULT false);
+        CREATE TABLE user_required_action(user_id varchar(36) NOT NULL REFERENCES user_entity(id), required_action varchar(255) NOT NULL, PRIMARY KEY (required_action, user_id));";
+
+    #[tokio::test]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
+    async fn voters_are_created_in_chunks_or_not_at_all() -> Result<()> {
+        use crate::services::database::has_own_database;
+        use std::io::Write;
+
+        if !has_own_database(
+            "services::import::import_users::tests::voters_are_created_in_chunks_or_not_at_all",
+        )
+        .await
+        {
+            return Ok(());
+        }
+
+        let keycloak = get_keycloak_pool().await.get().await.context("Keycloak")?;
+        keycloak.batch_execute(KEYCLOAK_TABLES).await?;
+        keycloak
+            .execute(
+                "INSERT INTO realm(id, name) VALUES ($1, $2)",
+                &[&REALM_ID, &get_tenant_realm(TENANT_ID)],
+            )
+            .await?;
+        keycloak
+            .execute(
+                "INSERT INTO keycloak_group(id, name, realm_id) VALUES ('group', 'voter', $1)",
+                &[&REALM_ID],
+            )
+            .await?;
+        let mut hasura = get_hasura_pool().await.get().await.context("Hasura")?;
+        let hasura_transaction = hasura.transaction().await?;
+
+        // Two full chunks, one that ends exactly at the limit, and a short one.
+        for (extra, duplicate) in [(0, false), (7, false), (7, true)] {
+            keycloak
+                .batch_execute("TRUNCATE user_entity CASCADE")
+                .await?;
+            let voters = 2 * IMPORT_CHUNK_SIZE + extra;
+            let mut file = NamedTempFile::new().context("file")?;
+            writeln!(file, "username,email,member-number").context("header")?;
+            for voter in 0..voters {
+                // The same username, in the first chunk and in the last one.
+                let name = if duplicate && voter == voters - 1 {
+                    0
+                } else {
+                    voter
+                };
+                writeln!(file, "Voter{name},v{voter}@example.com,{voter}|M{voter}")
+                    .context("row")?;
+            }
+            file.flush().context("flush")?;
+            assert_eq!(count_voters(&file, b',')?, voters as u64);
+
+            let (progress, current) = TaskProgressReporter::in_memory();
+            let result = import_users_file(
+                &hasura_transaction,
+                &NamedTempFile::from_parts(file.reopen().context("open")?, file.into_temp_path()),
+                b',',
+                None,
+                TENANT_ID.to_string(),
+                true,
+                false,
+                None,
+                ImportUsersPrivileges::default(),
+                &progress,
+            )
+            .await;
+            let count = |query: &'static str| {
+                let keycloak = &keycloak;
+                async move {
+                    keycloak
+                        .query_one(query, &[])
+                        .await
+                        .map(|row| row.get::<_, i64>(0) as usize)
+                }
+            };
+            if duplicate {
+                assert!(result.is_err());
+                assert_eq!(count("SELECT count(*) FROM user_entity").await?, 0);
+                continue;
+            }
+            assert_eq!(result?.accepted_count, voters as u64);
+            assert_eq!(count("SELECT count(*) FROM user_entity").await?, voters);
+            assert_eq!(
+                count("SELECT count(DISTINCT user_id) FROM user_group_membership").await?,
+                voters
+            );
+            // Both values of the attribute, and the tenant, of each voter.
+            assert_eq!(
+                count(
+                    "SELECT count(*) FROM user_attribute a JOIN user_entity u ON u.id = a.user_id
+                     WHERE (a.name = 'member-number' AND u.username IN ('voter' || a.value, 'voter' || substr(a.value, 2)))
+                        OR a.name = 'tenant-id'"
+                )
+                .await?,
+                3 * voters
+            );
+            let (stored, lines) = current();
+            let stored = stored.expect("progress");
+            assert_eq!(stored.percentage, Some(CREATING_END_PERCENTAGE));
+            assert_eq!(stored.done, Some(voters as u64));
+            assert_eq!(
+                lines,
+                [format!(
+                    "Creating {}",
+                    format_amount(voters as u64, "voter", "voters")
+                )]
+            );
         }
         Ok(())
     }

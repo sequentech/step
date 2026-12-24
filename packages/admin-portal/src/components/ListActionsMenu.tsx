@@ -49,7 +49,7 @@ export const ListActionsMenu: React.FC<ListActionsMenuProps> = (props) => {
     }
 
     const filteredActions = actions.filter(
-        (action) => !action.showAction || (record?.id && action.showAction(record?.id))
+        (action) => !action.showAction || (record?.id && action.showAction(record.id, record))
     )
 
     const handleClickAction = (action: Action) => {

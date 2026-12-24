@@ -151,9 +151,9 @@ function ballotBox(portal: AdminPortal) {
     return state
 }
 
-/** Row actions are unnamed icon buttons; their tooltip label sits on an aria-hidden icon. */
+/** Row actions are icon buttons named by their label. */
 const rowAction = (row: Locator, label: string) =>
-    row.locator(`button:has(svg[aria-label="${label}"])`)
+    row.getByRole("button", {name: label, exact: true})
 
 async function replace(input: Locator, value: string) {
     await input.fill("")

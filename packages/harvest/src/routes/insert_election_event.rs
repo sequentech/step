@@ -529,6 +529,7 @@ mod tests {
             annotations: None,
             labels: None,
             logs: None,
+            progress: None,
             executed_by_user: "admin".to_string(),
         }
     }

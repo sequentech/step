@@ -241,6 +241,45 @@ async fn generation_rejected_by_the_broker_fails_its_task_and_rolls_back() {
 }
 
 #[rocket::async_test]
+async fn generation_that_cannot_link_its_task_fails_it_and_queues_nothing() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.election(&services.hasura).await;
+    // Only this event's publications refuse the annotation with the task.
+    let name = format!("refuse_{}", uuid::Uuid::new_v4().simple());
+    services
+        .hasura
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'forced link failure'; END $$;
+             CREATE TRIGGER {name} BEFORE UPDATE OF annotations
+             ON sequent_backend.ballot_publication FOR EACH ROW
+             WHEN (NEW.election_event_id = '{}') EXECUTE FUNCTION {name}()",
+            event.election_event_id
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        json(generate(&client, &event).await).await,
+        failure("Could not generate the ballot publication.")
+    );
+    let tasks = services.ledger.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].execution_status, "FAILED");
+    let logs = tasks[0].logs.as_ref().unwrap().to_string();
+    assert!(
+        logs.contains("Failed to link the ballot publication to its task"),
+        "{logs}"
+    );
+    assert!(services.tasks.sent().is_empty());
+    assert!(publication_rows(&services, &event).await.is_empty());
+}
+
+#[rocket::async_test]
 async fn generation_stops_before_writing_when_the_task_queues_are_unreachable()
 {
     let services = Services::on_test_database()

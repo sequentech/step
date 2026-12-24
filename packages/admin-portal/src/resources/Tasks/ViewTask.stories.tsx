@@ -17,7 +17,7 @@ import {
     type RecordedDownload,
 } from "@/__stories__/downloads"
 import {ViewTask} from "./ViewTask"
-import {TASK_DOCUMENT_ID, TASK_ID, taskRecord} from "./__stories__/TasksFixture"
+import {TASK_DOCUMENT_ID, TASK_ID, UPLOADING_PROGRESS, taskRecord} from "./__stories__/TasksFixture"
 import {pending} from "../../../../ui-essentials/.storybook/screens"
 import {formatZoned} from "@/lib/timezones/zonedFormat"
 
@@ -29,6 +29,8 @@ interface Scenario {
     type: ETasksExecution
     status: ETaskExecutionStatus
     isModal: boolean
+    /** Whether the task reports its progress. */
+    withProgress?: boolean
     /** Whether the task query answers. */
     loaded: boolean
     /** Whether the document password service answers. */
@@ -79,7 +81,17 @@ const meta = {
                         ? {
                               data: {
                                   sequent_backend_tasks_execution: [
-                                      taskRecord({type: args.type, execution_status: args.status}),
+                                      taskRecord({
+                                          type: args.type,
+                                          execution_status: args.status,
+                                          ...(args.withProgress && {
+                                              end_at: null,
+                                              progress: {
+                                                  ...UPLOADING_PROGRESS,
+                                                  updated_at: new Date().toISOString(),
+                                              },
+                                          }),
+                                      }),
                                   ],
                               },
                           }
@@ -152,6 +164,20 @@ export const DownloadTheResult: Story = {
             expect(downloads).toEqual([{name: "voters.csv", href: documentUrl(TASK_DOCUMENT_ID)}])
         )
         expect(boundary.calls.map(({name}) => name)).not.toContain("GetDocumentPassword")
+    },
+}
+
+export const RunningTaskShowsItsProgress: Story = {
+    args: {
+        type: ETasksExecution.GENERATE_BALLOT_PUBLICATION,
+        status: ETaskExecutionStatus.IN_PROGRESS,
+        withProgress: true,
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "47")
+        await expect(canvas.getByText("Uploading ballot files")).toBeVisible()
+        await expect(canvas.getByText("38,400 of 154,000 files")).toBeVisible()
     },
 }
 

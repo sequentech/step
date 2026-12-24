@@ -49,15 +49,12 @@ const headingOrder = {
     a11y: ["heading-order"],
 }
 
-/** The task widget's defects on top of the heading order. */
-const withTaskWidget = (status: "SUCCESS" | "FAILED") => {
-    const {expectedFailure} = taskWidgetDefects(status)
-    return {
-        expectedFailure: {
-            reason: `${headingOrder.reason} ${expectedFailure.reason}`,
-            a11y: [...headingOrder.a11y, ...expectedFailure.a11y],
-        },
-    }
+/** The defect of a finished task's widget, on top of the heading order. */
+const withTaskWidget = {
+    expectedFailure: {
+        reason: `${headingOrder.reason} ${taskWidgetDefects.expectedFailure.reason}`,
+        a11y: [...headingOrder.a11y, ...taskWidgetDefects.expectedFailure.a11y],
+    },
 }
 
 const meta = {
@@ -169,7 +166,7 @@ export const Populated: Story = {
 }
 
 export const BackUpTheTenant: Story = {
-    parameters: withTaskWidget("SUCCESS"),
+    parameters: withTaskWidget,
     play: async ({canvasElement}) => {
         await userEvent.click(backupButton(canvasElement))
         await waitFor(() =>
@@ -189,7 +186,6 @@ export const BackUpTheTenant: Story = {
 
 export const BackupFailure: Story = {
     args: {failure: true},
-    parameters: withTaskWidget("FAILED"),
     play: async ({canvasElement}) => {
         await userEvent.click(backupButton(canvasElement))
         await expect(await within(document.body).findByText("FAILED")).toBeVisible()
@@ -228,7 +224,7 @@ async function restoreFromAFile(canvasElement: HTMLElement) {
 }
 
 export const RestoreTheTenant: Story = {
-    parameters: withTaskWidget("SUCCESS"),
+    parameters: withTaskWidget,
     play: async ({canvasElement}) => {
         await restoreFromAFile(canvasElement)
         await waitFor(() =>
@@ -254,7 +250,6 @@ export const RestoreTheTenant: Story = {
 
 export const RestoreFailure: Story = {
     args: {failure: true},
-    parameters: withTaskWidget("FAILED"),
     play: async ({canvasElement}) => {
         await restoreFromAFile(canvasElement)
         await expect(await within(document.body).findByText("FAILED")).toBeVisible()

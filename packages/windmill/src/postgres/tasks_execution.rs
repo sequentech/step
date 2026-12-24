@@ -8,7 +8,10 @@ use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::{
     ceremonies::Log,
-    hasura::{core::TasksExecution, extra::TasksExecutionStatus},
+    hasura::{
+        core::TasksExecution,
+        extra::{TaskProgress, TasksExecutionStatus},
+    },
 };
 use serde_json::value::Value;
 use std::collections::HashMap;
@@ -38,6 +41,13 @@ impl TryFrom<Row> for TasksExecutionWrapper {
             annotations: item.try_get("annotations")?,
             labels: item.try_get("labels")?,
             logs: item.try_get("logs")?,
+            // Informative only: a missing column or a value of a newer server
+            // must not make the task unreadable.
+            progress: item
+                .try_get::<_, Option<Value>>("progress")
+                .ok()
+                .flatten()
+                .and_then(|progress| serde_json::from_value(progress).ok()),
             executed_by_user: item.try_get::<_, String>("executed_by_user")?.to_string(),
         }))
     }
@@ -148,6 +158,79 @@ pub async fn insert_tasks_execution_with_participation(
     Ok(task_execution)
 }
 
+/// SQL value of `logs` plus the lines of the JSON array in `param` that are not
+/// there yet. The status writes get the whole log as the task remembers it, but
+/// the row may have more lines, added by the task's progress reporter.
+pub(crate) fn append_logs_sql(param: &str) -> String {
+    // The column is json, which has none of the operators used here.
+    let stored =
+        "(CASE WHEN jsonb_typeof(logs::jsonb) = 'array' THEN logs::jsonb ELSE '[]'::jsonb END)";
+    format!(
+        r#"{stored} || COALESCE((
+                    SELECT jsonb_agg(line ORDER BY position)
+                    FROM jsonb_array_elements(COALESCE({param}::jsonb, '[]'::jsonb))
+                        WITH ORDINALITY AS new_logs(line, position)
+                    WHERE NOT {stored} @> jsonb_build_array(line)
+                ), '[]'::jsonb)"#
+    )
+}
+
+/// Store the progress of a running task and add `new_logs` to its logs.
+///
+/// Returns whether it was stored. It isn't once the task has its final status,
+/// nor while another transaction holds the task's row: this never waits for a
+/// lock, the caller can store its newer progress later. The percentage never
+/// goes back.
+pub async fn update_task_progress(
+    db_client: &DbClient,
+    tenant_id: &str,
+    task_execution_id: &str,
+    progress: &TaskProgress,
+    new_logs: &[Log],
+) -> Result<bool> {
+    let query = format!(
+        r#"
+            UPDATE sequent_backend.tasks_execution
+            SET
+                progress = CASE
+                    WHEN jsonb_typeof(progress -> 'percentage') = 'number'
+                        AND (progress ->> 'percentage')::numeric > ($1::jsonb ->> 'percentage')::numeric
+                    THEN jsonb_set($1::jsonb, '{{percentage}}', progress -> 'percentage')
+                    ELSE $1::jsonb
+                END,
+                logs = {}
+            WHERE id = (
+                SELECT id
+                FROM sequent_backend.tasks_execution
+                WHERE
+                    id = $3 AND
+                    tenant_id = $4 AND
+                    execution_status = 'IN_PROGRESS'
+                FOR NO KEY UPDATE SKIP LOCKED
+            )
+            AND tenant_id = $4
+            AND execution_status = 'IN_PROGRESS';
+        "#,
+        append_logs_sql("$2")
+    );
+    let updated_rows = db_client
+        .execute(
+            &query,
+            &[
+                &serde_json::to_value(progress)?,
+                &serde_json::to_value(new_logs)?,
+                &parse_uuid_v4(task_execution_id)?,
+                &parse_uuid_v4(tenant_id)?,
+            ],
+        )
+        .await
+        .context("Failed to update the task progress")?;
+
+    Ok(updated_rows == 1)
+}
+
+/// Set the status of a task, merge `annotations` into its own, and add the
+/// lines of `new_logs` that it doesn't have yet.
 pub async fn update_task_execution_status(
     tenant_id: &str,
     task_execution_id: &str,
@@ -167,22 +250,23 @@ pub async fn update_task_execution_status(
     let tenant_uuid = parse_uuid_v4(tenant_id).context("Failed to parse tenant_id as UUID")?;
 
     let statement = db_client
-        .prepare(
+        .prepare(&format!(
             r#"
             UPDATE sequent_backend.tasks_execution
-            SET 
+            SET
                 execution_status = $1,
-                logs = $2,
+                logs = {},
                 end_at = CASE
                     WHEN $1 != 'IN_PROGRESS' THEN now()
                     ELSE end_at
                 END,
-                    annotations = COALESCE(annotations, '{}'::jsonb) || $3::jsonb
+                annotations = COALESCE(annotations, '{{}}'::jsonb) || $3::jsonb
             WHERE
                 id = $4 AND
                 tenant_id = $5;
             "#,
-        )
+            append_logs_sql("$2")
+        ))
         .await
         .context("Failed to prepare SQL statement")?;
 
@@ -224,21 +308,22 @@ pub async fn update_task_execution_status_if_in_progress(
     let tenant_uuid = parse_uuid_v4(tenant_id).context("Failed to parse tenant_id as UUID")?;
 
     let statement = db_client
-        .prepare(
+        .prepare(&format!(
             r#"
             UPDATE sequent_backend.tasks_execution
             SET
                 execution_status = $1,
-                logs = $2,
+                logs = {},
                 end_at = now(),
                 annotations = CASE WHEN $3::jsonb IS NULL THEN annotations
-                                   ELSE COALESCE(annotations, '{}'::jsonb) || $3::jsonb END
+                                   ELSE COALESCE(annotations, '{{}}'::jsonb) || $3::jsonb END
             WHERE
                 id = $4 AND
                 tenant_id = $5 AND
                 execution_status = 'IN_PROGRESS';
             "#,
-        )
+            append_logs_sql("$2")
+        ))
         .await
         .context("Failed to prepare conditional task update")?;
 
@@ -537,4 +622,208 @@ pub async fn get_tasks_by_annotation(
                 .map(|wrapper: TasksExecutionWrapper| wrapper.0)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::database::has_own_database;
+    use crate::services::serialize_tasks_logs::append_general_log;
+    use crate::services::tasks_execution::{
+        post, update, update_complete, update_export_complete, update_fail,
+    };
+    use crate::types::tasks::ETasksExecution;
+    use serde_json::json;
+    use std::time::Duration;
+
+    const UP: &str = include_str!(
+        "../../../../hasura/migrations/backend-db/1798070000000_tasks_execution_progress/up.sql"
+    );
+    const DOWN: &str = include_str!(
+        "../../../../hasura/migrations/backend-db/1798070000000_tasks_execution_progress/down.sql"
+    );
+
+    /// The table as it was before the migration, with a task written by an
+    /// older server, and the migration on top.
+    async fn migrated_database() -> Result<DbClient> {
+        let mut db = get_hasura_pool().await.get().await?;
+        db.batch_execute(
+            "CREATE SCHEMA sequent_backend;
+            CREATE TABLE sequent_backend.tasks_execution(id uuid NOT NULL DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid, name text NOT NULL, type text NOT NULL, execution_status text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), start_at timestamptz NOT NULL DEFAULT now(), end_at timestamptz, annotations jsonb, labels jsonb, logs json, executed_by_user text NOT NULL, participation_authorization jsonb, PRIMARY KEY (tenant_id, id));
+            INSERT INTO sequent_backend.tasks_execution(tenant_id,name,type,execution_status,executed_by_user) VALUES (gen_random_uuid(),'Old','EXPORT_VOTERS','SUCCESS','admin');",
+        )
+        .await?;
+        let old: TasksExecutionWrapper = db
+            .query_one("SELECT * FROM sequent_backend.tasks_execution", &[])
+            .await?
+            .try_into()?;
+        assert_eq!(old.0.progress, None, "readable before the migration");
+        for migration in [UP, UP, DOWN, DOWN, UP] {
+            let tx = db.transaction().await?;
+            tx.batch_execute(migration).await?;
+            tx.commit().await?;
+        }
+        let old = get_task_by_id(&old.0.id).await?;
+        assert_eq!(old.progress, None);
+        Ok(db)
+    }
+
+    async fn new_task() -> Result<TasksExecution> {
+        let tenant_id = Uuid::new_v4().to_string();
+        post(&tenant_id, None, ETasksExecution::IMPORT_USERS, "admin").await
+    }
+
+    fn log_lines(task: &TasksExecution) -> Vec<String> {
+        let logs: Vec<Log> = serde_json::from_value(task.logs.clone().unwrap()).unwrap();
+        logs.into_iter().map(|log| log.log_text).collect()
+    }
+
+    fn line(log_text: &str) -> Log {
+        append_general_log(&None, log_text).remove(0)
+    }
+
+    fn at(percentage: Option<u8>, done: u64) -> TaskProgress {
+        TaskProgress {
+            percentage,
+            done: Some(done),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
+    async fn progress_is_stored_only_while_the_task_runs() -> Result<()> {
+        if !has_own_database(
+            "postgres::tasks_execution::tests::progress_is_stored_only_while_the_task_runs",
+        )
+        .await
+        {
+            return Ok(());
+        }
+        let db = migrated_database().await?;
+        let task = new_task().await?;
+        let (tenant, id) = (&task.tenant_id, &task.id);
+        let stored = |progress: TaskProgress| {
+            let db = &db;
+            async move { update_task_progress(db, tenant, id, &progress, &[]).await }
+        };
+
+        assert!(stored(at(Some(40), 4)).await?);
+        assert!(stored(at(Some(30), 5)).await?);
+        let progress = get_task_by_id(id).await?.progress.unwrap();
+        assert_eq!(progress, at(Some(40), 5), "the percentage never goes back");
+        assert!(stored(at(None, 6)).await?);
+        assert_eq!(get_task_by_id(id).await?.progress, Some(at(None, 6)));
+        assert!(stored(at(Some(47), 7)).await?);
+
+        // Another tenant can't write it.
+        let other = Uuid::new_v4().to_string();
+        assert!(!update_task_progress(&db, &other, id, &at(Some(50), 9), &[]).await?);
+
+        // It doesn't wait for a transaction that holds the row.
+        let mut holder = get_hasura_pool().await.get().await?;
+        let tx = holder.transaction().await?;
+        merge_task_execution_annotations(&tx, tenant, id, &json!({"kept": true})).await?;
+        let blocked = tokio::time::timeout(Duration::from_secs(2), stored(at(Some(60), 9)));
+        assert!(!blocked.await??);
+        tx.commit().await?;
+
+        // The last progress stays when the task fails, and nothing follows.
+        update_fail(&task, "no space left").await?;
+        assert!(!stored(at(Some(90), 9)).await?);
+        let failed = get_task_by_id(id).await?;
+        assert_eq!(failed.execution_status, "FAILED");
+        assert_eq!(failed.progress, Some(at(Some(47), 7)));
+        assert_eq!(failed.annotations.unwrap()["kept"], true);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
+    async fn a_status_write_adds_its_lines_to_the_logs() -> Result<()> {
+        if !has_own_database(
+            "postgres::tasks_execution::tests::a_status_write_adds_its_lines_to_the_logs",
+        )
+        .await
+        {
+            return Ok(());
+        }
+        let db = migrated_database().await?;
+        let progress = at(Some(1), 1);
+        let phases = [line("Building ballots"), line("Uploading ballots")];
+
+        // The task in memory only knows about its first line.
+        for outcome in ["complete", "export", "fail"] {
+            let task = new_task().await?;
+            assert!(
+                update_task_progress(&db, &task.tenant_id, &task.id, &progress, &phases).await?
+            );
+            // A write whose answer was lost is repeated.
+            assert!(
+                update_task_progress(&db, &task.tenant_id, &task.id, &progress, &phases).await?
+            );
+            let last = match outcome {
+                "complete" => {
+                    update_complete(&task, None).await?;
+                    "Task completed successfully"
+                }
+                "export" => {
+                    update_export_complete(&task, "document".into()).await?;
+                    "Task completed successfully"
+                }
+                _ => {
+                    update_fail(&task, "no space left").await?;
+                    "Error: no space left"
+                }
+            };
+            assert_eq!(
+                log_lines(&get_task_by_id(&task.id).await?),
+                [
+                    "Task started",
+                    "Building ballots",
+                    "Uploading ballots",
+                    last
+                ]
+            );
+        }
+
+        // Tasks that write their whole log at each step keep one of each line.
+        let mut task = new_task().await?;
+        for step in ["Step one", "Step two"] {
+            let logs = serde_json::to_value(append_general_log(&task.logs, step))?;
+            task.logs = Some(logs.clone());
+            update(
+                &task.tenant_id,
+                &task.id,
+                TasksExecutionStatus::IN_PROGRESS,
+                logs,
+                None,
+            )
+            .await?;
+        }
+        update_complete(&task, None).await?;
+        assert_eq!(
+            log_lines(&get_task_by_id(&task.id).await?),
+            [
+                "Task started",
+                "Step one",
+                "Step two",
+                "Task completed successfully"
+            ]
+        );
+
+        // Logs that were never written don't lose the new ones.
+        let task = new_task().await?;
+        db.execute(
+            "UPDATE sequent_backend.tasks_execution SET logs = NULL WHERE id = $1",
+            &[&parse_uuid_v4(&task.id)?],
+        )
+        .await?;
+        update_complete(&task, None).await?;
+        assert_eq!(
+            log_lines(&get_task_by_id(&task.id).await?),
+            ["Task started", "Task completed successfully"]
+        );
+        Ok(())
+    }
 }

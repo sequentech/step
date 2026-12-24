@@ -44,7 +44,9 @@ jest.mock("react-admin", () => ({
     Button: ({label, children, ...props}: any) =>
         require("react").createElement("button", props, label, children),
 }))
-jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT})}))
+jest.mock("react-i18next", () => ({
+    useTranslation: () => ({t: mockT, i18n: {language: "en"}}),
+}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
@@ -54,15 +56,14 @@ jest.mock("@/providers/AuthContextProvider", () => ({
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_POLL_INTERVAL_MS: 100},
+        globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 100},
     }),
 }))
 jest.mock("@/lib/helpers", () => ({convertToNumber: () => undefined}))
 jest.mock("@sequentech/ui-core", () => ({
-    ETaskExecutionStatus: {SUCCESS: "SUCCESS", FAILED: "FAILED"},
-    EVotingStatus: {NOT_STARTED: "NOT_STARTED"},
-    EInitializationScope: {POST_AND_COUNTRY: "post-and-country"},
-    EInitializeReportPolicy: {REQUIRED: "required"},
+    ...jest.requireActual("../../../../ui-core/src/types/CoreTypes"),
+    ...jest.requireActual("../../../../ui-core/src/types/ElectionPresentation"),
+    ...jest.requireActual("../../../../ui-core/src/types/ElectionEventPresentation"),
 }))
 jest.mock("./PublishList", () => ({
     PublishList: ({onGenerate}: {onGenerate: () => void}) =>
@@ -75,6 +76,7 @@ jest.mock("./usePublishPermissions", () => ({
 }))
 // CI runs tests before the workspace UI package is built.
 jest.mock("@sequentech/ui-essentials", () => ({Dialog: () => null}), {virtual: true})
+jest.mock("@/resources/Tasks/ViewTask", () => ({ViewTask: () => "Task details"}))
 jest.mock("./EditPreview", () => ({EditPreview: () => null}))
 jest.mock("./FiredTransitions", () => ({FiredTransitions: () => null}))
 jest.mock("./SkippedElectionsAlert", () => ({
@@ -82,6 +84,7 @@ jest.mock("./SkippedElectionsAlert", () => ({
     SkippedElectionsAlert: () => null,
 }))
 jest.mock("./InitializationCountryDialog", () => ({InitializationCountryDialog: () => null}))
+jest.mock("@/hooks/useZonedFormat", () => ({useEventZonedFormat: () => ({format: String})}))
 jest.mock("@/hooks/useSignedAction", () => ({useSignedAction: () => () => false}))
 jest.mock("@/components/FormDialog", () => ({__esModule: true, default: () => null}))
 

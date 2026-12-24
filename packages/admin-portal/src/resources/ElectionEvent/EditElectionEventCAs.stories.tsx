@@ -369,19 +369,10 @@ export const DeleteTheSelection: Story = {
     },
 }
 
-const exportDefects = widgetDefects(
-    "button-name",
-    "nested-interactive",
-    "aria-progressbar-name",
-    "color-contrast"
-)
+const exportDefects = widgetDefects("color-contrast")
 
 export const ExportAll: Story = {
-    parameters: defects(exportDefects.expectedFailure.reason, [
-        "nested-interactive",
-        "aria-progressbar-name",
-        "color-contrast",
-    ]),
+    parameters: defects(exportDefects.expectedFailure.reason, ["color-contrast"]),
     play: async ({canvasElement}) => {
         await rootRow(canvasElement)
         await userEvent.click(await shownButton(canvasElement, i18n.t("common.label.export")))
@@ -406,11 +397,7 @@ export const ExportAll: Story = {
 }
 
 export const ExportTheSelection: Story = {
-    parameters: defects(exportDefects.expectedFailure.reason, [
-        "nested-interactive",
-        "aria-progressbar-name",
-        "color-contrast",
-    ]),
+    parameters: defects(exportDefects.expectedFailure.reason, ["color-contrast"]),
     play: async ({canvasElement}) => {
         await selectRoot(canvasElement)
         await userEvent.click(await shownButton(canvasElement, i18n.t("common.label.export")))

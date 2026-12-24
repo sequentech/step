@@ -50,18 +50,11 @@ const ALL_ROLES = [
     IPermissions.TALLY_SHEET_IMPORT_VIEW,
 ]
 
-const actionDefects = {
-    reason:
-        "The version actions and the import links are icon buttons named only by a " +
-        "tooltip on their hidden icon.",
-    a11y: ["button-name"],
-}
-
 const listDefects = {
     expectedFailure: {
         reason:
-            actionDefects.reason +
-            " The source file tooltip labels the span around its button, which has no role.",
+            "The source file tooltip labels the span around its button, which has no role; " +
+            "the button itself has no name.",
         a11y: ["aria-prohibited-attr", "button-name"],
     },
 }
@@ -212,7 +205,7 @@ export const DownloadTheSourceFile: Story = {
 
 export const WithoutImportPermission: Story = {
     args: {roles: [IPermissions.TALLY_SHEET_VIEW, IPermissions.TALLY_SHEET_REVIEW]},
-    parameters: {widgets: ["ImportedVersionSource"], expectedFailure: actionDefects},
+    parameters: {widgets: ["ImportedVersionSource"], expectedFailure: null},
     play: async ({canvasElement}) => {
         const latest = within(await versionRow(canvasElement, 3))
         expect(latest.queryByText(/Import status/)).toBeNull()
@@ -224,7 +217,7 @@ export const WithoutImportPermission: Story = {
 
 export const ReadOnly: Story = {
     args: {roles: [IPermissions.TALLY_SHEET_VIEW]},
-    parameters: {widgets: ["ImportedVersionSource"], expectedFailure: actionDefects},
+    parameters: {widgets: ["ImportedVersionSource"], expectedFailure: null},
     play: async ({canvasElement}) => {
         const latest = await versionRow(canvasElement, 3)
         await expect(action(latest, "Show")).toBeVisible()

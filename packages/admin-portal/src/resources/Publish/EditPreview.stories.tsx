@@ -169,7 +169,7 @@ export const Populated: Story = {
 }
 
 export const OpenAPreview: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement, args}) => {
         const canvas = await chooseNorth(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: "Preview"}))
@@ -186,7 +186,7 @@ export const OpenAPreview: Story = {
 }
 
 export const CopyThePreviewLink: Story = {
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement, args}) => {
         const canvas = await chooseNorth(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: "Copy link"}))
@@ -199,7 +199,7 @@ export const CopyThePreviewLink: Story = {
 
 export const CopyDenied: Story = {
     args: {clipboard: "denied"},
-    parameters: taskWidgetDefects("SUCCESS"),
+    parameters: taskWidgetDefects,
     play: async ({canvasElement, args}) => {
         const canvas = await chooseNorth(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: "Copy link"}))
@@ -210,7 +210,6 @@ export const CopyDenied: Story = {
 
 export const PreparationFails: Story = {
     args: {preparationFails: true},
-    parameters: taskWidgetDefects("FAILED"),
     play: async ({canvasElement, args}) => {
         const canvas = await chooseNorth(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: "Preview"}))
@@ -223,7 +222,6 @@ export const PreparationFails: Story = {
 
 export const PreviewTaskFails: Story = {
     args: {task: "FAILED"},
-    parameters: taskWidgetDefects("FAILED"),
     play: async ({canvasElement, args}) => {
         const canvas = await chooseNorth(canvasElement)
         await userEvent.click(canvas.getByRole("button", {name: "Preview"}))

@@ -58,14 +58,11 @@ const gridDefects = {
     a11y: ["aria-prohibited-attr", "button-name", "label"],
 }
 
-const withTaskWidget = (status: "SUCCESS" | "FAILED") => {
-    const {expectedFailure} = taskWidgetDefects(status)
-    return {
-        expectedFailure: {
-            reason: `${gridDefects.reason} ${expectedFailure.reason}`,
-            a11y: Array.from(new Set([...gridDefects.a11y, ...expectedFailure.a11y])),
-        },
-    }
+const withTaskWidget = {
+    expectedFailure: {
+        reason: `${gridDefects.reason} ${taskWidgetDefects.expectedFailure.reason}`,
+        a11y: [...gridDefects.a11y, ...taskWidgetDefects.expectedFailure.a11y],
+    },
 }
 
 const OPEN_DRAWER = {
@@ -288,7 +285,7 @@ async function confirmExport(canvasElement: HTMLElement) {
 }
 
 export const ExportTheTemplates: Story = {
-    parameters: withTaskWidget("SUCCESS"),
+    parameters: withTaskWidget,
     play: async ({canvasElement}) => {
         await confirmExport(canvasElement)
         await waitFor(() =>
@@ -307,7 +304,6 @@ export const ExportTheTemplates: Story = {
 
 export const ExportFailure: Story = {
     args: {failure: true},
-    parameters: withTaskWidget("FAILED"),
     play: async ({canvasElement}) => {
         await confirmExport(canvasElement)
         await expect(await within(document.body).findByText("FAILED")).toBeVisible()
@@ -333,7 +329,7 @@ async function importAFile(canvasElement: HTMLElement) {
 }
 
 export const ImportTemplates: Story = {
-    parameters: withTaskWidget("SUCCESS"),
+    parameters: withTaskWidget,
     play: async ({canvasElement}) => {
         await importAFile(canvasElement)
         await waitFor(() =>
@@ -353,7 +349,6 @@ export const ImportTemplates: Story = {
 
 export const ImportFailure: Story = {
     args: {failure: true},
-    parameters: withTaskWidget("FAILED"),
     play: async ({canvasElement}) => {
         await importAFile(canvasElement)
         await expect(await within(document.body).findByText("FAILED")).toBeVisible()

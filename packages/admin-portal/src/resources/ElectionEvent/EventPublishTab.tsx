@@ -18,7 +18,7 @@ const Publish = lazy(() =>
 export const PublishTab: React.FC<{showList?: string}> = ({showList}) => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const eventActions = useMemo(
-        () => (record ? <LockdownNowButton event={record} locked={false} /> : null),
+        () => (record ? <LockdownNowButton event={record} locked={false} iconOnly /> : null),
         [record]
     )
     return (

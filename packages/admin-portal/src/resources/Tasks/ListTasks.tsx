@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {ReactElement, useEffect, useState} from "react"
+import React, {ReactElement, useContext, useState} from "react"
 import {
     List,
     TextInput,
@@ -12,11 +12,18 @@ import {
     Identifier,
 } from "react-admin"
 import {useTranslation} from "react-i18next"
-import {ExportTasksExecutionMutation, Sequent_Backend_Election_Event} from "@/gql/graphql"
+import {
+    ExportTasksExecutionMutation,
+    Sequent_Backend_Election_Event,
+    Sequent_Backend_Tasks_Execution,
+} from "@/gql/graphql"
 import {Visibility} from "@mui/icons-material"
 import {Action, ActionsColumn} from "@/components/ActionButons"
 import {ListActions} from "@/components/ListActions"
 import {StatusChip} from "@/components/StatusChip"
+import {TaskProgressCell} from "@/components/TaskProgress"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {isTaskRunning} from "@/services/taskProgress"
 import {useMutation} from "@apollo/client"
 import {EXPORT_TASKS_EXECUTION} from "@/queries/ExportTasksExecution"
 import {FormStyles} from "@/components/styles/FormStyles"
@@ -36,6 +43,7 @@ export interface ListTasksProps {
 export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRecord}) => {
     const notify = useNotify()
     const {t} = useTranslation()
+    const {globalSettings} = useContext(SettingsContext)
     const [openExport, setOpenExport] = useState(false)
     const [exporting, setExporting] = useState(false)
 
@@ -69,6 +77,7 @@ export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRe
     const actions: Action[] = [
         {
             icon: <Visibility />,
+            label: String(t("tasksScreen.widget.viewTask")),
             action: onViewTask,
             showAction: () => canReadTasks,
         },
@@ -130,6 +139,13 @@ export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRe
                 resource="sequent_backend_tasks_execution"
                 filters={filters}
                 filter={{election_event_id: electionEventRecord?.id || undefined}}
+                queryOptions={{
+                    // A running task changes quickly; new ones can start at any time
+                    refetchInterval: (query) =>
+                        query.state.data?.data?.some((task) => isTaskRunning(task.execution_status))
+                            ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
+                            : globalSettings.QUERY_POLL_INTERVAL_MS,
+                }}
                 storeKey={false}
                 sort={{field: "start_at", order: "DESC"}}
                 perPage={10}
@@ -152,6 +168,16 @@ export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRe
                     <FunctionField
                         label={String(t("tasksScreen.column.execution_status"))}
                         render={(record: any) => <StatusChip status={record.execution_status} />}
+                    />
+                    <FunctionField<Sequent_Backend_Tasks_Execution>
+                        label={String(t("tasksScreen.column.progress"))}
+                        render={(task) => (
+                            <TaskProgressCell
+                                status={task.execution_status}
+                                progress={task.progress}
+                                label={task.name}
+                            />
+                        )}
                     />
                     <ActionsColumn actions={actions} label={String(t("common.label.actions"))} />
                 </DatagridConfigurable>
