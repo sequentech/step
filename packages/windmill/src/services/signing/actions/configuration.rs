@@ -35,7 +35,8 @@ use crate::postgres::signing_actions::{
 };
 use crate::postgres::template::get_template_by_alias;
 use crate::services::ballot_styles::ballot_publication::{
-    get_ballot_publication_diff, update_publish_ballot, BallotPublicationValidationError,
+    ensure_no_newer_publication_is_published, get_ballot_publication_diff, update_publish_ballot,
+    BallotPublicationValidationError,
 };
 use crate::services::scheduled_outcome::{
     lifecycle_snapshot, post_channels_of, PublicationLifecycle,
@@ -444,6 +445,18 @@ pub async fn gate_publication(
                     "Only a generated, current ballot publication can be published.",
                 ));
             }
+            // Nobody is asked to sign a publication that would then be refused.
+            ensure_no_newer_publication_is_published(hasura_transaction, &publication)
+                .await
+                .map_err(
+                    |error| match error.downcast::<BallotPublicationValidationError>() {
+                        Ok(refusal) => SigningError::invalid(
+                            crate::services::signing::InvalidReason::Transition,
+                            refusal.reasons.join("\n"),
+                        ),
+                        Err(error) => SigningError::from(error),
+                    },
+                )?;
             let subject = configuration_subject(
                 hasura_transaction,
                 tenant_id,
