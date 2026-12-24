@@ -367,7 +367,7 @@ pub async fn get_upload_url(
 
 /// Downloads one object into a temporary file so downstream code can work with
 /// a filesystem path instead of holding the full payload in memory.
-#[instrument(err, skip_all)]
+#[instrument(err(Debug), skip_all)]
 pub async fn get_object_into_temp_file(
     s3_bucket: &str,
     key: &str,
