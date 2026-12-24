@@ -627,6 +627,7 @@ pub async fn get_tasks_by_annotation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::database::has_own_database;
     use crate::services::serialize_tasks_logs::append_general_log;
     use crate::services::tasks_execution::{
         post, update, update_complete, update_export_complete, update_fail,
@@ -647,7 +648,7 @@ mod tests {
     async fn migrated_database() -> Result<DbClient> {
         let mut db = get_hasura_pool().await.get().await?;
         db.batch_execute(
-            "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+            "CREATE SCHEMA sequent_backend;
             CREATE TABLE sequent_backend.tasks_execution(id uuid NOT NULL DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid, name text NOT NULL, type text NOT NULL, execution_status text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), start_at timestamptz NOT NULL DEFAULT now(), end_at timestamptz, annotations jsonb, labels jsonb, logs json, executed_by_user text NOT NULL, participation_authorization jsonb, PRIMARY KEY (tenant_id, id));
             INSERT INTO sequent_backend.tasks_execution(tenant_id,name,type,execution_status,executed_by_user) VALUES (gen_random_uuid(),'Old','EXPORT_VOTERS','SUCCESS','admin');",
         )
@@ -690,8 +691,15 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn progress_is_stored_only_while_the_task_runs() -> Result<()> {
+        if !has_own_database(
+            "postgres::tasks_execution::tests::progress_is_stored_only_while_the_task_runs",
+        )
+        .await
+        {
+            return Ok(());
+        }
         let db = migrated_database().await?;
         let task = new_task().await?;
         let (tenant, id) = (&task.tenant_id, &task.id);
@@ -731,8 +739,15 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn a_status_write_adds_its_lines_to_the_logs() -> Result<()> {
+        if !has_own_database(
+            "postgres::tasks_execution::tests::a_status_write_adds_its_lines_to_the_logs",
+        )
+        .await
+        {
+            return Ok(());
+        }
         let db = migrated_database().await?;
         let progress = at(Some(1), 1);
         let phases = [line("Building ballots"), line("Uploading ballots")];

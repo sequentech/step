@@ -649,12 +649,12 @@ mod tests {
         ensure_no_newer_publication_is_published, get_ballot_publication_diff,
         BallotPublicationValidationError,
     };
-    use deadpool_postgres::{Manager, Pool};
+    use crate::services::database::ThrowawayDatabase;
     use serde_json::json;
     use std::collections::{BTreeSet, HashMap};
 
     struct Fixture {
-        pool: Pool,
+        database: ThrowawayDatabase,
         tenant: Uuid,
         event: Uuid,
         elections: [Uuid; 3],
@@ -663,21 +663,19 @@ mod tests {
 
     impl Fixture {
         async fn new() -> Result<Self> {
-            let config =
-                std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
-            let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
-                .max_size(1)
-                .build()?;
-            pool.get()
+            let database = ThrowawayDatabase::create().await?;
+            database
+                .pool
+                .get()
                 .await?
                 .batch_execute(
-                    "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+                    "CREATE SCHEMA sequent_backend;
                     CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
                     CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz, created_at timestamptz, last_updated_at timestamptz, labels jsonb, annotations jsonb, ballot_eml text, ballot_signature bytea, status text);",
                 )
                 .await?;
             Ok(Self {
-                pool,
+                database,
                 tenant: Uuid::new_v4(),
                 event: Uuid::new_v4(),
                 elections: [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()],
@@ -700,7 +698,7 @@ mod tests {
                 .iter()
                 .map(|index| self.elections[*index])
                 .collect();
-            let db = self.pool.get().await?;
+            let db = self.database.pool.get().await?;
             db.execute(
                 "INSERT INTO sequent_backend.ballot_publication(id,tenant_id,election_event_id,election_id,election_ids,is_generated,created_at)
                  VALUES ($1,$2,$3,$4,$5,true,'2026-12-01T00:00:00Z'::timestamptz + make_interval(mins => $6))",
@@ -723,7 +721,7 @@ mod tests {
         async fn publish(&self, name: &str) -> Result<()> {
             let id = self.publications[name].to_string();
             let (tenant, event) = (self.tenant.to_string(), self.event.to_string());
-            let mut db = self.pool.get().await?;
+            let mut db = self.database.pool.get().await?;
             let tx = db.transaction().await?;
             let publication = get_ballot_publication_by_id(&tx, &tenant, &event, &id)
                 .await?
@@ -758,7 +756,7 @@ mod tests {
 
         /// As left by servers that didn't retire older waiting publications.
         async fn restore_retired(&self) -> Result<()> {
-            let db = self.pool.get().await?;
+            let db = self.database.pool.get().await?;
             db.batch_execute("UPDATE sequent_backend.ballot_publication SET deleted_at = NULL")
                 .await?;
             Ok(())
@@ -766,7 +764,7 @@ mod tests {
 
         /// The publication that the review compares this one with.
         async fn compared_with(&self, name: &str) -> Result<Option<&'static str>> {
-            let mut db = self.pool.get().await?;
+            let mut db = self.database.pool.get().await?;
             let tx = db.transaction().await?;
             let diff = get_ballot_publication_diff(
                 &tx,
@@ -787,6 +785,7 @@ mod tests {
 
         async fn retired(&self, name: &str) -> Result<bool> {
             Ok(self
+                .database
                 .pool
                 .get()
                 .await?
@@ -801,6 +800,7 @@ mod tests {
         /// Elections with an available ballot style in this publication.
         async fn styles(&self, name: &str) -> Result<BTreeSet<usize>> {
             Ok(self
+                .database
                 .pool
                 .get()
                 .await?
@@ -816,7 +816,7 @@ mod tests {
 
         /// How many ballot styles a voter of each election gets.
         async fn voter_ballots(&self) -> Result<Vec<i64>> {
-            let db = self.pool.get().await?;
+            let db = self.database.pool.get().await?;
             let mut ballots = Vec::new();
             for election in &self.elections {
                 ballots.push(
@@ -835,7 +835,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn publishing_keeps_newer_waiting_publications() -> Result<()> {
         let mut event = Fixture::new().await?;
         event.generate("published", 0, None, &[0, 1, 2]).await?;
@@ -866,7 +866,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn publishing_one_election_never_leaves_it_without_ballots() -> Result<()> {
         let mut event = Fixture::new().await?;
         event.generate("event draft", 0, None, &[0, 1, 2]).await?;
@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn a_publication_older_than_a_published_one_is_refused() -> Result<()> {
         let mut event = Fixture::new().await?;
         event.generate("event draft", 0, None, &[0, 1]).await?;
@@ -927,7 +927,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn an_older_publication_without_a_list_of_elections_is_refused() -> Result<()> {
         for missing in ["'{}'", "NULL"] {
             let mut event = Fixture::new().await?;
@@ -935,7 +935,7 @@ mod tests {
             event.generate("same election", 1, Some(0), &[]).await?;
             event.generate("other election", 2, Some(1), &[]).await?;
             event.generate("newer", 3, Some(0), &[0]).await?;
-            let db = event.pool.get().await?;
+            let db = event.database.pool.get().await?;
             db.batch_execute(&format!(
                 "UPDATE sequent_backend.ballot_publication SET election_ids = {missing} WHERE cardinality(election_ids) = 0"
             ))
@@ -953,7 +953,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn an_older_event_publication_keeps_the_ballots_of_a_later_election() -> Result<()> {
         let mut event = Fixture::new().await?;
         event.generate("event", 0, None, &[0, 1]).await?;
@@ -976,7 +976,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn the_review_compares_with_what_voters_have() -> Result<()> {
         for election in [None, Some(0)] {
             let mut event = Fixture::new().await?;
@@ -984,7 +984,7 @@ mod tests {
             assert_eq!(event.compared_with("live").await?, None);
             event.publish("live").await?;
             // Before the next ones were created, as in a real event.
-            let db = event.pool.get().await?;
+            let db = event.database.pool.get().await?;
             db.batch_execute(
                 "UPDATE sequent_backend.ballot_publication SET published_at = created_at",
             )
@@ -1007,13 +1007,13 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn annotations_are_merged() -> Result<()> {
         let mut event = Fixture::new().await?;
         event.generate("publication", 0, None, &[0]).await?;
         let id = event.publications["publication"].to_string();
         let (tenant, event_id) = (event.tenant.to_string(), event.event.to_string());
-        let mut db = event.pool.get().await?;
+        let mut db = event.database.pool.get().await?;
         let tx = db.transaction().await?;
         for annotations in [
             json!({"task_execution_id": "first", "kept": 1}),

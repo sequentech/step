@@ -100,6 +100,7 @@ async fn fixture() -> &'static Pool {
             }
             assert_eq!(current_database(&hasura).await, database);
             assert_eq!(current_database(&keycloak).await, database);
+            publication_generation::object_store().await;
             pool
         })
         .await
@@ -772,3 +773,5 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
 
 #[path = "support/imported_account_mfa.rs"]
 mod imported_account_mfa;
+#[path = "support/publication_generation.rs"]
+mod publication_generation;

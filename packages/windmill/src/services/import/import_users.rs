@@ -2032,7 +2032,6 @@ mod tests {
 
     /// The tables of Keycloak that the import reads and writes.
     const KEYCLOAK_TABLES: &str = "
-        DROP TABLE IF EXISTS realm, user_entity, user_attribute, credential, keycloak_group, user_group_membership, required_action_provider, user_required_action;
         CREATE TABLE realm(id varchar(36) PRIMARY KEY, name varchar(255), duplicate_emails_allowed boolean NOT NULL DEFAULT false);
         CREATE TABLE user_entity(id varchar(36) PRIMARY KEY, email varchar(255), email_constraint varchar(255), email_verified boolean NOT NULL DEFAULT false, enabled boolean NOT NULL DEFAULT false, first_name varchar(255), last_name varchar(255), realm_id varchar(255), username varchar(255), created_timestamp bigint, not_before integer NOT NULL DEFAULT 0, UNIQUE (realm_id, email_constraint), UNIQUE (realm_id, username));
         CREATE TABLE user_attribute(name varchar(255) NOT NULL, value varchar(255), user_id varchar(36) NOT NULL REFERENCES user_entity(id), id varchar(36) PRIMARY KEY);
@@ -2043,9 +2042,18 @@ mod tests {
         CREATE TABLE user_required_action(user_id varchar(36) NOT NULL REFERENCES user_entity(id), required_action varchar(255) NOT NULL, PRIMARY KEY (required_action, user_id));";
 
     #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[ignore = "requires a PostgreSQL server at HASURA_DB__*, for a throwaway database"]
     async fn voters_are_created_in_chunks_or_not_at_all() -> Result<()> {
+        use crate::services::database::has_own_database;
         use std::io::Write;
+
+        if !has_own_database(
+            "services::import::import_users::tests::voters_are_created_in_chunks_or_not_at_all",
+        )
+        .await
+        {
+            return Ok(());
+        }
 
         let keycloak = get_keycloak_pool().await.get().await.context("Keycloak")?;
         keycloak.batch_execute(KEYCLOAK_TABLES).await?;
