@@ -23451,6 +23451,9 @@ type tasks_execution {
     path: String
   ): json
   name: String!
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress(
     """JSON select path"""
     path: String
@@ -23483,6 +23486,9 @@ type tasks_execution_aggregate_fields {
 input tasks_execution_append_input {
   annotations: jsonb
   labels: jsonb
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: jsonb
 }
 
@@ -23527,6 +23533,9 @@ delete the field or element with specified path (for JSON arrays, negative integ
 input tasks_execution_delete_at_path_input {
   annotations: [String!]
   labels: [String!]
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: [String!]
 }
 
@@ -23536,6 +23545,9 @@ delete the array element with specified index (negative integers count from the 
 input tasks_execution_delete_elem_input {
   annotations: Int
   labels: Int
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: Int
 }
 
@@ -23545,6 +23557,9 @@ delete key/value pair or string element. key/value pairs are matched based on th
 input tasks_execution_delete_key_input {
   annotations: String
   labels: String
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: String
 }
 
@@ -23563,6 +23578,9 @@ input tasks_execution_insert_input {
   labels: jsonb
   logs: json
   name: String
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: jsonb
   start_at: timestamptz
   tenant: tenant_obj_rel_insert_input
@@ -23649,6 +23667,9 @@ input tasks_execution_pk_columns_input {
 input tasks_execution_prepend_input {
   annotations: jsonb
   labels: jsonb
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: jsonb
 }
 
@@ -23700,6 +23721,9 @@ input tasks_execution_set_input {
   labels: jsonb
   logs: json
   name: String
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: jsonb
   start_at: timestamptz
   tenant_id: uuid
@@ -23728,6 +23752,9 @@ input tasks_execution_stream_cursor_value_input {
   labels: jsonb
   logs: json
   name: String
+  """
+  Live progress of the running task: percentage, message, unit, done, total and updated_at. Null if the task does not report it.
+  """
   progress: jsonb
   start_at: timestamptz
   tenant_id: uuid
