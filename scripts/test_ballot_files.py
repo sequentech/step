@@ -11,6 +11,7 @@ if __name__ == "__main__":
     tests = [
         "services::ballot_styles::publication_files::tests::publication_objects_and_authorized_references",
         "services::ballot_styles::ballot_publication::tests::publication_styles_are_read_once_a_page_at_a_time",
+        "services::ballot_styles::ballot_publication::tests::paged_decoding_check_says_what_keeping_every_style_said",
         "postgres::ballot_publication::tests::publishing_keeps_newer_waiting_publications",
         "postgres::ballot_publication::tests::publishing_one_election_never_leaves_it_without_ballots",
         "postgres::ballot_publication::tests::a_publication_older_than_a_published_one_is_refused",

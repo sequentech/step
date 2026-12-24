@@ -353,6 +353,76 @@ pub async fn get_publication_ballot_eml_page(
         .collect()
 }
 
+/// One ballot style of a publication, without its `ballot_eml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublicationStyleEntry {
+    pub id: Uuid,
+    pub has_eml: bool,
+    pub deleted: bool,
+}
+
+/// Every ballot style of a publication (only those of `election_id` when
+/// given) in the order of [`get_publication_ballot_styles`], two styles of
+/// one election and area in id order. One statement, so the list is one view
+/// of the publication; the stored `ballot_eml`s are read by id with
+/// [`get_ballot_emls_by_id`].
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_publication_style_index(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+    election_id: Option<&str>,
+) -> Result<Vec<PublicationStyleEntry>> {
+    let election_uuid = election_id.map(parse_uuid_v4).transpose()?;
+    let rows = hasura_transaction
+        .query(
+            include_str!("sql/publication_style_index.sql"),
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(ballot_publication_id)?,
+                &election_uuid,
+            ],
+        )
+        .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok(PublicationStyleEntry {
+                id: row.try_get("id")?,
+                has_eml: row.try_get("has_eml")?,
+                deleted: row.try_get("deleted")?,
+            })
+        })
+        .collect()
+}
+
+/// The stored `ballot_eml` of each of these ballot styles of an event, in no
+/// particular order.
+#[instrument(skip(hasura_transaction, ids), fields(styles = ids.len()), err)]
+pub async fn get_ballot_emls_by_id(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Option<String>)>> {
+    let rows = hasura_transaction
+        .query(
+            include_str!("sql/ballot_emls_by_id.sql"),
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &ids,
+            ],
+        )
+        .await?;
+
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("id")?, row.try_get("ballot_eml")?)))
+        .collect()
+}
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_publication_ballot_styles(
     hasura_transaction: &Transaction<'_>,

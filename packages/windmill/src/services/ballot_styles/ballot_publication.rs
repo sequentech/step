@@ -48,15 +48,19 @@ use sequent_core::types::hasura::core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use sha2::{Digest, Sha256};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use strum_macros::{Display, EnumString};
 use thiserror::Error;
 use tracing::{error, event, instrument, Level};
+use uuid::Uuid;
 
 use super::ballot_style;
 use super::slates;
+use super::style_reader::{StyleReader, STYLE_PAGE_SIZE};
 
-const VALIDATION_PAGE_SIZE: i64 = 64;
+const VALIDATION_PAGE_SIZE: i64 = STYLE_PAGE_SIZE as i64;
 /// Id of the task that generates the publication, in its annotations.
 pub const TASK_EXECUTION_ANNOTATION: &str = "task_execution_id";
 
@@ -365,10 +369,28 @@ fn changed_fields<T: Serialize>(previous: &T, current: &T) -> Result<BTreeSet<St
         .collect())
 }
 
-/// How ballots cast with one area's published ballot style decode.
+/// SHA-256 over what a ballot style's cast ballots decode with: its
+/// [`BallotStyleDecoding`] and the [`ContestDecoding`] of each contest, the
+/// first of two with one id. Two styles with one digest decode alike.
+fn decoding_digest(style: &BallotStyle) -> Result<[u8; 32]> {
+    let mut contests: BTreeMap<&str, ContestDecoding> = BTreeMap::new();
+    for contest in &style.contests {
+        contests
+            .entry(&contest.id)
+            .or_insert_with(|| contest.into());
+    }
+    let decoding = serde_json::to_vec(&(BallotStyleDecoding::from(style), contests))?;
+    Ok(Sha256::digest(decoding).into())
+}
+
+/// The published ballot style of one area, as [`DecodingCheck`] keeps it.
 struct PublishedDecoding {
-    style: BallotStyleDecoding,
-    contests: Vec<(String, ContestDecoding)>,
+    style_id: Uuid,
+    /// `None` when the style repeats a contest: each of the two is compared,
+    /// which one digest can't stand for.
+    digest: Option<[u8; 32]>,
+    /// Whether the new publication has a ballot style for the area.
+    seen: bool,
 }
 
 /// Rejects a publication that would change how ballots already cast in the
@@ -376,41 +398,96 @@ struct PublishedDecoding {
 /// change to a [`BallotStyleDecoding`] or [`ContestDecoding`] field. It is
 /// given the published ballot styles first, then the new publication's, one
 /// style at a time.
+///
+/// It keeps each published style's id and digest, not the style. The styles
+/// whose digests differ are read again, a few at a time, and given to
+/// [`Self::compare`], which says what changed.
 #[derive(Default)]
 struct DecodingCheck {
     published: BTreeMap<(String, String), PublishedDecoding>,
-    seen: HashSet<(String, String)>,
+    /// The published and new style of each area that may decode differently,
+    /// in the order the new ones were given.
+    differing: Vec<(Uuid, Uuid)>,
     style_reasons: BTreeMap<(String, String), String>,
     changed_contests: BTreeMap<String, (String, BTreeSet<String>)>,
 }
 
 impl DecodingCheck {
-    fn add_published(&mut self, style: &BallotStyle) {
-        self.published
+    fn add_published(&mut self, style_id: Uuid, style: &BallotStyle) -> Result<()> {
+        if let Entry::Vacant(entry) = self
+            .published
             .entry((style.election_id.clone(), style.area_id.clone()))
-            .or_insert_with(|| PublishedDecoding {
-                style: style.into(),
-                contests: style
-                    .contests
-                    .iter()
-                    .map(|contest| (contest.id.clone(), contest.into()))
-                    .collect(),
+        {
+            let mut contest_ids = HashSet::new();
+            let repeats_a_contest = !style
+                .contests
+                .iter()
+                .all(|contest| contest_ids.insert(&contest.id));
+            entry.insert(PublishedDecoding {
+                style_id,
+                digest: if repeats_a_contest {
+                    None
+                } else {
+                    Some(decoding_digest(style)?)
+                },
+                seen: false,
             });
+        }
+        Ok(())
     }
 
-    fn add_current(&mut self, style: &BallotStyle) -> Result<()> {
+    fn add_current(&mut self, style_id: Uuid, style: &BallotStyle) -> Result<()> {
         let key = (style.election_id.clone(), style.area_id.clone());
-        let Some(published) = self.published.get(&key) else {
+        let Some(published) = self.published.get_mut(&key) else {
             return Ok(());
         };
-        if !self.seen.insert(key.clone()) {
+        if published.seen {
             return Ok(());
         }
+        published.seen = true;
+        if published.digest != Some(decoding_digest(style)?) {
+            self.differing.push((published.style_id, style_id));
+        }
+        Ok(())
+    }
 
-        let style_changes = changed_fields(&published.style, &BallotStyleDecoding::from(style))?;
+    /// Compares the styles that may decode differently, reading them again
+    /// from the event's stored ballot styles.
+    async fn compare_differing(&mut self, styles: StyleReader<'_>) -> Result<()> {
+        // A pair is two styles of a page.
+        for pairs in std::mem::take(&mut self.differing).chunks(STYLE_PAGE_SIZE / 2) {
+            let ids: Vec<Uuid> = pairs
+                .iter()
+                .flat_map(|(published, current)| [*published, *current])
+                .collect();
+            let mut page = HashMap::with_capacity(ids.len());
+            styles
+                .read_emls(&ids, &mut |id, ballot_eml| {
+                    let stored = deserialize_str::<Value>(ballot_eml)?;
+                    page.insert(id, slates::read_ballot_style(&stored)?);
+                    Ok(())
+                })
+                .await?;
+            for (published, current) in pairs {
+                let (Some(published), Some(current)) = (page.get(published), page.get(current))
+                else {
+                    return Err(anyhow!("A ballot style to compare was not read"));
+                };
+                self.compare(published, current)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes what changed in how the ballots of one area decode.
+    fn compare(&mut self, published: &BallotStyle, style: &BallotStyle) -> Result<()> {
+        let style_changes = changed_fields(
+            &BallotStyleDecoding::from(published),
+            &BallotStyleDecoding::from(style),
+        )?;
         if !style_changes.is_empty() {
             self.style_reasons.insert(
-                key,
+                (style.election_id.clone(), style.area_id.clone()),
                 format!(
                     "The ballot style of area {} in election {} changed {} after voting started for that election. Restore the published values before publishing again.",
                     style.area_id,
@@ -420,7 +497,8 @@ impl DecodingCheck {
             );
         }
 
-        for (contest_id, published_contest) in &published.contests {
+        for published_contest in &published.contests {
+            let contest_id = &published_contest.id;
             let Some(current_contest) = style
                 .contests
                 .iter()
@@ -428,8 +506,10 @@ impl DecodingCheck {
             else {
                 continue;
             };
-            let contest_changes =
-                changed_fields(published_contest, &ContestDecoding::from(current_contest))?;
+            let contest_changes = changed_fields(
+                &ContestDecoding::from(published_contest),
+                &ContestDecoding::from(current_contest),
+            )?;
             if !contest_changes.is_empty() {
                 self.changed_contests
                     .entry(contest_id.clone())
@@ -451,8 +531,8 @@ impl DecodingCheck {
 
     fn validate(self) -> Result<()> {
         let mut reasons = Vec::new();
-        for key in self.published.keys() {
-            if !self.seen.contains(key) {
+        for (key, published) in &self.published {
+            if !published.seen {
                 let (election_id, area_id) = key;
                 reasons.push(format!(
                     "Area {area_id} has no ballot style for election {election_id} after voting started for that election. Restore its contests before publishing again."
@@ -569,7 +649,7 @@ async fn for_each_publication_key(
         ballot_publication_id,
         Some(election_id),
         VALIDATION_PAGE_SIZE,
-        |ballot_eml| {
+        |_, ballot_eml| {
             match serde_json::from_str::<StoredStyleKey>(ballot_eml) {
                 Ok(key) => visit(key),
                 Err(error) if error.is_data() => {
@@ -896,8 +976,9 @@ fn validate_event_publication_keeps_started_elections(
     }
 }
 
-/// Calls `visit` with each stored `ballot_eml` of a publication, only those
-/// of `election_id` when given, reading them a page at a time.
+/// Calls `visit` with the id and stored `ballot_eml` of each ballot style of
+/// a publication, only those of `election_id` when given, reading them a page
+/// at a time.
 async fn for_each_publication_eml(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -905,7 +986,7 @@ async fn for_each_publication_eml(
     ballot_publication_id: &str,
     election_id: Option<&str>,
     page_size: i64,
-    mut visit: impl FnMut(&str) -> Result<()>,
+    mut visit: impl FnMut(Uuid, &str) -> Result<()>,
 ) -> Result<()> {
     let mut after_id = None;
     loop {
@@ -923,14 +1004,16 @@ async fn for_each_publication_eml(
             return Ok(());
         };
         after_id = Some(last_id);
-        for ballot_eml in page.into_iter().filter_map(|(_, ballot_eml)| ballot_eml) {
-            visit(&ballot_eml)?;
+        for (id, ballot_eml) in page {
+            if let Some(ballot_eml) = ballot_eml {
+                visit(id, &ballot_eml)?;
+            }
         }
     }
 }
 
-/// Calls `visit` with each readable stored ballot style of a publication,
-/// only those of `election_id` when given, reading them a page at a time.
+/// Calls `visit` with the id of each readable stored ballot style of a
+/// publication and the style, only those of `election_id` when given, reading them a page at a time.
 async fn for_each_publication_style(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -938,7 +1021,7 @@ async fn for_each_publication_style(
     ballot_publication_id: &str,
     election_id: Option<&str>,
     page_size: i64,
-    mut visit: impl FnMut(&Value) -> Result<()>,
+    mut visit: impl FnMut(Uuid, &Value) -> Result<()>,
 ) -> Result<()> {
     for_each_publication_eml(
         hasura_transaction,
@@ -947,8 +1030,8 @@ async fn for_each_publication_style(
         ballot_publication_id,
         election_id,
         page_size,
-        |ballot_eml| match deserialize_str::<Value>(ballot_eml) {
-            Ok(ballot_style) => visit(&ballot_style),
+        |id, ballot_eml| match deserialize_str::<Value>(ballot_eml) {
+            Ok(ballot_style) => visit(id, &ballot_style),
             Err(_) => Ok(()),
         },
     )
@@ -1008,7 +1091,7 @@ async fn validate_publication_styles(
     // published style can't hide its errors.
     let mut current_acclamation = BTreeMap::new();
     let mut current_slates = slates::StoredSlatesCheck::new(&contests);
-    let mut keys = Vec::new();
+    let mut keys: Vec<PublicKeyConfig> = Vec::new();
     for_each_publication_style(
         hasura_transaction,
         tenant_id,
@@ -1016,7 +1099,7 @@ async fn validate_publication_styles(
         &ballot_publication.id,
         None,
         VALIDATION_PAGE_SIZE,
-        |stored| {
+        |_, stored| {
             let style = slates::read_ballot_style(stored)?;
             let election = elections
                 .iter()
@@ -1036,7 +1119,8 @@ async fn validate_publication_styles(
             )?;
             add_acclamation_states(&mut current_acclamation, stored)?;
             current_slates.add(&style);
-            keys.extend(style.public_key);
+            // An election's styles share its key.
+            keys.extend(style.public_key.filter(|key| !keys.contains(key)));
             Ok(())
         },
     )
@@ -1063,13 +1147,12 @@ async fn validate_publication_styles(
             &publication_id,
             Some(&election_id),
             VALIDATION_PAGE_SIZE,
-            |stored| {
+            |id, stored| {
                 add_acclamation_states(&mut acclamation, stored)?;
                 let style = slates::read_ballot_style(stored)?;
                 slates::record_published_slates(&mut published_slates, &style)?;
                 started_keys.add_published(&style.election_id, style.public_key.as_ref());
-                decoding.add_published(&style);
-                Ok(())
+                decoding.add_published(id, &style)
             },
         )
         .await?;
@@ -1083,13 +1166,20 @@ async fn validate_publication_styles(
             &ballot_publication.id,
             Some(&election_id),
             VALIDATION_PAGE_SIZE,
-            |stored| {
+            |id, stored| {
                 let style = slates::read_ballot_style(stored)?;
                 started_keys.add_current(&style.election_id, style.public_key.as_ref());
-                decoding.add_current(&style)
+                decoding.add_current(id, &style)
             },
         )
         .await?;
+        decoding
+            .compare_differing(StyleReader {
+                transaction: hasura_transaction,
+                tenant_id,
+                election_event_id,
+            })
+            .await?;
     }
 
     validate_acclamation_states(&published_acclamation, &current_acclamation)?;
@@ -1684,6 +1774,42 @@ pub struct PublicationDiff {
     previous: Option<PublicationStyles>,
 }
 
+/// The publication whose ballots `ballot_publication` replaced or, while it
+/// waits, would replace now, of its election when it has one: another
+/// publication may have been published after this one was created.
+pub(crate) async fn previous_publication_id(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication: &BallotPublication,
+) -> Result<Option<String>> {
+    let published_before = ballot_publication
+        .published_at
+        .or_else(|| Some(Utc::now().with_timezone(&Local)));
+    let previous = match &ballot_publication.election_id {
+        Some(election_id) => {
+            get_previous_publication_election(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                published_before,
+                election_id,
+            )
+            .await?
+        }
+        None => {
+            get_previous_publication(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                published_before,
+            )
+            .await?
+        }
+    };
+    Ok(previous.map(|publication| publication.id))
+}
+
 #[instrument(err)]
 pub async fn get_ballot_publication_diff(
     hasura_transaction: &Transaction<'_>,
@@ -1701,44 +1827,13 @@ pub async fn get_ballot_publication_diff(
     .await?
     .with_context(|| "Can't find ballot publication")?;
 
-    // What it replaced or, while it waits, what it would replace now: another
-    // publication may have been published after this one was created.
-    let published_before = ballot_publication
-        .published_at
-        .or_else(|| Some(Utc::now().with_timezone(&Local)));
-
-    let previous_publication_id = if let Some(election_id) = ballot_publication.election_id.clone()
-    {
-        get_previous_publication_election(
-            &hasura_transaction,
-            &tenant_id,
-            &election_event_id,
-            published_before,
-            &election_id,
-        )
-        .await?
-        .map(|pub_data| pub_data.id)
-        .ok_or_else(|| {
-            anyhow!(
-                "Can't find ballot publication for election id {}",
-                election_id
-            )
-        })
-        .with_context(|| "Error retrieving previous ballot publication for election")
-        .ok()
-    } else {
-        get_previous_publication(
-            &hasura_transaction,
-            &tenant_id,
-            &election_event_id,
-            published_before,
-        )
-        .await?
-        .map(|pub_data| pub_data.id)
-        .ok_or_else(|| anyhow!("Can't find ballot publication"))
-        .with_context(|| "Error retrieving previous ballot publication")
-        .ok()
-    };
+    let previous_publication_id = previous_publication_id(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &ballot_publication,
+    )
+    .await?;
 
     let current_json = get_publication_json(
         &hasura_transaction,
@@ -1791,6 +1886,145 @@ mod tests {
         Ok(states)
     }
 
+    /// How ballots cast with one area's published ballot style decode.
+    struct WholePublishedDecoding {
+        style: BallotStyleDecoding,
+        contests: Vec<(String, ContestDecoding)>,
+    }
+
+    /// The decoding check as it was when it kept what every published style
+    /// decodes with: the reference [`DecodingCheck`] is compared with.
+    #[derive(Default)]
+    struct WholeDecodingCheck {
+        published: BTreeMap<(String, String), WholePublishedDecoding>,
+        seen: HashSet<(String, String)>,
+        style_reasons: BTreeMap<(String, String), String>,
+        changed_contests: BTreeMap<String, (String, BTreeSet<String>)>,
+    }
+
+    impl WholeDecodingCheck {
+        fn add_published(&mut self, style: &BallotStyle) {
+            self.published
+                .entry((style.election_id.clone(), style.area_id.clone()))
+                .or_insert_with(|| WholePublishedDecoding {
+                    style: style.into(),
+                    contests: style
+                        .contests
+                        .iter()
+                        .map(|contest| (contest.id.clone(), contest.into()))
+                        .collect(),
+                });
+        }
+
+        fn add_current(&mut self, style: &BallotStyle) -> Result<()> {
+            let key = (style.election_id.clone(), style.area_id.clone());
+            let Some(published) = self.published.get(&key) else {
+                return Ok(());
+            };
+            if !self.seen.insert(key.clone()) {
+                return Ok(());
+            }
+
+            let style_changes =
+                changed_fields(&published.style, &BallotStyleDecoding::from(style))?;
+            if !style_changes.is_empty() {
+                self.style_reasons.insert(
+                    key,
+                    format!(
+                        "The ballot style of area {} in election {} changed {} after voting started for that election. Restore the published values before publishing again.",
+                        style.area_id,
+                        style.election_id,
+                        style_changes.into_iter().collect::<Vec<_>>().join(", ")
+                    ),
+                );
+            }
+
+            for (contest_id, published_contest) in &published.contests {
+                let Some(current_contest) = style
+                    .contests
+                    .iter()
+                    .find(|contest| &contest.id == contest_id)
+                else {
+                    continue;
+                };
+                let contest_changes =
+                    changed_fields(published_contest, &ContestDecoding::from(current_contest))?;
+                if !contest_changes.is_empty() {
+                    self.changed_contests
+                        .entry(contest_id.clone())
+                        .or_insert_with(|| {
+                            (
+                                current_contest
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| contest_id.clone()),
+                                BTreeSet::new(),
+                            )
+                        })
+                        .1
+                        .extend(contest_changes);
+                }
+            }
+            Ok(())
+        }
+
+        fn validate(self) -> Result<()> {
+            let mut reasons = Vec::new();
+            for key in self.published.keys() {
+                if !self.seen.contains(key) {
+                    let (election_id, area_id) = key;
+                    reasons.push(format!(
+                        "Area {area_id} has no ballot style for election {election_id} after voting started for that election. Restore its contests before publishing again."
+                    ));
+                } else if let Some(reason) = self.style_reasons.get(key) {
+                    reasons.push(reason.clone());
+                }
+            }
+            reasons.extend(self.changed_contests.into_iter().map(
+                |(contest_id, (contest_name, fields))| {
+                    format!(
+                        "Contest \"{contest_name}\" ({contest_id}) changed {} after voting started for its election. Restore the published values before publishing again.",
+                        fields.into_iter().collect::<Vec<_>>().join(", ")
+                    )
+                },
+            ));
+
+            if reasons.is_empty() {
+                Ok(())
+            } else {
+                Err(BallotPublicationValidationError::new(reasons).into())
+            }
+        }
+    }
+
+    /// Both checks over the same styles, given in this order. The new one
+    /// finds the styles to compare by their place.
+    fn validate_decoding(published: &[BallotStyle], current: &[BallotStyle]) -> Result<()> {
+        let mut whole = WholeDecodingCheck::default();
+        let mut check = DecodingCheck::default();
+        let place = |index: usize| Uuid::from_u128(index as u128);
+        for (index, style) in published.iter().enumerate() {
+            whole.add_published(style);
+            check.add_published(place(index), style)?;
+        }
+        for (index, style) in current.iter().enumerate() {
+            whole.add_current(style)?;
+            check.add_current(place(index), style)?;
+        }
+        for (old, new) in std::mem::take(&mut check.differing) {
+            check.compare(
+                &published[usize::try_from(old.as_u128())?],
+                &current[usize::try_from(new.as_u128())?],
+            )?;
+        }
+        let (whole, check) = (whole.validate(), check.validate());
+        assert_eq!(
+            check.as_ref().map_err(ToString::to_string),
+            whole.as_ref().map_err(ToString::to_string)
+        );
+        check
+    }
+
     fn validate_started_elections_publication(
         previous_publications: &[Value],
         current_publication: &Value,
@@ -1805,21 +2039,22 @@ mod tests {
         }
 
         let mut started_keys = StartedElectionKeysCheck::default();
-        let mut decoding = DecodingCheck::default();
+        let mut published = Vec::new();
         for publication in previous_publications {
             for ballot_style in publication.as_array().unwrap() {
                 let style = slates::read_ballot_style(ballot_style)?;
                 started_keys.add_published(&style.election_id, style.public_key.as_ref());
-                decoding.add_published(&style);
+                published.push(style);
             }
         }
+        let mut current = Vec::new();
         for ballot_style in current_publication.as_array().unwrap() {
             let style = slates::read_ballot_style(ballot_style)?;
             started_keys.add_current(&style.election_id, style.public_key.as_ref());
-            decoding.add_current(&style)?;
+            current.push(style);
         }
         started_keys.validate()?;
-        decoding.validate()
+        validate_decoding(&published, &current)
     }
 
     fn publication(contests: Value) -> Value {
@@ -2536,6 +2771,61 @@ mod tests {
         assert!(reasons[0].contains("area-2"));
     }
 
+    /// What the old check, keeping every published style, said of ballots
+    /// with repeated areas and contests: the first of each counts, and a
+    /// contest is named as in the first ballot where it changed.
+    #[test]
+    fn repeated_areas_and_contests_decode_as_when_every_style_was_kept() {
+        let styles = |styles: &[Value]| -> Vec<BallotStyle> {
+            styles
+                .iter()
+                .map(|style| slates::read_ballot_style(style).unwrap())
+                .collect()
+        };
+        let named = |name: &str, max_votes: i64| {
+            let mut contest = published_mayor_contest();
+            contest["name"] = json!(name);
+            contest["max_votes"] = json!(max_votes);
+            contest
+        };
+        let other = || contest("contest-2", 1, &["candidate-d"]);
+        let published = styles(&[
+            area_style("area-1", vec![named("Mayor", 1), other()]),
+            area_style("area-1", vec![named("Mayor", 9)]),
+            area_style("area-2", vec![named("Mayor", 1), named("Mayor", 2)]),
+            area_style("area-3", vec![named("Mayor", 1)]),
+        ]);
+        // As published, with the contests of area-1 in another order: only
+        // the repeated contest of area-2 differs from itself.
+        let same = styles(&[
+            area_style("area-1", vec![other(), named("Mayor", 1)]),
+            area_style("area-2", vec![named("Mayor", 1), named("Mayor", 2)]),
+            area_style("area-3", vec![named("Mayor", 1), named("Mayor", 3)]),
+        ]);
+        let error = validate_decoding(&published, &same).unwrap_err();
+        assert!(error.to_string().contains("max_votes"), "{error}");
+        // The names come from the first changed ballot given, not the first
+        // in area order, and only a repeated area's first ballot counts.
+        let changed = styles(&[
+            area_style("area-3", vec![named("Mayor of three", 4)]),
+            area_style("area-1", vec![named("Mayor of one", 1)]),
+            area_style("area-1", vec![named("Mayor of one", 5)]),
+            area_style("area-9", vec![named("Mayor of nine", 5)]),
+        ]);
+        let error = validate_decoding(&published, &changed).unwrap_err();
+        let reasons = &error
+            .downcast_ref::<BallotPublicationValidationError>()
+            .unwrap()
+            .reasons;
+        assert_eq!(reasons.len(), 3, "{reasons:?}");
+        assert!(reasons[0].contains("area-1") && reasons[0].contains("contest_ids"));
+        assert!(reasons[1].contains("Area area-2 has no ballot style"));
+        assert!(reasons[2].contains("Mayor of three"));
+        // No published ballots, or no new ones.
+        assert!(validate_decoding(&[], &changed).is_ok());
+        assert!(validate_decoding(&published, &[]).is_err());
+    }
+
     #[test]
     fn reports_a_contest_changed_in_several_areas_once() {
         let previous = json!([
@@ -2900,7 +3190,7 @@ mod tests {
                     &publication,
                     election_id.as_deref(),
                     page_size,
-                    |ballot_style| {
+                    |_, ballot_style| {
                         visited.push(ballot_style["id"].as_str().context("style id")?.to_owned());
                         Ok(())
                     },
@@ -2922,7 +3212,7 @@ mod tests {
                 &Uuid::new_v4().to_string(),
                 None,
                 page_size,
-                |_| {
+                |_, _| {
                     visits += 1;
                     Ok(())
                 },
@@ -2930,6 +3220,138 @@ mod tests {
             .await?;
             assert_eq!(visits, 0, "page size {page_size}");
         }
+        Ok(())
+    }
+
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    #[tokio::test]
+    async fn paged_decoding_check_says_what_keeping_every_style_said() -> Result<()> {
+        use deadpool_postgres::{Manager, Pool};
+
+        const AREAS: usize = 150;
+        let config = std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
+        let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
+            .max_size(1)
+            .build()?;
+        let mut db = pool.get().await?;
+        db.batch_execute("DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+            CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY, tenant_id uuid, election_event_id uuid, election_id uuid, area_id uuid, ballot_eml text, ballot_publication_id uuid);").await?;
+        let tx = db.transaction().await?;
+        let (tenant, event, election) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let style = |area: usize, name: &str, max_votes: i64| {
+            let mut mayor = published_mayor_contest();
+            mayor["name"] = json!(name);
+            mayor["max_votes"] = json!(max_votes);
+            let mut style = area_style(&format!("area-{area}"), vec![mayor]);
+            style["id"] = json!(Uuid::new_v4());
+            Some(style.to_string())
+        };
+        let base: Vec<Option<String>> = (0..AREAS).map(|area| style(area, "Mayor", 1)).collect();
+        let with = |change: &dyn Fn(&mut Vec<Option<String>>)| {
+            let mut styles = base.clone();
+            change(&mut styles);
+            styles
+        };
+        // The new styles, and how many problems they are refused for.
+        let cases: Vec<(&str, Vec<Option<String>>, usize)> = vec![
+            ("same", base.clone(), 0),
+            (
+                "one changed",
+                with(&|s| s[AREAS - 1] = style(AREAS - 1, "Mayor", 2)),
+                1,
+            ),
+            (
+                "every one changed",
+                (0..AREAS)
+                    .map(|area| {
+                        let changed = style(area, &format!("Mayor of {area}"), 3)?;
+                        let mut value: Value = serde_json::from_str(&changed).ok()?;
+                        value["multi_contest_encoding_mode"] = json!("expanded-capacity");
+                        Some(value.to_string())
+                    })
+                    .collect(),
+                AREAS + 1,
+            ),
+            ("one missing", with(&|s| drop(s.remove(7))), 1),
+            ("one extra", with(&|s| s.push(style(AREAS, "Mayor", 5))), 0),
+            ("one twice", with(&|s| s.push(base[3].clone())), 0),
+            ("one without EML", with(&|s| s[9] = None), 1),
+            ("one not JSON", with(&|s| s[9] = Some("not json".into())), 1),
+            ("none", Vec::new(), AREAS),
+        ];
+        let ids = [tenant.to_string(), event.to_string()];
+        let mut store = Vec::new();
+        for styles in std::iter::once(&base).chain(cases.iter().map(|(_, styles, _)| styles)) {
+            let publication = Uuid::new_v4();
+            for ballot_eml in styles {
+                tx.execute(
+                    "INSERT INTO sequent_backend.ballot_style(id,tenant_id,election_event_id,election_id,area_id,ballot_eml,ballot_publication_id) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                    &[&Uuid::new_v4(), &tenant, &event, &election, &Uuid::new_v4(), ballot_eml, &publication],
+                )
+                .await?;
+            }
+            store.push(publication.to_string());
+        }
+        let published = store.remove(0);
+        let reader = StyleReader {
+            transaction: &tx,
+            tenant_id: &ids[0],
+            election_event_id: &ids[1],
+        };
+        for ((case, _, problems), publication) in cases.iter().zip(&store) {
+            let mut check = DecodingCheck::default();
+            let mut whole = WholeDecodingCheck::default();
+            for_each_publication_style(
+                &tx,
+                &ids[0],
+                &ids[1],
+                &published,
+                None,
+                VALIDATION_PAGE_SIZE,
+                |id, stored| {
+                    let style = slates::read_ballot_style(stored)?;
+                    whole.add_published(&style);
+                    check.add_published(id, &style)
+                },
+            )
+            .await?;
+            for_each_publication_style(
+                &tx,
+                &ids[0],
+                &ids[1],
+                publication,
+                None,
+                VALIDATION_PAGE_SIZE,
+                |id, stored| {
+                    let style = slates::read_ballot_style(stored)?;
+                    whole.add_current(&style)?;
+                    check.add_current(id, &style)
+                },
+            )
+            .await?;
+            check.compare_differing(reader).await?;
+            assert!(check.differing.is_empty(), "{case}");
+            let (check, whole) = (check.validate(), whole.validate());
+            assert_eq!(
+                check.as_ref().map_err(ToString::to_string),
+                whole.as_ref().map_err(ToString::to_string),
+                "{case}"
+            );
+            let refused = check.err().map_or(0, |error| {
+                error
+                    .downcast_ref::<BallotPublicationValidationError>()
+                    .map_or(usize::MAX, |refused| refused.reasons.len())
+            });
+            assert_eq!(refused, *problems, "{case}");
+        }
+
+        // A style that was listed and is gone is an error, not a match.
+        let gone = Uuid::new_v4();
+        let error = reader
+            .read_emls(&[gone], &mut |_, _| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(&gone.to_string()), "{error}");
         Ok(())
     }
 }
