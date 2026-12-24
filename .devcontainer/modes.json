@@ -73,6 +73,7 @@
         "graphql-engine",
         "task-queues-setup",
         "keycloak",
+        "rotate-sample-keys",
         "keycloak-nginx",
         "harvest",
         "harvest-edge",
@@ -110,6 +111,7 @@
         "graphql-engine",
         "task-queues-setup",
         "keycloak",
+        "rotate-sample-keys",
         "keycloak-nginx",
         "harvest",
         "harvest-edge",
@@ -277,6 +279,10 @@
     },
     {
       "name": "task-queues-setup",
+      "readyWhen": "exited"
+    },
+    {
+      "name": "rotate-sample-keys",
       "readyWhen": "exited"
     },
     {
