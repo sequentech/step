@@ -140,7 +140,7 @@ impl MCBallotImages {
     fn print_ballot_images(
         &self,
         ballots: &[Bridge],
-        contests: &Vec<Contest>,
+        contests: &[&Contest],
         election_input: &InputElectionConfig,
         pipe_config: &PipeConfigBallotImages,
         area_name: &str,
@@ -157,10 +157,8 @@ impl MCBallotImages {
         }
         let mut locators = Vec::new();
 
-        let contest_map: HashMap<String, Contest> = contests
-            .iter()
-            .map(|c| (c.id.to_string(), c.clone()))
-            .collect();
+        let contest_map: HashMap<String, &Contest> =
+            contests.iter().map(|c| (c.id.to_string(), *c)).collect();
         let execution_annotations: Option<HashMap<String, String>> =
             pipe_config.execution_annotations.clone();
         let precint_id = election_input
@@ -239,7 +237,7 @@ impl MCBallotImages {
                 };
 
                 let cd: ContestData = ContestData {
-                    contest: contest.clone(),
+                    contest: Contest::clone(contest),
                     decoded_choices: choices,
                     undervotes,
                     overvotes,

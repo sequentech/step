@@ -623,6 +623,17 @@ const catalanTranslation: TranslationType = {
                         "not-locked-down": "No Confinat",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Converteix els informes del recompte a PDF",
+                    options: {enabled: "Converteix", disabled: "No converteixis"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes del recompte",
+                    options: {
+                        "all": "Tots els informes",
+                        "no-area-reports": "Sense informes per àrea",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclou les paperetes descodificades a la base de dades de resultats",
@@ -715,6 +726,13 @@ const catalanTranslation: TranslationType = {
                         "La Votació Ponderada per Votants no es pot combinar amb el Vot Delegat",
                     noDecodedBallots:
                         "La Votació Ponderada per Votants no es pot combinar amb la inclusió de paperetes desxifrades als resultats",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Política de resultats parcials del recompte",
+                    options: {
+                        "each-run": "Actualitza a cada execució",
+                        "when-complete": "Només en completar-se",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Política de Votació Delegada",

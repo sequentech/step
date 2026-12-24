@@ -623,6 +623,17 @@ const frenchTranslation: TranslationType = {
                         "not-locked-down": "Non Confiné",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir les rapports de dépouillement en PDF",
+                    options: {enabled: "Convertir", disabled: "Ne pas convertir"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Rapports du dépouillement",
+                    options: {
+                        "all": "Tous les rapports",
+                        "no-area-reports": "Sans rapports par zone",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclure les bulletins décodés dans la base de données de résultats",
@@ -715,6 +726,13 @@ const frenchTranslation: TranslationType = {
                         "Le Vote Pondéré par Électeurs ne peut pas être combiné avec le Vote Délégué",
                     noDecodedBallots:
                         "Le Vote Pondéré par Électeurs ne peut pas être combiné avec l'inclusion des bulletins déchiffrés dans les résultats",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Politique des résultats partiels du dépouillement",
+                    options: {
+                        "each-run": "Mettre à jour à chaque exécution",
+                        "when-complete": "Uniquement une fois terminé",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Politique de vote délégué",

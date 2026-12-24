@@ -622,6 +622,17 @@ const spanishTranslation: TranslationType = {
                         "not-locked-down": "No Confinado",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir los informes del recuento a PDF",
+                    options: {enabled: "Convertir", disabled: "No convertir"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes del recuento",
+                    options: {
+                        "all": "Todos los informes",
+                        "no-area-reports": "Sin informes por área",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Incluir papeletas decodificadas en la base de datos de resultados",
@@ -714,6 +725,13 @@ const spanishTranslation: TranslationType = {
                         "La Votación Ponderada por Votantes no puede combinarse con el Voto Delegado",
                     noDecodedBallots:
                         "La Votación Ponderada por Votantes no puede combinarse con la inclusión de papeletas descifradas en los resultados",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Política de resultados parciales del recuento",
+                    options: {
+                        "each-run": "Actualizar en cada ejecución",
+                        "when-complete": "Solo al completarse",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Política de Votación Delegada",

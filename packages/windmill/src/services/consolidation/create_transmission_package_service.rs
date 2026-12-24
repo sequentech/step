@@ -314,8 +314,10 @@ pub async fn create_transmission_package_service(
     .await?;
 
     let tally_path = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    drop(tar_gz_file);
 
-    let tally_path_path = tally_path.into_path();
+    // `tally_path` removes the extracted tally when this function returns.
+    let tally_path_path = tally_path.path().to_path_buf();
 
     list_files(&tally_path_path)?;
 

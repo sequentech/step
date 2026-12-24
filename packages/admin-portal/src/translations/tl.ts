@@ -625,6 +625,17 @@ const tagalogTranslation: TranslationType = {
                         "not-locked-down": "Hindi naka-lockdown",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "I-convert sa PDF ang mga ulat ng bilangan",
+                    options: {enabled: "I-convert", disabled: "Huwag i-convert"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Mga ulat ng tally",
+                    options: {
+                        "all": "Lahat ng ulat",
+                        "no-area-reports": "Walang ulat bawat area",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Isama ang mga na-decode na balota sa database ng mga resulta",
                     options: {"included": "Isama", "not-included": "Huwag isama"},
@@ -714,6 +725,13 @@ const tagalogTranslation: TranslationType = {
                         "Ang Timbang na Pagboto ayon sa mga Botante ay hindi maaaring pagsamahin sa Delegadong Pagboto",
                     noDecodedBallots:
                         "Ang Timbang na Pagboto ayon sa mga Botante ay hindi maaaring pagsamahin sa pagsasama ng mga na-decode na balota sa mga resulta",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Patakaran sa Bahagyang Resulta ng Bilangan",
+                    options: {
+                        "each-run": "I-update sa bawat takbo",
+                        "when-complete": "Kapag kumpleto na lamang",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Patakaran sa Delegadong Pagboto",
