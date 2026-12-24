@@ -389,10 +389,11 @@ do it. `TOKEN` and `MAPPER_URL` are the ones from the steps above.
    curl -sS --fail -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" > mapper.json
    TABLE_NAME=$(jq -r '.config["lookup.table.name"] // "" | gsub("^\\s+|\\s+$"; "")' mapper.json)
    curl -sS --fail -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
-     | jq -e -j --arg name "idp-lookup-table.$TABLE_NAME" '.attributes[$name]' > table.txt
+     | jq -e -j --arg name "idp-lookup-table.$TABLE_NAME" \
+       '.attributes[$name] // error("the mapper names no table in the realm")' > table.txt
    ```
 
-   If the last command fails or `table.txt` is empty, stop: the mapper names no table in the realm.
+   If a command prints an error or `table.txt` is empty, stop: the table was not saved.
 
 2. Put the table in the mapper and clear the name, in one request:
 
