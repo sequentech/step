@@ -122,6 +122,27 @@ describe("sanitizePresentationCss", () => {
         )
     })
 
+    it.each([
+        "--a.b::after{}content:'Other'",
+        "--a.b: :after{}content:'Other'",
+        "--a[b]: c{}content:'Other'",
+        "--a&b: c{}content:'Other'",
+        "--a\u00d7: c{}content:'Other'",
+        "--: c{}content:'Other'",
+    ])("drops text that follows an unreadable property name: %s", (css) => {
+        const out = sanitize(`.a::after { color: red; ${css} }`)
+
+        expect(out).toContain("color: red")
+        expect(out).not.toContain("Other")
+    })
+
+    it("keeps custom properties and vendor prefixes", () => {
+        const css =
+            ".a { --brand-color: red; --Space_2: 4px; --1: 0; -webkit-user-select: none; color: var(--brand-color); }"
+
+        expect(sanitize(css)).toBe(css)
+    })
+
     it("drops declarations with escapes or comments inside strings", () => {
         const out = sanitize(
             '.a { color: red; font-family: "x\\" y"; grid-template-areas: "/* a */"; }'

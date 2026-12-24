@@ -200,13 +200,16 @@ describe("event CSS", () => {
     const unsafeCss = (source: string) => `
         background-image: url(https://${source}.example/image.png);
         .candidate::after { content: "${source}"; }
+        .header { width: fil "x;background-image:url(https://${source}.example/image.png);y" a-b; }
     `
-    // Emotion adds rules through the CSSOM here, so <style> elements have no text to read.
-    const appliedCss = () =>
-        Array.from(document.styleSheets)
-            .flatMap((sheet) => Array.from(sheet.cssRules))
-            .map((rule) => rule.cssText)
-            .join("\n")
+    let insertRule: jest.SpyInstance
+    beforeEach(() => {
+        insertRule = jest.spyOn(CSSStyleSheet.prototype, "insertRule")
+    })
+    afterEach(() => insertRule.mockRestore())
+
+    // The text that Emotion hands to the browser. jsdom leaves out what it cannot parse.
+    const appliedCss = () => insertRule.mock.calls.map(([rule]) => rule).join("\n")
     const expectOnlySafeCss = async (color: string, source: string) => {
         const wrapper = () => document.querySelector(".ballot-verifier")?.parentElement as Element
         await waitFor(() => expect(getComputedStyle(wrapper()).color).toBe(color))

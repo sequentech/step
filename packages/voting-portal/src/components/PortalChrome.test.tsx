@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {fireEvent, render, screen, within} from "@testing-library/react"
+import {act, fireEvent, render, screen, within} from "@testing-library/react"
 import {Provider} from "react-redux"
 import {MemoryRouter} from "react-router-dom"
 import {
@@ -55,6 +55,9 @@ jest.mock("@sequentech/ui-essentials", () => ({
         </header>
     ),
     Footer: () => null,
+    PresentationStyles: jest.requireActual(
+        "../../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
+    ).default,
     PageBanner: ({children}: React.PropsWithChildren) => <main>{children}</main>,
 }))
 jest.mock("../../../ui-essentials/src/components/Footer/Footer", () => ({
@@ -169,6 +172,25 @@ describe("the contact change's outcome", () => {
         const alert = screen.getByRole("alert")
         expect(alert).toHaveTextContent(text)
         fireEvent.click(within(alert).getByRole("button", {name: "Close"}))
+        expect(clearContactChangeOutcome).toHaveBeenCalledTimes(1)
+    })
+
+    test("a click elsewhere keeps the notice, and Escape closes it", async () => {
+        const clearContactChangeOutcome = jest.fn()
+        renderChrome(
+            auth({
+                contactChangeOutcome: ContactChangeOutcome.Success,
+                clearContactChangeOutcome,
+            })
+        )
+        // MUI only starts listening for outside clicks after the opening event has ended.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+        fireEvent.click(document.body)
+        expect(clearContactChangeOutcome).not.toHaveBeenCalled()
+
+        fireEvent.keyDown(document.body, {key: "Escape"})
         expect(clearContactChangeOutcome).toHaveBeenCalledTimes(1)
     })
 
