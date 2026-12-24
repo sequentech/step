@@ -9,6 +9,7 @@ import {
     TransparentTableCell,
     WidgetContainer,
     HeaderBox,
+    HeaderTitle,
     ProgressBox,
     TypeTypography,
     StyledIconButton,
@@ -192,10 +193,12 @@ export const Widget: React.FC<WidgetProps> = ({
         <>
             <WidgetContainer className="widget-container">
                 <HeaderBox className="header-box" onClick={() => setExpanded(!expanded)}>
-                    <TypeTypography className="header">
-                        {t(`tasksScreen.widget.taskTitle`, {title: taskName})}
-                    </TypeTypography>
-                    <StatusChip status={taskDataStatus} size="small" />
+                    <HeaderTitle>
+                        <TypeTypography className="header">
+                            {t(`tasksScreen.widget.taskTitle`, {title: taskName})}
+                        </TypeTypography>
+                        <StatusChip status={taskDataStatus} size="small" />
+                    </HeaderTitle>
                     {taskId ? (
                         <Tooltip title={viewTaskLabel}>
                             <StyledIconButton

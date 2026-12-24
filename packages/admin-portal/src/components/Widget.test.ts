@@ -87,6 +87,10 @@ describe("Widget", () => {
         expect(screen.getByTestId("widget-status").textContent).toBe(
             ETaskExecutionStatus.IN_PROGRESS
         )
+        // Screen readers find the task's name and status as one heading.
+        expect(screen.getByRole("heading", {level: 3}).textContent).toBe(
+            `tasksScreen.widget.taskTitle${ETaskExecutionStatus.IN_PROGRESS}`
+        )
 
         act(() => updateWidgetFail(identifier))
 
