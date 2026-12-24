@@ -18,6 +18,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
@@ -148,6 +149,8 @@ class EnrollmentAuthenticatorAppTest {
     String key = (String) page.get("secret");
     assertEquals(Base32.encode(secret.getBytes(StandardCharsets.UTF_8)), key.replace(" ", ""));
     assertTrue(key.contains(" "), "the key is shown in groups");
+    // The code is drawn, not photographed: read it as such. Without this hint the
+    // reader misses about 1 code in 140, depending on the random secret.
     String uri =
         new QRCodeReader()
             .decode(
@@ -156,7 +159,8 @@ class EnrollmentAuthenticatorAppTest {
                         new BufferedImageLuminanceSource(
                             ImageIO.read(
                                 new ByteArrayInputStream(
-                                    Base64.getDecoder().decode((String) page.get("qrCode"))))))))
+                                    Base64.getDecoder().decode((String) page.get("qrCode"))))))),
+                Map.of(DecodeHintType.PURE_BARCODE, Boolean.TRUE))
             .getText();
     assertTrue(uri.startsWith("otpauth://totp/"), uri);
     assertTrue(uri.contains("maria.santos%40example.com"), uri);
