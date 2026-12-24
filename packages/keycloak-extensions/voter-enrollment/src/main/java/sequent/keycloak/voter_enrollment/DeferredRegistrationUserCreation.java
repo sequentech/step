@@ -108,6 +108,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String INVALID_INPUT = "Invalid input";
 
   public static final String MISSING_FIELDS_ERROR = "error_user_attribute_required";
+  static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
   public static final String HIDDEN_PROFILE_ATTRIBUTES = "hidden-profile-attributes";
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
 
@@ -148,6 +149,16 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.LIST_TYPE,
             PrefillPolicy.IGNORE.name());
     prefillPolicy.setOptions(asList(PrefillPolicy.IGNORE.name(), PrefillPolicy.ACCEPT.name()));
+
+    ProviderConfigProperty lookupNames =
+        new ProviderConfigProperty(
+            LOGIN_NAME_LOOKUP_INPUTS,
+            "Show lookup-only name fields on login",
+            "Auto shows names for firstName, lastName, dateOfBirth and ssn4 lookup. True enables"
+                + " configured names for other login searches; false disables lookup-only inputs.",
+            ProviderConfigProperty.LIST_TYPE,
+            "auto");
+    lookupNames.setOptions(asList("auto", "true", "false"));
 
     // Define configuration properties
     return List.of(
@@ -194,6 +205,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.STRING_TYPE,
             HIDDEN_PROFILE_ATTRIBUTES_DEFAULT),
         prefillPolicy,
+        lookupNames,
         formMode);
   }
 
@@ -667,8 +679,30 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
     form.setAttribute("hiddenProfileAttributes", hiddenProfileAttributes);
+    if (loginNameLookupEnabled(configMap)) {
+      List<String> configuredSearchAttributes =
+          parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
+      form.setAttribute(
+          "lookupOnlyNameFields",
+          Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+              .filter(configuredSearchAttributes::contains)
+              .filter(name -> !hiddenProfileAttributes.contains(name))
+              .collect(Collectors.toList()));
+    }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
+  }
+
+  private static boolean loginNameLookupEnabled(Map<String, String> configMap) {
+    if (!FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))) {
+      return false;
+    }
+    String policy = configMap.getOrDefault(LOGIN_NAME_LOOKUP_INPUTS, "auto");
+    if (!"auto".equals(policy)) {
+      return Boolean.parseBoolean(policy);
+    }
+    return Set.of(UserModel.FIRST_NAME, UserModel.LAST_NAME, "dateOfBirth", "ssn4")
+        .equals(parseAttributesSet(configMap.get(SEARCH_ATTRIBUTES)));
   }
 
   private void prefillFromLoginHints(
@@ -794,7 +828,17 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information in the authentication session notes. This stored
     // information is then retrieved at a later time to create the user
     // account.
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList);
+    boolean lookupNames = loginNameLookupEnabled(configMap);
+    boolean useMatchedEmail =
+        lookupNames && getHiddenProfileAttributes(configMap).contains(UserModel.EMAIL);
+    Set<String> lookupOnlyFields =
+        lookupNames
+            ? Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+                .filter(searchAttributesList::contains)
+                .collect(Collectors.toSet())
+            : Set.of();
+    Utils.storeUserDataInAuthSessionNotes(
+        context, searchAttributesList, useMatchedEmail, lookupOnlyFields);
   }
 
   private void checkNotOtherUserAuthenticating(FormContext context) {
