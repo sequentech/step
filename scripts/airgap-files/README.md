@@ -115,6 +115,10 @@ at their endpoints:
 #### 2. Export Online Platform Trustees
 
 In the online platform, once logged in as an admin user, go to Settings > Trustees > Export.
+The online platform must allow it with `WINDMILL_TRUSTEES_EXPORT_POLICY=Enabled`
+on its windmill service; it is disabled by default. It must also keep the trustees'
+configurations in AWS Secrets Manager or HashiCorp Vault: with
+`SECRETS_BACKEND=EnvVarMasterSecret` the export is refused.
 This will download an encrypted zip file and it will open a modal with the password to the zip.
 Copy the encrypted file to the Ubuntu Desktop computer.
 
