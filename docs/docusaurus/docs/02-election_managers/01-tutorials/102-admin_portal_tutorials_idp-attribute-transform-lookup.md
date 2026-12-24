@@ -69,6 +69,7 @@ Add one mapper for each value you need, for example one for the username and one
 | **Separator** | Joins the values when there are several sources. | `:` |
 | **Case** | `NONE`, `LOWER` or `UPPER`, applied to each value after trimming it. Lookup table keys get the same case. | `NONE` |
 | **Lookup table** | Translates the joined value (see [Lookup table format](#lookup-table-format)). A value with no row is a miss. Without a table, the joined value is stored. | none |
+| **Lookup table name** | Uses a table stored in the realm instead of **Lookup table** (see [Where the table is stored](#where-the-table-is-stored)). Set only one of the two. | none |
 | **Target** | `USER_ATTRIBUTE` stores the value in **Target attribute**. `USERNAME` sets the username of users created on first login; existing usernames never change. | `USER_ATTRIBUTE` |
 | **Target attribute** | User attribute to store the value in. `email`, `firstName` and `lastName` set those user properties. | — |
 | **On miss** | What to do when a source is missing, extraction fails, or the table has no row (see [Behavior summary](#behavior-summary)). | `UNSET` |
@@ -107,10 +108,37 @@ ranges, reversed ranges and lines in neither format make the configuration inval
 through an identity provider with an invalid mapper fails with a generic error, and the Keycloak
 log says which line is wrong.
 
-The table is parsed once and kept in memory until the mapper configuration changes. A login looks
-the value up in memory and makes no network calls. Keycloak still reads the mapper configuration,
-table included, from its database on every login, so keep large tables compact (see
-[Loading a large table](#loading-a-large-table-through-the-admin-rest-api)).
+The table is parsed once and kept in memory until it changes. A login looks the value up in memory
+and makes no network calls.
+
+---
+
+## Where the Table Is Stored
+
+| Storage | Mapper setting | Use it for |
+|---|---|---|
+| In the mapper | **Lookup table** holds the table. | Small tables. Keycloak reads the mapper configuration, table included, from its database several times on every login. |
+| In the realm | **Lookup table name** holds a name, and the realm attribute `idp-lookup-table.<name>` holds the table. | Large tables. Keycloak keeps realm attributes in memory, so the size of the table doesn't slow logins down. |
+
+Several mappers can use the same named table. Each one applies its own **Case** to the keys.
+
+A mapper with both settings, or with a name whose realm attribute is missing or empty, has an
+invalid configuration, so logins through its identity provider fail with a generic error.
+
+To store a table in the realm, see
+[Loading a large table](#loading-a-large-table-through-the-admin-rest-api). The tables don't appear
+among the realm attributes in the Admin Portal, and can't be edited there. They are part of the
+realm, so exporting and importing an election event includes them, and the import updates the area
+IDs in them. An import removes tables that no mapper uses.
+
+:::warning Upgrades and rollbacks
+Keycloak versions without **Lookup table name** ignore the setting. They behave as if the mapper had
+no table and store the joined key, such as `09:0150`, as the voter's area.
+
+- Move a table to the realm only when every Keycloak node runs a version with the setting.
+- Before going back to an older version, put the table back in **Lookup table** and clear
+  **Lookup table name**.
+:::
 
 ---
 
@@ -243,13 +271,8 @@ scopes that release those claims in the identity provider's **Scopes** setting.
 ## Loading a Large Table through the Admin REST API
 
 A table for a large election can have tens of thousands of lines, which is impractical to paste
-into the Admin Console. Load it with the Admin REST API instead.
-
-Prefer the `<value> = <keys and ranges>` format for large tables. Consecutive keys with the same
-value fit in one range, so the table stays small. For example, 70,000 precincts in 176 areas take
-about 3 MB as one `<key>,<value>` line per precinct, and about 40 KB grouped into ranges. Because
-Keycloak reads the whole configuration on every login, the one-line-per-key table made each
-login about 30 ms slower in testing, and the grouped table about 10 ms.
+into the Admin Console. Load it with the Admin REST API instead, and store it in the realm (see
+[Where the table is stored](#where-the-table-is-stored)).
 
 1. Get an admin access token:
 
@@ -267,19 +290,33 @@ login about 30 ms slower in testing, and the grouped table about 10 ms.
      | jq '.[] | select(.identityProviderMapper == "sequent-attribute-lookup-idp-mapper") | {id, name}'
    ```
 
-3. Replace its table with the contents of `areas.txt`:
+3. Store the contents of `table.txt` in the realm, with the name `precincts`:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
+     | jq --rawfile table table.txt '{attributes: (.attributes + {"idp-lookup-table.precincts": $table})}' \
+     > realm.json
+   curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     --data @realm.json "$KEYCLOAK_URL/admin/realms/$REALM"
+   ```
+
+   The request must include the existing attributes, because Keycloak removes the ones it doesn't
+   list.
+
+4. Make the mapper use it:
 
    ```bash
    MAPPER_ID=<id from step 2>
-   curl -s -H "Authorization: Bearer $TOKEN" \
-     "$KEYCLOAK_URL/admin/realms/$REALM/identity-provider/instances/$IDP_ALIAS/mappers/$MAPPER_ID" \
-     | jq --rawfile table areas.txt '.config["lookup.table"] = $table' > mapper.json
+   MAPPER_URL="$KEYCLOAK_URL/admin/realms/$REALM/identity-provider/instances/$IDP_ALIAS/mappers/$MAPPER_ID"
+   curl -s -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" \
+     | jq 'del(.config["lookup.table"]) | .config["lookup.table.name"] = "precincts"' > mapper.json
    curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     --data @mapper.json \
-     "$KEYCLOAK_URL/admin/realms/$REALM/identity-provider/instances/$IDP_ALIAS/mappers/$MAPPER_ID"
+     --data @mapper.json "$MAPPER_URL"
    ```
 
-4. Check the Keycloak log on the next login. It reports the number of table entries and the parse
+   Later changes to the table only need step 3.
+
+5. Check the Keycloak log on the next login. It reports the number of table entries and the parse
    time, or the line that makes the table invalid.
 
 Test the new table with a login before voting opens: an invalid table fails every login through

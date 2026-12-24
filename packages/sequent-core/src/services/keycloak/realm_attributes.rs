@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::validate_keycloak_path_segment;
+use super::{is_lookup_table_attribute, validate_keycloak_path_segment};
 use crate::ballot::VoterCertificatePolicy;
 use crate::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use crate::types::keycloak::{
@@ -133,6 +133,9 @@ pub fn validate_realm_attributes(
         }
         if key.chars().any(char::is_control) {
             bail!("Realm attribute names cannot contain control characters");
+        }
+        if is_lookup_table_attribute(key) {
+            bail!("Realm attribute {key} holds a lookup table, which can't be edited as text");
         }
         // Empty values remove the attribute and redacted placeholders keep the
         // stored value, so neither carries a value to validate.
@@ -267,11 +270,15 @@ fn is_valid_credential_input_placeholder(value: &str) -> bool {
         && !matches!(character, '-' | '*')
 }
 
+/// Attributes as shown to administrators and in logs: secrets are replaced
+/// with a placeholder, and lookup tables, which can take megabytes, are left
+/// out.
 pub fn redacted_attributes(
     attributes: &HashMap<String, String>,
 ) -> HashMap<String, String> {
     attributes
         .iter()
+        .filter(|(key, _)| !is_lookup_table_attribute(key))
         .map(|(key, value)| {
             let value = if is_sensitive_attribute_key(key) {
                 REDACTED_ATTRIBUTE_VALUE.to_string()
@@ -524,6 +531,29 @@ mod tests {
         ]);
 
         assert!(validate_realm_attributes(&attributes).is_ok());
+    }
+
+    #[test]
+    fn lookup_tables_are_hidden_from_and_refused_by_the_generic_editor() {
+        let stored = attributes(&[
+            ("idp-lookup-table.areas", "area = 1"),
+            ("smart-link-enabled", "true"),
+        ]);
+        assert_eq!(
+            redacted_attributes(&stored),
+            attributes(&[("smart-link-enabled", "true")])
+        );
+        for (key, value) in [
+            ("idp-lookup-table.areas", "area = 2"),
+            ("idp-lookup-table.areas", ""),
+            (" idp-lookup-table.areas", "area = 2"),
+        ] {
+            assert!(
+                validate_realm_attributes(&attributes(&[(key, value)]))
+                    .is_err(),
+                "expected {key:?}={value:?} to be refused"
+            );
+        }
     }
 
     #[test]

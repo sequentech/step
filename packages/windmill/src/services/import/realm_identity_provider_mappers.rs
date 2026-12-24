@@ -15,10 +15,11 @@
 use keycloak::types::{
     GroupRepresentation, IdentityProviderMapperRepresentation, RealmRepresentation,
 };
-use std::collections::HashSet;
+use sequent_core::services::keycloak::{
+    is_lookup_table_attribute, java_strip, lookup_table_attribute, lookup_table_text, LOOKUP_MAPPER,
+};
+use std::collections::{HashMap, HashSet};
 
-/// Sequent's lookup mapper (`packages/keycloak-extensions/idp-attribute-mapper`).
-const LOOKUP_MAPPER: &str = "sequent-attribute-lookup-idp-mapper";
 const HARDCODED_ATTRIBUTE_MAPPER: &str = "hardcoded-attribute-idp-mapper";
 const HARDCODED_GROUP_MAPPER: &str = "oidc-hardcoded-group-idp-mapper";
 /// Mappers that copy a value sent by the identity provider into a user attribute.
@@ -59,6 +60,8 @@ pub(super) struct IdpMapperPolicy<'a> {
     template_groups: HashSet<String>,
     /// Identity providers of the imported realm.
     identity_providers: HashSet<String>,
+    /// Realm attributes of the imported realm that hold lookup tables.
+    lookup_tables: HashMap<String, String>,
 }
 
 impl<'a> IdpMapperPolicy<'a> {
@@ -79,6 +82,13 @@ impl<'a> IdpMapperPolicy<'a> {
             .flatten()
             .filter_map(|provider| provider.alias.clone())
             .collect();
+        let lookup_tables = imported
+            .attributes
+            .iter()
+            .flatten()
+            .filter(|(name, _)| is_lookup_table_attribute(name))
+            .map(|(name, table)| (name.clone(), table.clone()))
+            .collect();
         let mut claim_attributes = claim_attributes;
         claim_attributes.insert(ELECTIONS_MAPPER_AREA_ATTRIBUTE.to_string());
         Self {
@@ -86,7 +96,19 @@ impl<'a> IdpMapperPolicy<'a> {
             claim_attributes,
             template_groups,
             identity_providers,
+            lookup_tables,
         }
+    }
+
+    /// Whether a mapper equal to a template one can still differ from it: its
+    /// table comes from the imported realm.
+    pub(super) fn uses_imported_table(mapper: &IdentityProviderMapperRepresentation) -> bool {
+        mapper.identity_provider_mapper.as_deref() == Some(LOOKUP_MAPPER)
+            && mapper
+                .config
+                .as_ref()
+                .and_then(lookup_table_attribute)
+                .is_some()
     }
 
     /// `None` when the mapper may stay, otherwise why it is removed.
@@ -118,14 +140,20 @@ impl<'a> IdpMapperPolicy<'a> {
         match kind {
             LOOKUP_MAPPER => match config("target") {
                 USERNAME_TARGET => None,
-                "" | USER_ATTRIBUTE_TARGET => self.attribute_rejection(
-                    config("target.attribute"),
-                    lookup_values(
-                        config("lookup.table"),
-                        config("on.miss"),
-                        config("default.value"),
-                    ),
-                ),
+                "" | USER_ATTRIBUTE_TARGET => {
+                    let table = mapper.config.as_ref().map_or(Ok(None), |config| {
+                        lookup_table_text(config, &self.lookup_tables)
+                    });
+                    let values = match table {
+                        Ok(table) => lookup_values(
+                            table.unwrap_or_default(),
+                            config("on.miss"),
+                            config("default.value"),
+                        ),
+                        Err(_) => AttributeValues::Invalid,
+                    };
+                    self.attribute_rejection(config("target.attribute"), values)
+                }
                 target => Some(format!("its target '{target}' isn't valid")),
             },
             HARDCODED_ATTRIBUTE_MAPPER => self.attribute_rejection(
@@ -194,7 +222,7 @@ enum AttributeValues<'a> {
 /// What a lookup mapper can write, read the way `LookupTable.java` and
 /// `MapperSettings.java` read its configuration.
 fn lookup_values<'a>(table: &'a str, on_miss: &str, default_value: &'a str) -> AttributeValues<'a> {
-    if table.chars().all(is_java_whitespace) {
+    if java_strip(table).is_empty() {
         // Keycloak ignores a blank table and stores the provider's value.
         return AttributeValues::FromProvider;
     }
@@ -228,16 +256,6 @@ fn lookup_values<'a>(table: &'a str, on_miss: &str, default_value: &'a str) -> A
     AttributeValues::Listed(values)
 }
 
-/// `Character.isWhitespace`, which Java's `strip` and `isBlank` use.
-fn is_java_whitespace(c: char) -> bool {
-    matches!(c, '\t'..='\r' | '\u{1c}'..='\u{1f}')
-        || (c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}'))
-}
-
-fn java_strip(text: &str) -> &str {
-    text.trim_matches(is_java_whitespace)
-}
-
 fn collect_group_paths(groups: &[GroupRepresentation], paths: &mut HashSet<String>) {
     for group in groups {
         if let Some(path) = &group.path {
@@ -253,7 +271,6 @@ fn collect_group_paths(groups: &[GroupRepresentation], paths: &mut HashSet<Strin
 mod tests {
     use super::*;
     use keycloak::types::IdentityProviderRepresentation;
-    use std::collections::HashMap;
 
     const TENANT: &str = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
     const OTHER_TENANT: &str = "11111111-2222-4333-8444-555555555555";
@@ -344,6 +361,41 @@ mod tests {
                 ("default.value", FOREIGN_AREA),
             ]
         ))
+        .is_some());
+    }
+
+    fn named_lookup(attributes: &[(&str, &str)], extra: &[(&str, &str)]) -> Option<String> {
+        let mut config = vec![
+            ("target.attribute", "area-id"),
+            ("lookup.table.name", "areas"),
+        ];
+        config.extend_from_slice(extra);
+        let mut realm = imported();
+        realm.attributes = Some(
+            attributes
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        );
+        let scope = scope();
+        IdpMapperPolicy::new(&template(), &realm, claim_attributes(), &scope)
+            .rejection(&mapper(LOOKUP_MAPPER, &config))
+    }
+
+    #[test]
+    fn checks_a_table_kept_in_the_realm_like_an_inline_one() {
+        let own = format!("{AREA_A} = 1..9");
+        let foreign = format!("{AREA_A} = 1..9\n{FOREIGN_AREA} = 10");
+        assert_eq!(named_lookup(&[("idp-lookup-table.areas", &own)], &[]), None);
+        assert!(named_lookup(&[("idp-lookup-table.areas", &foreign)], &[]).is_some());
+        // Missing, empty, or set in both places: Keycloak refuses the mapper.
+        assert!(named_lookup(&[], &[]).is_some());
+        assert!(named_lookup(&[("areas", &own)], &[]).is_some());
+        assert!(named_lookup(&[("idp-lookup-table.areas", " ")], &[]).is_some());
+        assert!(named_lookup(
+            &[("idp-lookup-table.areas", &own)],
+            &[("lookup.table", &own)]
+        )
         .is_some());
     }
 

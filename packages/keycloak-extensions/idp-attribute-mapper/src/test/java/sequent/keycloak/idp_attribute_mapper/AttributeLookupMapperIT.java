@@ -46,6 +46,7 @@ import org.keycloak.models.Constants;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.IdentityProviderMapperRepresentation;
 import org.keycloak.representations.idm.IdentityProviderRepresentation;
+import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.representations.idm.RequiredActionProviderRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.keycloak.representations.userprofile.config.UPConfig;
@@ -76,6 +77,7 @@ class AttributeLookupMapperIT {
           "# area = region:precinct",
           NORTH + " = 09:0001..0420, 09:0500",
           SOUTH + " = 09:0421..0499");
+  private static final String TABLE_NAME = "areas";
   private static final String INVALID_VOTER_ID = "Your voter ID is not valid.";
   private static final String UNKNOWN_PRECINCT = "Your precinct is not part of this election.";
 
@@ -107,6 +109,12 @@ class AttributeLookupMapperIT {
     verifyProfile.setEnabled(false);
     realm("event").flows().updateRequiredAction("VERIFY_PROFILE", verifyProfile);
 
+    RealmRepresentation tables = realm("event").toRepresentation();
+    tables
+        .getAttributes()
+        .put(MapperSettings.LOOKUP_TABLE_ATTRIBUTE_PREFIX + TABLE_NAME, LOOKUP_TABLE);
+    realm("event").update(tables);
+
     addIdentityProviders();
     for (String idp : List.of("oidc", "saml")) {
       String voterIdSource = idp.equals("oidc") ? "voter_id" : MapperSettings.SOURCE_NAME_ID;
@@ -124,14 +132,16 @@ class AttributeLookupMapperIT {
               "USERNAME",
               "syncMode",
               "IMPORT"));
+      // One provider keeps the table in its mapper, the other in the realm.
+      boolean named = idp.equals("saml");
       addMapper(
           idp,
           "area",
           Map.of(
               MapperSettings.SOURCES,
               "region" + Constants.CFG_DELIMITER + "precinct",
-              MapperSettings.LOOKUP_TABLE,
-              LOOKUP_TABLE,
+              named ? MapperSettings.LOOKUP_TABLE_NAME : MapperSettings.LOOKUP_TABLE,
+              named ? TABLE_NAME : LOOKUP_TABLE,
               MapperSettings.TARGET,
               "USER_ATTRIBUTE",
               MapperSettings.TARGET_ATTRIBUTE,
