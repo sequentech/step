@@ -37,7 +37,7 @@ pub struct PluginsRouteTaskOutput {
     task_execution: TasksExecution,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, body))]
 #[post("/plugin", format = "json", data = "<body>")]
 pub async fn plugin_routes(
     claims: jwt::JwtClaims,
