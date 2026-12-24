@@ -238,7 +238,8 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
       String resendTimerStr =
           getConfigValue(
               config, Utils.RESEND_ACTIVATION_TIMER, Utils.RESEND_ACTIVATION_TIMER_DEFAULT);
-      long resendTimer = Long.parseLong(resendTimerStr);
+      long resendTimer =
+          java.util.concurrent.TimeUnit.SECONDS.toMillis(Long.parseLong(resendTimerStr));
       long lastSent =
           ttl != null
               ? Long.parseLong(ttl)
