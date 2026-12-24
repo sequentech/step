@@ -29,7 +29,7 @@ jest.mock("react-admin", () => ({
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 3000},
+        globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 3000, QUERY_POLL_INTERVAL_MS: 30000},
     }),
 }))
 // CI runs tests before the workspace UI package is built.
@@ -50,9 +50,10 @@ const {IN_PROGRESS, STARTED, SUCCESS, FAILED} = ETaskExecutionStatus
 it.each([
     [[SUCCESS, IN_PROGRESS], 3000],
     [[STARTED], 3000],
-    [[SUCCESS, FAILED], false],
-    [[], false],
-    [undefined, false],
+    // Slower, to notice the tasks that start elsewhere
+    [[SUCCESS, FAILED], 30000],
+    [[], 30000],
+    [undefined, 30000],
 ])("with tasks that are %p, it refreshes every %p ms", (statuses, interval) => {
     render(
         React.createElement(ListTasks, {
