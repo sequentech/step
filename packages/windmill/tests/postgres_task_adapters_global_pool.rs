@@ -322,6 +322,7 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "annotations": {"kept": 1, "replaced": 1},
                 "labels": {"origin": "admin"},
                 "logs": logs(),
+                "progress": null,
                 "executed_by_user": "admin-user",
                 "participation_authorization": null,
             })
