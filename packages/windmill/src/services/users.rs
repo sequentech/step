@@ -1780,6 +1780,47 @@ pub async fn get_users_by_username(
     Ok(user_ids)
 }
 
+/// The usernames of the realm's users with these ids, by id. A user that does
+/// not exist or has no username is left out.
+#[instrument(skip(keycloak_transaction, user_ids), fields(user_ids = user_ids.len()), err)]
+pub async fn get_usernames_by_ids(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    user_ids: &[String],
+) -> Result<HashMap<String, String>> {
+    let statement = keycloak_transaction
+        .prepare(
+            r#"
+        SELECT
+            u.id,
+            u.username
+        FROM
+            user_entity AS u
+        INNER JOIN
+            realm AS ra ON ra.id = u.realm_id
+        WHERE
+            ra.name = $1
+            AND u.id = ANY($2)
+        "#,
+        )
+        .await
+        .context("Error reading the voters' usernames")?;
+
+    let rows = keycloak_transaction
+        .query(&statement, &[&realm, &user_ids])
+        .await
+        .context("Error reading the voters' usernames")?;
+
+    let mut usernames = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let username: Option<String> = row.try_get("username")?;
+        if let Some(username) = username {
+            usernames.insert(row.try_get("id")?, username);
+        }
+    }
+    Ok(usernames)
+}
+
 /// Returns the username of the user id or None if it does not exist.
 #[instrument(err, skip(keycloak_transaction))]
 pub async fn get_username_by_id(

@@ -1183,6 +1183,20 @@ export type UserProfileConfiguration = {
     groups: Array<UserProfileAttributeGroup>
 }
 
+export type VoteNotificationPublicKey = {
+    __typename?: "VoteNotificationPublicKey"
+    active_from: Scalars["String"]["output"]
+    alg: Scalars["String"]["output"]
+    kid: Scalars["String"]["output"]
+    public_key: Scalars["String"]["output"]
+    public_key_sha256: Scalars["String"]["output"]
+}
+
+export type VoteNotificationReconciliationOutput = {
+    __typename?: "VoteNotificationReconciliationOutput"
+    document: Scalars["String"]["output"]
+}
+
 export type VoterInformationLetterOutput = {
     __typename?: "VoterInformationLetterOutput"
     document_id: Scalars["String"]["output"]
@@ -1586,6 +1600,7 @@ export type Mutation_Root = {
     import_templates?: Maybe<TemplateOutput>
     import_tenant_config?: Maybe<ImportTenantOutput>
     import_users?: Maybe<TaskOutput>
+    import_vote_notification_key?: Maybe<VoteNotificationPublicKey>
     insertElectionEvent?: Maybe<CreateElectionEventOutput>
     /** insertTenant */
     insertTenant?: Maybe<InsertTenantOutput>
@@ -3104,6 +3119,14 @@ export type Mutation_RootImport_UsersArgs = {
     election_event_id?: InputMaybe<Scalars["String"]["input"]>
     sha256?: InputMaybe<Scalars["String"]["input"]>
     tenant_id: Scalars["String"]["input"]
+}
+
+/** mutation root */
+export type Mutation_RootImport_Vote_Notification_KeyArgs = {
+    active_from: Scalars["String"]["input"]
+    alg: Scalars["String"]["input"]
+    kid: Scalars["String"]["input"]
+    private_key: Scalars["String"]["input"]
 }
 
 /** mutation root */
@@ -5380,6 +5403,7 @@ export type Query_Root = {
     sequent_backend_trustee_aggregate: Sequent_Backend_Trustee_Aggregate
     /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
     sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>
+    vote_notification_reconciliation?: Maybe<VoteNotificationReconciliationOutput>
 }
 
 export type Query_RootCount_UsersArgs = {
@@ -6439,6 +6463,10 @@ export type Query_RootSequent_Backend_Trustee_AggregateArgs = {
 
 export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
     id: Scalars["uuid"]["input"]
+}
+
+export type Query_RootVote_Notification_ReconciliationArgs = {
+    election_event_id: Scalars["uuid"]["input"]
 }
 
 /** columns and relationships of "sequent_backend.applications" */

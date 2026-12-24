@@ -1934,6 +1934,33 @@ type GeneratePreviewUrlOutput {
 }
 
 type Mutation {
+    import_vote_notification_key(
+        kid: String!
+        alg: String!
+        active_from: String!
+        private_key: String!
+    ): VoteNotificationPublicKey
+}
+
+type Query {
+    vote_notification_reconciliation(
+        election_event_id: uuid!
+    ): VoteNotificationReconciliationOutput
+}
+
+type VoteNotificationPublicKey {
+    kid: String!
+    alg: String!
+    active_from: String!
+    public_key: String!
+    public_key_sha256: String!
+}
+
+type VoteNotificationReconciliationOutput {
+    document: String!
+}
+
+type Mutation {
     import_certificate_authority(
         election_event_id: uuid!
         pem_content: String!
