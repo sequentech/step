@@ -30,12 +30,14 @@ use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
 use sequent_core::signing::{CancelReason, RequesterSigning, SigningAction, SigningRequestStatus};
 use sequent_core::signing::{SigningRequirement, SigningRule};
 use sequent_core::types::permissions::Permissions;
-use serde_json::json;
+use serde_json::{json, Value};
 use signing::*;
 use signing_actions::*;
 use std::sync::Mutex;
 use uuid::Uuid;
-use windmill::postgres::signing::{get_signing_rule, upsert_signing_rule};
+use windmill::postgres::signing::{
+    get_signing_rule, upsert_signing_rule, SigningApprovalRow, SigningRequestRow,
+};
 use windmill::services::scheduled_outcome::rule_snapshot;
 use windmill::services::signing::actions::configuration::{
     cancel_for_new_publication, cancel_unpublishable_requests, gate_publication,
@@ -48,7 +50,10 @@ use windmill::services::signing::actions::voter::{
     VoterDecision,
 };
 use windmill::services::signing::actions::voting::scheduled_change_needs_signatures;
-use windmill::services::signing::actions::{executors, EffectProgress, EffectRefused};
+use windmill::services::signing::actions::{
+    executors, run_dispatched, EffectProgress, EffectRefused, NoSeal, RunOutcome,
+    SignedActionEffects,
+};
 use windmill::services::signing::guard::{GuardOutcome, GuardRequest, RequestScope};
 use windmill::services::signing::log::{stage, Actor, LogScope, LogStep, SystemOutcome};
 use windmill::services::signing::requests::{
@@ -1242,6 +1247,51 @@ async fn publishing_cancels_the_requests_that_can_no_longer_be_published() {
         w.request(later_request).await.status,
         SigningRequestStatus::Waiting
     );
+
+    // Signed instead of published directly: once it ran, the same happens.
+    let event = publication(&w, false, true, None).await.to_string();
+    let event_request = waiting_id(publication_gate(&w, &who, &event).await);
+    let last = publication(&w, false, true, Some(w.post)).await.to_string();
+    let last_request = waiting_id(publication_gate(&w, &who, &last).await);
+    let dispatched = Dispatched::default();
+    let action = SigningAction::ApproveConfiguration;
+    sign_all(&w, action, last_request, 2, "sbei", &dispatched).await;
+    assert_eq!(
+        w.request(event_request).await.status,
+        SigningRequestStatus::Waiting
+    );
+    let mut client = w.pool.get().await.unwrap();
+    let outcome = run_dispatched(&mut client, &Publishes, &NoSeal, &dispatched.tasks()[0])
+        .await
+        .unwrap();
+    assert!(matches!(outcome, RunOutcome::Executed(_)), "{outcome:?}");
+    assert_eq!(
+        w.request(event_request).await.cancel_reason,
+        Some(CancelReason::Superseded)
+    );
+}
+
+/// The effect of a signed configuration, without the ballot files it needs.
+struct Publishes;
+
+#[async_trait]
+impl SignedActionEffects for Publishes {
+    async fn run(
+        &self,
+        tx: &Transaction<'_>,
+        request: &SigningRequestRow,
+        _approvals: &[SigningApprovalRow],
+        _progress: &EffectProgress,
+    ) -> anyhow::Result<Value> {
+        let id = request.subject["ballot_publication_id"].as_str().unwrap();
+        windmill::postgres::trusted_write(tx).await?;
+        tx.execute(
+            "UPDATE sequent_backend.ballot_publication SET published_at = now() WHERE id = $1",
+            &[&Uuid::parse_str(id)?],
+        )
+        .await?;
+        Ok(json!({ "ballot_publication_id": id }))
+    }
 }
 
 /// Generating a new publication (of `election`, or of the event), as the

@@ -789,11 +789,20 @@ pub async fn run_claimed(
     }
     // An executed approval can cover scheduled openings and closings.
     if request.action == SigningAction::ApproveConfiguration {
+        let requester = super::requests::requester(&request);
+        // Not in the effect, which runs without the event's signing lock.
+        configuration::cancel_unpublishable_requests(
+            &transaction,
+            &tenant_id.to_string(),
+            &election_event_id.to_string(),
+            &requester,
+        )
+        .await?;
         crate::services::scheduled_outcome::recompute_predictions(
             &transaction,
             &tenant_id.to_string(),
             &election_event_id.to_string(),
-            &super::requests::requester(&request),
+            &requester,
         )
         .await?;
     }

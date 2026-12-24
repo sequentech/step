@@ -472,8 +472,9 @@ fn publication_of(request: &SigningRequestRow) -> Option<&str> {
 }
 
 /// Cancels (Superseded) the requests waiting to publish what can't be published
-/// any more, now that a later publication is: nobody is asked to sign them. It
-/// takes the event's signing lock first. How many it cancelled.
+/// any more, now that a later publication is: nobody is asked to sign them. How
+/// many it cancelled. It takes the event's signing lock, which comes before the
+/// publication's: a transaction that publishes needs it from the start.
 pub async fn cancel_unpublishable_requests(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -857,16 +858,6 @@ pub async fn publish(
     )
     .await
     .map_err(publication_refusal)?;
-    cancel_unpublishable_requests(
-        hasura_transaction,
-        &request.tenant_id.to_string(),
-        &request.election_event_id.to_string(),
-        &Actor {
-            user_id: request.requested_by.clone(),
-            username: request.requested_by_username.clone(),
-        },
-    )
-    .await?;
     Ok(json!({
         "ballot_publication_id": signed.ballot_publication_id,
         "digest": signed.digest,
