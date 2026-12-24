@@ -386,9 +386,9 @@ do it. `TOKEN` and `MAPPER_URL` are the ones from the steps above.
 1. Save the mapper and its table. `TABLE_NAME` is the mapper's **Lookup table name**:
 
    ```bash
-   curl -s -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" > mapper.json
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" > mapper.json
    TABLE_NAME=$(jq -r '.config["lookup.table.name"] // "" | gsub("^\\s+|\\s+$"; "")' mapper.json)
-   curl -s -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
      | jq -e -j --arg name "idp-lookup-table.$TABLE_NAME" '.attributes[$name]' > table.txt
    ```
 
@@ -400,9 +400,17 @@ do it. `TOKEN` and `MAPPER_URL` are the ones from the steps above.
    jq --rawfile table table.txt \
      'del(.config["lookup.table.name"]) | .config["lookup.table"] = $table' mapper.json \
      > mapper-with-table.json
-   curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+   curl -sS --fail -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      --data @mapper-with-table.json "$MAPPER_URL"
    ```
 
-Repeat both steps for every mapper with a **Lookup table name**. The realm attribute can stay: older
+3. Check that the mapper has the table and no name. This must print `true`:
+
+   ```bash
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" \
+     | jq --rawfile table table.txt '.config["lookup.table"] == $table and .config["lookup.table.name"] == null'
+   ```
+
+Repeat the steps for every mapper with a **Lookup table name**, and go back to the older version only
+when all of them print `true`. The realm attribute can stay: older
 versions ignore it.

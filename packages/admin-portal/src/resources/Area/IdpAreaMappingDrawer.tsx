@@ -386,6 +386,9 @@ export const IdpAreaMappingDrawer: React.FC<IdpAreaMappingDrawerProps> = ({
                         onReplaced={() => refetch()}
                     />
                 ))}
+                <Button onClick={onClose} className="idp-area-mapping-close">
+                    {t("common.label.close")}
+                </Button>
             </Box>
         </Drawer>
     )

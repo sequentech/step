@@ -443,7 +443,8 @@ fn add_key(
         return Err((IdpAreaMappingErrorKind::UNKNOWN_AREA, area_id.to_string()));
     }
     // The table's own format separates keys with commas and rows with lines.
-    if key.contains(',') || key.chars().any(char::is_control) {
+    let not_allowed = |c: char| c == ',' || (c.is_control() && c != '\t');
+    if key.contains(not_allowed) {
         return Err((IdpAreaMappingErrorKind::INVALID_KEY, key.to_string()));
     }
     table.add(key, &area).map_err(|error| match error {
@@ -713,6 +714,20 @@ mod tests {
         let (imported, errors) = read(&csv);
         assert_eq!(errors, []);
         assert_eq!(imported.rows(), table.rows());
+    }
+
+    #[test]
+    fn keys_joined_with_a_tab_can_be_imported_back() {
+        let table =
+            LookupTable::parse(&format!("{NORTH} = 09\t0150"), LookupKeyCase::NONE).unwrap();
+        let csv = String::from_utf8(mapping_csv(&table, &areas()).unwrap()).unwrap();
+        let (imported, errors) = read(&csv);
+        assert_eq!(errors, []);
+        assert_eq!(imported.rows(), table.rows());
+        assert_eq!(
+            read(&format!("key,area_id\n1\u{0}2,{NORTH}\n")).1[0].1,
+            INVALID_KEY
+        );
     }
 
     #[test]
