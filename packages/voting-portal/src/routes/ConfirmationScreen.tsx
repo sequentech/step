@@ -33,10 +33,7 @@ import {isElectionOpenForVoting} from "../services/VotingAvailability"
 import {selectElectionEventById} from "../store/electionEvents/electionEventsSlice"
 import {TenantEventType} from ".."
 import {clearBallot} from "../store/ballotSelections/ballotSelectionsSlice"
-import {
-    selectBallotStyleByElectionId,
-    selectFirstBallotStyle,
-} from "../store/ballotStyles/ballotStylesSlice"
+import {selectBallotStyleByElectionId, showDemo} from "../store/ballotStyles/ballotStylesSlice"
 import {AuthContext} from "../providers/AuthContextProvider"
 import {useMutation} from "@apollo/client/react"
 import {CREATE_BALLOT_RECEIPT} from "../queries/CreateBallotReceipt"
@@ -94,8 +91,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     const {globalSettings} = useContext(SettingsContext)
     const [errorDialog, setErrorDialog] = useState<boolean>(false)
     const [openPrintDemoModal, setOpenPrintDemoModal] = useState<boolean>(false)
-    const oneBallotStyle = useAppSelector(selectFirstBallotStyle)
-    const isDemo = oneBallotStyle?.ballot_eml.public_key?.is_demo
+    const isDemo = useAppSelector(showDemo(electionId))
     const [isPolling, setIsPolling] = useState<boolean>(false)
 
     let presentation = electionEvent?.presentation as IElectionEventPresentation | undefined
@@ -343,7 +339,9 @@ const ConfirmationScreen: React.FC = () => {
     const [openConfirmationHelp, setOpenConfirmationHelp] = useState(false)
     const [openDemoBallotUrlHelp, setDemoBallotUrlHelp] = useState(false)
     const {hashBallot, hashMultiBallot} = provideBallotService()
-    const oneBallotStyle = useAppSelector(selectFirstBallotStyle)
+    // Also true in an admin-portal preview, where the ballot style of a
+    // publication made after key generation is not marked as demo.
+    const isDemoBallot = useAppSelector(showDemo(electionId))
     const electionBallotStyle = useAppSelector(selectBallotStyleByElectionId(String(electionId)))
     const auditButtonCfg =
         electionBallotStyle?.ballot_eml?.election_presentation?.audit_button_cfg ??
@@ -382,7 +380,7 @@ const ConfirmationScreen: React.FC = () => {
                 ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : hashBallot(auditableBallot as IAuditableSingleBallot)
             const ballotHashStored = (auditableBallot && hashableBallot) || undefined
-            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
+            const isDemoKey = electionBallotStyle?.ballot_eml.public_key?.is_demo
             // A ballot the ballot box received at review is known by the
             // Ballot ID the ballot box signed for it. One that never reaches
             // the ballot box (a preview, a demo vote) shows a sample in the
@@ -390,10 +388,10 @@ const ConfirmationScreen: React.FC = () => {
             const ballotIdStored =
                 receivedBallot && receivedBallot.ballot_hash === ballotHashStored
                     ? receivedBallot.ballot_id
-                    : ballotHashStored && (isDemoStored || globalSettings.DISABLE_AUTH)
+                    : ballotHashStored && (isDemoKey || globalSettings.DISABLE_AUTH)
                       ? offBallotBoxBallotId(electionBallotStyle, ballotHashStored)
                       : ballotHashStored
-            return {ballotIdStored, ballotHashStored, isDemoStored}
+            return {ballotIdStored, ballotHashStored, isDemoStored: isDemoBallot}
         }
     }
 
