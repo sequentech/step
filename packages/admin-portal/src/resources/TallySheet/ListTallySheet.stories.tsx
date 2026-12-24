@@ -148,7 +148,8 @@ export const AddAVersion: Story = {
 export const AddABallotBox: Story = {
     play: async ({canvasElement, args}) => {
         await ballotBox(canvasElement, "PAPER")
-        await userEvent.click(within(canvasElement).getByRole("button", {name: "Add"}))
+        // The button above the table; the ones in the rows are icons.
+        await userEvent.click(within(canvasElement).getByText("Add", {selector: "button"}))
         expect(args.doAction).toHaveBeenCalledWith(WizardSteps.Start)
     },
 }
