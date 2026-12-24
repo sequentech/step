@@ -2558,6 +2558,25 @@ const spanishTranslation: TranslationType = {
                 viewChange: "Ver Publicación",
                 history: "Historico de Cambios",
             },
+            history: {
+                status: "Estado",
+                notPublished: "Sin publicar",
+                published: "Publicada",
+                replaced: "Reemplazada",
+                failed: "Fallida",
+                notGenerated: "Sin generar",
+                failedReason: "No se pudieron generar las papeletas.",
+                publishThese: "Publicar estos cambios",
+            },
+            review: {
+                leaveAndPublish:
+                    "Puedes salir de esta página. La tarea seguirá en marcha y podrás publicar el resultado más tarde desde {{history}}.",
+                leave: "Puedes salir de esta página. La tarea seguirá en marcha.",
+                created: "Creada el {{date}}. Los cambios posteriores no están incluidos.",
+                regenerate: "Para incluirlos, selecciona {{action}}.",
+                notGenerated:
+                    "Las papeletas de esta publicación no se generaron, así que no hay cambios que mostrar.",
+            },
             action: {
                 generateInitializationReport: "Generar Informe de Inicialización",
                 startVotingPeriod: "Comenzar votación",

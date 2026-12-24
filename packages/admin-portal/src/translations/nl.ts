@@ -2550,6 +2550,25 @@ const dutchTranslation: TranslationType = {
                 viewChange: "Publicatie Bekijken",
                 history: "Publicatiegeschiedenis",
             },
+            history: {
+                status: "Status",
+                notPublished: "Niet gepubliceerd",
+                published: "Gepubliceerd",
+                replaced: "Vervangen",
+                failed: "Mislukt",
+                notGenerated: "Niet gegenereerd",
+                failedReason: "De stembiljetten konden niet worden gegenereerd.",
+                publishThese: "Deze wijzigingen publiceren",
+            },
+            review: {
+                leaveAndPublish:
+                    "U kunt deze pagina verlaten. De taak loopt door en u kunt het resultaat later publiceren vanuit {{history}}.",
+                leave: "U kunt deze pagina verlaten. De taak loopt door.",
+                created: "Aangemaakt op {{date}}. Latere wijzigingen zijn niet opgenomen.",
+                regenerate: "Selecteer {{action}} om ze op te nemen.",
+                notGenerated:
+                    "De stembiljetten van deze publicatie zijn niet gegenereerd, dus er zijn geen wijzigingen om te tonen.",
+            },
             action: {
                 generateInitializationReport: "Initialisatierapport Genereren",
                 startVotingPeriod: "Stemperiode Starten",

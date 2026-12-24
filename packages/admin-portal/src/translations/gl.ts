@@ -2553,6 +2553,25 @@ const galegoTranslation: TranslationType = {
                 viewChange: "Ver Publicación",
                 history: "Historial de Publicacións",
             },
+            history: {
+                status: "Estado",
+                notPublished: "Sen publicar",
+                published: "Publicada",
+                replaced: "Substituída",
+                failed: "Fallida",
+                notGenerated: "Sen xerar",
+                failedReason: "Non se puideron xerar as papeletas.",
+                publishThese: "Publicar estes cambios",
+            },
+            review: {
+                leaveAndPublish:
+                    "Podes saír desta páxina. A tarefa seguirá en marcha e poderás publicar o resultado máis tarde desde {{history}}.",
+                leave: "Podes saír desta páxina. A tarefa seguirá en marcha.",
+                created: "Creada o {{date}}. Os cambios posteriores non están incluídos.",
+                regenerate: "Para incluílos, selecciona {{action}}.",
+                notGenerated:
+                    "As papeletas desta publicación non se xeraron, así que non hai cambios que amosar.",
+            },
             action: {
                 generateInitializationReport: "Xerar Informe de Inicialización",
                 startVotingPeriod: "Iniciar Votación",

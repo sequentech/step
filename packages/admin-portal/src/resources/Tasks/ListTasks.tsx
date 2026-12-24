@@ -143,7 +143,7 @@ export const ListTasks: React.FC<ListTasksProps> = ({onViewTask, electionEventRe
                     // Only a running task changes by itself
                     refetchInterval: (query) =>
                         query.state.data?.data?.some((task) => isTaskRunning(task.execution_status))
-                            ? globalSettings.QUERY_POLL_INTERVAL_MS
+                            ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS
                             : false,
                 }}
                 storeKey={false}

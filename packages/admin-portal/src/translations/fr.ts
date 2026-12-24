@@ -2575,6 +2575,25 @@ const frenchTranslation: TranslationType = {
                 viewChange: "Voir Publication",
                 history: "Historique des Changements",
             },
+            history: {
+                status: "Statut",
+                notPublished: "Non publiée",
+                published: "Publiée",
+                replaced: "Remplacée",
+                failed: "Échouée",
+                notGenerated: "Non générée",
+                failedReason: "Les bulletins n'ont pas pu être générés.",
+                publishThese: "Publier ces changements",
+            },
+            review: {
+                leaveAndPublish:
+                    "Vous pouvez quitter cette page. La tâche se poursuit et vous pourrez publier le résultat plus tard depuis {{history}}.",
+                leave: "Vous pouvez quitter cette page. La tâche se poursuit.",
+                created: "Créée le {{date}}. Les changements effectués ensuite ne sont pas inclus.",
+                regenerate: "Pour les inclure, sélectionnez {{action}}.",
+                notGenerated:
+                    "Les bulletins de cette publication n'ont pas été générés, il n'y a donc aucun changement à afficher.",
+            },
             action: {
                 generateInitializationReport: "Générer le Rapport d'Initialisation",
                 startVotingPeriod: "Commencer la période de vote",

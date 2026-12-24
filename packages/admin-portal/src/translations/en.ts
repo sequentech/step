@@ -2524,6 +2524,25 @@ const englishTranslation = {
                 viewChange: "View Publication",
                 history: "Publish History",
             },
+            history: {
+                status: "Status",
+                notPublished: "Not published",
+                published: "Published",
+                replaced: "Replaced",
+                failed: "Failed",
+                notGenerated: "Not generated",
+                failedReason: "The ballots could not be generated.",
+                publishThese: "Publish these changes",
+            },
+            review: {
+                leaveAndPublish:
+                    "You can leave this page. The task keeps running, and you can publish the result later from {{history}}.",
+                leave: "You can leave this page. The task keeps running.",
+                created: "Created {{date}}. Changes made after that are not included.",
+                regenerate: "To include them, select {{action}}.",
+                notGenerated:
+                    "The ballots of this publication were not generated, so there are no changes to show.",
+            },
             action: {
                 generateInitializationReport: "Generate Initialization Report",
                 startVotingPeriod: "Start Voting",

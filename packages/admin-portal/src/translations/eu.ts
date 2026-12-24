@@ -2546,6 +2546,25 @@ const basqueTranslation: TranslationType = {
                 viewChange: "Ikusi Argitalpena",
                 history: "Argitalpen Historia",
             },
+            history: {
+                status: "Egoera",
+                notPublished: "Argitaratu gabe",
+                published: "Argitaratua",
+                replaced: "Ordezkatua",
+                failed: "Huts egin du",
+                notGenerated: "Sortu gabe",
+                failedReason: "Ezin izan dira boto-paperak sortu.",
+                publishThese: "Argitaratu aldaketa hauek",
+            },
+            review: {
+                leaveAndPublish:
+                    "Orri honetatik irten zaitezke. Atazak aurrera jarraituko du, eta emaitza geroago argitaratu ahal izango duzu hemendik: {{history}}.",
+                leave: "Orri honetatik irten zaitezke. Atazak aurrera jarraituko du.",
+                created: "Sortze-data: {{date}}. Ondorengo aldaketak ez daude barne.",
+                regenerate: "Sartzeko, hautatu {{action}}.",
+                notGenerated:
+                    "Argitalpen honen boto-paperak ez dira sortu, beraz ez dago erakusteko aldaketarik.",
+            },
             action: {
                 generateInitializationReport: "Sortu Hasierako Txostena",
                 startVotingPeriod: "Hasi Bozketa",

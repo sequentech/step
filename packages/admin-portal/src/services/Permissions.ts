@@ -203,6 +203,7 @@ const RESTRICTED_OPERATION_ROLES = new Map<string, Array<IPermissions>>([
     ["GenerateBallotPublication", [IPermissions.PUBLISH_WRITE]],
     ["PublishBallot", [IPermissions.PUBLISH_WRITE]],
     ["GetTaskById", [IPermissions.TASKS_READ, IPermissions.PUBLISH_READ]],
+    ["GetPublicationTasks", [IPermissions.TASKS_READ, IPermissions.PUBLISH_READ]],
     ["GetBallotPublicationChange", [IPermissions.PUBLISH_READ]],
     ["GetDocument", [IPermissions.DOCUMENT_READ]],
     ["FetchDocument", [IPermissions.DOCUMENT_DOWNLOAD]],

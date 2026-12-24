@@ -2566,6 +2566,26 @@ const tagalogTranslation: TranslationType = {
                 viewChange: "Tingnan ang Paglalathala",
                 history: "Kasaysayan ng Paglalathala",
             },
+            history: {
+                status: "Katayuan",
+                notPublished: "Hindi pa nailalathala",
+                published: "Nailathala",
+                replaced: "Napalitan",
+                failed: "Nabigo",
+                notGenerated: "Hindi nabuo",
+                failedReason: "Hindi nabuo ang mga balota.",
+                publishThese: "Ilathala ang mga pagbabagong ito",
+            },
+            review: {
+                leaveAndPublish:
+                    "Maaari kang umalis sa pahinang ito. Magpapatuloy ang gawain, at maaari mong ilathala ang resulta mamaya mula sa {{history}}.",
+                leave: "Maaari kang umalis sa pahinang ito. Magpapatuloy ang gawain.",
+                created:
+                    "Nilikha noong {{date}}. Hindi kasama ang mga pagbabagong ginawa pagkatapos nito.",
+                regenerate: "Para isama ang mga ito, piliin ang {{action}}.",
+                notGenerated:
+                    "Hindi nabuo ang mga balota ng paglalathalang ito, kaya walang maipapakitang pagbabago.",
+            },
             action: {
                 generateInitializationReport: "Gumawa ng Ulat sa Inisyal na Pagsisimula",
                 startVotingPeriod: "Simulan ang Pagboto",

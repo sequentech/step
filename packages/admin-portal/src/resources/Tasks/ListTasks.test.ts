@@ -29,7 +29,7 @@ jest.mock("react-admin", () => ({
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_POLL_INTERVAL_MS: 3000},
+        globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 3000},
     }),
 }))
 // CI runs tests before the workspace UI package is built.
