@@ -618,9 +618,9 @@ pub async fn soft_delete_other_ballot_publications(
     Ok((to_strings(publication_ids), to_strings(style_ids)))
 }
 
-/// Id of the latest publication created after this one that was already
-/// published and that publishing this one would undo: one with any of the same
-/// elections or, if this one is for the whole event, any that is still live.
+/// Id of the latest publication created after this one that rules out publishing
+/// it: published for one of the same elections or, if this one is for the whole
+/// event, still published for any.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_newer_published_ballot_publication(
     hasura_transaction: &Transaction<'_>,
@@ -646,7 +646,7 @@ pub async fn get_newer_published_ballot_publication(
 mod tests {
     use super::*;
     use crate::services::ballot_styles::ballot_publication::{
-        ensure_no_newer_publication_is_published, get_compared_publication,
+        ensure_no_newer_publication_is_published, get_ballot_publication_diff,
         BallotPublicationValidationError,
     };
     use deadpool_postgres::{Manager, Pool};
@@ -673,7 +673,7 @@ mod tests {
                 .batch_execute(
                     "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
                     CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
-                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz);",
+                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz, created_at timestamptz, last_updated_at timestamptz, labels jsonb, annotations jsonb, ballot_eml text, ballot_signature bytea, status text);",
                 )
                 .await?;
             Ok(Self {
@@ -747,27 +747,42 @@ mod tests {
             Ok(())
         }
 
-        /// The publication that the review of this one compares it with.
+        /// Whether publishing is refused because of a newer publication.
+        async fn refused(&self, name: &str) -> bool {
+            self.publish(name).await.is_err_and(|error| {
+                error
+                    .downcast_ref::<BallotPublicationValidationError>()
+                    .is_some_and(|error| error.to_string().contains("created later"))
+            })
+        }
+
+        /// As left by servers that didn't retire older waiting publications.
+        async fn restore_retired(&self) -> Result<()> {
+            let db = self.pool.get().await?;
+            db.batch_execute("UPDATE sequent_backend.ballot_publication SET deleted_at = NULL")
+                .await?;
+            Ok(())
+        }
+
+        /// The publication that the review compares this one with.
         async fn compared_with(&self, name: &str) -> Result<Option<&'static str>> {
-            let id = self.publications[name].to_string();
             let mut db = self.pool.get().await?;
             let tx = db.transaction().await?;
-            let publication = get_ballot_publication_by_id(
+            let diff = get_ballot_publication_diff(
                 &tx,
-                &self.tenant.to_string(),
-                &self.event.to_string(),
-                &id,
+                self.tenant.to_string(),
+                self.event.to_string(),
+                self.publications[name].to_string(),
+                None,
             )
-            .await?
-            .context("publication")?;
-            Ok(get_compared_publication(&tx, &publication)
-                .await?
-                .and_then(|compared| {
-                    self.publications
-                        .iter()
-                        .find(|(_, id)| id.to_string() == compared.id)
-                        .map(|(name, _)| *name)
-                }))
+            .await?;
+            let diff = serde_json::to_value(diff)?;
+            let previous = diff["previous"]["ballot_publication_id"].as_str();
+            Ok(self
+                .publications
+                .iter()
+                .find(|(_, id)| Some(id.to_string().as_str()) == previous)
+                .map(|(name, _)| *name))
         }
 
         async fn retired(&self, name: &str) -> Result<bool> {
@@ -887,21 +902,15 @@ mod tests {
         event.generate("other election", 1, Some(2), &[2]).await?;
         event.generate("one election", 2, Some(0), &[0]).await?;
         event.publish("one election").await?;
-        // As left by servers that didn't retire older event publications.
-        let db = event.pool.get().await?;
-        db.batch_execute("UPDATE sequent_backend.ballot_publication SET deleted_at = NULL")
-            .await?;
-        drop(db);
+        event.restore_retired().await?;
 
-        let error = event.publish("event draft").await.unwrap_err();
-        assert!(error
-            .downcast_ref::<BallotPublicationValidationError>()
-            .is_some_and(|error| error.to_string().contains("created later")));
+        assert!(event.refused("event draft").await);
         // Even when the newer one was replaced since.
         event.generate("latest", 3, Some(0), &[0]).await?;
         event.publish("latest").await?;
         assert!(event.retired("one election").await?);
-        assert!(event.publish("event draft").await.is_err());
+        event.restore_retired().await?;
+        assert!(event.refused("event draft").await);
         // A publication that shares no election is not affected.
         event.publish("other election").await?;
         assert_eq!(event.voter_ballots().await?, [1, 0, 1]);
@@ -912,94 +921,88 @@ mod tests {
         assert!(event.publish("waiting").await.is_ok());
         event.generate("too old", 4, Some(1), &[1]).await?;
         event.publish("legacy").await?;
-        assert!(event.publish("too old").await.is_err());
+        event.restore_retired().await?;
+        assert!(event.refused("too old").await);
         Ok(())
     }
 
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
-    async fn an_event_publication_never_retires_a_newer_published_one() -> Result<()> {
+    async fn an_older_publication_without_a_list_of_elections_is_refused() -> Result<()> {
+        for missing in ["'{}'", "NULL"] {
+            let mut event = Fixture::new().await?;
+            event.generate("whole event", 0, None, &[]).await?;
+            event.generate("same election", 1, Some(0), &[]).await?;
+            event.generate("other election", 2, Some(1), &[]).await?;
+            event.generate("newer", 3, Some(0), &[0]).await?;
+            let db = event.pool.get().await?;
+            db.batch_execute(&format!(
+                "UPDATE sequent_backend.ballot_publication SET election_ids = {missing} WHERE cardinality(election_ids) = 0"
+            ))
+            .await?;
+            drop(db);
+            event.publish("newer").await?;
+            event.restore_retired().await?;
+
+            assert!(event.refused("whole event").await, "{missing}");
+            assert!(event.refused("same election").await, "{missing}");
+            event.publish("other election").await?;
+            assert_eq!(event.voter_ballots().await?, [1, 0, 0]);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn an_older_event_publication_keeps_the_ballots_of_a_later_election() -> Result<()> {
         let mut event = Fixture::new().await?;
-        // It leaves out the third election, which is published on its own later.
-        event.generate("event draft", 0, None, &[0, 1]).await?;
-        event.generate("left out", 1, Some(2), &[2]).await?;
-        event.generate("first election", 0, Some(0), &[0]).await?;
-        event.publish("left out").await?;
-        assert!(!event.retired("event draft").await?);
+        event.generate("event", 0, None, &[0, 1]).await?;
+        event.generate("one election", 1, Some(0), &[0]).await?;
+        event.generate("added election", 2, Some(2), &[2]).await?;
+        event.publish("added election").await?;
+        assert!(!event.retired("event").await?);
 
-        let error = event.publish("event draft").await.unwrap_err();
-        assert!(error.is::<BallotPublicationValidationError>());
-        assert!(!event.retired("left out").await?);
+        // It shares no election, but publishing it would retire the other one.
+        assert!(event.refused("event").await);
         assert_eq!(event.voter_ballots().await?, [0, 0, 1]);
-
-        // One election's publication leaves the others alone, so it goes ahead.
-        event.publish("first election").await?;
+        // Publishing a single election leaves the others alone.
+        event.publish("one election").await?;
         assert_eq!(event.voter_ballots().await?, [1, 0, 1]);
 
-        // Changes generated after it can be published.
-        event.generate("regenerated", 2, None, &[0, 1, 2]).await?;
+        event.generate("regenerated", 3, None, &[0, 1, 2]).await?;
         event.publish("regenerated").await?;
         assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
-
         Ok(())
     }
 
     #[tokio::test]
     #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
-    async fn a_publication_without_a_list_covers_its_election_or_the_whole_event() -> Result<()> {
-        let mut event = Fixture::new().await?;
-        event.generate("same election", 0, Some(0), &[]).await?;
-        event.generate("another election", 0, Some(1), &[]).await?;
-        event.generate("whole event", 0, None, &[]).await?;
-        // A missing list is the same as an empty one.
-        event.generate("missing list", 0, None, &[]).await?;
-        let db = event.pool.get().await?;
-        db.execute(
-            "UPDATE sequent_backend.ballot_publication SET election_ids = NULL WHERE id = $1",
-            &[&event.publications["missing list"]],
-        )
-        .await?;
-        drop(db);
-        event.generate("newer", 1, Some(0), &[0]).await?;
-        event.publish("newer").await?;
+    async fn the_review_compares_with_what_voters_have() -> Result<()> {
+        for election in [None, Some(0)] {
+            let mut event = Fixture::new().await?;
+            event.generate("live", 0, election, &[0]).await?;
+            assert_eq!(event.compared_with("live").await?, None);
+            event.publish("live").await?;
+            // Before the next ones were created, as in a real event.
+            let db = event.pool.get().await?;
+            db.batch_execute(
+                "UPDATE sequent_backend.ballot_publication SET published_at = created_at",
+            )
+            .await?;
+            drop(db);
+            event.generate("A", 1, election, &[0]).await?;
+            event.generate("B", 2, election, &[0]).await?;
+            assert_eq!(event.compared_with("B").await?, Some("live"));
 
-        for name in ["same election", "whole event", "missing list"] {
-            assert!(event.publish(name).await.is_err(), "{name}");
+            event.publish("A").await?;
+            assert_eq!(event.compared_with("B").await?, Some("A"));
+            // A published one, with what it replaced.
+            assert_eq!(event.compared_with("A").await?, Some("live"));
+            event.publish("B").await?;
+            assert_eq!(event.compared_with("B").await?, Some("A"));
+            assert_eq!(event.compared_with("A").await?, Some("live"));
+            assert_eq!(event.compared_with("live").await?, None);
         }
-        assert!(!event.retired("newer").await?);
-        event.publish("another election").await?;
-        assert!(!event.retired("newer").await?);
-        Ok(())
-    }
-
-    #[tokio::test]
-    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
-    async fn changes_are_compared_with_what_they_replace() -> Result<()> {
-        let mut event = Fixture::new().await?;
-        event.generate("live", 0, None, &[0, 1, 2]).await?;
-        event.publish("live").await?;
-        assert_eq!(event.compared_with("live").await?, None);
-        event.generate("first", 1, None, &[0, 1, 2]).await?;
-        event.generate("second", 2, None, &[0, 1, 2]).await?;
-        event.generate("one election", 3, Some(0), &[0]).await?;
-        for name in ["first", "second", "one election"] {
-            assert_eq!(event.compared_with(name).await?, Some("live"), "{name}");
-        }
-
-        // Publishing the first one changes what the others would replace.
-        event.publish("first").await?;
-        for (name, compared) in [
-            ("first", "live"),
-            ("second", "first"),
-            ("one election", "first"),
-        ] {
-            assert_eq!(event.compared_with(name).await?, Some(compared), "{name}");
-        }
-
-        // What a published one replaced doesn't change with later ones.
-        event.publish("second").await?;
-        assert_eq!(event.compared_with("first").await?, Some("live"));
-        assert_eq!(event.compared_with("second").await?, Some("first"));
         Ok(())
     }
 

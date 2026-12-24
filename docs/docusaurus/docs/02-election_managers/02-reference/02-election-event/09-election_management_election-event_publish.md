@@ -113,9 +113,9 @@ of the same Elections. A publication created after it stays available. A
 publication can't be published once a later one with any of the same Elections
 is already published, because that would bring back older ballots.
 
-A publication of the whole Election Event can't be published either once any
-later publication of the event is published, even one for other Elections. Select
-**Regenerate** to publish the latest changes.
+A publication of the whole Election Event also can't be published while a later
+one is published for any Election, because that Election would be left without
+ballots. Select **Regenerate** to publish the latest changes.
 
 ### Additional Actions
 

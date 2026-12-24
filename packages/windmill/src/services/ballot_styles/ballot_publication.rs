@@ -1374,10 +1374,11 @@ pub async fn add_ballot_publication(
     Ok((ballot_publication.id.clone(), task_execution))
 }
 
-/// Refuse to replace ballots with older ones: a publication can't go live after
-/// one created later that covers any of the same elections. One for the whole
-/// event retires every other, so it can't go live after any created later. Call
-/// it with the event locked, so that no other goes live in between.
+/// Refuse to replace ballots with older ones, or with none: a publication can't
+/// go live after one created later that covers any of the same elections. One for
+/// the whole event can't either while any created later is published, because it
+/// would retire it. Call it with the event locked, so that no other publication
+/// goes live in between.
 pub(crate) async fn ensure_no_newer_publication_is_published(
     hasura_transaction: &Transaction<'_>,
     ballot_publication: &BallotPublication,
@@ -1392,7 +1393,7 @@ pub(crate) async fn ensure_no_newer_publication_is_published(
     match newer {
         None => Ok(()),
         Some(newer) => Err(BallotPublicationValidationError::new(vec![format!(
-            "Publication {newer}, created later, was already published. Publishing this one would bring back older ballots or leave elections without ballots. Select Regenerate to publish the latest changes."
+            "Publication {newer}, created later, was already published. Publishing this one would bring back older ballots, or leave an election without ballots. Select Regenerate to publish the latest changes."
         )])
         .into()),
     }
@@ -1680,42 +1681,6 @@ pub struct PublicationDiff {
     previous: Option<PublicationStyles>,
 }
 
-/// What the changes of a publication are compared with: what it replaced when it
-/// was published or, while it waits, what publishing it would replace now. That
-/// can be a publication created after it was generated.
-#[instrument(skip_all, err)]
-pub(crate) async fn get_compared_publication(
-    hasura_transaction: &Transaction<'_>,
-    ballot_publication: &BallotPublication,
-) -> Result<Option<BallotPublication>> {
-    let before = Some(
-        ballot_publication
-            .published_at
-            .unwrap_or_else(|| Utc::now().with_timezone(&Local)),
-    );
-    match ballot_publication.election_id.as_deref() {
-        Some(election_id) => {
-            get_previous_publication_election(
-                hasura_transaction,
-                &ballot_publication.tenant_id,
-                &ballot_publication.election_event_id,
-                before,
-                election_id,
-            )
-            .await
-        }
-        None => {
-            get_previous_publication(
-                hasura_transaction,
-                &ballot_publication.tenant_id,
-                &ballot_publication.election_event_id,
-                before,
-            )
-            .await
-        }
-    }
-}
-
 #[instrument(err)]
 pub async fn get_ballot_publication_diff(
     hasura_transaction: &Transaction<'_>,
@@ -1733,9 +1698,44 @@ pub async fn get_ballot_publication_diff(
     .await?
     .with_context(|| "Can't find ballot publication")?;
 
-    let previous_publication_id = get_compared_publication(hasura_transaction, &ballot_publication)
+    // What it replaced or, while it waits, what it would replace now: another
+    // publication may have been published after this one was created.
+    let published_before = ballot_publication
+        .published_at
+        .or_else(|| Some(Utc::now().with_timezone(&Local)));
+
+    let previous_publication_id = if let Some(election_id) = ballot_publication.election_id.clone()
+    {
+        get_previous_publication_election(
+            &hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            published_before,
+            &election_id,
+        )
         .await?
-        .map(|publication| publication.id);
+        .map(|pub_data| pub_data.id)
+        .ok_or_else(|| {
+            anyhow!(
+                "Can't find ballot publication for election id {}",
+                election_id
+            )
+        })
+        .with_context(|| "Error retrieving previous ballot publication for election")
+        .ok()
+    } else {
+        get_previous_publication(
+            &hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            published_before,
+        )
+        .await?
+        .map(|pub_data| pub_data.id)
+        .ok_or_else(|| anyhow!("Can't find ballot publication"))
+        .with_context(|| "Error retrieving previous ballot publication")
+        .ok()
+    };
 
     let current_json = get_publication_json(
         &hasura_transaction,
