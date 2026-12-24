@@ -60,7 +60,7 @@ const TASK_IDS = {generating: storyId(10, 1), failed: storyId(10, 2)}
 const publication = (
     id: string,
     createdAt: string,
-    overrides: Partial<Sequent_Backend_Ballot_Publication> = {}
+    overrides: Partial<Sequent_Backend_Ballot_Publication> & {design_published_at?: string} = {}
 ) =>
     ({
         id,
