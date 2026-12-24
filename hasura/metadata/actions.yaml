@@ -475,6 +475,36 @@ actions:
           - role: election-event-voter-list-reconciliation
           - role: admin-user
       comment: applies the Sequent-side reconciliation diff for an already-computed import
+    - name: export_idp_area_mapping
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/export-idp-area-mapping
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: keycloak-realm-attributes-read
+      comment: export an identity provider area table as CSV
+    - name: import_idp_area_mapping
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/import-idp-area-mapping
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: keycloak-realm-attributes-write
+      comment: check or replace an identity provider area table
     - name: update_realm_attributes
       definition:
           kind: synchronous
@@ -980,6 +1010,21 @@ actions:
       permissions:
           - role: admin-user
           - role: keycloak-realm-attributes-read
+    - name: get_idp_area_mappings
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/get-idp-area-mappings
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: keycloak-realm-attributes-read
+      comment: list the tables that map identity provider values to areas
     - name: get_realm_password_policy
       definition:
           kind: ""
@@ -1812,6 +1857,53 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: configured_password
+        - name: IdpAreaMappingStorage
+          values:
+              - description: null
+                is_deprecated: null
+                value: MAPPER
+              - description: null
+                is_deprecated: null
+                value: REALM
+        - name: IdpAreaMappingExportContent
+          values:
+              - description: null
+                is_deprecated: null
+                value: MAPPING
+              - description: null
+                is_deprecated: null
+                value: UNMAPPED_AREAS
+        - name: IdpAreaMappingImportMode
+          values:
+              - description: null
+                is_deprecated: null
+                value: VALIDATE
+              - description: null
+                is_deprecated: null
+                value: APPLY
+        - name: IdpAreaMappingErrorKind
+          values:
+              - description: null
+                is_deprecated: null
+                value: MISSING_COLUMNS
+              - description: null
+                is_deprecated: null
+                value: MALFORMED_ROW
+              - description: null
+                is_deprecated: null
+                value: INVALID_KEY
+              - description: null
+                is_deprecated: null
+                value: CONFLICTING_KEY
+              - description: null
+                is_deprecated: null
+                value: OVERLAPPING_RANGE
+              - description: null
+                is_deprecated: null
+                value: UNKNOWN_AREA
+              - description: null
+                is_deprecated: null
+                value: EMPTY_FILE
         - name: OrderDirection
           values:
               - description: null
@@ -1894,6 +1986,12 @@ custom_types:
         - name: GetManualVerificationOutput
         - name: GetRealmAttributesOutput
         - name: UpdateRealmAttributesOutput
+        - name: IdpAreaMapping
+        - name: GetIdpAreaMappingsOutput
+        - name: ExportIdpAreaMappingOutput
+        - name: IdpAreaMappingError
+        - name: IdpAreaMappingChanges
+        - name: IdpAreaMappingImport
         - name: CreateKeysCeremonyOutput
         - name: GetPrivateKeyOutput
         - name: CastVotesPerDay

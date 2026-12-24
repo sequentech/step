@@ -125,20 +125,75 @@ Several mappers can use the same named table. Each one applies its own **Case** 
 A mapper with both settings, or with a name whose realm attribute is missing or empty, has an
 invalid configuration, so logins through its identity provider fail with a generic error.
 
-To store a table in the realm, see
-[Loading a large table](#loading-a-large-table-through-the-admin-rest-api). The tables don't appear
-among the realm attributes in the Admin Portal, and can't be edited there. They are part of the
-realm, so exporting and importing an election event includes them, and the import updates the area
-IDs in them. An import removes tables that no mapper uses.
+The Admin Portal stores area tables in the realm (see
+[Managing the area table](#managing-the-area-table-in-the-admin-portal)). The tables don't appear
+among the realm attributes in the Admin Portal, and can't be edited there as text. They are part of
+the realm, so exporting and importing an election event includes them, and the import updates the
+area IDs in them. An import removes tables that no mapper uses.
 
 :::warning Upgrades and rollbacks
 Keycloak versions without **Lookup table name** ignore the setting. They behave as if the mapper had
 no table and store the joined key, such as `09:0150`, as the voter's area.
 
-- Move a table to the realm only when every Keycloak node runs a version with the setting.
+- Move a table to the realm only when every Keycloak node runs a version with the setting. Importing
+  a table in the Admin Portal moves it. The Admin Portal refuses to import when the Keycloak node
+  that answers has an older version, but it can't check the other nodes.
 - Before going back to an older version, put the table back in **Lookup table** and clear
-  **Lookup table name**.
+  **Lookup table name** (see [Moving a table back to the mapper](#moving-a-table-back-to-the-mapper)).
 :::
+
+---
+
+## Managing the Area Table in the Admin Portal
+
+The Admin Portal manages the tables of mappers whose **Target attribute** is `area-id`. The mapper
+itself is created in Keycloak.
+
+1. Open the election event and select the **Areas** tab.
+2. Click **IdP Area Mapping**. The panel shows, for each area mapper, the format of its keys and how
+   many keys, mapped areas and areas without a key it has. It names up to 50 areas without a key;
+   **Export areas without a key** downloads all of them. It also warns about a table that Keycloak
+   would refuse and about areas that aren't in the election event.
+3. To change the table, click **Export CSV**, edit the file, and load it with **Import CSV**.
+
+The CSV file has these columns:
+
+| Column | Description |
+|---|---|
+| `key` | A key, or a range such as `09:0001..0420`, as described in [Lookup table format](#lookup-table-format). |
+| `area_id` | ID of the area. |
+| `area_name` | Name of the area, to make the exported file readable. Imports ignore it. |
+
+```csv
+key,area_id,area_name
+09:0001..0420,4b1f0c1e-3a3e-4f6e-9d1a-0c6c8f1d2a11,North
+09:0421..0499,7d9a2e35-61c4-4b0f-8f57-3b2c9e1a6d42,South
+```
+
+The file replaces the whole table. It is checked first, and the panel lists the wrong lines. Nothing
+changes until the file has no errors and you confirm. Before you confirm, the panel shows how many
+keys and ranges the file adds, removes and moves to another area. Check these numbers: a spreadsheet
+can turn the key `0150` into `150` without a warning.
+
+The file with the areas without a key has the same columns, with an empty `key`. To map those areas,
+fill in their keys and add the rows to the exported table. Rows with an empty key can't be imported.
+
+If other mappers use the same named table, the mapper gets a table of its own and the others keep
+theirs. The table can't be changed while the election event is locked down.
+
+New voters get their area from the new table. Voters who already logged in get it on their next
+login, which can change their area, so avoid changing the table while voting is in progress. If the
+mapper's sync mode is `import`, they keep the area they have.
+
+A table with a `<key>,<value>` row whose key contains `..` can't be exported. Keycloak takes that key
+literally, but it would be a range in the CSV file. Write the row as `<value> = <key>` if it should
+be a range, or remove it.
+
+| Action | Permissions |
+|---|---|
+| Open the panel | `area-read` and `keycloak-realm-attributes-read` |
+| Export | The same, and `document-download` |
+| Import | The same as to open the panel, `keycloak-realm-attributes-write` and `document-upload` |
 
 ---
 
@@ -270,8 +325,9 @@ scopes that release those claims in the identity provider's **Scopes** setting.
 
 ## Loading a Large Table through the Admin REST API
 
-A table for a large election can have tens of thousands of lines, which is impractical to paste
-into the Admin Console. Load it with the Admin REST API instead, and store it in the realm (see
+Load area tables in the [Admin Portal](#managing-the-area-table-in-the-admin-portal). For other
+targets, a table with tens of thousands of lines is impractical to paste into the Admin Console.
+Load it with the Admin REST API, and store it in the realm (see
 [Where the table is stored](#where-the-table-is-stored)).
 
 1. Get an admin access token:
@@ -294,14 +350,14 @@ into the Admin Console. Load it with the Admin REST API instead, and store it in
 
    ```bash
    curl -s -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
-     | jq --rawfile table table.txt '{attributes: (.attributes + {"idp-lookup-table.precincts": $table})}' \
+     | jq --rawfile table table.txt '.attributes["idp-lookup-table.precincts"] = $table' \
      > realm.json
    curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      --data @realm.json "$KEYCLOAK_URL/admin/realms/$REALM"
    ```
 
-   The request must include the existing attributes, because Keycloak removes the ones it doesn't
-   list.
+   Send the whole realm, as above. Keycloak removes the attributes that the request doesn't list, and
+   resets some other realm settings that are missing.
 
 4. Make the mapper use it:
 
@@ -321,3 +377,41 @@ into the Admin Console. Load it with the Admin REST API instead, and store it in
 
 Test the new table with a login before voting opens: an invalid table fails every login through
 the identity provider, and a table that misses precincts makes the area check reject those voters.
+
+### Moving a Table Back to the Mapper
+
+Do this before going back to a Keycloak version without **Lookup table name**. The Admin Portal can't
+do it. `TOKEN` and `MAPPER_URL` are the ones from the steps above.
+
+1. Save the mapper and its table. `TABLE_NAME` is the mapper's **Lookup table name**:
+
+   ```bash
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" > mapper.json
+   TABLE_NAME=$(jq -r '.config["lookup.table.name"] // "" | gsub("^\\s+|\\s+$"; "")' mapper.json)
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$KEYCLOAK_URL/admin/realms/$REALM" \
+     | jq -e -j --arg name "idp-lookup-table.$TABLE_NAME" \
+       '.attributes[$name] // error("the mapper names no table in the realm")' > table.txt
+   ```
+
+   If a command prints an error or `table.txt` is empty, stop: the table was not saved.
+
+2. Put the table in the mapper and clear the name, in one request:
+
+   ```bash
+   jq --rawfile table table.txt \
+     'del(.config["lookup.table.name"]) | .config["lookup.table"] = $table' mapper.json \
+     > mapper-with-table.json
+   curl -sS --fail -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     --data @mapper-with-table.json "$MAPPER_URL"
+   ```
+
+3. Check that the mapper has the table and no name. This must print `true`:
+
+   ```bash
+   curl -sS --fail -H "Authorization: Bearer $TOKEN" "$MAPPER_URL" \
+     | jq --rawfile table table.txt '.config["lookup.table"] == $table and .config["lookup.table.name"] == null'
+   ```
+
+Repeat the steps for every mapper with a **Lookup table name**, and go back to the older version only
+when all of them print `true`. The realm attribute can stay: older
+versions ignore it.
