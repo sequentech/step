@@ -209,7 +209,10 @@ pub async fn get_zip_entries(temp_file_path: NamedTempFile) -> Result<Vec<(Strin
         let mut file = zip
             .by_index(i)
             .map_err(|e| anyhow!("Zip entry error: {}", e))?;
-        let file_name = file.name().to_string();
+        let file_name = file
+            .name()
+            .map_err(|e| anyhow!("Zip entry name error: {}", e))?
+            .to_string();
 
         // Skip operating system files or hidden files
         if file_name.starts_with("__MACOSX/")

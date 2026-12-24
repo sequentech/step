@@ -567,11 +567,15 @@ fn entry(bytes: &[u8], name: &str) -> Result<Vec<u8>, Report> {
 
 /// What is in the archive, by name.
 fn members(bytes: &[u8]) -> Result<Vec<String>, Report> {
-    let reader =
-        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| {
-            refuse(format!("this .zip could not be opened: {error}"))
-        })?;
-    Ok(reader.file_names().map(str::to_string).collect())
+    let names = || -> zip::result::ZipResult<Vec<String>> {
+        zip::ZipArchive::new(std::io::Cursor::new(bytes))?
+            .file_names()
+            .map(|name| name.map(std::borrow::Cow::into_owned))
+            .collect()
+    };
+    names().map_err(|error| {
+        refuse(format!("this .zip could not be opened: {error}"))
+    })
 }
 
 #[cfg(test)]
