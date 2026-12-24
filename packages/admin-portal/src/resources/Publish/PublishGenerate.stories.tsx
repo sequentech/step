@@ -5,7 +5,7 @@ import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {RecordContextProvider, type Identifier} from "react-admin"
-import {EVotingStatus} from "@sequentech/ui-core"
+import {ETaskExecutionStatus, EVotingStatus} from "@sequentech/ui-core"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS, eventRecord, storyId} from "@/__stories__/fixtures"
@@ -14,6 +14,9 @@ import {WidgetsContextProvider} from "@/providers/WidgetsContextProvider"
 import {PublishGenerate} from "./PublishGenerate"
 import {PublishStatus} from "./EPublishStatus"
 import {EPublishType} from "./EPublishType"
+import {EPublicationStatus} from "@/services/publicationStatus"
+import {UPLOADING_PROGRESS, taskRecord} from "@/resources/Tasks/__stories__/TasksFixture"
+import {ETasksExecution} from "@/types/tasksExecution"
 
 interface Scenario {
     roles: string[]
@@ -21,6 +24,9 @@ interface Scenario {
     readOnly: boolean
     status: PublishStatus
     ballotPublicationId: string | null
+    /** Shows the publication while its ballots are generated, or when they never were. */
+    pendingStatus?: EPublicationStatus.GENERATING | EPublicationStatus.NOT_GENERATED
+    createdAt?: string
     onBack: () => void
     onPublish: () => void
     onGenerate: () => void
@@ -52,6 +58,14 @@ const CHANGES = {
     },
 }
 
+const generationTask = () =>
+    taskRecord({
+        type: ETasksExecution.GENERATE_BALLOT_PUBLICATION,
+        execution_status: ETaskExecutionStatus.IN_PROGRESS,
+        end_at: null,
+        progress: {...UPLOADING_PROGRESS, updated_at: new Date().toISOString()},
+    })
+
 const ALL_ROLES = [
     IPermissions.PUBLISH_READ,
     IPermissions.PUBLISH_WRITE,
@@ -61,6 +75,7 @@ const ALL_ROLES = [
     IPermissions.EE_PUBLISH_VIEW,
     IPermissions.EE_PUBLISH_PREVIEW,
     IPermissions.EE_PUBLISH_BACK_BUTTON,
+    IPermissions.TASKS_READ,
 ]
 
 const channel = (enabled: boolean) => ({
@@ -103,7 +118,14 @@ const meta = {
                     <PublishGenerate
                         ballotPublicationId={args.ballotPublicationId}
                         publishType={EPublishType.Event}
-                        data={CHANGES}
+                        data={args.pendingStatus ? null : CHANGES}
+                        pendingStatus={args.pendingStatus}
+                        generationTask={
+                            args.pendingStatus === EPublicationStatus.GENERATING
+                                ? generationTask()
+                                : undefined
+                        }
+                        createdAt={args.createdAt}
                         readOnly={args.readOnly}
                         status={args.status}
                         changingStatus={false}
@@ -145,6 +167,33 @@ export const ReviewChanges: Story = {
             await expect(canvas.getByRole("button", {name})).toBeEnabled()
         }
         expect(graphql.calls).toEqual([])
+    },
+}
+
+/** The progress takes the place of the changes, and the page can be left. */
+export const Generating: Story = {
+    args: {status: PublishStatus.GeneratedLoading, pendingStatus: EPublicationStatus.GENERATING},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47")
+        await expect(canvas.getByText("38,400 of 154,000 files")).toBeVisible()
+        await expect(canvas.getByRole("button", {name: "View Task"})).toBeEnabled()
+        for (const name of ["Preview", "Publish Changes"]) {
+            await expect(canvas.getByRole("button", {name})).toBeDisabled()
+        }
+        await userEvent.click(canvas.getByRole("button", {name: "Back"}))
+        expect(args.onBack).toHaveBeenCalledOnce()
+    },
+}
+
+/** A saved publication says when it was created: later changes are not in it. */
+export const ReviewASavedPublication: Story = {
+    args: {createdAt: "2026-01-15T11:00:00Z"},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await diffShown(canvasElement, "Changes to Publish")
+        await expect(canvas.getByText(/^Created Jan 15, 2026/)).toBeVisible()
+        await expect(canvas.getByRole("button", {name: "Publish Changes"})).toBeEnabled()
     },
 }
 

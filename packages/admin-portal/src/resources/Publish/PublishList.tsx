@@ -93,6 +93,13 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
     const isGenerating = (publication: unknown) =>
         getStatus(publication as Sequent_Backend_Ballot_Publication) ===
         EPublicationStatus.GENERATING
+    // Without ballots there is nothing to preview
+    const hasBallots = (publication: unknown) =>
+        ![
+            EPublicationStatus.GENERATING,
+            EPublicationStatus.FAILED,
+            EPublicationStatus.NOT_GENERATED,
+        ].includes(getStatus(publication as Sequent_Backend_Ballot_Publication))
 
     const actions: Action[] = [
         {
@@ -116,7 +123,7 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
             label: String(t("publish.preview.action")),
             icon: <Preview className="publish-preview-icon" />,
             action: onPreview,
-            showAction: (_id, publication) => showPublishPreview && !isGenerating(publication),
+            showAction: (_id, publication) => showPublishPreview && hasBallots(publication),
         },
         {
             key: "publish",
@@ -163,7 +170,9 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
             />
             <AdminDateField source="created_at" seconds />
             <WrapperField label={String(t("common.label.actions"))}>
-                <ActionsColumn actions={actions} />
+                <Box sx={{whiteSpace: "nowrap"}}>
+                    <ActionsColumn actions={actions} />
+                </Box>
             </WrapperField>
         </DatagridConfigurable>
     )

@@ -30,17 +30,34 @@ export const StackContainer = styled(Box)({
 })
 
 export const HeaderBox = styled(Box)(({theme}) => ({
-    display: "flex",
-    alignItems: "center",
-    gap: "4px",
-    minHeight: "40px",
-    padding: "6px 10px 6px 16px",
-    backgroundColor: theme.palette.customGrey.main,
-    color: theme.palette.common.white,
-    borderTopLeftRadius: "7px",
-    borderTopRightRadius: "7px",
-    cursor: "pointer",
+    "display": "flex",
+    "alignItems": "center",
+    "gap": "2px",
+    "minHeight": "40px",
+    "boxSizing": "border-box",
+    "padding": "6px 8px 6px 16px",
+    "backgroundColor": theme.palette.customGrey.main,
+    "color": theme.palette.common.white,
+    "borderTopLeftRadius": "7px",
+    "borderTopRightRadius": "7px",
+    "cursor": "pointer",
+    // A compact chip, so that a name such as "Generate Ballot Publication" fits in one line
+    "& .MuiChip-root": {
+        marginRight: "2px",
+        letterSpacing: 0,
+    },
+    "& .MuiChip-label": {
+        padding: "0 8px",
+    },
 }))
+
+/** The status chip brings its own margins, which the header's gaps replace. */
+export const HeaderStatus = styled(Box)({
+    "flex": "none",
+    "& > div": {
+        padding: 0,
+    },
+})
 
 export const ProgressBox = styled(Box)({
     padding: "7px 16px",
@@ -53,6 +70,7 @@ export const TypeTypography = styled(Typography)(({theme}) => ({
     fontSize: "14px",
     lineHeight: "20px",
     fontWeight: "500",
+    letterSpacing: 0,
     overflowWrap: "anywhere",
     color: theme.palette.common.white,
 }))
@@ -72,12 +90,10 @@ export const StyledIconButton = styled(IconButton)(({theme}) => ({
     },
 }))
 
+/** Room for three lines; older ones are above them. */
 export const LogsBox = styled(Box)({
-    display: "flex",
-    flexDirection: "column",
-    maxHeight: "101px",
+    maxHeight: "108px",
     overflowY: "auto",
-    padding: "auto 0",
 })
 
 export const LogTypography = styled(Typography)({
@@ -135,6 +151,8 @@ export const TransparentTableCell = styled(TableCell)<TransparentTableCellProps>
     ({isFailed, theme}) => ({
         padding: "8px 0",
         fontSize: "14px",
+        letterSpacing: 0,
+        verticalAlign: "top",
         color: isFailed ? "darkred" : "inherit",
     })
 )

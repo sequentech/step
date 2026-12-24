@@ -45,12 +45,18 @@ export function taskRecord(
     }
 }
 
+/** What a task reports while it uploads the ballot files. */
+export const uploadingProgress = () => ({
+    percentage: 47,
+    message: {key: "ballotPublication.uploading", text: "Uploading ballot files"},
+    unit: "files",
+    done: 38400,
+    total: 154000,
+    updated_at: new Date().toISOString(),
+})
+
 const WIDGET_DEFECTS = {
-    "button-name": "the close and view icon buttons have no accessible name",
-    "nested-interactive": "they sit inside the accordion's summary button",
     "color-contrast": "the status chip's white label has a contrast below 4.5:1",
-    "aria-progressbar-name": "the running task's progress bar has no accessible name",
-    "scrollable-region-focusable": "the scrolling log list cannot be focused with the keyboard",
 } as const
 
 /** Known accessibility defects of the widget that a story's final state shows. */

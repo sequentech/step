@@ -101,6 +101,7 @@ export const TaskProgressMessage: React.FC<{view: ITaskProgressView}> = ({view})
             display: "flex",
             alignItems: "center",
             gap: "12px",
+            fontFamily: "fontFamily",
             fontSize: 13,
             lineHeight: "20px",
             color: getProgressTextColor(view.state),
@@ -147,7 +148,13 @@ export const TaskProgressCell: React.FC<TaskProgressProps> = ({status, progress,
     return (
         <Box
             className="task-progress-cell"
-            sx={{display: "flex", flexDirection: "column", gap: "2px", minWidth: 200}}
+            sx={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "2px",
+                minWidth: 200,
+                fontFamily: "fontFamily",
+            }}
         >
             <Box sx={{display: "flex", alignItems: "center", gap: "10px", minHeight: 20}}>
                 <Box sx={{flex: 1, minWidth: 0}}>
@@ -199,6 +206,7 @@ export const TaskProgressPanel: React.FC<TaskProgressPanelProps> = ({
                 padding: "16px",
                 borderRadius: "4px",
                 backgroundColor: "#F7F9FE",
+                fontFamily: "fontFamily",
             }}
         >
             <Box sx={{display: "flex", alignItems: "center", gap: "16px"}}>

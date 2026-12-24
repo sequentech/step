@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useEffect, useState} from "react"
+import React, {useContext, useEffect, useRef, useState} from "react"
 import {Box, Collapse, Divider, TableBody, TableRow, Tooltip} from "@mui/material"
 import DownloadIcon from "@mui/icons-material/Download"
 import {
@@ -9,6 +9,7 @@ import {
     TransparentTableCell,
     WidgetContainer,
     HeaderBox,
+    HeaderStatus,
     ProgressBox,
     TypeTypography,
     StyledIconButton,
@@ -59,7 +60,11 @@ export const LogTable: React.FC<LogTableProps> = ({logs, status, electionEventId
                     <TableRow key={index}>
                         <TransparentTableCell
                             className="date-col"
-                            sx={{paddingLeft: "0", width: "40%"}}
+                            sx={{
+                                width: "1%",
+                                paddingRight: "12px",
+                                whiteSpace: "nowrap",
+                            }}
                         >
                             {format.format(log.created_date)}
                         </TransparentTableCell>
@@ -73,6 +78,32 @@ export const LogTable: React.FC<LogTableProps> = ({logs, status, electionEventId
                 ))}
             </TableBody>
         </TransparentTable>
+    )
+}
+
+/** The logs scrolled to the latest line, which says what the task does now. */
+const LatestLogs: React.FC<LogTableProps> = (props) => {
+    const {t} = useTranslation()
+    const box = useRef<HTMLDivElement>(null)
+    const lines = props.logs.length
+
+    useEffect(() => {
+        if (box.current) {
+            box.current.scrollTop = box.current.scrollHeight
+        }
+    }, [lines])
+
+    return (
+        // Focusable, so that the older lines can be reached with the keyboard
+        <LogsBox
+            ref={box}
+            className="logs-box"
+            role="region"
+            aria-label={String(t("widget.logs"))}
+            tabIndex={0}
+        >
+            <LogTable {...props} />
+        </LogsBox>
     )
 }
 
@@ -202,7 +233,9 @@ export const Widget: React.FC<WidgetProps> = ({
                     <TypeTypography className="header">
                         {t(`tasksScreen.widget.taskTitle`, {title: taskName})}
                     </TypeTypography>
-                    <StatusChip status={taskDataStatus} size="small" />
+                    <HeaderStatus>
+                        <StatusChip status={taskDataStatus} size="small" />
+                    </HeaderStatus>
                     {taskId ? (
                         <Tooltip title={viewTaskLabel}>
                             <StyledIconButton
@@ -256,15 +289,13 @@ export const Widget: React.FC<WidgetProps> = ({
                                 <ProblemList report={{problems}} />
                             </Box>
                         ) : null}
-                        <LogsBox className="logs-box">
-                            <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
-                            <Divider />
-                            <LogTable
-                                logs={taskDataLogs.length > 0 ? taskDataLogs : initialLog}
-                                status={taskDataStatus || status}
-                                electionEventId={lastTask?.election_event_id}
-                            />
-                        </LogsBox>
+                        <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
+                        <Divider />
+                        <LatestLogs
+                            logs={taskDataLogs.length > 0 ? taskDataLogs : initialLog}
+                            status={taskDataStatus || status}
+                            electionEventId={lastTask?.election_event_id}
+                        />
                         <Box sx={{display: "flex", flexDirection: "row-reverse"}}>
                             {taskId ? (
                                 <>

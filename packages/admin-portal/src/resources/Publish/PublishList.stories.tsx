@@ -120,7 +120,7 @@ const TASKS = [
             unit: "files",
             done: 38400,
             total: 154000,
-            updated_at: "2026-01-20T09:01:00Z",
+            updated_at: new Date().toISOString(),
         },
     },
     {
@@ -306,6 +306,12 @@ export const PreviewAPublication: Story = {
 /** Each state in words, the live progress of the one being generated, and who can be published. */
 export const EveryState: Story = {
     args: {everyState: true},
+    parameters: {
+        expectedFailure: {
+            reason: "The orange label of the Design chip lacks contrast.",
+            a11y: ["color-contrast"],
+        },
+    },
     play: async ({canvasElement, args}) => {
         const generating = await row(canvasElement, PUBLICATION_IDS.generating)
         await waitFor(() =>
@@ -328,6 +334,10 @@ export const EveryState: Story = {
             expect(cells(element)[1]).toBe(state)
             expect(Boolean(rowAction(element, "publish-publish-icon"))).toBe(
                 state === "Not published"
+            )
+            // There is nothing to preview without ballots.
+            expect(Boolean(rowAction(element, "publish-preview-icon"))).toBe(
+                !["Failed", "Not generated"].includes(state)
             )
         }
         expect(rowAction(generating, "publish-publish-icon")).toBeUndefined()

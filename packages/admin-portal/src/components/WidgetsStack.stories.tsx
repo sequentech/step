@@ -69,7 +69,7 @@ const meta = {
     title: "Admin/Components/WidgetsStack",
     component: WidgetsStack,
     args: {onClose: fn()},
-    parameters: widgetDefects("button-name", "nested-interactive", "color-contrast"),
+    parameters: widgetDefects("color-contrast"),
     beforeEach: async () => {
         boundary = graphqlBoundary(
             {
