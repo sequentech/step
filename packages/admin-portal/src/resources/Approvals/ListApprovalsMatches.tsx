@@ -18,7 +18,7 @@ import {
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline"
 import {ListActions} from "@/components/ListActions"
-import {Chip, Tooltip, Typography} from "@mui/material"
+import {Chip, Typography} from "@mui/material"
 import {Dialog} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {Action, ActionsColumn} from "@/components/ActionButons"
@@ -202,30 +202,28 @@ export const ListApprovalsMatches: React.FC<ListUsersProps> = ({
     const actions: Action[] = [
         {
             icon: (
-                <Tooltip title={String(t(`common.label.approve`))} placement="right">
-                    <CheckCircleOutlineIcon
-                        color="success"
-                        className="approve-voter-icon"
-                        sx={{
-                            "cursor": "pointer",
-                            "transform": "scale(1.2)",
-                            "width": "48px",
-                            "padding": "1px",
-                            "borderRadius": "4px",
-                            "backgroundColor": "rgba(0, 128, 0, 0.1)",
-                            "transition": "transform 0.2s, background-color 0.2s, box-shadow 0.2s",
-                            "&:hover": {
-                                backgroundColor: "rgba(0, 128, 0, 0.2)",
-                                boxShadow: "0 4px 8px rgba(0, 0, 0, 0.2)",
-                                transform: "scale(1.2)",
-                            },
-                        }}
-                    />
-                </Tooltip>
+                <CheckCircleOutlineIcon
+                    color="success"
+                    className="approve-voter-icon"
+                    sx={{
+                        "cursor": "pointer",
+                        "transform": "scale(1.2)",
+                        "width": "48px",
+                        "padding": "1px",
+                        "borderRadius": "4px",
+                        "backgroundColor": "rgba(0, 128, 0, 0.1)",
+                        "transition": "transform 0.2s, background-color 0.2s, box-shadow 0.2s",
+                        "&:hover": {
+                            backgroundColor: "rgba(0, 128, 0, 0.2)",
+                            boxShadow: "0 4px 8px rgba(0, 0, 0, 0.2)",
+                            transform: "scale(1.2)",
+                        },
+                    }}
+                />
             ),
             action: approveAction,
             showAction: () => task?.status === "PENDING" || task?.status === "REJECTED",
-            label: t(`common.label.delete`),
+            label: String(t(`common.label.approve`)),
             className: "approve-voter-icon",
         },
     ]
