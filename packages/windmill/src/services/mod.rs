@@ -60,6 +60,7 @@ pub mod sql_utils;
 pub mod support_materials;
 pub mod tally_sheet_import;
 pub mod tally_sheets;
+pub mod task_password;
 pub mod tasks_execution;
 pub mod tasks_semaphore;
 pub mod temp_path;
