@@ -5,7 +5,8 @@ use crate::postgres::audit_log_outbox::AuditLogTarget;
 use crate::postgres::ballot_publication::{
     get_ballot_publication, get_ballot_publication_by_id, get_newer_published_ballot_publication,
     get_previous_publication, get_previous_publication_election, insert_ballot_publication,
-    lock_publication_event, soft_delete_other_ballot_publications, update_ballot_publication,
+    lock_publication_event, merge_ballot_publication_annotations,
+    soft_delete_other_ballot_publications, update_ballot_publication,
 };
 use crate::postgres::ballot_style::{
     get_publication_ballot_eml_page, get_publication_ballot_styles,
@@ -46,7 +47,7 @@ use sequent_core::types::hasura::core::{
     BallotPublication, Election, KeysCeremony, TasksExecution,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use strum_macros::{Display, EnumString};
 use thiserror::Error;
@@ -56,6 +57,8 @@ use super::ballot_style;
 use super::slates;
 
 const VALIDATION_PAGE_SIZE: i64 = 64;
+/// Id of the task that generates the publication, in its annotations.
+pub const TASK_EXECUTION_ANNOTATION: &str = "task_execution_id";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ContestAcclamationState {
@@ -1288,6 +1291,24 @@ pub async fn prepare_ballot_publication(
     .with_context(|| "can't find inserted ballot publication")
 }
 
+/// Publish History finds the progress of the generation, or why it failed,
+/// through the id of its task in the publication's annotations.
+#[instrument(skip_all, err)]
+pub async fn link_publication_to_task(
+    hasura_transaction: &Transaction<'_>,
+    ballot_publication: &BallotPublication,
+    task_execution: &TasksExecution,
+) -> Result<()> {
+    merge_ballot_publication_annotations(
+        hasura_transaction,
+        &ballot_publication.tenant_id,
+        &ballot_publication.election_event_id,
+        &ballot_publication.id,
+        &json!({ TASK_EXECUTION_ANNOTATION: task_execution.id }),
+    )
+    .await
+}
+
 #[instrument(err)]
 pub async fn add_ballot_publication(
     hasura_transaction: &Transaction<'_>,
@@ -1315,6 +1336,16 @@ pub async fn add_ballot_publication(
     )
     .await
     .context("Failed to insert task execution record")?;
+
+    if let Err(error) =
+        link_publication_to_task(hasura_transaction, &ballot_publication, &task_execution).await
+    {
+        let message = format!("Failed to link the ballot publication to its task: {error:#}");
+        update_task_execution_fail(&task_execution, &message)
+            .await
+            .ok();
+        return Err(anyhow!(message));
+    }
 
     let task = match celery_app
         .send_task(update_election_event_ballot_styles::new(
@@ -1738,7 +1769,6 @@ pub async fn get_ballot_publication_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn collect_acclamation_states(
         publication: &Value,

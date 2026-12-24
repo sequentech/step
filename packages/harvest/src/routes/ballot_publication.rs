@@ -30,9 +30,10 @@ use windmill::{
         election_event::get_election_event_by_id,
     },
     services::ballot_styles::ballot_publication::{
-        get_ballot_publication_diff, prepare_ballot_publication,
-        publication_skipped_elections, update_publish_ballot,
-        BallotPublicationValidationError, PublicationDiff,
+        get_ballot_publication_diff, link_publication_to_task,
+        prepare_ballot_publication, publication_skipped_elections,
+        update_publish_ballot, BallotPublicationValidationError,
+        PublicationDiff,
     },
     services::ballot_styles::design_check::{
         review_publication_designs, DesignReview,
@@ -225,6 +226,23 @@ async fn generate_ballot_publication_response(
         .await
         .context("Failed to insert task execution record")
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    if let Err(error) = link_publication_to_task(
+        &hasura_transaction,
+        &ballot_publication,
+        &task_execution,
+    )
+    .await
+    {
+        let message = format!(
+            "Failed to link the ballot publication to its task: {error:#}"
+        );
+        services
+            .ledger
+            .update_fail(&task_execution, &message)
+            .await
+            .ok();
+        return Err((Status::InternalServerError, message));
+    }
     let task = match broker
         .send_task(update_election_event_ballot_styles::new(
             tenant_id.clone(),

@@ -222,13 +222,14 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let failed_id = failed_publication.to_string();
         pool.get().await?.execute("INSERT INTO sequent_backend.ballot_publication(id,tenant_id,election_event_id,election_ids) VALUES ($1,$2,$3,$4)", &[&failed_publication,&tenant,&event,&vec![election]]).await?;
         pool.get().await?.execute("INSERT INTO sequent_backend.ballot_style(id,tenant_id,election_event_id,election_id,area_id,ballot_publication_id,ballot_eml) VALUES ($1,$2,$3,$4,$5,$6,$7)", &[&Uuid::new_v4(),&tenant,&event,&election,&area,&failed_publication,&eml]).await?;
+        let progress = TaskProgressReporter::disabled();
         let first_data = generation_data(&pool, &t, &ev, &failed_id).await?;
         let first_lease = claim(&pool, &t, &ev, &failed_id).await?;
         let failed_root = format!("tenant-{tenant}/event-{event}/publication-{failed_publication}/{}",first_lease.value);
         // Fail after the other objects upload; neither a reference nor readiness may commit.
         client.put_object().bucket(&bucket).key(format!("{failed_root}/event.json"))
             .body(ByteStream::from_static(b"{}")).send().await?;
-        let upload_result = prepare_publication_files(&pool,&t,&ev,&failed_id,&first_lease,first_data).await;
+        let upload_result = prepare_publication_files(&pool,&t,&ev,&failed_id,&first_lease,first_data,&progress).await;
         assert!(upload_result.is_err());
         let task_id = Uuid::new_v4();
         let task: sequent_core::types::hasura::core::TasksExecution = serde_json::from_value(json!({
@@ -259,7 +260,13 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
             assert!(lock_generation(&tx, &first_lease).await.is_err());
             tx.rollback().await?;
         }
-        tokio::time::timeout(Duration::from_secs(30), prepare_publication_files(&pool,&t,&ev,&p,&lease,generation_data(&pool,&t,&ev,&p).await?)).await??;
+        let (counted, current) = TaskProgressReporter::in_memory();
+        tokio::time::timeout(Duration::from_secs(30), prepare_publication_files(&pool,&t,&ev,&p,&lease,generation_data(&pool,&t,&ev,&p).await?,&counted)).await??;
+        // Every uploaded object is counted: 66 ballots, two elections and the event.
+        let (uploaded, lines) = current();
+        let uploaded = uploaded.context("progress")?;
+        assert_eq!((uploaded.done,uploaded.total,uploaded.percentage),(Some(135),Some(135),Some(100)));
+        assert_eq!(lines,["Built 66 ballots","Uploading 135 ballot files"]);
         let root = format!("tenant-{tenant}/event-{event}/publication-{publication}/{}",lease.value);
         let event_object = object(&client,&bucket,&format!("{root}/event.json")).await?;
         assert_eq!(event_object["description"], "after");
@@ -286,7 +293,7 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let uncommitted = Uuid::nil();
         let document = Uuid::from_u128(u128::MAX).to_string();
         let padding = (0..1001).map(|i| (format!("{prefix}document-{uncommitted}/{i:04}.json"), json!({})));
-        upload_batch(&objects,padding.collect()).await?;
+        upload_batch(&objects,padding.collect(),&progress).await?;
         objects.put_immutable_json(&format!("{prefix}document-{document}/export.json"),&json!({"document":true})).await?;
         let archive = sequent_core::services::s3::get_files_from_s3(bucket.clone(),prefix,&HashSet::from([document.clone()])).await?;
         assert_eq!(archive.len(),1);
@@ -316,7 +323,7 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let partial_id = partial.to_string();
         let partial_data = generation_data(&pool,&t,&ev,&partial_id).await?;
         let partial_lease = claim(&pool,&t,&ev,&partial_id).await?;
-        prepare_publication_files(&pool,&t,&ev,&partial_id,&partial_lease,partial_data).await?;
+        prepare_publication_files(&pool,&t,&ev,&partial_id,&partial_lease,partial_data,&progress).await?;
         assert_eq!(files(&pool,&t,&ev,&a,&ids).await?["files"][0]["id"],json!(style));
         {
             let mut db = pool.get().await?;
@@ -429,7 +436,14 @@ async fn write(
     styles: Vec<Value>,
 ) -> Result<()> {
     let (data, styles) = generated(event_object(), elections, styles);
-    write_publication_objects(&styles, objects, root, data).await
+    write_publication_objects(
+        &styles,
+        objects,
+        root,
+        data,
+        &TaskProgressReporter::disabled(),
+    )
+    .await
 }
 
 fn keys(root: &str, names: &[String]) -> Vec<String> {
@@ -642,6 +656,7 @@ async fn a_lost_lease_stops_the_upload_before_the_bucket_opens() {
         &MemoryPublicationObjects::unavailable(),
         ROOT,
         data,
+        &TaskProgressReporter::disabled(),
     )
     .await
     .unwrap_err();
@@ -781,9 +796,15 @@ async fn a_style_with_malformed_eml_fails_after_the_election_objects() {
 async fn a_failure_while_reading_styles_writes_no_event() {
     let (data, styles) = generated(event_object(), two_elections(), consistent_styles());
     let objects = MemoryPublicationObjects::default();
-    let error = write_publication_objects(&styles.failing_after(2), &objects, ROOT, data)
-        .await
-        .unwrap_err();
+    let error = write_publication_objects(
+        &styles.failing_after(2),
+        &objects,
+        ROOT,
+        data,
+        &TaskProgressReporter::disabled(),
+    )
+    .await
+    .unwrap_err();
 
     assert_eq!(error.to_string(), "style page read failed");
     assert_eq!(objects.keys().len(), 6);
@@ -803,9 +824,15 @@ async fn styles_removed_or_added_during_the_upload_fail_it() {
     let (mut data, styles) = generated(event_object(), two_elections(), consistent_styles());
     data.style_count = 1;
     let objects = MemoryPublicationObjects::default();
-    let error = write_publication_objects(&styles, &objects, ROOT, data)
-        .await
-        .unwrap_err();
+    let error = write_publication_objects(
+        &styles,
+        &objects,
+        ROOT,
+        data,
+        &TaskProgressReporter::disabled(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Ballot styles changed during publication upload"
@@ -821,6 +848,7 @@ async fn an_unavailable_bucket_fails_the_upload() {
         &MemoryPublicationObjects::unavailable(),
         ROOT,
         data,
+        &TaskProgressReporter::disabled(),
     )
     .await
     .unwrap_err();
@@ -864,9 +892,17 @@ async fn malformed_publication_identifiers_are_rejected_before_any_upload() {
         ),
     ] {
         let (data, _) = generated(event_object(), two_elections(), consistent_styles());
-        let error = prepare_publication_files(&pool, tenant, event, id, &lease, data)
-            .await
-            .unwrap_err();
+        let error = prepare_publication_files(
+            &pool,
+            tenant,
+            event,
+            id,
+            &lease,
+            data,
+            &TaskProgressReporter::disabled(),
+        )
+        .await
+        .unwrap_err();
         assert!(error.is::<uuid::Error>(), "{error}");
     }
 }
@@ -1236,9 +1272,15 @@ async fn edits_after_generating_reach_voters_only_through_a_new_publication() {
         vec![edited_election()],
         vec![style_row(STYLE, ELECTION, &eml(EDITED_PRESENTATION))],
     );
-    write_publication_objects(&styles, &objects, OTHER_ROOT, data)
-        .await
-        .unwrap();
+    write_publication_objects(
+        &styles,
+        &objects,
+        OTHER_ROOT,
+        data,
+        &TaskProgressReporter::disabled(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         objects.json(&format!("{OTHER_ROOT}/event.json")).unwrap(),
         json!({
@@ -1379,7 +1421,23 @@ async fn uploads_keep_the_concurrency_limit_busy_and_finish_every_object() {
     let batch = (0..3 * UPLOAD_CONCURRENCY)
         .map(|index| (format!("{ROOT}/object-{index}.json"), json!({})))
         .collect();
-    upload_batch(&objects, batch).await.unwrap();
+    let (progress, current) = TaskProgressReporter::in_memory();
+    progress.phase(
+        ProgressMessage {
+            key: "ballotPublication.uploading",
+            text: "Uploading ballot files",
+            unit: "files",
+            log: "Uploading".into(),
+        },
+        0..=100,
+        Some(3 * UPLOAD_CONCURRENCY as u64),
+    );
+    upload_batch(&objects, batch, &progress).await.unwrap();
+    let counted = current().0.unwrap();
+    assert_eq!(
+        (counted.done, counted.percentage),
+        (Some(3 * UPLOAD_CONCURRENCY as u64), Some(100))
+    );
     assert_eq!(objects.most_in_flight.load(SeqCst), UPLOAD_CONCURRENCY);
     assert_eq!(objects.uploaded.load(SeqCst), 3 * UPLOAD_CONCURRENCY);
 }
