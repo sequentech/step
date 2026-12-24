@@ -120,7 +120,7 @@ fn event_overview_does_not_show_dates_from_an_individual_election() {
         Some("city"),
         Some("election date"),
     );
-    let dates = prepare_scheduled_dates(vec![event, election], None).unwrap();
+    let dates = prepare_scheduled_dates(&[event, election], None).unwrap();
     assert_eq!(dates.len(), 1);
     assert_eq!(
         dates["START_VOTING_PERIOD"].scheduled_at.as_deref(),
@@ -162,7 +162,7 @@ fn election_dates_include_event_defaults_but_discard_other_elections_and_malform
     missing_processor.event_processor = None;
     tasks.push(missing_processor);
 
-    let dates = prepare_scheduled_dates(tasks, Some("city")).unwrap();
+    let dates = prepare_scheduled_dates(&tasks, Some("city")).unwrap();
     assert_eq!(dates.len(), 2);
     assert_eq!(
         dates["START_VOTING_PERIOD"].scheduled_at.as_deref(),
@@ -278,14 +278,14 @@ fn election_dates_prefer_the_elections_own_row_over_the_event_wide_one() {
         vec![common.clone(), own.clone()],
         vec![own.clone(), common.clone()],
     ] {
-        let dates = prepare_scheduled_dates(events, Some("city")).unwrap();
+        let dates = prepare_scheduled_dates(&events, Some("city")).unwrap();
         assert_eq!(
             dates["END_VOTING_PERIOD"].scheduled_at.as_deref(),
             Some("city close")
         );
     }
     let dates =
-        prepare_scheduled_dates(vec![own, common], Some("district")).unwrap();
+        prepare_scheduled_dates(&[own, common], Some("district")).unwrap();
     assert_eq!(
         dates["END_VOTING_PERIOD"].scheduled_at.as_deref(),
         Some("common close")
@@ -309,8 +309,7 @@ fn election_dates_carry_the_zone_each_date_was_set_in() {
         Value::Null,
         "2028-03-01T00:00:00Z",
     );
-    let dates =
-        prepare_scheduled_dates(vec![own, legacy], Some("city")).unwrap();
+    let dates = prepare_scheduled_dates(&[own, legacy], Some("city")).unwrap();
     assert_eq!(
         dates["END_VOTING_PERIOD"].timezone.as_deref(),
         Some("Asia/Manila")

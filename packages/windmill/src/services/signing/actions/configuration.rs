@@ -24,6 +24,7 @@ use super::{event_ids, gate, refuse, refuse_with_reasons, subject_of, EffectProg
 use crate::adapters::publication_files::PgPublicationRows;
 use crate::ports::publication_files::PublicationRows;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
+use crate::postgres::ballot_style::get_publication_style_index;
 use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::signing::{
     list_signing_rules, list_waiting_signing_requests, lock_signing_event,
@@ -35,8 +36,9 @@ use crate::postgres::signing_actions::{
 };
 use crate::postgres::template::get_template_by_alias;
 use crate::services::ballot_styles::ballot_publication::{
-    get_ballot_publication_diff, update_publish_ballot, BallotPublicationValidationError,
+    previous_publication_id, update_publish_ballot, BallotPublicationValidationError,
 };
+use crate::services::ballot_styles::style_reader::StyleReader;
 use crate::services::scheduled_outcome::{
     lifecycle_snapshot, post_channels_of, PublicationLifecycle,
 };
@@ -48,6 +50,7 @@ use deadpool_postgres::Transaction;
 use futures::TryStreamExt;
 use sequent_core::ballot::{EInitializeReportPolicy, LifecyclePolicies};
 use sequent_core::election_config::manifest::approved_template_sha256;
+use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::signing::{CancelReason, SigningAction, SigningRequirement, SigningRule};
 use sequent_core::types::hasura::core::BallotPublication;
 use sequent_core::types::scheduled_outcome::{
@@ -247,16 +250,97 @@ pub async fn publication_digest(
     .await
 }
 
-/// What the ballots and contests did, from a publication diff's two sides.
-pub fn ballots_change(diff: &Value) -> &'static str {
-    let current = diff.pointer("/current/ballot_styles").map(canonical_text);
-    match diff.get("previous") {
-        None | Some(Value::Null) => FIRST_VERSION,
-        Some(previous) if previous.get("ballot_styles").map(canonical_text) == current => {
-            NO_CHANGES
-        }
-        Some(_) => CHANGED,
+/// SHA-256 over the readable ballot styles of a publication (only those of
+/// `election_id` when given), each in [`canonical_text`], in the order the
+/// Review screen's diff lists them. Read a page at a time.
+async fn ballots_digest(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    publication_id: &str,
+    election_id: Option<&str>,
+) -> Result<[u8; 32]> {
+    let ids: Vec<Uuid> = get_publication_style_index(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        publication_id,
+        election_id,
+    )
+    .await?
+    .into_iter()
+    .filter(|style| style.has_eml)
+    .map(|style| style.id)
+    .collect();
+    let mut hasher = Sha256::new();
+    StyleReader {
+        transaction: hasura_transaction,
+        tenant_id,
+        election_event_id,
     }
+    .read_emls(&ids, &mut |_, ballot_eml| {
+        // Not JSON: left out, as in the diff.
+        if let Ok(style) = deserialize_str::<Value>(ballot_eml) {
+            // JSON text holds no line break of its own, so one ends a style.
+            hasher.update(canonical_text(&style).as_bytes());
+            hasher.update(b"\n");
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(hasher.finalize().into())
+}
+
+/// What the ballots and contests did since the publication this one
+/// replaces: whether the two sides of the Review screen's diff
+/// ([`crate::services::ballot_styles::ballot_publication::get_ballot_publication_diff`])
+/// are the same, without holding either.
+async fn ballots_change(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    publication_id: &str,
+) -> Result<&'static str> {
+    let publication = get_ballot_publication_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        publication_id,
+    )
+    .await?
+    .context("Can't find ballot publication")?;
+    let Some(previous_id) = previous_publication_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &publication,
+    )
+    .await?
+    else {
+        return Ok(FIRST_VERSION);
+    };
+    let election_id = publication.election_id.as_deref();
+    let current = ballots_digest(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &publication.id,
+        election_id,
+    )
+    .await?;
+    let previous = ballots_digest(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &previous_id,
+        election_id,
+    )
+    .await?;
+    Ok(if current == previous {
+        NO_CHANGES
+    } else {
+        CHANGED
+    })
 }
 
 /// A rule's value in a `signing_rules` entry: `off`, or the signatures it needs.
@@ -327,16 +411,14 @@ pub async fn configuration_subject(
     publication: &BallotPublication,
 ) -> Result<ConfigurationSubject> {
     let publication_id = Uuid::parse_str(&publication.id)?;
-    let diff = serde_json::to_value(
-        get_ballot_publication_diff(
-            hasura_transaction,
-            tenant_id.to_string(),
-            election_event_id.to_string(),
-            publication.id.clone(),
-            None,
-        )
-        .await?,
-    )?;
+    let ballots_and_contests = ballots_change(
+        hasura_transaction,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+        &publication.id,
+    )
+    .await?
+    .to_owned();
     let target = publication
         .election_id
         .as_deref()
@@ -372,7 +454,7 @@ pub async fn configuration_subject(
         .await?,
         signing_rules,
         scheduled_events,
-        ballots_and_contests: ballots_change(&diff).to_owned(),
+        ballots_and_contests,
         policies: lifecycle.policies,
         open_voting: lifecycle.open_voting,
         close_voting: lifecycle.close_voting,

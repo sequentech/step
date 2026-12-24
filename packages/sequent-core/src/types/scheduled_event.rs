@@ -266,7 +266,7 @@ pub fn generate_voting_period_dates(
 /// If the election_id is Some(_), it will contain also dates scheduled for this
 /// specific election.
 pub fn prepare_scheduled_dates(
-    scheduled_events: Vec<ScheduledEvent>,
+    scheduled_events: &[ScheduledEvent],
     election_id: Option<&str>,
 ) -> Result<HashMap<String, ScheduledEventDates>> {
     // List of event processors related to scheduled event dates

@@ -5,19 +5,22 @@
 //! The publication check of an event imported from a signed configuration
 //! package compares the ballots it publishes with the approved designs. Three
 //! presentation fields change after signing without a new approval (two of
-//! the event, one of each election); [`check_approved_designs`] allows for
+//! the event, one of each election); [`DesignComparison`] allows for
 //! exactly those, and nothing else.
 //!
 //! It lives here, beside its only caller, rather than in sequent-core: the
 //! digest itself (V1 or V2) is sequent-core's and is used unchanged.
 
+use anyhow::anyhow;
 use sequent_core::ballot::{BallotStyle, Enrollment, LockedDown, VotingPeriodEnd};
 use sequent_core::election_config::design::{
-    ballot_design_digest_with_algorithm, mismatches, BallotDesign, DesignDigest,
-    DesignDigestAlgorithm, DesignKeys, DesignMismatch,
+    mismatches, BallotDesign, DesignDigest, DesignMismatch,
 };
 use sequent_core::election_config::problem::Problem;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::style_reader::StyleSource;
 
 /// The presentation fields the platform itself writes after a package is
 /// signed, with no new approval, and that every ballot style embeds:
@@ -112,7 +115,7 @@ impl RuntimeBaseline {
     }
 }
 
-/// What [`check_approved_designs`] found.
+/// What [`DesignComparison::check`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovedDesignCheck {
     /// Each style's digest: as published, or, when [`Self::restored`] is set,
@@ -126,7 +129,7 @@ pub struct ApprovedDesignCheck {
     pub restored: Option<RuntimeBaseline>,
 }
 
-/// Checks published ballot styles against the approved designs, allowing
+/// Compares published ballot styles with the approved designs, allowing
 /// only for the documented runtime changes of [`RuntimeBaseline`].
 ///
 /// The digests themselves (V1 or V2, as the manifest says) are computed as
@@ -144,101 +147,150 @@ pub struct ApprovedDesignCheck {
 /// (the lockdown among them), keep the event's actual values.
 ///
 /// For a publication of `n` ballot styles it computes at most `2n + 27`
-/// digests and copies one style at a time.
+/// digests. It never holds the styles: it reads them once, and a second time
+/// only when values have to be put back, keeping each one's id and digest.
 ///
 /// An event-wide publication whose elections were signed with different
 /// `voting_period_end` values is refused (safely): one value is probed for
 /// all of them.
-pub fn check_approved_designs(
-    styles: &[BallotStyle],
-    keys: &DesignKeys,
-    algorithm: DesignDigestAlgorithm,
-    approved: &[BallotDesign],
-) -> Result<ApprovedDesignCheck, Problem> {
-    check_with(styles, keys, approved, |style| {
-        ballot_design_digest_with_algorithm(style, keys, algorithm)
-    })
+pub(crate) struct DesignComparison<'a, S, F> {
+    pub source: S,
+    /// The styles to compare, in publication order.
+    pub ids: &'a [Uuid],
+    pub approved: &'a [BallotDesign],
+    pub digest_of: F,
+}
+
+/// The digest of each style read, in the order read, or the problem of the
+/// first one that has none.
+pub(crate) type StyleDigests = Result<Vec<(Uuid, DesignDigest)>, Problem>;
+
+impl<S, F> DesignComparison<'_, S, F>
+where
+    S: StyleSource,
+    F: Fn(&BallotStyle) -> Result<DesignDigest, Problem> + Sync,
+{
+    /// The digests of the styles as published. A style that can't be read is
+    /// the error, whether or not one before it has no digest.
+    pub async fn published(&self) -> anyhow::Result<StyleDigests> {
+        self.digests(None).await
+    }
+
+    async fn digests(&self, baseline: Option<&RuntimeBaseline>) -> anyhow::Result<StyleDigests> {
+        let mut digests: StyleDigests = Ok(Vec::with_capacity(self.ids.len()));
+        let digest_of = &self.digest_of;
+        self.source
+            .read(self.ids, &mut |id, style| {
+                if let Ok(known) = &mut digests {
+                    let digest = match baseline {
+                        Some(baseline) => digest_of(&baseline.restore(style)),
+                        None => digest_of(style),
+                    };
+                    match digest {
+                        Ok(digest) => known.push((id, digest)),
+                        Err(problem) => digests = Err(problem),
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(digests)
+    }
+
+    /// The signed values of the runtime fields, when putting them in the
+    /// style `probe` makes its digest `expected`.
+    async fn signed_baseline(
+        &self,
+        probe: Uuid,
+        expected: &str,
+    ) -> anyhow::Result<Option<RuntimeBaseline>> {
+        let mut signed = Ok(None);
+        let digest_of = &self.digest_of;
+        self.source
+            .read(&[probe], &mut |_, style| {
+                for baseline in RuntimeBaseline::candidates() {
+                    if baseline.holds(style) {
+                        continue;
+                    }
+                    match digest_of(&baseline.restore(style)) {
+                        Ok(digest) if digest.sha256 == expected => {
+                            signed = Ok(Some(baseline));
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(problem) => {
+                            signed = Err(problem);
+                            break;
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        signed.map_err(|problem| anyhow!(problem.message))
+    }
+
+    /// Checks the digests [`Self::published`] found.
+    pub async fn check(&self, published: StyleDigests) -> anyhow::Result<ApprovedDesignCheck> {
+        let (ids, digests) = sorted(published)?;
+        let found = mismatches(self.approved, &digests);
+
+        // One style the manifest approved that differs: only the signed values
+        // of the runtime fields can make it its approved design.
+        let probe = found.iter().find_map(|mismatch| {
+            let expected = mismatch.expected.as_ref()?;
+            let first = digests.iter().position(|digest| {
+                digest.area == mismatch.area && digest.election == mismatch.election
+            })?;
+            Some((*ids.get(first)?, expected))
+        });
+        let signed = match probe {
+            Some((probe, expected)) => self.signed_baseline(probe, expected).await?,
+            None => None,
+        };
+        if let Some(baseline) = signed {
+            // Every style, with those values, must be exactly its approved
+            // design.
+            let (_, restored) = sorted(self.digests(Some(&baseline)).await?)?;
+            if mismatches(self.approved, &restored).is_empty() {
+                return Ok(ApprovedDesignCheck {
+                    digests: restored,
+                    mismatches: Vec::new(),
+                    restored: Some(baseline),
+                });
+            }
+        }
+        Ok(ApprovedDesignCheck {
+            digests,
+            mismatches: found,
+            restored: None,
+        })
+    }
 }
 
 /// Digests ordered as
 /// [`sequent_core::election_config::design::ballot_design_digests_with_algorithm`]
-/// orders them.
-fn sorted(mut digests: Vec<DesignDigest>) -> Vec<DesignDigest> {
-    digests
-        .sort_by(|left, right| (&left.area, &left.election).cmp(&(&right.area, &right.election)));
-    digests
-}
-
-fn check_with(
-    styles: &[BallotStyle],
-    keys: &DesignKeys,
-    approved: &[BallotDesign],
-    digest_of: impl Fn(&BallotStyle) -> Result<DesignDigest, Problem>,
-) -> Result<ApprovedDesignCheck, Problem> {
-    let digests = sorted(
-        styles
-            .iter()
-            .map(&digest_of)
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    let found = mismatches(approved, &digests);
-    let as_published = |found| ApprovedDesignCheck {
-        digests: digests.clone(),
-        mismatches: found,
-        restored: None,
-    };
-    if found.is_empty() {
-        return Ok(as_published(found));
-    }
-
-    // One style the manifest approved that differs: only the signed values of
-    // the runtime fields can make it its approved design.
-    let probe = found.iter().find_map(|mismatch| {
-        let expected = mismatch.expected.as_ref()?;
-        let style = styles.iter().find(|style| {
-            keys.key(&style.area_id) == Some(mismatch.area.as_str())
-                && keys.key(&style.election_id) == Some(mismatch.election.as_str())
-        })?;
-        Some((style, expected))
+/// orders them, with the style of each: of two styles of one area and
+/// election, the one read first stays first.
+fn sorted(digests: StyleDigests) -> anyhow::Result<(Vec<Uuid>, Vec<DesignDigest>)> {
+    let mut digests = digests.map_err(|problem| anyhow!(problem.message))?;
+    digests.sort_by(|(_, left), (_, right)| {
+        (&left.area, &left.election).cmp(&(&right.area, &right.election))
     });
-    let Some((probe, expected)) = probe else {
-        return Ok(as_published(found));
-    };
-    let mut signed = None;
-    for baseline in RuntimeBaseline::candidates() {
-        if baseline.holds(probe) {
-            continue;
-        }
-        if &digest_of(&baseline.restore(probe))?.sha256 == expected {
-            signed = Some(baseline);
-            break;
-        }
-    }
-    let Some(baseline) = signed else {
-        return Ok(as_published(found));
-    };
-
-    // Every style, with those values, must be exactly its approved design.
-    let restored = sorted(
-        styles
-            .iter()
-            .map(|style| digest_of(&baseline.restore(style)))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    if mismatches(approved, &restored).is_empty() {
-        return Ok(ApprovedDesignCheck {
-            digests: restored,
-            mismatches: Vec::new(),
-            restored: Some(baseline),
-        });
-    }
-    Ok(as_published(found))
+    Ok(digests.into_iter().unzip())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/support/whole_design_check.rs"]
+mod whole_design_check;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::election_config::design::{ballot_design_digests_with_algorithm, versioned};
+    use sequent_core::election_config::design::{
+        ballot_design_digest_with_algorithm, ballot_design_digests_with_algorithm, versioned,
+        DesignDigestAlgorithm, DesignKeys,
+    };
     use serde_json::{json, Value};
 
     fn row<T: serde::de::DeserializeOwned>(id: &str, fields: Value) -> T {
@@ -265,6 +317,115 @@ mod tests {
             "contests": []
         }))
         .unwrap()
+    }
+
+    /// Styles in memory, each known by its place.
+    struct Styles<'a>(&'a [BallotStyle]);
+
+    impl StyleSource for Styles<'_> {
+        async fn read(
+            &self,
+            ids: &[Uuid],
+            visit: &mut (dyn FnMut(Uuid, &BallotStyle) -> anyhow::Result<()> + Send),
+        ) -> anyhow::Result<()> {
+            for id in ids {
+                visit(*id, &self.0[usize::try_from(id.as_u128())?])?;
+            }
+            Ok(())
+        }
+    }
+
+    fn check_with(
+        styles: &[BallotStyle],
+        approved: &[BallotDesign],
+        digest_of: impl Fn(&BallotStyle) -> Result<DesignDigest, Problem> + Sync,
+    ) -> anyhow::Result<ApprovedDesignCheck> {
+        let ids: Vec<Uuid> = (0..styles.len())
+            .map(|place| Uuid::from_u128(place as u128))
+            .collect();
+        let comparison = DesignComparison {
+            source: Styles(styles),
+            ids: &ids,
+            approved,
+            digest_of,
+        };
+        futures::executor::block_on(async { comparison.check(comparison.published().await?).await })
+    }
+
+    /// The check, which must find what the one holding every style found.
+    fn check_approved_designs(
+        styles: &[BallotStyle],
+        keys: &DesignKeys,
+        algorithm: DesignDigestAlgorithm,
+        approved: &[BallotDesign],
+    ) -> anyhow::Result<ApprovedDesignCheck> {
+        let check = check_with(styles, approved, |style| {
+            ballot_design_digest_with_algorithm(style, keys, algorithm)
+        });
+        let whole = whole_design_check::check_approved_designs(styles, keys, algorithm, approved);
+        match (&check, &whole) {
+            (Ok(check), Ok(whole)) => assert_eq!(check, whole),
+            (Err(error), Err(problem)) => assert_eq!(error.to_string(), problem.message),
+            _ => panic!("{check:?} is not {whole:?}"),
+        }
+        check
+    }
+
+    /// Two styles of one area: the first is the one probed for the signed
+    /// values, whichever of the two differs.
+    #[test]
+    fn a_repeated_ballot_is_checked_as_when_every_style_was_held() {
+        let keys = two_area_keys();
+        let algorithm = DesignDigestAlgorithm::V2;
+        let signed = [
+            signed_style("s1", "a2", None),
+            signed_style("s2", "a1", None),
+        ];
+        let approved = approved_of(&signed, &keys, algorithm);
+        let enabled = with_enrollment(signed[1].clone(), Some(Enrollment::ENABLED));
+        let mut edited = signed[1].clone();
+        edited.election_event_annotations = Some(
+            [("voter-facing-annotation".to_string(), "edited".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        for (styles, restored) in [
+            (
+                vec![enabled.clone(), signed[0].clone(), enabled.clone()],
+                true,
+            ),
+            (
+                vec![signed[1].clone(), signed[0].clone(), enabled.clone()],
+                false,
+            ),
+            (
+                vec![enabled.clone(), signed[0].clone(), signed[1].clone()],
+                true,
+            ),
+            (
+                vec![edited.clone(), signed[0].clone(), enabled.clone()],
+                false,
+            ),
+            (vec![enabled, signed[0].clone(), edited], false),
+        ] {
+            let check = check_approved_designs(&styles, &keys, algorithm, &approved).unwrap();
+            assert_eq!(check.restored.is_some(), restored);
+            assert_eq!(check.mismatches.is_empty(), restored);
+        }
+    }
+
+    #[test]
+    fn the_first_style_without_a_stable_key_is_the_error() {
+        let keys = two_area_keys();
+        let styles = [
+            signed_style("s1", "a1", None),
+            signed_style("s2", "unknown-area", None),
+            signed_style("s3", "another-unknown-area", None),
+        ];
+        let error =
+            check_approved_designs(&styles, &keys, DesignDigestAlgorithm::V2, &[]).unwrap_err();
+        assert!(error.to_string().contains("unknown-area"), "{error}");
+        assert!(!error.to_string().contains("another"), "{error}");
     }
 
     /// A style as the signed package built it: the event's presentation with the
@@ -583,12 +744,12 @@ mod tests {
                     )
                 })
                 .collect();
-            let calls = std::cell::Cell::new(0usize);
+            let calls = std::sync::atomic::AtomicUsize::new(0);
             let counted = |style: &BallotStyle| {
-                calls.set(calls.get() + 1);
+                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 ballot_design_digest_with_algorithm(style, &keys, algorithm)
             };
-            let check = check_with(&published, &keys, &approved, counted).unwrap();
+            let check = check_with(&published, &approved, counted).unwrap();
             assert!(check.mismatches.is_empty(), "{algorithm:?}");
             assert_eq!(
                 check.restored,
@@ -598,7 +759,8 @@ mod tests {
                     voting_period_end: None,
                 })
             );
-            assert!(calls.get() <= 2 * AREAS + 27, "{} digests", calls.get());
+            let calls = calls.into_inner();
+            assert!(calls <= 2 * AREAS + 27, "{calls} digests");
             // The same result as the public check.
             assert_eq!(
                 check,
