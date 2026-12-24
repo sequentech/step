@@ -4,7 +4,8 @@
 use crate::postgres::ballot_publication::{
     get_ballot_publication_by_id, get_newer_published_ballot_publication, get_previous_publication,
     get_previous_publication_election, insert_ballot_publication, lock_publication_event,
-    soft_delete_other_ballot_publications, update_ballot_publication,
+    merge_ballot_publication_annotations, soft_delete_other_ballot_publications,
+    update_ballot_publication,
 };
 use crate::postgres::ballot_style::{
     get_publication_ballot_eml_page, get_publication_ballot_styles,
@@ -30,7 +31,7 @@ use sequent_core::services::connection;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::hasura::core::{BallotPublication, TasksExecution};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use tracing::{event, instrument, Level};
@@ -39,6 +40,8 @@ use super::ballot_style;
 use super::slates;
 
 const VALIDATION_PAGE_SIZE: i64 = 64;
+/// Id of the task that generates the publication, in its annotations.
+pub const TASK_EXECUTION_ANNOTATION: &str = "task_execution_id";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ContestAcclamationState {
@@ -366,6 +369,24 @@ pub async fn add_ballot_publication(
     .await
     .context("Failed to insert task execution record")?;
 
+    // Publish History finds the progress of the generation, or why it failed,
+    // through this annotation.
+    if let Err(error) = merge_ballot_publication_annotations(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &ballot_publication.id,
+        &json!({ TASK_EXECUTION_ANNOTATION: task_execution.id }),
+    )
+    .await
+    {
+        let message = format!("Failed to link the ballot publication to its task: {error:#}");
+        update_task_execution_fail(&task_execution, &message)
+            .await
+            .ok();
+        return Err(anyhow!(message));
+    }
+
     let task = match celery_app
         .send_task(update_election_event_ballot_styles::new(
             tenant_id.clone(),
@@ -688,7 +709,6 @@ pub async fn get_ballot_publication_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn publication(contests: Value) -> Value {
         json!([{ "contests": contests }])

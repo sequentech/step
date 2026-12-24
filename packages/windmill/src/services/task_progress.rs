@@ -60,9 +60,15 @@ pub struct ProgressMessage {
     pub log: String,
 }
 
-/// A count as it is written in the logs of a task: "77,000".
-pub fn format_count(count: u64) -> String {
+fn format_count(count: u64) -> String {
     NumberFormatPolicy::CommaPeriod.format_integer(count)
+}
+
+/// An amount of something as it is written in the logs of a task:
+/// "1 voter", "77,000 voters".
+pub fn format_amount(count: u64, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{} {noun}", format_count(count))
 }
 
 /// Reports the progress of one task. Clones report for the same task.
@@ -130,6 +136,7 @@ impl State {
 
     fn progress(&self) -> Option<TaskProgress> {
         let phase = self.phase.as_ref()?;
+        let done = phase.done.min(phase.total.unwrap_or(phase.done));
         Some(TaskProgress {
             percentage: phase.total.map(|_| self.percentage),
             message: Some(TaskProgressMessage {
@@ -137,11 +144,8 @@ impl State {
                 text: phase.message.text.to_owned(),
             }),
             unit: Some(phase.message.unit.to_owned()),
-            done: Some(
-                phase
-                    .total
-                    .map_or(phase.done, |total| total.min(phase.done)),
-            ),
+            // A phase that counts nothing has only its message.
+            done: (phase.total.is_some() || done > 0).then_some(done),
             total: phase.total,
             updated_at: Some(Utc::now()),
         })
@@ -166,6 +170,25 @@ impl TaskProgressReporter {
     /// Reports nothing: for work that doesn't belong to a task.
     pub fn disabled() -> Self {
         Self::default()
+    }
+
+    /// An active reporter that stores nothing, and what it would store.
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> (Self, impl Fn() -> (Option<TaskProgress>, Vec<String>)) {
+        let state = Arc::new(Mutex::new(State::default()));
+        let (finish, _) = mpsc::unbounded_channel();
+        let reporter = Self {
+            active: Some(Arc::new(Active {
+                state: state.clone(),
+                finish,
+            })),
+        };
+        let current = move || {
+            let state = lock(&state);
+            let logs = state.logs.iter().map(|log| log.log_text.clone());
+            (state.progress(), logs.collect())
+        };
+        (reporter, current)
     }
 
     fn with_writer(writer: impl ProgressWriter + 'static) -> Self {
@@ -472,6 +495,8 @@ mod tests {
         progress.advance(1);
         sleep(TICK).await;
         progress.phase(message("unknown"), 50..=60, None);
+        sleep(TICK).await;
+        assert_eq!((writer.last().percentage, writer.last().done), (None, None));
         progress.advance(41_200);
         sleep(TICK).await;
         let last = writer.last();
@@ -561,5 +586,7 @@ mod tests {
     #[test]
     fn counts_are_grouped() {
         assert_eq!(format_count(154_000), "154,000");
+        assert_eq!(format_amount(77_000, "area", "areas"), "77,000 areas");
+        assert_eq!(format_amount(1, "area", "areas"), "1 area");
     }
 }

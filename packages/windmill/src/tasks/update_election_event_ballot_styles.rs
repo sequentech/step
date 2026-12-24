@@ -9,6 +9,7 @@ use tracing::{error, instrument};
 
 use crate::services::ballot_styles::ballot_style;
 use crate::services::electoral_log::log_ballot_publication_failure;
+use crate::services::task_progress::TaskProgressReporter;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::types::error::{Error, Result};
 
@@ -21,12 +22,15 @@ pub async fn update_election_event_ballot_styles(
     ballot_publication_id: String,
     task_execution: TasksExecution,
 ) -> Result<()> {
+    let progress = TaskProgressReporter::new(&task_execution);
     let result = ballot_style::update_election_event_ballot_styles(
         &tenant_id,
         &election_event_id,
         &ballot_publication_id,
+        &progress,
     )
     .await;
+    progress.finish().await;
     let result = record_generation_result(&task_execution, result).await;
     if let Err(error) = &result {
         if let Err(log_error) = log_ballot_publication_failure(

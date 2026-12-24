@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::BallotPublication;
+use serde_json::Value;
 use tokio::try_join;
 use tokio_postgres::row::Row;
 use tracing::instrument;
@@ -347,7 +348,6 @@ pub async fn insert_ballot_publication(
             ],
         )
         .await?;
-    println!("Rows: {:?}", rows);
 
     let results: Vec<BallotPublication> = rows
         .into_iter()
@@ -360,6 +360,37 @@ pub async fn insert_ballot_publication(
     Ok(results
         .get(0)
         .map(|element: &BallotPublication| element.clone()))
+}
+
+/// Merge `annotations` into the ones the publication has.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn merge_ballot_publication_annotations(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+    annotations: &Value,
+) -> Result<()> {
+    let updated_rows = hasura_transaction
+        .execute(
+            r#"
+            UPDATE sequent_backend.ballot_publication
+            SET annotations = COALESCE(annotations, '{}'::jsonb) || $4::jsonb
+            WHERE
+                tenant_id = $1 AND
+                election_event_id = $2 AND
+                id = $3;
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(ballot_publication_id)?,
+                annotations,
+            ],
+        )
+        .await?;
+    ensure!(updated_rows == 1, "Can't find ballot publication");
+    Ok(())
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -561,6 +592,7 @@ mod tests {
         ensure_no_newer_publication_is_published, BallotPublicationValidationError,
     };
     use deadpool_postgres::{Manager, Pool};
+    use serde_json::json;
     use std::collections::{BTreeSet, HashMap};
 
     struct Fixture {
@@ -583,7 +615,7 @@ mod tests {
                 .batch_execute(
                     "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
                     CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
-                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, ballot_publication_id uuid NOT NULL, deleted_at timestamptz);",
+                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz);",
                 )
                 .await?;
             Ok(Self {
@@ -638,7 +670,7 @@ mod tests {
             let publication = get_ballot_publication_by_id(&tx, &tenant, &event, &id)
                 .await?
                 .context("publication")?;
-            anyhow::ensure!(publication.deleted_at.is_none(), "deleted");
+            ensure!(publication.deleted_at.is_none(), "deleted");
             ensure_no_newer_publication_is_published(&tx, &publication).await?;
             soft_delete_other_ballot_publications(
                 &tx,
@@ -800,6 +832,36 @@ mod tests {
         event.generate("too old", 4, Some(1), &[1]).await?;
         event.publish("legacy").await?;
         assert!(event.publish("too old").await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn annotations_are_merged() -> Result<()> {
+        let mut event = Fixture::new().await?;
+        event.generate("publication", 0, None, &[0]).await?;
+        let id = event.publications["publication"].to_string();
+        let (tenant, event_id) = (event.tenant.to_string(), event.event.to_string());
+        let mut db = event.pool.get().await?;
+        let tx = db.transaction().await?;
+        for annotations in [
+            json!({"task_execution_id": "first", "kept": 1}),
+            json!({"task_execution_id": "second"}),
+        ] {
+            merge_ballot_publication_annotations(&tx, &tenant, &event_id, &id, &annotations)
+                .await?;
+        }
+        let publication = get_ballot_publication_by_id(&tx, &tenant, &event_id, &id).await?;
+        assert_eq!(
+            publication.and_then(|publication| publication.annotations),
+            Some(json!({"task_execution_id": "second", "kept": 1}))
+        );
+        let other = Uuid::new_v4().to_string();
+        assert!(
+            merge_ballot_publication_annotations(&tx, &other, &event_id, &id, &json!({}))
+                .await
+                .is_err()
+        );
         Ok(())
     }
 }
