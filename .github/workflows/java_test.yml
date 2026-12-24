@@ -30,6 +30,10 @@ jobs:
       with:
         java-version: '17'
         distribution: 'adopt'
+        # Reruns take the dependencies from here instead of Maven Central,
+        # which sometimes refuses GitHub's runners (429) for minutes.
+        cache: maven
+        cache-dependency-path: packages/keycloak-extensions/**/pom.xml
 
     - name: Install Maven 3.9.9
       run: |
