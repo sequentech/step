@@ -8,7 +8,7 @@ import {
     normalizeSupportReference,
 } from "@/resources/Approvals/supportReference"
 import {buildQuery, buildVariables} from "ra-data-hasura"
-import {IntrospectionObjectType, IntrospectionOutputTypeRef} from "graphql"
+import {IntrospectionObjectType, IntrospectionOutputTypeRef, visit} from "graphql"
 import {
     getElectoralLogVariables,
     getElectoralLog,
@@ -261,6 +261,12 @@ export const customBuildQuery =
                     )
                 )
             }
+            // The list shows none of these, and a voter import keeps a count for every area
+            // in `annotations`: with thousands of areas, reading it blocks the page.
+            const unusedFields = ["annotations", "labels", "logs"]
+            ret.query = visit(ret.query, {
+                Field: (node) => (unusedFields.includes(node.name.value) ? null : undefined),
+            })
             return ret
         } else if (
             resourceName === "sequent_backend_scheduled_event" &&
