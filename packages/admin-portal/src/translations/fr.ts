@@ -247,6 +247,7 @@ const frenchTranslation: TranslationType = {
                 name: "Nom de la tâche",
                 type: "Type",
                 execution_status: "Statut",
+                progress: "Progression",
                 start_at: "Heure de début",
                 end_at: "Heure de fin",
                 executed_by_user: "Exécutant",
@@ -255,6 +256,12 @@ const frenchTranslation: TranslationType = {
                 logs: "Journaux",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Appliquer le correctif de réconciliation",
+                CREATE_BALLOT_RECEIPT: "Créer un reçu de bulletin",
+                GENERATE_BALLOT_PUBLICATION: "Générer la publication des bulletins",
+                GENERATE_RECONCILIATION_PATCHES: "Générer les correctifs de réconciliation",
+                GENERATE_TEMPLATE: "Générer un modèle",
+                IMPORT_APPLICATION: "Importer les demandes",
                 DELETE_TENANT: "Supprimer l’organisation",
                 PUBLISH_BALLOT: "Publier le bulletin",
                 VOTER_INFORMATION_LETTER: "Lettre d'information de l'électeur",
@@ -298,9 +305,37 @@ const frenchTranslation: TranslationType = {
                 guidance:
                     "Le mot de passe n'est chargé qu'après avoir choisi Afficher le mot de passe. Une fois chargé, un champ en lecture seule avec une option de copie apparaît ici.",
             },
+            progress: {
+                unreported: "Cette tâche n'indique pas sa progression",
+                ofTotal: "{{done}} sur {{total}}",
+                ofTotalWithUnit: "{{done}} sur {{total}} {{unit}}",
+                soFar: "{{done}} pour l'instant",
+                soFarWithUnit: "{{done}} {{unit}} pour l'instant",
+                stale_one: "aucune nouvelle depuis {{count}} minute",
+                stale_other: "aucune nouvelle depuis {{count}} minutes",
+                updatedSeconds_one: "Mis à jour il y a {{count}} seconde",
+                updatedSeconds_other: "Mis à jour il y a {{count}} secondes",
+                updatedMinutes_one: "Mis à jour il y a {{count}} minute",
+                updatedMinutes_other: "Mis à jour il y a {{count}} minutes",
+                units: {
+                    areas: "zones",
+                    files: "fichiers",
+                    voters: "électeurs",
+                },
+                ballotPublication: {
+                    building: "Création des bulletins",
+                    uploading: "Envoi des fichiers de bulletins",
+                },
+                importVoters: {
+                    creating: "Création des électeurs",
+                    optimizing: "Optimisation de la base de données",
+                },
+            },
             widget: {
                 taskTitle: "Tâche: {{title}}",
                 viewTask: "Voir Tâche",
+                showLogs: "Afficher les journaux",
+                hideLogs: "Masquer les journaux",
                 downloadDocument: "Télécharger le Fichier",
             },
             exportTasksExecution: {

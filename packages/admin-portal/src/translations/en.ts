@@ -244,6 +244,7 @@ const englishTranslation = {
                 name: "Task name",
                 type: "Type",
                 execution_status: "Status",
+                progress: "Progress",
                 start_at: "Start time",
                 end_at: "End time",
                 executed_by_user: "Executer",
@@ -252,6 +253,12 @@ const englishTranslation = {
                 logs: "Logs",
             },
             tasksExecution: {
+                APPLY_RECONCILIATION_PATCH: "Apply Reconciliation Patch",
+                CREATE_BALLOT_RECEIPT: "Create Ballot Receipt",
+                GENERATE_BALLOT_PUBLICATION: "Generate Ballot Publication",
+                GENERATE_RECONCILIATION_PATCHES: "Generate Reconciliation Patches",
+                GENERATE_TEMPLATE: "Generate Template",
+                IMPORT_APPLICATION: "Import Applications",
                 DELETE_TENANT: "Delete tenant",
                 PUBLISH_BALLOT: "Publish Ballot",
                 EXPORT_ELECTION_EVENT: "Export Election Event",
@@ -295,9 +302,37 @@ const englishTranslation = {
                 guidance:
                     "The password is loaded only after you choose Show password. After it loads, a read-only field with copy appears here.",
             },
+            progress: {
+                unreported: "This task does not report progress",
+                ofTotal: "{{done}} of {{total}}",
+                ofTotalWithUnit: "{{done}} of {{total}} {{unit}}",
+                soFar: "{{done}} so far",
+                soFarWithUnit: "{{done}} {{unit}} so far",
+                stale_one: "no update for {{count}} minute",
+                stale_other: "no update for {{count}} minutes",
+                updatedSeconds_one: "Updated {{count}} second ago",
+                updatedSeconds_other: "Updated {{count}} seconds ago",
+                updatedMinutes_one: "Updated {{count}} minute ago",
+                updatedMinutes_other: "Updated {{count}} minutes ago",
+                units: {
+                    areas: "areas",
+                    files: "files",
+                    voters: "voters",
+                },
+                ballotPublication: {
+                    building: "Building ballots",
+                    uploading: "Uploading ballot files",
+                },
+                importVoters: {
+                    creating: "Creating voters",
+                    optimizing: "Optimizing the database",
+                },
+            },
             widget: {
                 taskTitle: "Task: {{title}}",
                 viewTask: "View Task",
+                showLogs: "Show logs",
+                hideLogs: "Hide logs",
                 downloadDocument: "Download File",
             },
             exportTasksExecution: {

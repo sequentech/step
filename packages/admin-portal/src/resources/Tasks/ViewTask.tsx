@@ -14,7 +14,7 @@ import {theme, Dialog} from "@sequentech/ui-essentials"
 import {WizardStyles} from "@/components/styles/WizardStyles"
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
-import {Accordion, AccordionSummary, CircularProgress} from "@mui/material"
+import {Accordion, AccordionSummary, Box, CircularProgress} from "@mui/material"
 import Table from "@mui/material/Table"
 import TableBody from "@mui/material/TableBody"
 import TableCell from "@mui/material/TableCell"
@@ -23,6 +23,7 @@ import TableRow from "@mui/material/TableRow"
 import Paper from "@mui/material/Paper"
 import {Button, Identifier, useNotify} from "react-admin"
 import {Logs} from "@/components/Logs"
+import {TaskProgressPanel} from "@/components/TaskProgress"
 import {ETaskExecutionStatus} from "@sequentech/ui-core"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {useLazyQuery, useQuery} from "@apollo/client"
@@ -102,6 +103,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     if (!task) {
         return <CircularProgress />
     }
+    const taskName = task.type ? String(t(`tasksScreen.tasksExecution.${task.type}`)) : ""
     const isVoterInformationLetter = task.type === ETasksExecution.VOTER_INFORMATION_LETTER
     const voterInformationLetterDocumentId = task.annotations?.document_id
     const canAccessVoterInformationLetterDocument =
@@ -169,6 +171,15 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
                     />
                 </AccordionSummary>
                 <WizardStyles.AccordionDetails>
+                    {task.progress ? (
+                        <Box sx={{"marginBottom": "16px", "&:empty": {display: "none"}}}>
+                            <TaskProgressPanel
+                                status={task.execution_status}
+                                progress={task.progress}
+                                label={taskName}
+                            />
+                        </Box>
+                    ) : null}
                     <TableContainer component={Paper}>
                         <Table aria-label="task details table">
                             <TableBody>
@@ -176,9 +187,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
                                     <TableCell sx={{fontWeight: "500", width: "40%"}}>
                                         {t("tasksScreen.column.type")}
                                     </TableCell>
-                                    <TableCell>
-                                        {task?.type && t(`tasksScreen.tasksExecution.${task.type}`)}
-                                    </TableCell>
+                                    <TableCell>{taskName}</TableCell>
                                 </TableRow>
                                 <TableRow>
                                     <TableCell align="left" sx={{fontWeight: "500"}}>
@@ -199,7 +208,9 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
                                         {t("tasksScreen.column.end_at")}
                                     </TableCell>
                                     <TableCell align="left">
-                                        {task?.end_at && new Date(task.end_at).toLocaleString()}
+                                        {task?.end_at
+                                            ? new Date(task.end_at).toLocaleString()
+                                            : "-"}
                                     </TableCell>
                                 </TableRow>
                             </TableBody>
