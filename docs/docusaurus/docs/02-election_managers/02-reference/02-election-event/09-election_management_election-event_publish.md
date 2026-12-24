@@ -72,7 +72,7 @@ A publication is saved once its ballots are generated, so you can publish it ano
 
 The ballots are published as they were generated. To include changes made to the settings since then, select **Regenerate**.
 
-A saved publication can't be published after a newer one was published for the same elections, because voters would get older ballots. The newer publications that are still waiting stay in the list.
+A saved publication can't be published after a newer one was published for the same elections, because voters would get older ballots. A saved publication of the whole election event also can't be published while a newer one is published for any election, because that election would be left without ballots. The newer publications that are still waiting stay in the list.
 
 ### Additional Actions
 

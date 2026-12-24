@@ -414,9 +414,11 @@ pub async fn add_ballot_publication(
     Ok((ballot_publication.id.clone(), task_execution))
 }
 
-/// Refuse to replace ballots with older ones: a publication can't go live after
-/// one created later that covers any of the same elections. Call it with the
-/// event locked, so that no other publication goes live in between.
+/// Refuse to replace ballots with older ones, or with none: a publication can't
+/// go live after one created later that covers any of the same elections. One for
+/// the whole event can't either while any created later is published, because it
+/// would retire it. Call it with the event locked, so that no other publication
+/// goes live in between.
 pub(crate) async fn ensure_no_newer_publication_is_published(
     hasura_transaction: &Transaction<'_>,
     ballot_publication: &BallotPublication,
@@ -431,7 +433,7 @@ pub(crate) async fn ensure_no_newer_publication_is_published(
     match newer {
         None => Ok(()),
         Some(newer) => Err(BallotPublicationValidationError::new(vec![format!(
-            "Publication {newer}, created later, was already published for some of the same elections. Publishing this one would bring back older ballots. Select Regenerate to publish the latest changes."
+            "Publication {newer}, created later, was already published. Publishing this one would bring back older ballots, or leave an election without ballots. Select Regenerate to publish the latest changes."
         )])
         .into()),
     }
