@@ -3,7 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {ETaskExecutionStatus} from "@sequentech/ui-core"
-import {EPublicationStatus, getGenerationTaskId, getPublicationStatus} from "./publicationStatus"
+import {
+    EPublicationStatus,
+    getGenerationTaskId,
+    getPublicationStatus,
+    hasBallots,
+} from "./publicationStatus"
 
 const DATE = "2026-12-22T18:12:52Z"
 
@@ -41,6 +46,18 @@ describe("getPublicationStatus", () => {
     ])("without ballots, a task that is %s makes it %s", (taskStatus, expected) => {
         expect(getPublicationStatus({is_generated: false}, taskStatus)).toBe(expected)
         expect(getPublicationStatus({}, taskStatus)).toBe(expected)
+    })
+})
+
+describe("hasBallots", () => {
+    it.each([
+        [{is_generated: true}, true],
+        [{is_generated: true, deleted_at: DATE}, true],
+        [{is_generated: false}, false],
+        [{is_generated: false, deleted_at: DATE}, false],
+        [{}, false],
+    ])("for %j is %s", (publication, expected) => {
+        expect(hasBallots(publication)).toBe(expected)
     })
 })
 

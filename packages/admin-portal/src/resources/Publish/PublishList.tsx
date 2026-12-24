@@ -35,7 +35,7 @@ import {Sequent_Backend_Ballot_Publication, VotingStatusChannel} from "@/gql/gra
 import {IElectionPresentation, IElectionStatus, IChannelButtonInfo} from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
-import {EPublicationStatus} from "@/services/publicationStatus"
+import {EPublicationStatus, hasBallots} from "@/services/publicationStatus"
 import {DATE_TIME_FORMAT} from "@/services/dateTimeFormat"
 import {PublicationStatusCell} from "./PublicationStatusCell"
 import {getPublishTabUrl} from "./publishReauth"
@@ -99,7 +99,8 @@ export const PublishHistory: React.FC<PublishHistoryProps> = ({
             label: String(t("publish.preview.action")),
             icon: <Preview className="publish-preview-icon" />,
             action: onPreview,
-            showAction: (_id, publication) => showPublishPreview && !isGenerating(publication),
+            showAction: (_id, publication) =>
+                showPublishPreview && hasBallots(publication as Sequent_Backend_Ballot_Publication),
         },
         {
             key: "publish",

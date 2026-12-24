@@ -34,6 +34,10 @@ export const getGenerationTaskId = (
     return typeof taskId === "string" && taskId.length > 0 ? taskId : undefined
 }
 
+/** Whether there are ballots to preview. A replaced publication may have none. */
+export const hasBallots = (publication: Pick<TPublication, "is_generated">): boolean =>
+    publication.is_generated === true
+
 /** `taskStatus` is the status of the generation task, if that task is known. */
 export const getPublicationStatus = (
     publication: TPublication,
