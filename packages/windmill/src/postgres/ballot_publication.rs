@@ -590,7 +590,8 @@ pub async fn get_newer_published_ballot_publication(
 mod tests {
     use super::*;
     use crate::services::ballot_styles::ballot_publication::{
-        ensure_no_newer_publication_is_published, BallotPublicationValidationError,
+        ensure_no_newer_publication_is_published, get_ballot_publication_diff,
+        BallotPublicationValidationError,
     };
     use deadpool_postgres::{Manager, Pool};
     use serde_json::json;
@@ -616,7 +617,7 @@ mod tests {
                 .batch_execute(
                     "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
                     CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
-                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz);",
+                    CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz, created_at timestamptz, last_updated_at timestamptz, labels jsonb, annotations jsonb, ballot_eml text, ballot_signature bytea, status text);",
                 )
                 .await?;
             Ok(Self {
@@ -705,6 +706,27 @@ mod tests {
             db.batch_execute("UPDATE sequent_backend.ballot_publication SET deleted_at = NULL")
                 .await?;
             Ok(())
+        }
+
+        /// The publication that the review compares this one with.
+        async fn compared_with(&self, name: &str) -> Result<Option<&'static str>> {
+            let mut db = self.pool.get().await?;
+            let tx = db.transaction().await?;
+            let diff = get_ballot_publication_diff(
+                &tx,
+                self.tenant.to_string(),
+                self.event.to_string(),
+                self.publications[name].to_string(),
+                None,
+            )
+            .await?;
+            let diff = serde_json::to_value(diff)?;
+            let previous = diff["previous"]["ballot_publication_id"].as_str();
+            Ok(self
+                .publications
+                .iter()
+                .find(|(_, id)| Some(id.to_string().as_str()) == previous)
+                .map(|(name, _)| *name))
         }
 
         async fn retired(&self, name: &str) -> Result<bool> {
@@ -894,6 +916,37 @@ mod tests {
         event.generate("regenerated", 3, None, &[0, 1, 2]).await?;
         event.publish("regenerated").await?;
         assert_eq!(event.voter_ballots().await?, [1, 1, 1]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn the_review_compares_with_what_voters_have() -> Result<()> {
+        for election in [None, Some(0)] {
+            let mut event = Fixture::new().await?;
+            event.generate("live", 0, election, &[0]).await?;
+            assert_eq!(event.compared_with("live").await?, None);
+            event.publish("live").await?;
+            // Before the next ones were created, as in a real event.
+            let db = event.pool.get().await?;
+            db.batch_execute(
+                "UPDATE sequent_backend.ballot_publication SET published_at = created_at",
+            )
+            .await?;
+            drop(db);
+            event.generate("A", 1, election, &[0]).await?;
+            event.generate("B", 2, election, &[0]).await?;
+            assert_eq!(event.compared_with("B").await?, Some("live"));
+
+            event.publish("A").await?;
+            assert_eq!(event.compared_with("B").await?, Some("A"));
+            // A published one, with what it replaced.
+            assert_eq!(event.compared_with("A").await?, Some("live"));
+            event.publish("B").await?;
+            assert_eq!(event.compared_with("B").await?, Some("A"));
+            assert_eq!(event.compared_with("A").await?, Some("live"));
+            assert_eq!(event.compared_with("live").await?, None);
+        }
         Ok(())
     }
 

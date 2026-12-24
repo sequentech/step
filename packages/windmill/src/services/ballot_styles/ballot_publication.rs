@@ -636,13 +636,19 @@ pub async fn get_ballot_publication_diff(
     .await?
     .with_context(|| "Can't find ballot publication")?;
 
+    // What it replaced or, while it waits, what it would replace now: another
+    // publication may have been published after this one was created.
+    let published_before = ballot_publication
+        .published_at
+        .or_else(|| Some(Utc::now().with_timezone(&Local)));
+
     let previous_publication_id = if let Some(election_id) = ballot_publication.election_id.clone()
     {
         get_previous_publication_election(
             &hasura_transaction,
             &tenant_id,
             &election_event_id,
-            ballot_publication.created_at.clone(),
+            published_before,
             &election_id,
         )
         .await?
@@ -660,7 +666,7 @@ pub async fn get_ballot_publication_diff(
             &hasura_transaction,
             &tenant_id,
             &election_event_id,
-            ballot_publication.created_at.clone(),
+            published_before,
         )
         .await?
         .map(|pub_data| pub_data.id)
