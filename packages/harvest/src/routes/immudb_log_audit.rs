@@ -176,10 +176,55 @@ pub struct PgAuditRow {
     user: String,
 }
 
+// Qualified column suffixes of the fixed pgaudit SELECT, one per logical
+// field.
+const PG_AUDIT_COLUMN_SUFFIXES: [&str; 9] = [
+    ".id)",
+    ".audit_type)",
+    ".class)",
+    ".command)",
+    ".dbname)",
+    ".server_timestamp)",
+    ".session_id)",
+    ".statement)",
+    ".user)",
+];
+
+// Returns true when the columns pair one-to-one with the values and contain
+// each of the nine selected pgaudit fields exactly once, in any order.
+fn pg_audit_column_layout_is_valid(
+    columns: &[String],
+    value_count: usize,
+) -> bool {
+    if columns.len() != value_count
+        || columns.len() != PG_AUDIT_COLUMN_SUFFIXES.len()
+    {
+        return false;
+    }
+    let mut seen = [false; PG_AUDIT_COLUMN_SUFFIXES.len()];
+    for column in columns {
+        let Some(index) = PG_AUDIT_COLUMN_SUFFIXES
+            .iter()
+            .position(|suffix| column.ends_with(suffix))
+        else {
+            return false;
+        };
+        if seen[index] {
+            return false;
+        }
+        seen[index] = true;
+    }
+    seen.iter().all(|found| *found)
+}
+
 impl TryFrom<&Row> for PgAuditRow {
     type Error = anyhow::Error;
 
     fn try_from(row: &Row) -> Result<Self, Self::Error> {
+        if !pg_audit_column_layout_is_valid(&row.columns, row.values.len()) {
+            return Err(anyhow!("unexpected pgaudit column layout"));
+        }
+
         let mut id = 0;
         let _audit_type = String::from("");
         let mut class = String::from("");
@@ -449,6 +494,61 @@ mod tests {
             DEFAULT_IMMUDB_LOGS_DB
         );
         assert_eq!(pgaudit_database(None), DEFAULT_IMMUDB_LOGS_DB);
+    }
+
+    fn synthetic_columns(prefix: &str, fields: &[&str]) -> Vec<String> {
+        fields
+            .iter()
+            .map(|field| format!("({prefix}.{field})"))
+            .collect()
+    }
+
+    const SYNTHETIC_FIELDS: [&str; 9] = [
+        "id",
+        "audit_type",
+        "class",
+        "command",
+        "dbname",
+        "server_timestamp",
+        "session_id",
+        "statement",
+        "user",
+    ];
+
+    #[test]
+    fn pg_audit_layout_accepts_all_fields_in_any_order() {
+        let columns = synthetic_columns("tbl", &SYNTHETIC_FIELDS);
+        assert!(pg_audit_column_layout_is_valid(&columns, 9));
+
+        let mut reordered = SYNTHETIC_FIELDS;
+        reordered.reverse();
+        let columns = synthetic_columns("alias", &reordered);
+        assert!(pg_audit_column_layout_is_valid(&columns, 9));
+    }
+
+    #[test]
+    fn pg_audit_layout_rejects_count_mismatch_and_missing_fields() {
+        let columns = synthetic_columns("tbl", &SYNTHETIC_FIELDS);
+        assert!(!pg_audit_column_layout_is_valid(&columns, 8));
+        assert!(!pg_audit_column_layout_is_valid(&columns, 10));
+
+        let missing = synthetic_columns("tbl", &SYNTHETIC_FIELDS[..8]);
+        assert!(!pg_audit_column_layout_is_valid(&missing, 8));
+        assert!(!pg_audit_column_layout_is_valid(&[], 0));
+    }
+
+    #[test]
+    fn pg_audit_layout_rejects_unknown_and_duplicate_fields() {
+        let mut unknown = SYNTHETIC_FIELDS;
+        unknown[8] = "other";
+        let columns = synthetic_columns("tbl", &unknown);
+        assert!(!pg_audit_column_layout_is_valid(&columns, 9));
+
+        // Equal length, but `user` replaced by a second `id` under a
+        // different prefix.
+        let mut duplicate = synthetic_columns("tbl", &SYNTHETIC_FIELDS[..8]);
+        duplicate.push("(other.id)".to_string());
+        assert!(!pg_audit_column_layout_is_valid(&duplicate, 9));
     }
 
     #[test]
