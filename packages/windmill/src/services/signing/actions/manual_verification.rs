@@ -20,13 +20,14 @@ use crate::services::signing::guard::{
 use crate::services::signing::operational_policy::lock_signing_policy;
 use crate::services::signing::{SigningCaller, SigningError, SigningResult};
 use anyhow::{anyhow, ensure, Context, Result};
-use deadpool_postgres::Transaction;
+use deadpool_postgres::{Client as DbClient, Transaction};
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::signing::{SigningAction, SigningRequestStatus};
 use sequent_core::types::hasura::core::Document;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const ACTION: SigningAction = SigningAction::AuthorizeManualVerification;
@@ -115,9 +116,8 @@ async fn lock(tx: &Transaction<'_>, tenant: Uuid, event: Uuid) -> Result<()> {
     lock_signing_event(tx, tenant, event).await
 }
 
-/// Refuses a caller whose permission labels reach none of the Posts of the
-/// voter's area ([`SigningCaller::reaches_voter`]), whether or not the
-/// action needs signatures. Unknown (no area, no Post) is refused too.
+/// [`check_voters_reach`] for one voter, read from the process-wide Keycloak
+/// database.
 pub async fn check_voter_reach(
     tx: &Transaction<'_>,
     caller: &SigningCaller,
@@ -128,16 +128,46 @@ pub async fn check_voter_reach(
     if !caller.limited_to_posts() {
         return Ok(());
     }
-    // A labelled caller is refused whatever is unknown about the voter: no
+    let mut client = voter_directory().await?;
+    let keycloak = client.transaction().await?;
+    check_voters_reach(tx, &keycloak, caller, tenant, event, &[voter.to_owned()]).await
+}
+
+/// Refuses a caller whose permission labels reach none of the Posts of the
+/// area of any one of `voters` ([`SigningCaller::reaches_voter`]), whether or
+/// not the action needs signatures. Unknown (no area, no Post) is refused too.
+pub async fn check_voters_reach(
+    tx: &Transaction<'_>,
+    keycloak: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant: Uuid,
+    event: Uuid,
+    voters: &[String],
+) -> SigningResult<()> {
+    if !caller.limited_to_posts() {
+        return Ok(());
+    }
+    // A labelled caller is refused whatever is unknown about a voter: no
     // area, an area that is not an id, or an area in no Post.
-    let refuse =
-        || SigningError::Forbidden("This voter belongs to a Post you can't access.".into());
-    let areas = voter_areas(tenant, event, voter).await?;
-    if areas.is_empty() {
+    let refuse = || {
+        SigningError::Forbidden(
+            match voters {
+                [_] => "This voter belongs to a Post you can't access.",
+                _ => "At least one of these voters belongs to a Post you can't access.",
+            }
+            .into(),
+        )
+    };
+    let areas_by_voter = areas_of_voters(keycloak, tenant, event, voters).await?;
+    if voters
+        .iter()
+        .any(|voter| !areas_by_voter.contains_key(voter))
+    {
         return Err(refuse());
     }
+    let areas: BTreeSet<&String> = areas_by_voter.values().flatten().collect();
     for area in areas {
-        let Ok(area) = Uuid::parse_str(&area) else {
+        let Ok(area) = Uuid::parse_str(area) else {
             return Err(refuse());
         };
         let posts = posts_of_area(tx, tenant, event, area).await?;
@@ -150,22 +180,42 @@ pub async fn check_voter_reach(
     Ok(())
 }
 
-async fn voter_areas(tenant: Uuid, event: Uuid, voter: &str) -> SigningResult<Vec<String>> {
-    let mut client = get_keycloak_pool()
+async fn voter_directory() -> SigningResult<DbClient> {
+    Ok(get_keycloak_pool()
         .await
         .get()
         .await
-        .context("Voter directory unavailable")?;
-    let kc = client.transaction().await?;
+        .context("Voter directory unavailable")?)
+}
+
+/// The areas of each of `voters` who has one in the event's realm.
+async fn areas_of_voters(
+    keycloak: &Transaction<'_>,
+    tenant: Uuid,
+    event: Uuid,
+    voters: &[String],
+) -> SigningResult<BTreeMap<String, Vec<String>>> {
     let realm = get_event_realm(&tenant.to_string(), &event.to_string());
-    let rows = kc.query(
-        "SELECT ua.value FROM user_entity u JOIN realm r ON r.id=u.realm_id JOIN user_attribute ua ON ua.user_id=u.id
-         WHERE r.name=$1 AND u.id=$2 AND ua.name=$3",
-        &[&realm,&voter,&sequent_core::types::keycloak::AREA_ID_ATTR_NAME],
+    let rows = keycloak.query(
+        "SELECT u.id,ua.value FROM user_entity u JOIN realm r ON r.id=u.realm_id JOIN user_attribute ua ON ua.user_id=u.id
+         WHERE r.name=$1 AND u.id=ANY($2) AND ua.name=$3",
+        &[&realm,&voters,&sequent_core::types::keycloak::AREA_ID_ATTR_NAME],
     ).await?;
-    rows.iter()
-        .map(|row| row.try_get::<_, String>(0).map_err(SigningError::from))
-        .collect()
+    let mut areas: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in &rows {
+        areas
+            .entry(row.try_get(0)?)
+            .or_default()
+            .push(row.try_get(1)?);
+    }
+    Ok(areas)
+}
+
+async fn voter_areas(tenant: Uuid, event: Uuid, voter: &str) -> SigningResult<Vec<String>> {
+    let mut client = voter_directory().await?;
+    let keycloak = client.transaction().await?;
+    let mut areas = areas_of_voters(&keycloak, tenant, event, &[voter.to_owned()]).await?;
+    Ok(areas.remove(voter).unwrap_or_default())
 }
 
 async fn voter_scope(
