@@ -7811,6 +7811,15 @@ type ballot_publication_mutation_response {
 }
 
 """
+input type for inserting object relation for remote table "sequent_backend.ballot_publication"
+"""
+input ballot_publication_obj_rel_insert_input {
+  data: ballot_publication_insert_input!
+  """upsert condition"""
+  on_conflict: ballot_publication_on_conflict
+}
+
+"""
 on_conflict condition type for table "sequent_backend.ballot_publication"
 """
 input ballot_publication_on_conflict {
@@ -7991,6 +8000,8 @@ type ballot_style {
   ): jsonb
   area_id: uuid
   ballot_eml: String
+  """An object relationship"""
+  ballot_publication: ballot_publication
   ballot_publication_id: uuid!
   ballot_signature: bytea
   created_at: timestamptz
@@ -8044,6 +8055,7 @@ input ballot_style_bool_exp {
   annotations: jsonb_comparison_exp
   area_id: uuid_comparison_exp
   ballot_eml: String_comparison_exp
+  ballot_publication: ballot_publication_bool_exp
   ballot_publication_id: uuid_comparison_exp
   ballot_signature: bytea_comparison_exp
   created_at: timestamptz_comparison_exp
@@ -8100,6 +8112,7 @@ input ballot_style_insert_input {
   annotations: jsonb
   area_id: uuid
   ballot_eml: String
+  ballot_publication: ballot_publication_obj_rel_insert_input
   ballot_publication_id: uuid
   ballot_signature: bytea
   created_at: timestamptz
@@ -8171,6 +8184,7 @@ input ballot_style_order_by {
   annotations: order_by
   area_id: order_by
   ballot_eml: order_by
+  ballot_publication: ballot_publication_order_by
   ballot_publication_id: order_by
   ballot_signature: order_by
   created_at: order_by
