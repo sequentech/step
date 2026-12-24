@@ -86,12 +86,13 @@ verifies it with the key's public part. To add a key:
 
 The private key is stored in the platform's secrets. It cannot be read
 back, and a key ID cannot be imported twice. To replace a key, import a new
-one with a later start time and, once it signs, remove the old one.
+one with a later start time: the new key signs from then on, and the old one
+stays in the list unused.
 
 ### Status and reconciliation
 
 Choose an election event to see how many of its notifications are pending,
 delivered, failed and expired, and when the oldest pending vote was cast.
-**Download reconciliation** downloads a signed document listing every voter
-of the election event who has cast all their ballots, for the receiver to
-compare with the notifications it received.
+**Download reconciliation** downloads a signed document listing every
+notification the votes of the election event give, delivered or not, for the
+receiver to compare with the ones it received.
