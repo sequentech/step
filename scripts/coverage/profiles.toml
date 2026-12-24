@@ -327,6 +327,7 @@ test_arguments = [
     "--skip", "the_pdf_holds_the_copies_one_after_another",
     "--skip", "copies_are_write_once_and_tampering_is_reported",
     "--skip", "publication_objects_and_authorized_references",
+    "--skip", "publication_styles_are_read_once_a_page_at_a_time",
     "--skip", "the_jar_opens_what_is_sealed_natively",
     "--skip", "seal_130_boxes_the_largest_with_50k_ballots",
     "--skip", "materialized_dates_match_schedule_contract_and_remain_tenant_scoped",
