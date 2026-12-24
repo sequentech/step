@@ -137,7 +137,7 @@ pub enum TasksExecutionStatus {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Default)]
 #[serde(default)]
 pub struct TaskProgress {
-    /// 0 to 100. Absent while the total amount of work is unknown.
+    /// 0 to 100. Absent until the total amount of work is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percentage: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
