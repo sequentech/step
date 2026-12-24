@@ -52,6 +52,7 @@ export {
     CandidateResultsChart,
     default as ResultsAndParticipation,
     defaultResultsAndParticipationLabels,
+    EParticipationSummaryRow,
     ParticipationSummary,
     ParticipationSummaryChart,
     ParticipationByChannel,
