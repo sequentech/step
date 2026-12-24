@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+# Re-read on every request (hot reload). Passed as `config` to pipeline.run().
+# Default pipeline when the request does not choose one: auto | viz_ocr | inline | rust
+# rust = the production viz-ocr service (packages/viz-ocr-service; ./run.sh rust-up), given the
+# Python MRZ read as `expect` like Keycloak gives it Scanovate's; falls back to viz_ocr when the
+# service is down (unless rust is chosen explicitly on the page).
+pipeline: rust
+rust_url: http://localhost:5080
+rust_timeout_s: 30
+# Downscale so the longest side is at most this many pixels before OCR (0 = off).
+max_side: 2000
+# If fewer than 2 MRZ-like lines are found upright, retry OCR rotated 90/180/270.
+try_rotations: true
+# Re-import viz_ocr on every request so its edits apply without a restart.
+reload_viz_ocr: true
+# viz_ocr stage config (re-read per request). Empty = packages/viz-ocr/viz_ocr/pipeline.yaml.
+# The keys below (max_side, labels, ocr, ...) apply to the inline MVP only.
+viz_ocr_config: ""
+# Minimum OCR line confidence kept in `lines`.
+min_conf: 0.3
+# Fuzzy match threshold (0..1) for locating the MRZ surname/given names in the VIZ.
+name_match_ratio: 0.75
+# Label lines, matched case-insensitively as substrings (normalized, no punctuation).
+labels:
+  - surname
+  - apelyido
+  - given names
+  - mga pangalan
+  - middle name
+  - panggitnang apelyido
+  - date of birth
+  - petsa ng kapanganakan
+  - passport no
+  - pasaporte
+  - nationality
+  - nasyonalidad
+  - sex
+  - kasarian
+  - place of birth
+  - lugar ng kapanganakan
+  - date of issue
+  - date of expiry
+  - authority
+  - type
+  - code
+# rapidocr options
+ocr:
+  text_score: 0.5
+  use_cls: true
