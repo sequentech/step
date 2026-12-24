@@ -1421,6 +1421,9 @@ pub async fn update_publish_ballot(
     .with_context(|| "Can't find ballot publication")?;
 
     if ballot_publication.deleted_at.is_some() {
+        // Publishing a newer one retires the older ones, so a review that was still
+        // open gets here: say why, instead of an internal error.
+        ensure_no_newer_publication_is_published(hasura_transaction, &ballot_publication).await?;
         return Err(anyhow!("Cannot publish a deleted ballot publication"));
     }
 

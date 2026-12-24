@@ -38,12 +38,15 @@ use uuid::Uuid;
 use windmill::postgres::signing::{
     get_signing_rule, upsert_signing_rule, SigningApprovalRow, SigningRequestRow,
 };
-use windmill::services::scheduled_outcome::rule_snapshot;
+use windmill::services::ballot_styles::ballot_publication::{
+    update_publish_ballot, BallotPublicationValidationError,
+};
+use windmill::services::scheduled_outcome::{rule_snapshot, PublicationLifecycle};
 use windmill::services::signing::actions::configuration::{
     cancel_for_new_publication, cancel_unpublishable_requests, gate_publication,
     publication_digest, publish, NO_CHANGES,
 };
-use windmill::services::signing::actions::design::gate_design_publication;
+use windmill::services::signing::actions::design::{design_publish, gate_design_publication};
 use windmill::services::signing::actions::initialize::{create_report_tally, gate_tally_creation};
 use windmill::services::signing::actions::voter::{
     approve, cancel_for_rejection, gate_voter_approval, gate_voter_decision, VoterApprover,
@@ -1189,7 +1192,96 @@ async fn design_publishing_an_older_publication_keeps_the_request_of_a_newer_one
     // The fixtures have no approved design: that is what refuses them otherwise.
     assert_ne!(design_gate(newer.clone()).await, waits);
     cancel(&w, waiting).await;
-    assert_ne!(design_gate(older).await, waits);
+    assert_ne!(design_gate(older.clone()).await, waits);
+
+    // Signed, it hasn't run yet: the older one doesn't go first.
+    let signed = waiting_id(w.guard_request(&who, &request, at(0)).await);
+    sign_all(&w, action, signed, 2, "sbei", &Dispatched::default()).await;
+    assert_eq!(
+        w.request(signed).await.status,
+        SigningRequestStatus::Completed
+    );
+    assert_eq!(
+        design_gate(older).await,
+        format!("Publication {newer}, created later, is signed and about to be published.")
+    );
+}
+
+/// The review of a publication can stay open while a later one is published,
+/// which retires it. Publishing it then says why it can't be.
+#[tokio::test]
+async fn a_publication_retired_by_a_newer_one_is_refused_with_the_reason() {
+    let w = world("retired-publication").await;
+    let who = caller(
+        "configuration-manager",
+        &[
+            Permissions::PUBLISH_WRITE,
+            Permissions::PUBLISH_ELECTION_WRITE,
+        ],
+        &[w.label.as_str()],
+    );
+    let older = publication(&w, false, true, None).await;
+    let newer = publication(&w, false, true, None).await;
+    publication_fixture_write(
+        &w,
+        "UPDATE sequent_backend.ballot_publication
+         SET published_at = CASE WHEN id = $1 THEN now() END,
+             deleted_at = CASE WHEN id = $2 THEN now() END
+         WHERE id IN ($1, $2)",
+        &[&newer, &older],
+    )
+    .await;
+    let reason = format!("Publication {newer}, created later, was already published.");
+    let older = older.to_string();
+    let (tenant, event) = (w.tenant.to_string(), w.event.to_string());
+    let mut client = w.pool.get().await.unwrap();
+
+    // Without signatures.
+    assert!(matches!(
+        publication_gate(&w, &who, &older).await,
+        Ok(GuardOutcome::Proceed)
+    ));
+    let tx = client.transaction().await.unwrap();
+    let error = update_publish_ballot(
+        &tx,
+        "publisher".into(),
+        "publisher".into(),
+        tenant.clone(),
+        event.clone(),
+        older.clone(),
+        &PublicationLifecycle::Current,
+    )
+    .await
+    .unwrap_err();
+    tx.rollback().await.unwrap();
+    // The route shows people this kind of error only.
+    let refused = error
+        .downcast_ref::<BallotPublicationValidationError>()
+        .unwrap_or_else(|| panic!("not a refusal: {error:#}"));
+    assert!(refused.to_string().contains(&reason), "{refused}");
+
+    let tx = client.transaction().await.unwrap();
+    let error = design_publish(&tx, w.tenant, w.event, &older, None, "publisher", None)
+        .await
+        .unwrap_err();
+    tx.rollback().await.unwrap();
+    let refused = error.downcast_ref::<EffectRefused>().unwrap();
+    assert!(refused.message.contains(&reason), "{refused}");
+
+    // With signatures, nobody is asked to sign it. Publish's rule is Design
+    // Publish's too.
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    let message = refusal(publication_gate(&w, &who, &older).await);
+    assert!(message.starts_with(&reason), "{message}");
+    let tx = client.transaction().await.unwrap();
+    let message = refusal(gate_design_publication(&tx, &who, &tenant, &event, &older).await);
+    assert!(message.contains(&reason), "{message}");
 }
 
 #[tokio::test]
@@ -1224,6 +1316,27 @@ async fn publishing_cancels_the_requests_that_can_no_longer_be_published() {
             cancelled
         }
     };
+    // Another election's, older than what is published below, keeps waiting.
+    let other_election = Uuid::new_v4();
+    w.execute(
+        "INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, permission_label)
+         VALUES ($1, $2, $3, $4)",
+        &[&other_election, &w.tenant, &w.event, &w.label],
+    )
+    .await;
+    let other = publication(&w, false, true, Some(other_election)).await;
+    publication_fixture_write(
+        &w,
+        "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[election_id]
+         WHERE id = $1",
+        &[&other],
+    )
+    .await;
+    let other_request = waiting_id(publication_gate(&w, &who, &other.to_string()).await);
+    let dispatched = Dispatched::default();
+    let action = SigningAction::ApproveConfiguration;
+    sign_all(&w, action, other_request, 1, "other", &dispatched).await;
+
     let event = publication(&w, false, true, None).await.to_string();
     let event_request = waiting_id(publication_gate(&w, &who, &event).await);
     let post = publication(&w, false, true, Some(w.post)).await;
@@ -1253,8 +1366,6 @@ async fn publishing_cancels_the_requests_that_can_no_longer_be_published() {
     let event_request = waiting_id(publication_gate(&w, &who, &event).await);
     let last = publication(&w, false, true, Some(w.post)).await.to_string();
     let last_request = waiting_id(publication_gate(&w, &who, &last).await);
-    let dispatched = Dispatched::default();
-    let action = SigningAction::ApproveConfiguration;
     sign_all(&w, action, last_request, 2, "sbei", &dispatched).await;
     assert_eq!(
         w.request(event_request).await.status,
@@ -1269,6 +1380,11 @@ async fn publishing_cancels_the_requests_that_can_no_longer_be_published() {
         w.request(event_request).await.cancel_reason,
         Some(CancelReason::Superseded)
     );
+    assert_eq!(
+        w.request(other_request).await.status,
+        SigningRequestStatus::Waiting
+    );
+    assert_eq!(w.approvals(other_request).await.len(), 1);
 }
 
 /// The effect of a signed configuration, without the ballot files it needs.

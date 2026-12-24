@@ -573,13 +573,8 @@ pub async fn gate_publication(
         tenant_id,
         election_event_id,
         || async move {
-            if !publication.is_generated.unwrap_or(false) || publication.deleted_at.is_some() {
-                return Err(SigningError::invalid(
-                    crate::services::signing::InvalidReason::Transition,
-                    "Only a generated, current ballot publication can be published.",
-                ));
-            }
-            // Nobody is asked to sign a publication that would then be refused.
+            // Nobody is asked to sign a publication that would then be refused. It
+            // goes first: publishing a later one retired this one, and that is why.
             ensure_no_newer_publication_is_published(hasura_transaction, &publication)
                 .await
                 .map_err(
@@ -591,6 +586,12 @@ pub async fn gate_publication(
                         Err(error) => SigningError::from(error),
                     },
                 )?;
+            if !publication.is_generated.unwrap_or(false) || publication.deleted_at.is_some() {
+                return Err(SigningError::invalid(
+                    crate::services::signing::InvalidReason::Transition,
+                    "Only a generated, current ballot publication can be published.",
+                ));
+            }
             let scope = scope(
                 tenant_id,
                 election_event_id,
