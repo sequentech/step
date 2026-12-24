@@ -591,7 +591,7 @@ mod tests {
     use super::*;
     use crate::services::ballot_styles::ballot_publication::{
         ensure_no_newer_publication_is_published, get_ballot_publication_diff,
-        BallotPublicationValidationError,
+        update_publish_ballot, BallotPublicationValidationError,
     };
     use deadpool_postgres::{Manager, Pool};
     use serde_json::json;
@@ -616,14 +616,23 @@ mod tests {
                 .await?
                 .batch_execute(
                     "DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+                    CREATE TABLE sequent_backend.election_event(id uuid PRIMARY KEY, tenant_id uuid NOT NULL);
                     CREATE TABLE sequent_backend.ballot_publication(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, labels jsonb, annotations jsonb, created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, created_by_user_id text, is_generated boolean, election_ids uuid[], published_at timestamptz, election_id uuid);
                     CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, election_event_id uuid NOT NULL, election_id uuid NOT NULL, area_id uuid, ballot_publication_id uuid NOT NULL, deleted_at timestamptz, created_at timestamptz, last_updated_at timestamptz, labels jsonb, annotations jsonb, ballot_eml text, ballot_signature bytea, status text);",
                 )
                 .await?;
+            let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+            pool.get()
+                .await?
+                .execute(
+                    "INSERT INTO sequent_backend.election_event(id, tenant_id) VALUES ($1, $2)",
+                    &[&event, &tenant],
+                )
+                .await?;
             Ok(Self {
                 pool,
-                tenant: Uuid::new_v4(),
-                event: Uuid::new_v4(),
+                tenant,
+                event,
                 elections: [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()],
                 publications: HashMap::new(),
             })
@@ -823,6 +832,25 @@ mod tests {
         assert!(event.retired("event draft").await?);
         assert!(event.styles("event draft").await?.is_empty());
         assert!(event.publish("event draft").await.is_err());
+        // Someone who still had it open for review is told why.
+        let mut db = event.pool.get().await?;
+        let tx = db.transaction().await?;
+        let error = update_publish_ballot(
+            &tx,
+            "user".into(),
+            "username".into(),
+            event.tenant.to_string(),
+            event.event.to_string(),
+            event.publications["event draft"].to_string(),
+        )
+        .await
+        .unwrap_err();
+        let error = error
+            .downcast_ref::<BallotPublicationValidationError>()
+            .context("no reason for the user")?;
+        assert!(error.to_string().contains("created later"));
+        tx.rollback().await?;
+        drop(db);
         // Another election's draft and newer changes are left alone.
         assert!(!event.retired("other election").await?);
         assert_eq!(event.styles("other election").await?, BTreeSet::from([1]));
