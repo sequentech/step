@@ -13,3 +13,5 @@ pub const EXTENSION: Extension = Extension {
     login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
     ..Extension::NONE
 };
+
+pub mod form;

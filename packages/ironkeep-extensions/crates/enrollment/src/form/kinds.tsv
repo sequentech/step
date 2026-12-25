@@ -1,0 +1,3 @@
+Authenticator	redirect-to-register				Redirect to Registration	REQUIRED|DISABLED
+Authenticator	show-finish-and-restart-flow				Show Finish and Cancel Login	REQUIRED|DISABLED
+FormAction	enrollment-window-check				Sequent: Enrollment window per Post	REQUIRED|DISABLED

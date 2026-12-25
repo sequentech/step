@@ -14,11 +14,14 @@ workspace = true
 
 [dependencies]
 ironkeep.workspace = true
+jiff.workspace = true
+regex.workspace = true
 sequent-common.workspace = true
 sequent-messaging.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

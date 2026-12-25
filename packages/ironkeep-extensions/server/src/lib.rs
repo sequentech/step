@@ -14,6 +14,7 @@ pub fn extensions() -> Vec<Extension> {
         sequent_recovery::EXTENSION,
         sequent_links::EXTENSION,
         sequent_enrollment::EXTENSION,
+        sequent_enrollment::form::EXTENSION,
         sequent_scan::EXTENSION,
         sequent_conditions::EXTENSION,
         sequent_operations::EXTENSION,
