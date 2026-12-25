@@ -2707,10 +2707,13 @@ dependencies = [
  "futures-util",
  "ik-testkit",
  "ironkeep",
+ "reqwest",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -2780,14 +2783,20 @@ dependencies = [
 name = "sequent-messaging"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
+ "http",
  "ik-testkit",
  "ironkeep",
+ "regex",
+ "reqwest",
  "sequent-common",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

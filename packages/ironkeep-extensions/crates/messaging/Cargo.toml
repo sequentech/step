@@ -18,7 +18,14 @@ sequent-common.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+axum.workspace = true
+http.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 ik-testkit.workspace = true
