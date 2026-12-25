@@ -41,6 +41,34 @@ async fn an_ended_password_is_a_wrong_one() {
     assert_eq!(site.failures("bea").await, 2);
 }
 
+/// Google's documentation names the folders: <https://developers.google.com/recaptcha/docs/faq>.
+#[tokio::test]
+async fn only_the_page_that_asks_recaptcha_may_load_it() {
+    let site = site(json!({"recaptchaEnabled": "true", "recaptchaSiteKey": "a&b", "siteSecret": "secret"})).await;
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    let policy = browser.policy(&page).await;
+    for part in [
+        "; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/;",
+        "; connect-src 'self' https://www.google.com/recaptcha/;",
+    ] {
+        assert!(policy.contains(part), "{part} {policy}");
+    }
+    assert!(page.fields().contains(&"g-recaptcha-response"), "{page:?}");
+    let widget = &page.page["widget"];
+    assert_eq!(widget["element"], "sequent-recaptcha", "{widget}");
+    assert_eq!(widget["data"]["script"], "https://www.google.com/recaptcha/api.js?render=a%26b&hl=en", "{widget}");
+    assert!(!page.page.to_string().contains("secret"), "{page:?}");
+    // Nobody gets in without an answer.
+    let answer = browser.answer(&page, &[("username", "ada"), ("password", "pw")]).await;
+    assert!(!answer.is_in() && answer.fields().contains(&"password"), "{answer:?}");
+
+    let site = self::site(json!({})).await;
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    assert!(page.page["widget"].is_null() && !browser.policy(&page).await.contains("google"), "{page:?}");
+}
+
 #[tokio::test]
 async fn names_can_be_attributes() {
     let site = site(json!({"usernameAttributes": "username##card"})).await;

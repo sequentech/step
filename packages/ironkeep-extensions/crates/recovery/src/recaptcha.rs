@@ -18,6 +18,12 @@ use std::net::IpAddr;
 use url::form_urlencoded::Serializer;
 
 const SERVICE: &str = "https://www.google.com/recaptcha/api/siteverify";
+/// Where its script is. That one loads another from the second place, and opens frames from the last two. These are the
+/// folders that the documentation names for the policy of a page: <https://developers.google.com/recaptcha/docs/faq>.
+const SCRIPTS: [&str; 2] = ["https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"];
+const FRAMES: [&str; 2] = ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"];
+/// Asks for an answer when the form is sent.
+const WIDGET: (&str, &str) = ("sequent-recaptcha", "recovery/web/recaptcha.js");
 /// The field of the form.
 const ANSWER: &str = "g-recaptcha-response";
 /// Bytes of an answer, and of what the service says about it.
@@ -66,13 +72,24 @@ impl Recaptcha {
         }))
     }
 
-    /// Adds what a page needs to ask Google. The answer goes into a field of the form.
+    /// Adds what a page needs to ask Google, which nothing but this page may do. The answer goes into a field of the form.
+    /// Interfaces that ask by themselves find in the data what they need for that.
     pub fn dress(&self, mut page: Page, turn: &Turn) -> Page {
         if let Some(form) = &mut page.form {
             form.fields.push(Field::hidden(ANSWER, ""));
         }
-        let own = json!({"siteKey": self.site_key, "action": self.action, "locale": turn.texts.locale()});
-        page.data(json!({"recaptcha": own}))
+        let locale = turn.texts.locale();
+        let query =
+            Serializer::new(String::new()).append_pair("render", &self.site_key).append_pair("hl", locale).finish();
+        let [folder, _] = SCRIPTS;
+        let widget = json!({
+            "script": format!("{folder}api.js?{query}"), "siteKey": self.site_key, "action": self.action,
+            "failed": turn.texts.get("recaptchaFailed", &[]),
+        });
+        let own = json!({"siteKey": self.site_key, "action": self.action, "locale": locale});
+        let page = page.data(json!({"recaptcha": own})).widget(WIDGET.0, WIDGET.1, widget).connect(folder);
+        let page = SCRIPTS.into_iter().fold(page, Page::script);
+        FRAMES.into_iter().fold(page, Page::frame)
     }
 
     pub async fn accepts(&self, app: &App, ip: IpAddr, form: &Params) -> bool {

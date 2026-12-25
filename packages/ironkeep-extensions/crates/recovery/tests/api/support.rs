@@ -238,6 +238,15 @@ impl Browser<'_> {
         self.follow(self.site.http.post(address).form(fields), address).await
     }
 
+    /// What a page may load, when a browser asks for the document.
+    pub async fn policy(&self, shown: &Shown) -> String {
+        let cookies: Vec<_> = self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
+        let request =
+            self.site.http.get(&shown.address).header("accept", "text/html").header("cookie", cookies.join("; "));
+        let answer = request.send().await.unwrap();
+        answer.headers()["content-security-policy"].to_str().unwrap().to_owned()
+    }
+
     async fn follow(&mut self, mut request: reqwest::RequestBuilder, address: &str) -> Shown {
         let mut address = address.to_owned();
         for _ in 0..8 {

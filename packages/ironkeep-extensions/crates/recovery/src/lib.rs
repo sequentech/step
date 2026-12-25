@@ -17,7 +17,7 @@ mod sealed;
 mod settings;
 mod temporary_password;
 
-use ironkeep::{Extension, ik_core, ik_login};
+use ironkeep::{Asset, Extension, ik_core, ik_login};
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
@@ -34,5 +34,10 @@ pub const EXTENSION: Extension = Extension {
         ],
         ..ik_login::extend::Extension::NONE
     },
+    assets: &[Asset {
+        path: "web/recaptcha.js",
+        kind: "text/javascript; charset=utf-8",
+        content: include_bytes!("../../../web/dist/recaptcha.js"),
+    }],
     ..Extension::NONE
 };
