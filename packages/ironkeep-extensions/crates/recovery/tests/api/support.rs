@@ -80,8 +80,14 @@ pub fn person(name: &str, more: Value) -> Value {
 impl Site {
     /// With one step in the flow of this kind, such as `browserFlow`.
     pub async fn with_step(kind: &str, step: Value, people: &[Value]) -> Self {
+        Self::with_step_and(kind, step, people, json!({})).await
+    }
+
+    /// The same, with more settings of the realm.
+    pub async fn with_step_and(kind: &str, step: Value, people: &[Value], more: Value) -> Self {
         let mut flows = flow(&json!([step]));
         flows[kind] = json!("mine");
+        join(&mut flows, more);
         Self::new(people, flows).await
     }
 
@@ -96,7 +102,7 @@ impl Site {
         });
         let mut all = json!({
             "realm": "r", "enabled": true, "sslRequired": "none", "eventsEnabled": true, "resetPasswordAllowed": true,
-            "bruteForceProtected": true, "failureFactor": 3, "users": people, "clients": [client],
+            "bruteForceProtected": true, "failureFactor": 3, "quickLoginCheckMilliSeconds": 0, "users": people, "clients": [client],
         });
         join(&mut all, more);
         server.create(all).await;
@@ -182,6 +188,7 @@ impl Shown {
     /// The page without what belongs to one login only.
     pub fn look(&self) -> Value {
         let mut page = self.page.clone();
+        page["resumeHref"] = Value::Null;
         if let Some(form) = page["form"].as_object_mut() {
             form.remove("action");
         }

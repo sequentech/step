@@ -6,7 +6,6 @@
 //! belong together. If they do not, everything goes on as for somebody whose message is on its way.
 
 use crate::{
-    notice::SENT,
     recaptcha::Recaptcha,
     settings::{Unreadable, complain},
 };
@@ -55,8 +54,6 @@ impl Step for ChooseUser {
             let read =
                 |name: &str| -> String { form.given(name).unwrap_or_default().trim().chars().take(LONGEST).collect() };
             let (name, address) = (read("username"), read("email"));
-            // Whoever asks again wants another message.
-            turn.remove_note(SENT);
             turn.set_name(Some(name.clone()));
             turn.set_note(ADDRESS, &address);
             if let Some(recaptcha) = &recaptcha

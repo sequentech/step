@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What arrives after somebody has forgotten a password, and what it is good for.
+
+use crate::support::{Browser, Shown, Site, person};
+use ik_testkit::TestMail;
+use sequent_messaging::{
+    Messaging,
+    sms::{Outbox, Sms},
+};
+use serde_json::{Value, json};
+
+const NEW: &str = "correct horse battery staple";
+
+/// A flow for forgotten passwords that sends something, with a mail server and an outbox for SMS. `browser` is the flow of
+/// the login if it is not the usual one.
+async fn site(sender: &str, browser: &[Value]) -> (Site, TestMail, Outbox) {
+    let outbox = Outbox::default();
+    assert!(Messaging { sms: Sms::Kept(outbox.clone()), ..Messaging::default() }.install());
+    let mails = TestMail::start().await;
+    let row = |name: &str, at: i64| json!({"authenticator": name, "requirement": "REQUIRED", "priority": at});
+    let mut configs = vec![json!({"alias": "pace", "config": {"neutral-response-ms": "50"}})];
+    let mut sending = row(sender, 2);
+    sending["authenticatorConfig"] = json!("pace");
+    let mut login = Vec::new();
+    for (at, step) in browser.iter().enumerate() {
+        let mut row = row(step[0].as_str().unwrap(), at as i64);
+        if let Some(config) = step.get(1) {
+            row["authenticatorConfig"] = json!("login");
+            configs.push(json!({"alias": "login", "config": config}));
+        }
+        login.push(row);
+    }
+    let flow = |alias: &str, rows: Value| {
+        json!({
+            "alias": alias, "providerId": "basic-flow", "topLevel": true, "builtIn": false,
+            "authenticationExecutions": rows,
+        })
+    };
+    let forgotten = json!([row("forgot-password-choose-user", 1), sending, row("reset-password", 3)]);
+    let mut flows = vec![flow("forgotten", forgotten)];
+    let mut more = json!({
+        "resetCredentialsFlow": "forgotten", "smtpServer": mails.settings(), "displayName": "Acme",
+        "localizationTexts": {"en": {
+            "newPassword.email.subject": "Password for {0}",
+            "newPassword.email.htmlBody": "<p>It is <b>{1}</b></p>",
+            "newPassword.email.textBody": "It is {1}",
+            "newPassword.message.text": "{0}: {1}",
+            "forgotPassword.sms.text": "{0} minutes: {1}",
+        }},
+    });
+    if !login.is_empty() {
+        flows.push(flow("mine", json!(login)));
+        more["browserFlow"] = json!("mine");
+    }
+    more["authenticationFlows"] = json!(flows);
+    more["authenticatorConfig"] = json!(configs);
+    let bea = json!({"attributes": {
+        "sequent.read-only.message-channel": ["SMS"], "sequent.read-only.mobile-number": ["+34600111222"],
+    }});
+    (Site::new(&[person("ada", json!({})), person("bea", bea)], more).await, mails, outbox)
+}
+
+async fn ask(browser: &mut Browser<'_>, name: &str) -> Shown {
+    let login = browser.start().await;
+    let page = browser.go(login.link("forgot-password")).await;
+    browser.answer(&page, &[("username", name), ("email", &format!("{name}@x.test"))]).await
+}
+
+/// Sets another password on the page that asks for it.
+async fn change(browser: &mut Browser<'_>, page: &Shown) -> Shown {
+    assert_eq!(page.fields()[..2], ["password-new", "password-confirm"], "{page:?}");
+    browser.answer(page, &[("password-new", NEW), ("password-confirm", NEW)]).await
+}
+
+#[tokio::test]
+async fn a_temporary_password_has_to_be_changed() {
+    let (site, mut mails, _) = site("forgot-password-send-new-password", &[]).await;
+    let mut browser = site.browser();
+    let page = ask(&mut browser, "ada").await;
+    let mail = mails.next().await;
+    assert_eq!((&*mail.to, &*mail.subject), ("ada@x.test", "Password for Acme"));
+    let password = mail.text.trim().strip_prefix("It is ").unwrap();
+    // The first one is for the log of messages.
+    assert_eq!(site.events().await, ["SEND_RESET_PASSWORD", "UPDATE_PASSWORD", "SEND_RESET_PASSWORD"]);
+    assert!(!site.is_password("ada", "pw").await);
+    let until: i64 = site.user("ada").await.attributes.0["sequent.read-only.expirationDate"][0].parse().unwrap();
+    assert!((7100..=7200).contains(&(until - site.clock.now())), "{until}");
+
+    let page = browser.answer(&page, &[("username", "ada"), ("password", password)]).await;
+    assert!(change(&mut browser, &page).await.is_in());
+    assert!(!site.is_password("ada", password).await);
+    assert!(site.is_password("ada", NEW).await);
+}
+
+#[tokio::test]
+async fn the_name_and_the_temporary_password_can_be_two_pages() {
+    let steps = [json!(["expiry-username-password-form", {"disablePassword": "true"}]), json!(["auth-password-form"])];
+    let (site, mut mails, _) = site("forgot-password-send-new-password", &steps).await;
+    let mut browser = site.browser();
+    let page = ask(&mut browser, "ada").await;
+    let password = mails.next().await.text.trim().strip_prefix("It is ").unwrap().to_owned();
+    assert_eq!((page.fields(), page.message().is_empty()), (vec!["username"], false));
+    let page = browser.answer(&page, &[("username", "ada")]).await;
+    assert!(page.fields().contains(&"password"), "{page:?}");
+    let page = browser.answer(&page, &[("password", &password)]).await;
+    assert!(change(&mut browser, &page).await.is_in());
+}
+
+#[tokio::test]
+async fn what_does_not_arrive_changes_nothing() {
+    let (site, mut mails, _) = site("forgot-password-send-new-password", &[]).await;
+    mails.refuse("550 no");
+    let page = ask(&mut site.browser(), "ada").await;
+    assert_eq!((page.status, page.kind()), (200, "username-password"));
+    assert!(mails.take().is_none());
+    assert_eq!(site.events().await, ["SEND_RESET_PASSWORD_ERROR email_send_failed"]);
+    assert!(site.is_password("ada", "pw").await);
+}
+
+#[tokio::test]
+async fn whoever_has_a_number_gets_an_sms_and_no_mail() {
+    let (site, mut mails, outbox) = site("forgot-password-send-new-password", &[]).await;
+    ask(&mut site.browser(), "bea").await;
+    let sent = outbox.lock().unwrap().clone();
+    let [(number, text)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(number, "+34600111222");
+    assert!(site.is_password("bea", text.strip_prefix("Acme: ").unwrap()).await);
+    assert!(mails.take().is_none());
+}
+
+/// Opens the link in this browser, and once more after it was used.
+async fn follow(site: &Site, link: &str, name: &str) {
+    let mut browser = site.browser();
+    let page = browser.go(link).await;
+    change(&mut browser, &page).await;
+    assert!(site.is_password(name, NEW).await);
+    let again = site.browser().go(link).await;
+    assert_ne!(again.page["form"]["fields"][0]["name"], "password-new", "{again:?}");
+}
+
+#[tokio::test]
+async fn a_link_works_once() {
+    let (site, mut mails, outbox) = site("reset-credential-notification", &[]).await;
+    let mut browser = site.browser();
+    let page = ask(&mut browser, "ada").await;
+    assert_eq!((page.status, page.kind()), (200, "username-password"));
+    let mail = mails.next().await;
+    assert_eq!(mail.to, "ada@x.test");
+    assert!(site.is_password("ada", "pw").await);
+    follow(&site, mail.link(), "ada").await;
+
+    ask(&mut site.browser(), "bea").await;
+    let sent = outbox.lock().unwrap().clone();
+    let [(number, text)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(number, "+34600111222");
+    follow(&site, text.split_once(": ").unwrap().1, "bea").await;
+    assert!(mails.take().is_none());
+}

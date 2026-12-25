@@ -227,7 +227,7 @@ pub async fn resolve(
         if !people.is_empty() {
             tracing::warn!(realm = realm.name, authenticator = step, "too many people have the values of a login");
         }
-        tries.count(turn).await?;
+        tries.take(turn).await?;
         return in_vain(turn, secret).await;
     }
     match seal {
@@ -261,23 +261,22 @@ impl Tries {
         Ok(conn.counted(&turn.realm.id, TRIES, &self.key, now).await? >= self.most)
     }
 
-    async fn count(&self, turn: &Turn) -> Result<()> {
+    /// Takes one of the tries. This comes before anything is compared, so that many requests at the same time get no more
+    /// of them than one after the other. False if there is none left. [`Self::forget`] gives them back.
+    async fn take(&self, turn: &Turn) -> Result<bool> {
         let now = turn.web.clock.millis();
         let end = now.saturating_add(self.window.saturating_mul(1000));
-        turn.web.store.get().await?.count(&turn.realm.id, TRIES, &self.key, now, end).await?;
-        Ok(())
+        Ok(turn.web.store.get().await?.count(&turn.realm.id, TRIES, &self.key, now, end).await? <= self.most)
     }
 
-    /// For the failure of one person: it counts for them, unless the realm does not count those.
-    async fn count_for_one(&self, turn: &Turn) -> Result<()> {
-        if turn.realm.settings.brute_force.enabled { Ok(()) } else { self.count(turn).await }
+    /// The same if a failure would be that of one person: then it counts for them, unless the realm does not count those.
+    async fn take_for_one(&self, turn: &Turn) -> Result<bool> {
+        if turn.realm.settings.brute_force.enabled { Ok(true) } else { self.take(turn).await }
     }
 
+    /// The secret was right.
     async fn forget(&self, turn: &Turn) -> Result<()> {
-        // Counters have the realm in their key.
-        let key = format!("{} {}", turn.realm.id, self.key);
-        turn.web.store.get().await?.delete_ticket(&turn.realm.id, TRIES, &key).await?;
-        Ok(())
+        Ok(turn.web.store.get().await?.forget_count(&turn.realm.id, TRIES, &self.key).await?)
     }
 }
 
@@ -305,6 +304,10 @@ async fn by_password(
     password: &Secret,
 ) -> Result<std::result::Result<(), Failure>> {
     let free = if people.len() == 1 { people } else { not_locked(turn, &people).await? };
+    let has_try = if free.len() == 1 { tries.take_for_one(turn).await? } else { tries.take(turn).await? };
+    if !has_try || free.is_empty() {
+        return in_vain(turn, password).await;
+    }
     if let [user] = free.as_slice() {
         // Like any other login: the failure is theirs, and whoever is locked is not compared.
         return Ok(match turn.compare_password(Some(user.clone()), &user.username, password).await? {
@@ -312,15 +315,8 @@ async fn by_password(
                 tries.forget(turn).await?;
                 Ok(())
             }
-            Some(error) => {
-                tries.count_for_one(turn).await?;
-                Err(Failure { error, user: Some(Box::new(user.clone())) })
-            }
+            Some(error) => Err(Failure { error, user: Some(Box::new(user.clone())) }),
         });
-    }
-    if free.is_empty() {
-        tries.count(turn).await?;
-        return in_vain(turn, password).await;
     }
     let mut right = Vec::new();
     for user in &free {
@@ -346,7 +342,7 @@ async fn by_password(
     if right.len() > 1 {
         tracing::warn!(realm = turn.realm.name, "several people with the same values have the same password");
     }
-    fail_for_all(turn, rules, tries, &free).await
+    fail_for_all(turn, rules, &free).await
 }
 
 async fn by_attribute(
@@ -359,6 +355,11 @@ async fn by_attribute(
 ) -> Result<std::result::Result<(), Failure>> {
     turn.web.compare_with_nobody(&turn.realm, secret).await?;
     let free = not_locked(turn, &people).await?;
+    let only =
+        [&people, &free].into_iter().find_map(|some| if let [user] = some.as_slice() { Some(user) } else { None });
+    if !if only.is_some() { tries.take_for_one(turn).await? } else { tries.take(turn).await? } {
+        return Ok(Err(NOBODY));
+    }
     // Locked people count as well: a secret that two have is nobody's.
     let mut right = Vec::new();
     for user in &people {
@@ -374,24 +375,19 @@ async fn by_attribute(
         turn.proven_by("pwd");
         return Ok(Ok(()));
     }
-    let only = if let [user] = people.as_slice() { Some(user) } else { None };
-    if let Some(user) = only.or(if let [user] = free.as_slice() { Some(user) } else { None }) {
-        tries.count_for_one(turn).await?;
+    if let Some(user) = only {
         let verdict = charge(turn, user).await?;
         return Ok(Err(Failure {
             error: verdict.event_error(WRONG).unwrap_or(WRONG),
             user: Some(Box::new(user.clone())),
         }));
     }
-    fail_for_all(turn, rules, tries, &free).await
+    fail_for_all(turn, rules, &free).await
 }
 
 /// Whether somebody with the right secret gets in now. Many attempts at the same time could all have begun before the first
-/// one failed, so the counters have the last word.
+/// one failed, so the failures of this person have the last word.
 async fn let_in(turn: &Turn, tries: &Tries, user: &UserRow) -> Result<Option<UserRow>> {
-    if tries.are_too_many(turn).await? {
-        return Ok(None);
-    }
     let verdict = turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, async { Ok(true) }).await?;
     if verdict != Verdict::Right {
         return Ok(None);
@@ -411,13 +407,7 @@ async fn charge(turn: &Turn, user: &UserRow) -> Result<Verdict> {
     turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, async { Ok(false) }).await
 }
 
-async fn fail_for_all(
-    turn: &Turn,
-    rules: &Rules,
-    tries: &Tries,
-    people: &[UserRow],
-) -> Result<std::result::Result<(), Failure>> {
-    tries.count(turn).await?;
+async fn fail_for_all(turn: &Turn, rules: &Rules, people: &[UserRow]) -> Result<std::result::Result<(), Failure>> {
     if rules.charges_all && turn.realm.settings.brute_force.enabled {
         for user in people {
             charge(turn, user).await?;

@@ -7,18 +7,19 @@
 
 use crate::{
     expiry::end,
-    notice::{self, Notice, SENT},
+    notice::{self, NOT_SENT},
     pace::Pace,
     settings::{Settings, Unreadable, complain},
 };
 use futures_util::future::BoxFuture;
 use http::StatusCode;
 use ironkeep::{
-    ik_core::{App, Realm, Result, event::EventKind, policy::Owner, user::NewCredentials},
+    ik_core::{App, Realm, Result, event::EventKind, policy::Owner, profile::By, user::NewCredentials},
     ik_crypto::{Secret, random},
     ik_login::{Move, Turn, extend::Step},
     ik_store::UserRow,
 };
+use sequent_messaging::{Mail, Notice};
 
 pub struct TemporaryPassword;
 
@@ -92,22 +93,23 @@ impl Step for TemporaryPassword {
 
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
-            if turn.note::<bool>(SENT).is_none() {
-                let (pace, rules) = match (Pace::read(turn), Rules::read(turn)) {
-                    (Ok(pace), Ok(rules)) => (pace, rules),
-                    (Err(why), _) | (_, Err(why)) => {
-                        complain(&turn.realm, ID, why);
-                        let status = StatusCode::INTERNAL_SERVER_ERROR;
-                        return Ok(turn.refuse("invalid_config", status, "internalServerError", &[]));
-                    }
-                };
-                turn.set_note(SENT, true);
-                // An error of ours must not come sooner than the page.
-                let result = renew(turn, &rules).await;
-                pace.keep().await;
-                result?;
-            }
-            Ok(notice::page(turn, "newPassword.success.neutral.message").into())
+            let (pace, rules) = match (Pace::read(turn), Rules::read(turn)) {
+                (Ok(pace), Ok(rules)) => (pace, rules),
+                (Err(why), _) | (_, Err(why)) => {
+                    complain(&turn.realm, ID, why);
+                    return Ok(turn.refuse(
+                        "invalid_config",
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internalServerError",
+                        &[],
+                    ));
+                }
+            };
+            // An error of ours must not come sooner than the page.
+            let result = renew(turn, &rules).await;
+            pace.keep().await;
+            result?;
+            Ok(notice::back_to_login(turn, "newPassword.success.neutral.message"))
         })
     }
 }
@@ -115,38 +117,42 @@ impl Step for TemporaryPassword {
 async fn renew(turn: &Turn, rules: &Rules) -> Result<()> {
     let Some(user) = turn.user().filter(|user| user.enabled) else { return Ok(()) };
     if !notice::has_room(turn, user).await? {
-        notice::record(turn, user, Some(("email_send_failed", "Too many messages"))).await;
+        notice::note(turn, user, Some((NOT_SENT, "Too many messages"))).await;
         return Ok(());
     }
     let Some(password) = rules.accepted(&turn.web, &turn.realm, user).await else {
         let reason = "The settings of the step do not make passwords that the realm accepts";
         tracing::error!(realm = turn.realm.name, step = ID, reason);
-        notice::record(turn, user, Some(("password_rejected", reason))).await;
+        notice::note(turn, user, Some(("password_rejected", reason))).await;
         return Ok(());
     };
-    let name = turn.realm.rep.display_name.clone().filter(|name| !name.is_empty());
-    let name = name.unwrap_or_else(|| turn.realm.name.clone());
+    let name = turn.realm.display_name();
     let message = Notice {
-        text: "newPassword.message.text",
-        mail: Some(["newPassword.email.subject", "newPassword.email.htmlBody", "newPassword.email.textBody"]),
-        args: [name, password.expose().to_owned()],
+        key: "newPassword.message.text".to_owned(),
+        args: vec![name.to_owned(), password.expose().to_owned()],
+        sms_args: None,
+        mail: Mail::new_password(&turn.texts, name, password.expose()),
     };
     if let Err(reason) = notice::send(turn, user, &message).await {
-        notice::record(turn, user, Some(("email_send_failed", &reason))).await;
+        notice::note(turn, user, Some((NOT_SENT, &reason))).await;
         return Ok(());
     }
     let until = turn.web.clock.now().saturating_add(rules.lifespan).to_string();
-    let new = NewCredentials { password: Some(password), ..NewCredentials::default() };
-    let changed = turn.web.update_user_with(&turn.realm, &user.id, new, |user| {
-        user.attributes.0.insert(rules.end.clone(), vec![until.clone()]);
-        Ok(())
-    });
-    if let Err(error) = changed.await {
-        notice::record(turn, user, Some(("password_rejected", &error.to_string()))).await;
+    // The message promises that the user is asked for another one at once.
+    let new = NewCredentials { password: Some(password), is_temporary: true, ..NewCredentials::default() };
+    if let Err(error) = turn.web.update_user_with(&turn.realm, &user.id, new, |_| Ok(())).await {
+        notice::note(turn, user, Some(("password_rejected", &error.to_string()))).await;
         return if error.is_callers() { Ok(()) } else { Err(error) };
     }
+    // The end counts whether the profile of the realm knows the attribute or not, and an administrator's change would lose
+    // it then.
+    let end = |user: &mut UserRow| {
+        user.attributes.0.insert(rules.end.clone(), vec![until]);
+        Ok(())
+    };
+    turn.web.update_user(&turn.realm, By::Mapper, &user.id, end).await?;
     turn.web.record(&turn.realm, turn.event(EventKind::UpdatePassword).user(&user.id)).await;
-    notice::record(turn, user, None).await;
+    notice::note(turn, user, None).await;
     Ok(())
 }
 

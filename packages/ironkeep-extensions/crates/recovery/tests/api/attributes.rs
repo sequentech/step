@@ -5,6 +5,7 @@
 //! Logins by attributes instead of a name.
 
 use crate::support::{Site, person};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 
 const TWINS: &str = "1980-02-03";
@@ -21,9 +22,28 @@ fn people() -> Vec<Value> {
 }
 
 async fn form(settings: Value) -> Site {
+    form_in(settings, json!({})).await
+}
+
+async fn form_in(settings: Value, realm: Value) -> Site {
     let mut own = json!({"matchAttributes": "born"});
     own.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
-    Site::with_step("browserFlow", json!(["R", "multi-attribute-password-form", own]), &people()).await
+    let step = json!(["R", "multi-attribute-password-form", own]);
+    Site::with_step_and("browserFlow", step, &people(), realm).await
+}
+
+/// Many browsers answer at the same time. Says how many got in.
+async fn all_at_once(site: &Site, day: &str, passwords: &[&str]) -> usize {
+    let mut asked = Vec::new();
+    for password in passwords {
+        let mut browser = site.browser();
+        let page = browser.start().await;
+        asked.push((browser, page, *password));
+    }
+    let answers = asked.into_iter().map(async |(mut browser, page, password)| {
+        browser.answer(&page, &[("born", day), ("password", password)]).await.is_in()
+    });
+    join_all(answers).await.into_iter().filter(|is_in| *is_in).count()
 }
 
 #[tokio::test]
@@ -77,6 +97,38 @@ async fn failures_lock_people_and_values() {
 }
 
 #[tokio::test]
+async fn many_requests_at_once_get_no_more_tries() {
+    let site = form_in(json!({"tupleMaxFailures": "3"}), json!({"failureFactor": 1000})).await;
+    assert_eq!(all_at_once(&site, TWINS, &["wrong"; 12]).await, 0);
+    for name in ["ada", "bea", "cat"] {
+        let user = site.user(name).await;
+        site.settle_failures(&user.id).await.unwrap();
+        // Each comparison is a failure of everybody in question, so these are all that there were.
+        assert_eq!(site.failures(name).await, 3, "{name}");
+    }
+    assert_eq!(all_at_once(&site, TWINS, &["first"; 3]).await, 0);
+
+    // The failures of one person are theirs.
+    let alone = "1999-09-09";
+    let people = [born("dan", alone, "right")];
+    let step = json!(["R", "multi-attribute-password-form", {"matchAttributes": "born", "tupleMaxFailures": "1"}]);
+    let site = Site::with_step_and("browserFlow", step, &people, json!({"failureFactor": 4})).await;
+    assert_eq!(all_at_once(&site, alone, &["wrong"; 12]).await, 0);
+    site.settle_failures(&site.user("dan").await.id).await.unwrap();
+    assert_eq!(site.failures("dan").await, 4);
+    assert_eq!(all_at_once(&site, alone, &["right"]).await, 0);
+}
+
+#[tokio::test]
+async fn a_right_password_gives_the_try_back() {
+    let site = form_in(json!({"tupleMaxFailures": "2"}), json!({"failureFactor": 1000})).await;
+    for passwords in [["first"], ["first"], ["wrong"], ["first"], ["first"], ["wrong"]] {
+        let is_right = passwords == ["first"];
+        assert_eq!(all_at_once(&site, TWINS, &passwords).await, usize::from(is_right), "{passwords:?}");
+    }
+}
+
+#[tokio::test]
 async fn settings_that_nobody_can_read_let_nobody_in() {
     let site = form(json!({"maxCandidates": "many"})).await;
     let page = site.browser().start().await;
@@ -99,7 +151,7 @@ async fn programs_log_people_in_by_attributes() {
     assert_eq!(status, 200, "{answer}");
     assert!(answer["access_token"].is_string());
     let wrong = grant("02031980", "wrong").await;
-    assert_eq!((wrong.0, &wrong.1["error"]), (401, &json!("invalid_grant")));
+    assert_eq!((wrong.0, &wrong.1["error"]), (400, &json!("invalid_grant")));
     for (born, password) in
         [("02031980", "second"), ("01011900", "first"), ("01011990", "pw"), ("", ""), ("99999999", "x")]
     {

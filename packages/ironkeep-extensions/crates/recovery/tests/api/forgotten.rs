@@ -43,8 +43,12 @@ async fn nobody_learns_who_exists() {
         let begun = Instant::now();
         let page = ask(&mut site.browser(), name, address).await;
         assert!(begun.elapsed() >= Duration::from_millis(PACE), "{name}");
-        assert_eq!((page.status, page.kind()), (200, "info"), "{name}: {page:?}");
-        looks.push((page.status, page.look()));
+        assert_eq!((page.status, page.kind()), (200, "username-password"), "{name}: {page:?}");
+        assert_eq!(page.fields(), ["username", "password"]);
+        assert!(!page.message().is_empty(), "{page:?}");
+        let mut look = page.look();
+        look["form"]["fields"][0]["value"] = Value::Null;
+        looks.push((page.status, look));
     }
     assert!(looks.windows(2).all(|pair| pair[0] == pair[1]), "{looks:#?}");
     let events = site.events().await;
@@ -68,12 +72,19 @@ async fn what_is_missing_is_asked_for_again() {
 }
 
 #[tokio::test]
-async fn a_page_that_is_loaded_again_sends_nothing_more() {
+async fn whoever_loads_the_page_again_or_asks_again() {
     let site = site("forgot-password-send-new-password").await;
     let mut browser = site.browser();
     let page = ask(&mut browser, "ada", "ada@x.test").await;
     assert_eq!(site.events().await.len(), 1);
-    let again = browser.go(&page.address).await;
-    assert_eq!(again.look(), page.look());
-    assert!(site.events().await.is_empty());
+    let start = browser.go(&page.address).await;
+    assert_eq!(start.fields(), ["username", "email"]);
+    let again = browser.go(page.page["resumeHref"].as_str().unwrap()).await;
+    assert_eq!(again.fields(), page.fields());
+    let events = site.events().await;
+    assert!(!events.iter().any(|event| event.starts_with("SEND")), "loading pages sends nothing: {events:?}");
+    // Another message for the same login.
+    let page = browser.go(again.link("forgot-password")).await;
+    browser.answer(&page, &[("username", "ada"), ("email", "ada@x.test")]).await;
+    assert_eq!(site.events().await.len(), 1);
 }

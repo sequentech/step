@@ -29,6 +29,9 @@ const ID: &str = "expiry-username-password-form";
 /// Where the end of a password stands unless the realm says something else.
 pub const END: &str = "sequent.read-only.expirationDate";
 
+/// Values that differ only in upper and lower case. If there are more, nobody is meant.
+const MOST: u8 = 20;
+
 struct Rules {
     names: Vec<String>,
     end: String,
@@ -157,8 +160,12 @@ async fn find(turn: &Turn, attributes: &[String], name: &str) -> Result<Option<U
         } else {
             let attributes = vec![(attribute.clone(), name.to_owned())];
             let filter = UserFilter { attributes, people: true, ..UserFilter::default() };
-            let mut users = turn.web.store.get().await?.users(&turn.realm.id, &filter, Rows::new(0, 2)).await?;
-            if users.len() > 1 {
+            let rows = Rows::new(0, i64::from(MOST));
+            let mut users = turn.web.store.get().await?.users(&turn.realm.id, &filter, rows).await?;
+            let is_cut = users.len() >= usize::from(MOST);
+            // The filter takes upper and lower case for the same. Whoever logs in has to have this very value.
+            users.retain(|user| user.attributes.0.get(attribute).is_some_and(|own| own.iter().any(|own| own == name)));
+            if is_cut || users.len() > 1 {
                 tracing::warn!(realm = turn.realm.name, attribute, "several people have the same value to log in with");
                 return Ok(None);
             }
