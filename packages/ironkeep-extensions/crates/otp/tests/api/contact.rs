@@ -6,6 +6,11 @@
 
 use crate::support::{Browser, Shown, Site, all, code_in, other_than, person, with_actions, with_code};
 use ik_testkit::TestMail;
+use sequent_messaging::{
+    Messaging,
+    sender::Policy,
+    sms::{Outbox, Sms},
+};
 use serde_json::{Value, json};
 
 const CHANGE: &str = "message-channel-ra";
@@ -87,6 +92,68 @@ async fn the_address_of_somebody_else_stays_theirs() {
     let page = browser.answer(&page, &[("code", code_in(&mail.text))]).await;
     assert!(!page.is_in() && !page.error().is_empty(), "{page:?}");
     assert_eq!(site.user("hal").await.email.as_deref(), Some("hal@x.test"));
+}
+
+#[tokio::test]
+async fn a_number_counts_once_its_code_came_back_and_leaves_the_address_alone() {
+    let (mut mails, texts) = (TestMail::start().await, Outbox::default());
+    assert!(Messaging { harvest: None, policy: Policy::default(), sms: Sms::Kept(texts.clone()) }.install());
+    let site = site(&mails, json!({})).await;
+    let (mut browser, page) = site.with_password("hal").await;
+    let page = browser.answer(&page, &[("channel", "SMS")]).await;
+    let entered = [("channel", "SMS"), ("contact", "+34600000003"), ("sequent.message-consent", "1:SMS")];
+    let page = browser.answer(&page, &entered).await;
+    let (number, text) = texts.lock().unwrap()[0].clone();
+    assert_eq!(number, "+34600000003");
+    let done = browser.answer(&page, &[("code", code_in(&text))]).await;
+    assert!(done.is_in(), "{done:?}");
+    let user = site.user("hal").await;
+    assert_eq!(user.attributes.0["sequent.read-only.message-channel"], ["SMS"]);
+    assert_eq!(user.attributes.0["sequent.read-only.message-number"], ["+34600000003"]);
+    assert_eq!((user.email.as_deref(), user.email_verified), (Some("hal@x.test"), true));
+    assert_eq!(mails.next().await.to, "hal@x.test");
+}
+
+#[tokio::test]
+async fn guessing_the_code_of_somebody_elses_contact_comes_to_an_end() {
+    let mut mails = TestMail::start().await;
+    let site = site(&mails, json!({})).await;
+    let (mut browser, page) = site.with_password("hal").await;
+    let mut page = enter(&mut browser, &page, "new@x.test").await;
+    let mail = mails.next().await;
+    let code = code_in(&mail.text);
+    // Five is what counts without a setting. Another address gives nobody more of them, and no other message at once.
+    for _ in 0..4 {
+        page = browser.answer(&page, &[("code", other_than(code))]).await;
+        assert_eq!(page.kind(), "code", "{page:?}");
+    }
+    page = browser.answer(&page, &[("changeValue", "true")]).await;
+    page = enter(&mut browser, &page, "third@x.test").await;
+    assert!(!page.names().contains(&"code") && mails.take().is_none(), "{page:?}");
+    let again = browser.answer(&page, &[("code", code)]).await;
+    assert!(!again.is_in(), "{again:?}");
+    assert_eq!(site.user("hal").await.email.as_deref(), Some("hal@x.test"));
+}
+
+#[tokio::test]
+async fn after_too_many_tries_the_right_code_changes_nothing() {
+    let mut mails = TestMail::start().await;
+    let site = site(&mails, json!({})).await;
+    let (mut browser, page) = site.with_password("hal").await;
+    let mut page = enter(&mut browser, &page, "new@x.test").await;
+    let mail = mails.next().await;
+    let code = code_in(&mail.text);
+    for _ in 0..4 {
+        page = browser.answer(&page, &[("code", other_than(code))]).await;
+    }
+    let over = browser.answer(&page, &[("code", other_than(code))]).await;
+    assert_eq!(over.kind(), "error", "{over:?}");
+    for answer in [("code", code), ("resend", "true"), ("changeValue", "true")] {
+        let late = browser.answer(&page, &[answer]).await;
+        assert!(!late.is_in() && !late.names().contains(&"contact"), "{late:?}");
+    }
+    assert_eq!(site.user("hal").await.email.as_deref(), Some("hal@x.test"));
+    assert!(mails.take().is_none());
 }
 
 #[tokio::test]
