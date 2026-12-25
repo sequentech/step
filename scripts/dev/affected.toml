@@ -111,6 +111,9 @@ depends = ["keycloak-theme-tests"]
 # The scanovate store rule tests read the event realm template.
 test_inputs = [".devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559.json"]
 
+[units.ironkeep-extensions]
+summary = "The Keycloak extensions as Rust crates for Ironkeep. No check here: CI cannot read the sources of Ironkeep"
+
 [units.keycloak-ui]
 summary = "Opt-in React login and message OTP development workspace"
 depends = ["keycloak-theme-tests"]
@@ -376,6 +379,10 @@ globs = ["packages/wbraid/.cargo/**", "packages/wbraid/*", "packages/wbraid/benc
 units = ["cargo:packages/wbraid/Cargo.toml"]
 
 # The theme is both a Maven module and a Yarn workspace; the reactor depends on it.
+[[paths]]
+globs = ["packages/ironkeep-extensions/**"]
+units = ["ironkeep-extensions"]
+
 [[paths]]
 globs = ["packages/keycloak-extensions/sequent-theme/**"]
 units = ["keycloak-theme-tests"]
