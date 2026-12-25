@@ -50,7 +50,7 @@ def compare(name, ours, theirs, verbose):
 
 
 def show(value):
-    return "-" if value is None else " | ".join(v if isinstance(v, str) else json.dumps(v, sort_keys=True) for v in value if v)
+    return "-" if value is None else " | ".join(v if isinstance(v, str) else json.dumps(v, sort_keys=True) for v in value if v not in ("", None))
 
 
 def main():

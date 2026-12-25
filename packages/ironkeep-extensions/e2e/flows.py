@@ -161,15 +161,16 @@ def flow_forgotten_password(site, see):
     see.add("mail", bool(mail), f"{mail['subject']}: {re.sub('[^ ]*[0-9][^ ]*', 'X', says(mail['text']))}")
     now = site.look(EVENT_REALM, user)
     see.add("noted on the voter", sorted(now.get("attributes", {})) + now.get("requiredActions", []))
-    browser = site.browser()
-    page = site.begin(browser, EVENT_REALM, *VOTER_APP)
-    see.page("the old password", sign_in(site, browser, page, user))
-    new = [w for w in mail["text"].split() if len(w) == 12 and w != "immediately."]
+    new = re.findall(r"password is (\S+)\. ", mail["text"])
     see.add("passwords in the mail", len(new))
     browser = site.browser()
     page = see.page("the new password", sign_in(site, browser, site.begin(browser, EVENT_REALM, *VOTER_APP), user, (new or [""])[0]))
     if "password-new" in page.fields():
         see.page("a password of one's own", browser.submit(page, {"password-new": "Another-Horse-8", "password-confirm": "Another-Horse-8"}))
+    # The last one, because after a wrong password not even the right one is taken for a while
+    browser = site.browser()
+    page = site.begin(browser, EVENT_REALM, *VOTER_APP)
+    see.page("the old password", sign_in(site, browser, page, user))
 
 
 def found_links(page):
