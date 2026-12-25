@@ -81,43 +81,56 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 
 | Module for Keycloak | What | Provider id | Java class | Here | Tests |
 |---|---|---|---|---|---|
+| `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | `crates/messaging/src/aws/ses.rs` | None yet. |
+| `conditional-authenticators` | Authenticator | `add-user-attribute` | `AddUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `conditional-auth-note` | `ConditionalAuthNoteAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs`, `crates/conditions/tests/api/x509.rs` |
+| `conditional-authenticators` | Authenticator | `conditional-client` | `ConditionalClientAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/support.rs`, `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `conditional-email-verified` | `ConditionalEmailVerified` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `conditional-user-attr` | `ConditionalHasUserAttributeAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `redirect-to-register` | `RedirectToRegisterAuthenticator` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `remove-user-attribute` | `RemoveUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `require-passkey-registration` | `RequirePasskeyRegistration` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `x509-cert-classifier` | `X509CertClassifierAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
+| `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
+| `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | `crates/operations/src/listener.rs` | `crates/operations/src/listener.rs` |
+| `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
+| `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
+| `dummy-email-sender-provider` | EmailSender | `dummy` | `DummyEmailSenderProviderFactory` | `crates/messaging/src/carriers.rs` | None yet. |
+| `idp-linking-authenticator` | Authenticator | `idp-linking-authenticator` | `CustomAttributeIdpLinkingAuthenticatorFactory` | `crates/links/src/idp_linking.rs` | `crates/links/src/idp_linking.rs`, `crates/links/tests/api/idp_linking.rs` |
 | `ivr-config-provider` | RealmResource | `ivr-config` | `IvrConfigResourceProviderFactory` | `crates/operations/src/ivr.rs` | `crates/operations/src/ivr.rs`, `crates/operations/tests/server.rs` |
+| `message-otp-authenticator` | ActionTokenHandler | `otl-action-token` | `OTLActionTokenHandler` | `crates/links/src/one_time.rs` | `crates/links/src/one_time.rs` |
 | `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | `crates/otp/src/step.rs` | `crates/otp/tests/api/step.rs` |
 | `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | `crates/otp/src/reset.rs` | None yet. |
 | `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | `crates/otp/src/reset.rs` | None yet. |
+| `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` |
+| `message-otp-authenticator` | MessageSender | `default` | `DefaultMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs` |
+| `message-otp-authenticator` | MessageSender | `harvest` | `HarvestMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` |
+| `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | `crates/messaging/src/routes.rs` | None yet. |
+| `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | `crates/links/src/redirect.rs` | `crates/links/src/redirect.rs`, `crates/links/tests/api/redirect.rs` |
 | `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | `crates/otp/src/actions.rs` | None yet. |
 | `message-otp-authenticator` | RequiredAction | `mfa-method-selector` | `MFAMethodSelector` | `crates/otp/src/selector.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | None yet. |
+| `message-otp-authenticator` | SmsSender | `aws` | `AwsSmsSenderProviderFactory` | `crates/messaging/src/sms.rs`, `crates/messaging/src/aws/sns.rs` | `crates/messaging/src/aws/sns.rs` |
+| `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | `crates/messaging/src/sms.rs` | None yet. |
+| `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | `crates/messaging/src/sms.rs` | None yet. |
+| `scanovate-authenticator` | Authenticator | `scanovate-authenticator` | `ScanovateAuthenticatorFactory` | `crates/scan/src/step.rs` | `crates/scan/src/step.rs`, `crates/scan/tests/api/main.rs` |
+| `scanovate-authenticator` | RealmResource | `identity-verification` | `IdentityVerificationResourceFactory` | `crates/scan/src/routes.rs` | `crates/scan/tests/api/main.rs` |
+| `security-question-authenticator` | Authenticator | `security-question-authenticator` | `SecurityQuestionAuthenticatorFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
+| `security-question-authenticator` | RequiredAction | `security-question-ra` | `SecurityQuestionRequiredActionFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
+| `voter-enrollment` | Authenticator | `lookup-and-update-user` | `LookupAndUpdateUser` | `crates/enrollment/src/census/step.rs` | None yet. |
 
 Left out, and why:
 
 | Module for Keycloak | What | Provider id | Java class | Why |
 |---|---|---|---|---|
 | `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | Not finished yet. |
-| `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | Not finished yet. |
 | `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `add-user-attribute` | `AddUserAttribute` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `conditional-auth-note` | `ConditionalAuthNoteAuthenticatorFactory` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `conditional-client` | `ConditionalClientAuthenticatorFactory` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `conditional-email-verified` | `ConditionalEmailVerified` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `conditional-user-attr` | `ConditionalHasUserAttributeAuthenticatorFactory` | Not finished yet. |
 | `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `redirect-to-register` | `RedirectToRegisterAuthenticator` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `remove-user-attribute` | `RemoveUserAttribute` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `require-passkey-registration` | `RequirePasskeyRegistration` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `x509-cert-classifier` | `X509CertClassifierAuthenticatorFactory` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | Not finished yet. |
 | `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | Not finished yet. |
-| `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | Not finished yet. |
-| `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | Not finished yet. |
-| `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | Not finished yet. |
-| `dummy-email-sender-provider` | EmailSender | `dummy` | `DummyEmailSenderProviderFactory` | Not finished yet. |
-| `idp-linking-authenticator` | Authenticator | `idp-linking-authenticator` | `CustomAttributeIdpLinkingAuthenticatorFactory` | Not finished yet. |
-| `message-otp-authenticator` | ActionTokenHandler | `otl-action-token` | `OTLActionTokenHandler` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | Not finished yet. |
@@ -126,24 +139,11 @@ Left out, and why:
 | `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `sequent-trustee-runner-password` | `TrusteeRunnerPassword` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `smart-link` | `SmartLinkAuthenticatorFactory` | Not finished yet. |
-| `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | MessageSender | `default` | `DefaultMessageSenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | MessageSender | `harvest` | `HarvestMessageSenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | Not finished yet. |
-| `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | Not finished yet. |
-| `message-otp-authenticator` | SmsSender | `aws` | `AwsSmsSenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | Spi | `messageSender` | `MessageSenderSpi` | Not finished yet. |
-| `message-otp-authenticator` | Spi | `smsSender` | `SmsSenderSpi` | Not finished yet. |
-| `scanovate-authenticator` | Authenticator | `scanovate-authenticator` | `ScanovateAuthenticatorFactory` | Not finished yet. |
-| `scanovate-authenticator` | RealmResource | `identity-verification` | `IdentityVerificationResourceFactory` | Not finished yet. |
-| `security-question-authenticator` | Authenticator | `security-question-authenticator` | `SecurityQuestionAuthenticatorFactory` | Not finished yet. |
-| `security-question-authenticator` | RequiredAction | `security-question-ra` | `SecurityQuestionRequiredActionFactory` | Not finished yet. |
+| `message-otp-authenticator` | Spi | `messageSender` | `MessageSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-message-sender--..` stay the same, and `crates/messaging` reads them. |
+| `message-otp-authenticator` | Spi | `smsSender` | `SmsSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-sms-sender--..` stay the same, and `crates/messaging` reads them. |
 | `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | Not finished yet. |
-| `voter-enrollment` | Authenticator | `lookup-and-update-user` | `LookupAndUpdateUser` | Not finished yet. |
 | `voter-enrollment` | Authenticator | `show-finish-and-restart-flow` | `ShowFinishAndRestartFlow` | Not finished yet. |
 | `voter-enrollment` | FormAction | `deferred-registration-user-creation` | `DeferredRegistrationUserCreation` | Not finished yet. |
 | `voter-enrollment` | FormAction | `enrollment-window-check` | `EnrollmentWindowCheck` | Not finished yet. |
