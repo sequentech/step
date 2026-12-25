@@ -12,7 +12,8 @@
 use crate::{
     challenge::{Challenge, Guess, digits},
     credential,
-    page::{BACK, CODE, Look, RESEND, code_page, instruction, link_page, over_page, with_code_id},
+    messenger::{self, Account},
+    page::{BACK, CHECK, CODE, Look, RESEND, code_page, instruction, link_page, over_page, with_code_id},
     send::{self, Channel, Message, Proof, Target},
     settings::{Courier, Disclosure, STEP, Settings},
 };
@@ -38,6 +39,7 @@ pub(crate) const EXPIRED: &str = "Code expired";
 pub(crate) const TOO_MANY: &str = "Too many code attempts";
 const IN_USE: &str = "Contact used by another voter";
 const NOT_SENT: &str = "Code not sent";
+const NOT_CONFIRMED: &str = "Messenger link not confirmed";
 
 /// A note that the form for enrollments reads.
 const EMAIL_VERIFIED: &str = "Email verified";
@@ -71,15 +73,15 @@ impl Step for MessageOtp {
             if !turn.is_required() && !can_use(turn, &settings).await? || !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
-            let mut challenge = Challenge::find(turn, &settings.mark()).await?;
+            let mut challenge = Challenge::find(turn, &name(turn)).await?;
             if settings.is_link && is_opened(turn, &settings, &mut challenge).await? {
-                accept(turn, &settings, false).await?;
+                accept(turn, &settings, &Proven::default()).await?;
                 return Ok(Move::Pass);
             }
             if !challenge.is_over(&settings) && challenge.wants_message(turn, &settings) {
                 send_code(turn, &settings, &mut challenge, false).await?;
             }
-            Ok(show(turn, &settings, &challenge, None).into())
+            Ok(show(turn, &settings, &challenge, None).await?.into())
         })
     }
 
@@ -89,9 +91,9 @@ impl Step for MessageOtp {
             if !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
-            let mut challenge = Challenge::find(turn, &settings.mark()).await?;
+            let mut challenge = Challenge::find(turn, &name(turn)).await?;
             if challenge.is_over(&settings) {
-                return Ok(show(turn, &settings, &challenge, None).into());
+                return Ok(show(turn, &settings, &challenge, None).await?.into());
             }
             let is_pressed = |name: &str| form.get(name) == Some("true");
             if is_pressed(BACK) && can_go_back(turn, &settings) {
@@ -102,27 +104,41 @@ impl Step for MessageOtp {
                 if challenge.wait(turn, &settings) == 0 {
                     send_code(turn, &settings, &mut challenge, true).await?;
                 }
-                return Ok(show(turn, &settings, &challenge, None).into());
+                return Ok(show(turn, &settings, &challenge, None).await?.into());
+            }
+            if is_pressed(CHECK) {
+                if let Some(chat) = challenge.sent.as_ref().and_then(|sent| sent.chat.clone()) {
+                    let state = messenger::state(turn, &chat).await;
+                    challenge.note_chat(turn, messenger::Chat { state, ..chat }).await?;
+                }
+                return Ok(show(turn, &settings, &challenge, None).await?.into());
             }
             if settings.is_link {
                 if is_opened(turn, &settings, &mut challenge).await? {
-                    accept(turn, &settings, false).await?;
+                    accept(turn, &settings, &Proven::default()).await?;
                     return Ok(Move::Pass);
                 }
                 // No code was sent, so none can be right.
                 let wrong = turn.texts.get("messageOtp.auth.codeWithOtl", &[]).into_owned();
-                return Ok(show(turn, &settings, &challenge, Some(wrong)).into());
+                return Ok(show(turn, &settings, &challenge, Some(wrong)).await?.into());
             }
             let typed = form.get(CODE).unwrap_or_default();
             match judge(turn, &settings, &mut challenge, typed).await? {
-                Ok(is_test) => {
-                    accept(turn, &settings, is_test).await?;
+                Ok(proven) => {
+                    accept(turn, &settings, &proven).await?;
                     Ok(Move::Pass)
                 }
-                Err(wrong) => Ok(show(turn, &settings, &challenge, Some(wrong)).into()),
+                Err(wrong) => Ok(show(turn, &settings, &challenge, Some(wrong)).await?.into()),
             }
         })
     }
+}
+
+/// Tells the steps of a login that ask for codes from each other, even if they are set to the same. Each has messages and
+/// wrong codes of its own: the second one sends at once, and whoever goes back to the first finds there what was sent and
+/// tried before.
+fn name(turn: &Turn) -> String {
+    turn.step_id().map_or_else(|| STEP.to_owned(), |id| format!("{STEP} {id}"))
 }
 
 /// The user, if a code can be sent to them. An account that is switched off gets none, as if it was not there.
@@ -195,7 +211,7 @@ async fn is_opened(turn: &mut Turn, settings: &Settings, challenge: &mut Challen
             return Ok(false);
         }
     }
-    if settings.is_deferred && is_in_use(turn, settings).await? {
+    if settings.is_deferred && is_in_use(turn, settings, None).await? {
         turn.wrong(IN_USE).await;
         return Ok(false);
     }
@@ -229,6 +245,17 @@ async fn send_code(turn: &mut Turn, settings: &Settings, challenge: &mut Challen
         send::messages(turn, settings, targets, &Proof::code(&code))
     };
     let event = turn.event(EventKind::Login).detail("is_resend", is_again.to_string());
+    if let [message] = messages.as_slice()
+        && !is_neutral
+        && messenger::is_for(std::slice::from_ref(&message.target))
+    {
+        // The sender writes down itself when somebody gets the code.
+        let Some(chat) = messenger::open(turn, message).await else {
+            turn.web.record(&turn.realm, not_sent(event)).await;
+            return challenge.close(turn, true).await.map(drop);
+        };
+        return challenge.note_chat(turn, chat).await;
+    }
     if is_neutral {
         let (web, realm) = (turn.web.clone(), turn.realm.clone());
         turn.web.go_on(async move {
@@ -261,8 +288,12 @@ pub(crate) async fn deliver(
         Err(why) => why,
     };
     tracing::warn!(realm = realm.name, why = why.0, "a code was not sent");
-    web.record(realm, event.error(NOT_SENT).detail("reason", "Code send failed")).await;
+    web.record(realm, not_sent(event)).await;
     false
+}
+
+fn not_sent(event: Event) -> Event {
+    event.error(NOT_SENT).detail("reason", "Code send failed")
 }
 
 /// The contacts that a code went to, as one text.
@@ -270,14 +301,22 @@ fn fingerprint(targets: &[Target]) -> String {
     targets.iter().map(|target| target.to.as_str()).collect::<Vec<_>>().join("\n")
 }
 
-/// Whether what somebody typed is the code, and if so, whether it is only the one of the test mode. Otherwise the text for
-/// the page.
+/// What the right code has shown.
+#[derive(Default)]
+struct Proven {
+    /// It was only the one of the test mode.
+    is_test: bool,
+    /// Who got it, if that is Messenger.
+    account: Option<Account>,
+}
+
+/// Whether what somebody typed is the code. Otherwise the text for the page.
 async fn judge(
-    turn: &Turn,
+    turn: &mut Turn,
     settings: &Settings,
     challenge: &mut Challenge,
     typed: &str,
-) -> Result<std::result::Result<bool, String>> {
+) -> Result<std::result::Result<Proven, String>> {
     if !challenge.count(turn, settings).await? {
         turn.wrong(TOO_MANY).await;
         return Ok(Err(String::new()));
@@ -302,8 +341,20 @@ async fn judge(
         // It works once, whoever comes at the same time.
         Guess::Right { .. } | Guess::Expired if !challenge.close(turn, false).await? => "messageOtp.auth.codeInvalid",
         Guess::Right { is_test } => {
-            if is_test || !settings.is_deferred || !is_in_use(turn, settings).await? {
-                return Ok(Ok(is_test));
+            let account = if messenger::is_for(&targets(turn, settings)) {
+                let chat = challenge.sent.as_ref().and_then(|sent| sent.chat.as_ref());
+                match messenger::confirm(turn, settings, chat).await? {
+                    Ok(account) => Some(account),
+                    Err(key) => {
+                        turn.wrong(NOT_CONFIRMED).await;
+                        return Ok(Err(with_code_id(turn, key)));
+                    }
+                }
+            } else {
+                None
+            };
+            if is_test || !settings.is_deferred || !is_in_use(turn, settings, account.as_ref()).await? {
+                return Ok(Ok(Proven { is_test, account }));
             }
             error = IN_USE;
             "resetAppOtp.auth.error.maxReceiverReuse"
@@ -325,14 +376,14 @@ async fn judge(
 }
 
 /// Whether so many accounts have the contact that this login would enroll with as there may be. Asked only when the code
-/// was right: nobody else learns that a contact is known here.
-async fn is_in_use(turn: &Turn, settings: &Settings) -> Result<bool> {
+/// was right: nobody else learns that a contact is known here. `account` is who got it by Messenger.
+async fn is_in_use(turn: &Turn, settings: &Settings, account: Option<&Account>) -> Result<bool> {
     let Some(most) = settings.reuse else { return Ok(false) };
     // A code that goes two ways proves neither contact.
     if settings.courier == Courier::Both {
         return Ok(false);
     }
-    for target in targets(turn, settings) {
+    for target in account.map_or_else(|| targets(turn, settings), |account| vec![account.target()]) {
         if count_users(turn, settings, &target, None).await? >= most {
             return Ok(true);
         }
@@ -355,7 +406,8 @@ pub(crate) async fn count_users(
 }
 
 /// The code was right.
-async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<()> {
+async fn accept(turn: &mut Turn, settings: &Settings, proven: &Proven) -> Result<()> {
+    let is_test = proven.is_test;
     if settings.is_deferred {
         let targets = targets(turn, settings);
         // A code that went to a telephone too does not prove who reads the mails.
@@ -371,7 +423,10 @@ async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<(
             && !is_test
         {
             turn.set_note(note::VERIFIED_CHANNEL, channel.channel.name());
-            turn.set_note(note::VERIFIED_DESTINATION, to);
+            match &proven.account {
+                Some(account) => account.note(turn),
+                None => turn.set_note(note::VERIFIED_DESTINATION, to),
+            }
         }
     } else {
         credential::ensure(turn).await?;
@@ -387,7 +442,27 @@ async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<(
     Ok(())
 }
 
-fn show(turn: &Turn, settings: &Settings, challenge: &Challenge, wrong: Option<String>) -> Page {
+/// Which of the codes of this login the step asks for, and how many there are, if there are more. A neutral page does not say
+/// it: the way of the flow can depend on the account.
+async fn place(turn: &mut Turn, settings: &Settings) -> Result<Option<(usize, usize)>> {
+    if !settings.has_progress || settings.disclosure == Disclosure::Neutral {
+        return Ok(None);
+    }
+    Ok(turn.place_among_alike().await?.filter(|(_, all)| *all > 1))
+}
+
+async fn show(turn: &mut Turn, settings: &Settings, challenge: &Challenge, wrong: Option<String>) -> Result<Page> {
+    let place = place(turn, settings).await?;
+    Ok(page(turn, settings, challenge, wrong, place))
+}
+
+fn page(
+    turn: &Turn,
+    settings: &Settings,
+    challenge: &Challenge,
+    wrong: Option<String>,
+    place: Option<(usize, usize)>,
+) -> Page {
     let texts = &turn.texts;
     let kind = if settings.is_link { "otl" } else { "auth" };
     let title = texts.get(&format!("messageOtp.{kind}.title"), &[]).into_owned();
@@ -395,6 +470,9 @@ fn show(turn: &Turn, settings: &Settings, challenge: &Challenge, wrong: Option<S
         return over_page(turn, title);
     }
     let has_failed = challenge.sent.as_ref().is_some_and(|sent| sent.has_failed);
+    let is_named = settings.disclosure == Disclosure::Named;
+    let chat = challenge.sent.as_ref().and_then(|sent| sent.chat.as_ref()).filter(|_| is_named && !has_failed);
+    let title = if chat.is_some() { texts.get("messageOtp.messenger.title", &[]).into_owned() } else { title };
     let with_instruction = |text: Option<String>| {
         let parts = text.into_iter().chain(instruction(turn, settings.courier, kind));
         parts.collect::<Vec<_>>().join(" ")
@@ -406,10 +484,14 @@ fn show(turn: &Turn, settings: &Settings, challenge: &Challenge, wrong: Option<S
         Disclosure::Named if settings.courier == Courier::None => {
             texts.get("messageOtp.auth.noChannel", &[]).into_owned()
         }
+        Disclosure::Named if messenger::is_for(&targets(turn, settings)) && messenger::needs_password(turn) => {
+            texts.get("messageOtp.messenger.reconnectNeedsPassword", &[]).into_owned()
+        }
         Disclosure::Named if has_failed => {
             let part = |key: &str| texts.get(key, &[]).into_owned();
             format!("{} {}", part("messageOtp.delivery.failedCode"), part("messageOtp.delivery.retry"))
         }
+        Disclosure::Named if let Some(chat) = chat => messenger::words(turn, chat),
         Disclosure::Named => {
             let targets = targets(turn, settings);
             let contacts = targets.iter().map(send::mask).collect::<Vec<_>>().join(", ");
@@ -424,7 +506,7 @@ fn show(turn: &Turn, settings: &Settings, challenge: &Challenge, wrong: Option<S
         }
     };
     let back = can_go_back(turn, settings).then(|| (BACK, texts.get("doBack", &[]).into_owned()));
-    let look = Look { title, text, back, wrong };
+    let look = Look { title, text, back, wrong, place, chat };
     if settings.is_link {
         return link_page(turn, settings, challenge, look);
     }

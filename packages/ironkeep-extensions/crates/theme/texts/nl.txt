@@ -130,6 +130,9 @@ messageOtp.sendLink.email.textBody=Hallo,\n\nValideer uw mobiele nummer en ga ve
 messageOtp.sendLink.email.htmlBody=Hallo,<br><br>Valideer uw mobiele nummer en ga verder via de onderstaande link:<a href="{1}" target="_blank">Link om te valideren en verder te gaan</a><br><br>Deze link is {2} minuten geldig.<br><br>Met vriendelijke groet,
 messageOtp.auth.codeExpired=De code is verlopen.
 messageOtp.auth.codeInvalid=Ongeldige code ingevoerd. Voer de code opnieuw in.
+messageOtp.auth.codeProgress=Code {0} van {1}
+messageOtp.auth.codeNext=U ontvangt {0} codes, de ene na de andere. Na deze sturen we u de volgende.
+messageOtp.auth.codeLast=Uw vorige code is geaccepteerd. Dit is de laatste.
 messageOtp.auth.tooManyAttempts=Te veel pogingen. Begin opnieuw.
 messageOtp.auth.codeWithOtl=Er is een eenmalige code ingevoerd terwijl een link moest worden gebruikt.
 messageOtp.auth.title=Uw authenticatiecode

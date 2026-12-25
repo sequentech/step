@@ -14,6 +14,7 @@ mod actions;
 mod challenge;
 mod contact;
 pub mod credential;
+mod messenger;
 mod page;
 mod reset;
 mod selector;

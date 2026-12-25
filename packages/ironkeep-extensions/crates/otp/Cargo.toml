@@ -24,6 +24,7 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 ik-testkit.workspace = true
 reqwest.workspace = true
 tokio.workspace = true

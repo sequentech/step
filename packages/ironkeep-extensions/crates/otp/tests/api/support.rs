@@ -121,14 +121,17 @@ pub fn number_of_form() -> Option<String> {
     NUMBER.lock().unwrap().clone()
 }
 
-/// The realm `r`.
-pub struct Site(TestServer);
+/// A realm: `r`, if the changes give it no other name.
+pub struct Site {
+    server: TestServer,
+    realm: String,
+}
 
 impl Deref for Site {
     type Target = TestServer;
 
     fn deref(&self) -> &TestServer {
-        &self.0
+        &self.server
     }
 }
 
@@ -227,8 +230,9 @@ impl Step for Ending {
 
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, ik_core::Result<Move>> {
         Box::pin(async {
-            let names = ["Email verified", note::VERIFIED_CHANNEL, note::VERIFIED_DESTINATION];
-            let known = names.map(|name| turn.note::<String>(name));
+            let usual = ["Email verified", note::VERIFIED_CHANNEL, note::VERIFIED_DESTINATION].join(",");
+            let names = turn.setting("names").unwrap_or(&usual);
+            let known: Vec<_> = names.split(',').map(|name| turn.note::<String>(name)).collect();
             let page = ik_login::Page::new(Kind::Own("test-ending"), "Done").text(json!(known).to_string());
             Ok(page.form(Vec::new(), Vec::new()).into())
         })
@@ -285,6 +289,9 @@ impl Site {
         // Only what somebody has to find something in. All others are the names of the texts.
         let texts = json!({"en": {
             "messageOtp.auth.sentTo": "To your {0}, {1}",
+            "messageOtp.auth.codeProgress": "Code {0} of {1}",
+            "messageOtp.auth.codeNext": "One of {0}",
+            "messageOtp.auth.codeLast": "The last",
             "messageOtp.sendCode.email.subject": "Code",
             "messageOtp.sendCode.email.textBody": "{1} counts for {2} minutes",
             "messageOtp.sendCode.sms.text": "{1} counts for {2} minutes",
@@ -295,12 +302,14 @@ impl Site {
             "realm": "r", "enabled": true, "sslRequired": "none", "eventsEnabled": true, "localizationTexts": texts,
             "clients": [{"clientId": "app", "publicClient": true, "redirectUris": [APP]}],
         });
-        server.create(all([realm, changes])).await;
-        Self(server)
+        let realm = all([realm, changes]);
+        let name = realm["realm"].as_str().unwrap().to_owned();
+        server.create(realm).await;
+        Self { server, realm: name }
     }
 
     pub async fn user(&self, name: &str) -> UserRow {
-        let (realm, conn) = (self.load("r").await, self.store.get().await.unwrap());
+        let (realm, conn) = (self.load(&self.realm).await, self.store.get().await.unwrap());
         self.find_user(&conn, &realm, name).await.unwrap().unwrap()
     }
 
@@ -314,7 +323,7 @@ impl Site {
     /// The details of the events so far that have a detail with this name.
     pub async fn events_with(&self, name: &str) -> Vec<Value> {
         self.flush_events().await;
-        let (realm, conn) = (self.load("r").await, self.store.get().await.unwrap());
+        let (realm, conn) = (self.load(&self.realm).await, self.store.get().await.unwrap());
         let events = conn.events(&realm.id, &EventFilter::default(), Page::ALL).await.unwrap();
         let details = events.into_iter().filter_map(|event| Some(json!(event.details?.0)));
         details.filter(|details| !details[name].is_null()).collect()
@@ -372,7 +381,7 @@ impl Shown {
 impl Browser<'_> {
     pub async fn start(&mut self) -> Shown {
         let query = format!("client_id=app&response_type=code&scope=openid&state=s&redirect_uri={APP}");
-        let address = self.site.at(&format!("/realms/r/protocol/openid-connect/auth?{query}"));
+        let address = self.site.at(&format!("/realms/{}/protocol/openid-connect/auth?{query}", self.site.realm));
         self.follow(self.site.http.get(&address), &address).await
     }
 

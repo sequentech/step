@@ -6,7 +6,6 @@
 
 use ironkeep::{
     ik_core::{Realm, flow::Requirement},
-    ik_crypto::{digest, encoding::hex},
     ik_login::Turn,
 };
 use std::time::Duration;
@@ -35,6 +34,7 @@ pub mod key {
     pub const TEST_CODE: &str = "test-mode-code";
     pub const REUSE: &str = "max-receiver-reuse";
     pub const COUNTRIES: &str = "valid-country-codes";
+    pub const PROGRESS: &str = "code-progress-policy";
 }
 
 /// What the page for the code tells about the account.
@@ -69,18 +69,14 @@ pub struct Settings {
     pub reuse: Option<i64>,
     /// How numbers have to begin. Any beginning will do if there is none.
     pub countries: Vec<String>,
+    /// The page says which of the codes of this login it asks for, if there is more than one.
+    pub has_progress: bool,
 }
 
 impl Settings {
     /// Of the step whose turn it is.
     pub fn of(turn: &Turn) -> Self {
         Self::read(|name| turn.setting(name))
-    }
-
-    /// Tells the steps of a flow that ask for codes from each other. Each has messages and wrong codes of its own: the
-    /// second one sends at once, and whoever goes back to the first finds there what was sent and tried before.
-    pub(crate) fn mark(&self) -> String {
-        format!("{STEP} {}", hex(digest::sha256(format!("{self:?}"))))
     }
 
     /// Of the first such step of the realm that is switched on, for what sends codes without being that step.
@@ -131,6 +127,7 @@ impl Settings {
                 .filter(|code| !code.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            has_progress: get(key::PROGRESS) == Some("SHOW"),
         }
     }
 }
@@ -150,6 +147,7 @@ mod tests {
         assert_eq!((usual.resend_after.as_secs(), usual.tries, usual.reuse), (60, 5, Some(1)));
         assert_eq!((usual.disclosure, usual.phone.as_str()), (Disclosure::Neutral, MOBILE_NUMBER));
         assert!(usual.test_code.is_none() && usual.countries.is_empty() && !usual.is_link && !usual.is_deferred);
+        assert!(!usual.has_progress);
     }
 
     #[test]
@@ -171,6 +169,9 @@ mod tests {
             ("x", Disclosure::Neutral),
         ] {
             assert_eq!(with(&[(key::DISCLOSURE, text)]).disclosure, disclosure, "{text}");
+        }
+        for (text, is_shown) in [("SHOW", true), ("NONE", false), ("unknown", false)] {
+            assert_eq!(with(&[(key::PROGRESS, text)]).has_progress, is_shown, "{text}");
         }
         assert_eq!(with(&[(key::DEFERRED, "true")]).disclosure, Disclosure::Named);
         assert_eq!(with(&[(key::REUSE, "0")]).reuse, None);

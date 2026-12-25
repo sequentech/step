@@ -11,6 +11,7 @@ mod contact;
 mod enroll;
 mod link;
 mod mail;
+mod messenger;
 mod step;
 mod support;
 mod trustee;

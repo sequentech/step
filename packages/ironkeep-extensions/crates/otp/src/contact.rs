@@ -193,7 +193,12 @@ impl ContactChange {
             }
         }
         let back = Some((CHANGE, text(turn, "resetAppOtp.auth.changeContact", &[])));
-        code_page(turn, settings, challenge, Look { title, text: words.join(" "), back, wrong })
+        code_page(
+            turn,
+            settings,
+            challenge,
+            Look { title, text: words.join(" "), back, wrong, place: None, chat: None },
+        )
     }
 
     /// The answer to the pages before the code.

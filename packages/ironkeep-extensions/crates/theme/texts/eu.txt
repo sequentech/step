@@ -556,6 +556,9 @@ messageOtp.sendLink.email.textBody=Kaixo!\n\nBalidatu zure mugikorra eta jarrait
 messageOtp.sendLink.email.htmlBody=Kaixo!<br><br>Balidatu zure mugikorra eta jarraitu beheko estekan:<a href="{1}" target="_blank">Balidatzeko eta jarraitzeko esteka</a><br><br>Esteka honek {2} minutuz balio du.<br><br>Adeitasunez,
 messageOtp.auth.codeExpired=Kodea iraungi da.
 messageOtp.auth.codeInvalid=Sartutako kodea baliogabea da, mesedez sartu berriro.
+messageOtp.auth.codeProgress={1} kodetik {0}.a
+messageOtp.auth.codeNext={0} kode jasoko dituzu, bata bestearen atzetik. Honen ondoren, hurrengoa bidaliko dizugu.
+messageOtp.auth.codeLast=Aurreko kodea onartu da. Hau da azkena.
 messageOtp.auth.tooManyAttempts=Saiakera gehiegi. Hasi berriro.
 messageOtp.auth.codeWithOtl=Sartu OTP bat esteka erabili beharrean.
 messageOtp.auth.title=Zure Autentifikazio Kodea

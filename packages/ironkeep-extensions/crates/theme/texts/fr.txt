@@ -130,6 +130,9 @@ messageOtp.sendLink.email.textBody=Bonjour,\n\nValidez votre mobile et continuez
 messageOtp.sendLink.email.htmlBody=Bonjour,<br><br>Validez votre mobile et continuez via le lien ci-dessous :<a href="{1}" target="_blank">Lien pour valider et continuer</a><br><br>Ce lien est valable {2} minutes.<br><br>Cordialement,
 messageOtp.auth.codeExpired=Le code a expiré.
 messageOtp.auth.codeInvalid=Code saisi non valide, veuillez le saisir à nouveau.
+messageOtp.auth.codeProgress=Code {0} sur {1}
+messageOtp.auth.codeNext=Vous recevrez {0} codes, l’un après l’autre. Après celui-ci, nous vous enverrons le suivant.
+messageOtp.auth.codeLast=Votre code précédent a été accepté. C’est le dernier.
 messageOtp.auth.tooManyAttempts=Trop de tentatives. Recommencez.
 messageOtp.auth.codeWithOtl=Un code à usage unique a été saisi alors qu''un lien devait être utilisé.
 messageOtp.auth.title=Votre code d''authentification

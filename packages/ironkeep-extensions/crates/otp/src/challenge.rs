@@ -8,7 +8,7 @@
 //! state. That is why the code, the time of the last message and the number of wrong codes are in the database, under the
 //! name of the login. All servers and all links to the same login see the same.
 
-use crate::settings::Settings;
+use crate::{messenger::Chat, settings::Settings};
 use ironkeep::{
     ik_core::Result,
     ik_crypto::{digest, encoding::hex, random},
@@ -40,6 +40,9 @@ pub(crate) struct Sent {
     until: i64,
     /// Nobody could send it.
     pub has_failed: bool,
+    /// Where the user gets the code, if it is Messenger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
 }
 
 /// What is known about a code when a request begins.
@@ -96,6 +99,7 @@ impl Sent {
             at: now,
             until: now.saturating_add(millis(settings.ttl)),
             has_failed: false,
+            chat: None,
         }
     }
 
@@ -191,6 +195,17 @@ impl Challenge {
         Ok(is_first)
     }
 
+    /// Notes the chat of the code, or how far the user got in it. If another request was faster, that one counts.
+    pub async fn note_chat(&mut self, turn: &Turn, chat: Chat) -> Result<()> {
+        let Some(sent) = &mut self.sent else { return Ok(()) };
+        sent.chat = Some(chat);
+        let conn = turn.web.store.get().await?;
+        if conn.update_ticket(&turn.realm.id, CODES, &self.key, self.uses, sent).await? {
+            self.uses = self.uses.saturating_add(1);
+        }
+        Ok(())
+    }
+
     /// Forgets the contact, for whoever wants to type another one. The time until the next message stays.
     pub async fn forget_contact(&mut self, turn: &Turn) -> Result<()> {
         if let Some(sent) = &mut self.sent {
@@ -226,7 +241,16 @@ mod tests {
     fn sent(code: Option<&str>) -> Sent {
         let salt = "salt".to_owned();
         let code = code.map(|code| hash(&salt, code));
-        Sent { user: Some("ada".to_owned()), contact: None, salt, code, at: 1_000, until: 301_000, has_failed: false }
+        Sent {
+            user: Some("ada".to_owned()),
+            contact: None,
+            salt,
+            code,
+            at: 1_000,
+            until: 301_000,
+            has_failed: false,
+            chat: None,
+        }
     }
 
     #[test]

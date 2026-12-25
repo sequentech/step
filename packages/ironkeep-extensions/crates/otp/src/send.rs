@@ -151,9 +151,9 @@ impl Sender for Platform {
             let to = match &target.channel {
                 Channel::Sms => courier(Courier::Sms),
                 Channel::Email => courier(Courier::Email),
-                // Its link belongs on the page, which cannot show it yet.
+                // Its link belongs on the page, see `messenger`. A neutral page is there before the link, and shows none.
                 Channel::Chosen(chosen) if chosen.channel == messaging::Channel::Messenger => {
-                    return Err(NotSent("no page shows links of Messenger".to_owned()));
+                    return Err(NotSent("this page shows no link of Messenger".to_owned()));
                 }
                 Channel::Chosen(channel) => CodeTo::Channel { channel, session: &session, may_reconnect: false },
             };

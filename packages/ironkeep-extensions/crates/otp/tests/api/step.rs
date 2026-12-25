@@ -4,8 +4,8 @@
 
 //! The step of the login.
 
-use crate::support::{PHONE, Site, all, codes, enrollment, other_than, person, with_code, with_flow};
-use serde_json::json;
+use crate::support::{PHONE, Shown, Site, all, codes, enrollment, flow, other_than, person, with_code, with_flow};
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_code_lets_people_in_once() {
@@ -85,6 +85,64 @@ async fn each_step_of_an_enrollment_sends_its_own_code() {
     }
     let done = browser.answer(&second, &[("code", &own)]).await;
     assert_eq!(done.kind(), "test-ending", "{done:?}");
+}
+
+/// Which code it is, for programs and for people.
+fn progress(page: &Shown) -> (Value, Vec<&str>) {
+    let words = page.page["text"].as_str().unwrap_or_default().split('\n').collect();
+    (page.page["data"]["progress"].clone(), words)
+}
+
+#[tokio::test]
+async fn steps_with_the_same_settings_have_codes_of_their_own_and_say_which_one_it_is() {
+    let settings =
+        json!({"messageCourierAttribute": "EMAIL", "max-code-attempts": "2", "code-progress-policy": "SHOW"});
+    let site = Site::new(enrollment(&[settings.clone(), settings])).await;
+    let mut browser = site.browser();
+    let form = browser.start().await;
+    let first = browser.answer(&form, &[("email", "ivy@x.test")]).await;
+    let code = codes("ivy@x.test", 1).await.remove(0);
+    let wrong = browser.answer(&first, &[("code", other_than(&code))]).await;
+    assert!(!wrong.error().is_empty(), "{wrong:?}");
+    for page in [&first, &wrong] {
+        let (data, words) = progress(page);
+        assert_eq!((data, &words[..2]), (json!({"step": 1, "of": 2}), &["Code 1 of 2", "One of 2"][..]), "{page:?}");
+    }
+    let second = browser.answer(&wrong, &[("code", &code)]).await;
+    assert!(second.kind() == "code" && second.error().is_empty(), "{second:?}");
+    let (data, words) = progress(&second);
+    assert_eq!((data, &words[..2]), (json!({"step": 2, "of": 2}), &["Code 2 of 2", "The last"][..]), "{second:?}");
+    // The wrong code of the first step does not count here.
+    let own = codes("ivy@x.test", 2).await.remove(1);
+    let page = browser.answer(&second, &[("code", other_than(&own))]).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    let done = browser.answer(&page, &[("code", &own)]).await;
+    assert_eq!(done.kind(), "test-ending", "{done:?}");
+}
+
+#[tokio::test]
+async fn a_page_counts_codes_only_where_it_may_name_the_contact() {
+    let settings =
+        |more: Value| all([json!({"messageCourierAttribute": "EMAIL", "autoCreateCredentialAttribute": "true"}), more]);
+    let (show, named) = ("code-progress-policy", "code-page-disclosure");
+    for (count, more, is_shown) in [
+        (2, json!({show: "SHOW", named: "NAMED"}), true),
+        (2, json!({show: "SHOW", named: "NEUTRAL"}), false),
+        (2, json!({show: "SHOW"}), false),
+        (2, json!({show: "NONE", named: "NAMED"}), false),
+        (2, json!({named: "NAMED"}), false),
+        (1, json!({show: "SHOW", named: "NAMED"}), false),
+    ] {
+        let settings = settings(more);
+        let mut steps = vec![("auth-username-password-form", &Value::Null)];
+        steps.extend(vec![("message-otp-authenticator", &settings); count]);
+        let site = Site::new(all([flow(&steps), json!({"users": [person("jan", json!({}))]})])).await;
+        let (_, page) = site.with_password("jan").await;
+        let (data, words) = progress(&page);
+        assert_eq!((page.kind(), data.is_object()), ("code", is_shown), "{settings} {page:?}");
+        assert_eq!(words[0] == "Code 1 of 2", is_shown, "{settings} {page:?}");
+        assert!(is_shown || !page.page["text"].as_str().unwrap().contains("ne of "), "{settings} {page:?}");
+    }
 }
 
 #[tokio::test]

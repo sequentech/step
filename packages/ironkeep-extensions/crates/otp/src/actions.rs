@@ -146,7 +146,7 @@ impl NewContact {
         let contact = challenge.sent.as_ref().and_then(|sent| sent.contact.as_deref()).unwrap_or_default();
         let text = turn.texts.get("messageOtp.auth.address", &[contact]).into_owned();
         let back = Some((CHANGE, self.text(turn, "changeContact")));
-        code_page(turn, settings, challenge, Look { title, text, back, wrong })
+        code_page(turn, settings, challenge, Look { title, text, back, wrong, place: None, chat: None })
     }
 
     /// The page for the contact, or for its code if one is on the way.
@@ -309,7 +309,7 @@ impl OwnContact {
             true => texts.get("messageOtp.delivery.failedCode", &[]).into_owned(),
             false => texts.get("messageOtp.auth.address", &[&contacts.join(", ")]).into_owned(),
         };
-        code_page(turn, settings, challenge, Look { title, text, back: None, wrong })
+        code_page(turn, settings, challenge, Look { title, text, back: None, wrong, place: None, chat: None })
     }
 
     /// Sends a code to what the user has. The code counts for these contacts only, in case they change meanwhile.

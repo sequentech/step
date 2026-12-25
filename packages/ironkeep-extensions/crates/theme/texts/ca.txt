@@ -130,6 +130,9 @@ messageOtp.sendLink.email.textBody=Hola!\n\nValideu el vostre mòbil i continueu
 messageOtp.sendLink.email.htmlBody=Hola!<br><br>Valideu el vostre mòbil i continueu a l''enllaç següent:<a href="{1}" target="_blank">Enllaç per validar i continuar</a><br><br>Aquest enllaç és vàlid durant {2} minuts.<br><br>Salutacions,
 messageOtp.auth.codeExpired=El codi ha caducat.
 messageOtp.auth.codeInvalid=Codi no vàlid, si us plau, introduïu-lo de nou.
+messageOtp.auth.codeProgress=Codi {0} de {1}
+messageOtp.auth.codeNext=Rebreu {0} codis, un rere l''altre. Després d''aquest, us enviarem el següent.
+messageOtp.auth.codeLast=El codi anterior s''ha acceptat. Aquest és l''últim.
 messageOtp.auth.tooManyAttempts=Massa intents. Torneu a començar.
 messageOtp.auth.codeWithOtl=Introduïu un OTP quan s''hauria d''utilitzar un enllaç.
 messageOtp.auth.title=El vostre codi d''autenticació

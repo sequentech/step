@@ -562,6 +562,9 @@ messageOtp.sendLink.email.textBody=Ola!\n\nValida o teu móbil e continúa no se
 messageOtp.sendLink.email.htmlBody=Ola!<br><br>Valida o teu móbil e continúa no seguinte enlace:<a href="{1}" target="_blank">Enlace para validar e continúa</a><br><br>Este enlace é válido por {2} minutos.<br><br>Saúdos,
 messageOtp.auth.codeExpired=O código expirou.
 messageOtp.auth.codeInvalid=Código introducido inválido, por favor introdúceo de novo.
+messageOtp.auth.codeProgress=Código {0} de {1}
+messageOtp.auth.codeNext=Recibirás {0} códigos, un tras outro. Despois deste, enviarémosche o seguinte.
+messageOtp.auth.codeLast=O teu código anterior foi aceptado. Este é o último.
 messageOtp.auth.tooManyAttempts=Demasiados intentos. Comeza de novo.
 messageOtp.auth.codeWithOtl=Introduce un OTP cando deberías usar un enlace en troques.
 messageOtp.auth.title=O teu Código de Autenticación

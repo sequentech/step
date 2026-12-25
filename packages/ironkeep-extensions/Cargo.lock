@@ -2857,6 +2857,7 @@ dependencies = [
 name = "sequent-otp"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
  "http",
  "ik-testkit",
