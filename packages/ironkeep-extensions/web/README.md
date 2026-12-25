@@ -49,6 +49,7 @@ The interfaces in the sources describe the data. This is what they are for.
 | `sequent-document-capture` | `document-capture.js` | `DocumentCaptureData` in `src/capture/data.ts` | `action=capture` when all is done, or `action=retry`; both with words for the log |
 | `sequent-phone-input`      | `phone-input.js`      | `PhoneInputData` in `src/phone-input.ts`       | the number as `+34612345678` under its name, and `country_code=es`                |
 | `sequent-accessibility`    | `accessibility.js`    | `AccessibilityData` in `src/accessibility.ts`  | nothing: it changes the page itself                                               |
+| `sequent-recaptcha`        | `recaptcha.js`        | `RecaptchaData` in `src/recaptcha.ts`          | nothing by itself: the page asks it for `g-recaptcha-response` before it sends    |
 
 ### `sequent-otp-input`
 
@@ -85,6 +86,13 @@ A button for a dialog with the size of the text, contrast, spacing and motion. T
 `USER_ACCESSIBILITY` for all sites of the same owner, and in attributes of `<html>`, both as in the voting portal. Loading the
 file is enough for what was chosen before to hold on a page. `texts` is the block `accessibility` of the portal's
 translations (`packages/ui-core/src/translations`).
+
+### `sequent-recaptcha`
+
+reCAPTCHA v3 has no other way than a script of its own in the page. So the page names the folders of that server for its
+policy (`Page::script`, `Page::connect` and `Page::frame` in Rust), and only that page does. The element has the method
+`prepare`, which the page calls when somebody sends the form. Without an answer the form stays where it is, and people
+read why. The next try loads the script again.
 
 ## Working on them
 
