@@ -91,7 +91,7 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | `conditional-authenticators` | Authenticator | `remove-user-attribute` | `RemoveUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `require-passkey-registration` | `RequirePasskeyRegistration` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `x509-cert-classifier` | `X509CertClassifierAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
-| `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
+| `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs`, `server/tests/certificates.rs` |
 | `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | `crates/operations/src/listener.rs` | `crates/operations/src/listener.rs` |
 | `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
 | `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |

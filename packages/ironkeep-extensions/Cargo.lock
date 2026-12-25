@@ -2766,8 +2766,12 @@ dependencies = [
 name = "sequent-ironkeep"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "ik-testkit",
  "ironkeep",
+ "rcgen",
  "regex",
+ "reqwest",
  "sequent-conditions",
  "sequent-enrollment",
  "sequent-links",
@@ -2777,6 +2781,8 @@ dependencies = [
  "sequent-recovery",
  "sequent-scan",
  "sequent-theme",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
