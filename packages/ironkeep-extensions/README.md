@@ -179,7 +179,8 @@ The modules read the same variables as those for Keycloak:
 | `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request` or `log-and-continue`, if that queue does not answer |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
-And the same options, here as on the command line:
+And the same options, here as on the command line. Those of modules that are not finished, as the tables above say, have no
+effect yet; the server names them when it starts:
 
 | Option | What it is for |
 |---|---|

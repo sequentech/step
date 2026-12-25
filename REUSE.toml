@@ -220,7 +220,7 @@ SPDX-FileCopyrightText = "2026 Sequent Tech Inc <legal@sequentech.io>"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = "packages/ironkeep-extensions/crates/**/kinds.tsv"
+path = ["packages/ironkeep-extensions/crates/**/kinds.tsv", "packages/ironkeep-extensions/e2e/portals/.gitignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Sequent Tech Inc <legal@sequentech.io>"
 SPDX-License-Identifier = "AGPL-3.0-only"
