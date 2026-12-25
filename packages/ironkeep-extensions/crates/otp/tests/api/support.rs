@@ -8,14 +8,18 @@ use futures_util::future::BoxFuture;
 use ik_testkit::TestServer;
 use ironkeep::{
     Extension,
-    ik_core::{Error, Realm},
-    ik_login::{self, Move, Protocols, Turn, extend::Step},
+    ik_core::{self, Error, Realm},
+    ik_login::{self, Kind, Move, Protocols, Turn, extend::Step},
     ik_oidc,
     ik_store::{EventFilter, Page, UserRow},
     ik_web::{Params, Web},
 };
+use sequent_common::names::note;
 use sequent_messaging::{Post, codes::Refusal};
-use sequent_otp::send::{Message, NotSent, Sender, Sent, Target, install_sender};
+use sequent_otp::{
+    send::{Message, NotSent, Sender, Sent, Target, install_sender},
+    settings::STEP,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -142,18 +146,89 @@ pub fn all<const N: usize>(parts: [Value; N]) -> Value {
     Value::Object(parts.into_iter().flat_map(|part| part.as_object().unwrap().clone()).collect())
 }
 
-/// The password and then a code, with these settings.
-pub fn with_code(settings: &Value) -> Value {
-    let step = |at: usize, name: &str| json!({"requirement": "REQUIRED", "priority": at, "authenticator": name, "authenticatorFlow": false});
-    let code = all([step(1, "message-otp-authenticator"), json!({"authenticatorConfig": "codes"})]);
+/// A flow with these steps, one after the other, and what they are set to.
+pub fn flow(steps: &[(&str, &Value)]) -> Value {
+    let named = || steps.iter().zip(0..).map(|((step, settings), at)| (*step, *settings, at, format!("step {at}")));
+    let rows = named().map(|(step, settings, at, name)| {
+        let row = json!({"requirement": "REQUIRED", "priority": at, "authenticator": step, "authenticatorFlow": false});
+        if settings.is_null() { row } else { all([row, json!({"authenticatorConfig": name})]) }
+    });
+    let configs = named().filter(|(_, settings, ..)| !settings.is_null());
+    let configs = configs.map(|(_, settings, _, name)| json!({"alias": name, "config": settings}));
     json!({
         "authenticationFlows": [{
             "alias": "mine", "providerId": "basic-flow", "topLevel": true, "builtIn": false,
-            "authenticationExecutions": [step(0, "auth-username-password-form"), code],
+            "authenticationExecutions": rows.collect::<Vec<_>>(),
         }],
-        "authenticatorConfig": [{"alias": "codes", "config": settings}],
+        "authenticatorConfig": configs.collect::<Vec<_>>(),
         "browserFlow": "mine",
     })
+}
+
+/// The password and then a code, with these settings.
+pub fn with_code(settings: &Value) -> Value {
+    flow(&[("auth-username-password-form", &Value::Null), (STEP, settings)])
+}
+
+/// Notes contacts, as the form for enrollments does.
+struct Contacts;
+
+impl Step for Contacts {
+    fn id(&self) -> &'static str {
+        "test-contacts"
+    }
+
+    fn start<'a>(&'a self, _: &'a mut Turn) -> BoxFuture<'a, ik_core::Result<Move>> {
+        Box::pin(async {
+            Ok(ik_login::Page::new(Kind::Own("test-contacts"), "Who?").form(Vec::new(), Vec::new()).into())
+        })
+    }
+
+    fn answer<'a>(&'a self, turn: &'a mut Turn, form: &'a Params) -> BoxFuture<'a, ik_core::Result<Move>> {
+        Box::pin(async {
+            for name in ["email", PHONE] {
+                turn.set_note(name, form.get(name).unwrap_or_default());
+            }
+            Ok(Move::Pass)
+        })
+    }
+}
+
+/// Shows what an enrollment knows when all steps before are done.
+struct Ending;
+
+impl Step for Ending {
+    fn id(&self) -> &'static str {
+        "test-ending"
+    }
+
+    fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, ik_core::Result<Move>> {
+        Box::pin(async {
+            let names = ["Email verified", note::VERIFIED_CHANNEL, note::VERIFIED_DESTINATION];
+            let known = names.map(|name| turn.note::<String>(name));
+            let page = ik_login::Page::new(Kind::Own("test-ending"), "Done").text(json!(known).to_string());
+            Ok(page.form(Vec::new(), Vec::new()).into())
+        })
+    }
+
+    fn answer<'a>(&'a self, turn: &'a mut Turn, _: &'a Params) -> BoxFuture<'a, ik_core::Result<Move>> {
+        self.start(turn)
+    }
+}
+
+const STEPS: Extension = Extension {
+    name: "test",
+    login: ik_login::extend::Extension { steps: &[&Contacts, &Ending], ..ik_login::extend::Extension::NONE },
+    ..Extension::NONE
+};
+
+/// The contacts of somebody new, a code for each of these settings, and what is known then.
+pub fn enrollment(settings: &[Value]) -> Value {
+    let settings: Vec<_> =
+        settings.iter().map(|own| all([json!({"deferredUserAttribute": "true"}), own.clone()])).collect();
+    let codes = settings.iter().map(|own| (STEP, own));
+    let steps = std::iter::once(("test-contacts", &Value::Null)).chain(codes).chain([("test-ending", &Value::Null)]);
+    flow(&steps.collect::<Vec<_>>())
 }
 
 /// Actions that the realm knows, with whether everybody has to do them.
@@ -179,6 +254,7 @@ impl Site {
                 sequent_links::EXTENSION,
                 sequent_otp::EXTENSION,
                 FORM,
+                STEPS,
             ]);
         });
         let server =
@@ -188,6 +264,7 @@ impl Site {
             "messageOtp.auth.sentTo": "To your {0}, {1}",
             "messageOtp.sendCode.email.subject": "Code",
             "messageOtp.sendCode.email.textBody": "{1} counts for {2} minutes",
+            "messageOtp.sendCode.sms.text": "{1} counts for {2} minutes",
             "messageOtp.sendLink.email.subject": "Link",
             "messageOtp.sendLink.email.textBody": "{1} counts for {2} minutes",
         }});

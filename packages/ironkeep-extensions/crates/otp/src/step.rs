@@ -71,7 +71,7 @@ impl Step for MessageOtp {
             if !turn.is_required() && !is_set_up(turn, &settings).await? || !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
-            let mut challenge = Challenge::find(turn, STEP).await?;
+            let mut challenge = Challenge::find(turn, &settings.mark()).await?;
             if settings.is_link && is_opened(turn, &settings, &mut challenge).await? {
                 accept(turn, &settings, false).await?;
                 return Ok(Move::Pass);
@@ -89,7 +89,7 @@ impl Step for MessageOtp {
             if !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
-            let mut challenge = Challenge::find(turn, STEP).await?;
+            let mut challenge = Challenge::find(turn, &settings.mark()).await?;
             if challenge.is_over(&settings) {
                 return Ok(show(turn, &settings, &challenge, None).into());
             }

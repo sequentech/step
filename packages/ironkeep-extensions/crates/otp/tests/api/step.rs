@@ -4,7 +4,7 @@
 
 //! The step of the login.
 
-use crate::support::{PHONE, Site, all, codes, other_than, person, with_code};
+use crate::support::{PHONE, Site, all, codes, enrollment, other_than, person, with_code};
 use serde_json::json;
 
 #[tokio::test]
@@ -49,6 +49,89 @@ async fn after_too_many_tries_the_right_code_does_not_help() {
         assert_eq!(late.kind(), "error", "{late:?}");
     }
     codes("+34600000001", 1).await;
+}
+
+const NUMBER: &str = "+34600000002";
+
+/// Somebody new who has given an address and a number. The first code goes to the address, the second one to both.
+async fn site_with_two_codes() -> Site {
+    let second = json!({"messageCourierAttribute": "BOTH", "max-code-attempts": "2"});
+    Site::new(enrollment(&[json!({"messageCourierAttribute": "EMAIL"}), second])).await
+}
+
+#[tokio::test]
+async fn each_step_of_an_enrollment_sends_its_own_code() {
+    let site = site_with_two_codes().await;
+    let mut browser = site.browser();
+    let form = browser.start().await;
+    let first = browser.answer(&form, &[("email", "flo@x.test"), (PHONE, NUMBER)]).await;
+    let code = codes("flo@x.test", 1).await.remove(0);
+    codes(NUMBER, 0).await;
+    let second = browser.answer(&first, &[("code", &code)]).await;
+    assert!(second.kind() == "code" && second.error().is_empty(), "{second:?}");
+    let own = codes(NUMBER, 1).await.remove(0);
+    assert_eq!(codes("flo@x.test", 2).await[1], own);
+    if own != code {
+        // Each step only knows its own.
+        for (page, code) in [(&second, &code), (&first, &own)] {
+            let refused = browser.answer(page, &[("code", code)]).await;
+            assert!(refused.kind() == "code" && !refused.error().is_empty(), "{refused:?}");
+        }
+    }
+    let done = browser.answer(&second, &[("code", &own)]).await;
+    assert_eq!(done.kind(), "test-ending", "{done:?}");
+}
+
+#[tokio::test]
+async fn going_back_and_forth_gives_neither_more_messages_nor_more_tries() {
+    let site = site_with_two_codes().await;
+    let mut browser = site.browser();
+    let form = browser.start().await;
+    let contacts = [("email", "flo@x.test"), (PHONE, NUMBER)];
+    let first = browser.answer(&form, &contacts).await;
+    let code = codes("flo@x.test", 1).await.remove(0);
+    let second = browser.answer(&first, &[("code", &code)]).await;
+    let own = codes(NUMBER, 1).await.remove(0);
+    // Links to earlier pages still work, but not the code that was right, and nothing leaves before its time.
+    for _ in 0..3 {
+        browser.answer(&form, &[("email", "flo@x.test"), (PHONE, "+34600000009")]).await;
+        browser.answer(&form, &contacts).await;
+        for (page, answer) in [(&first, ("code", code.as_str())), (&first, ("resend", "true"))] {
+            let page = browser.answer(page, &[answer]).await;
+            assert_eq!(page.kind(), "code", "{page:?}");
+        }
+        browser.answer(&second, &[("resend", "true")]).await;
+        browser.answer(&second, &[("back", "true")]).await;
+    }
+    codes("flo@x.test", 2).await;
+    codes(NUMBER, 1).await;
+    codes("+34600000009", 0).await;
+    let page = browser.answer(&second, &[("code", other_than(&own))]).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    // After a minute the first step sends another code. The second one goes on where it was.
+    site.clock.advance(61);
+    browser.answer(&first, &[("resend", "true")]).await;
+    let code = codes("flo@x.test", 3).await.remove(2);
+    let page = browser.answer(&first, &[("code", &code)]).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    codes(NUMBER, 1).await;
+    let page = browser.answer(&page, &[("code", other_than(&own))]).await;
+    assert_eq!(page.kind(), "error", "{page:?}");
+    let late = browser.answer(&second, &[("code", &own)]).await;
+    assert_eq!(late.kind(), "error", "{late:?}");
+    codes("flo@x.test", 3).await;
+}
+
+/// What a code has proven goes to the steps behind it. Only the channel that somebody has chosen is one to keep.
+#[tokio::test]
+async fn a_step_that_says_itself_where_codes_go_records_no_channel() {
+    let site = Site::new(enrollment(&[json!({"messageCourierAttribute": "EMAIL"})])).await;
+    let mut browser = site.browser();
+    let form = browser.start().await;
+    let page = browser.answer(&form, &[("email", "gus@x.test")]).await;
+    let code = codes("gus@x.test", 1).await.remove(0);
+    let done = browser.answer(&page, &[("code", &code)]).await;
+    assert_eq!(done.page["text"], r#"["true",null,null]"#, "{done:?}");
 }
 
 #[tokio::test]

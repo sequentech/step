@@ -6,6 +6,7 @@
 
 use ironkeep::{
     ik_core::{Realm, flow::Requirement},
+    ik_crypto::{digest, encoding::hex},
     ik_login::Turn,
 };
 use std::time::Duration;
@@ -74,6 +75,12 @@ impl Settings {
     /// Of the step whose turn it is.
     pub fn of(turn: &Turn) -> Self {
         Self::read(|name| turn.setting(name))
+    }
+
+    /// Tells the steps of a flow that ask for codes from each other. Each has messages and wrong codes of its own: the
+    /// second one sends at once, and whoever goes back to the first finds there what was sent and tried before.
+    pub(crate) fn mark(&self) -> String {
+        format!("{STEP} {}", hex(digest::sha256(format!("{self:?}"))))
     }
 
     /// Of the first such step of the realm that is switched on, for what sends codes without being that step.
