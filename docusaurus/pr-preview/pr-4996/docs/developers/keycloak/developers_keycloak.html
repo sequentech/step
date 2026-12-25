@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Keycloak development | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/keycloak/developers_keycloak"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Keycloak development | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/keycloak/developers_keycloak"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/keycloak/developers_keycloak" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/keycloak/developers_keycloak" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Keycloak development","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/keycloak/developers_keycloak"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.a8ca3c68.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.f583ee6f.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/main.65855b30.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -297,8 +297,15 @@ through the normal trustee workflow. Service-account client authentication keeps
 its configured client secrets and roles. The development stack imports the template
 as it is, so its <code>admin</code> also starts without a password; <code>step-dev scenario</code> and the
 backend journeys set the one in <code>ADMIN_PORTAL_TEST_PASSWORD</code>.</p>
+<p>The template&#x27;s <code>api-user</code> is disabled: it belongs to the admin group and nothing
+signs in with it. Enable it only after giving it a password of its own.</p>
 <p>The remote deployment configuration script also removes user credentials from its
-prepared realm JSON while continuing to generate client secrets. Updating templates
+prepared realm JSON while continuing to generate client secrets. It also generates
+<code>TRUSTEE1_PASSWORD</code> and <code>TRUSTEE2_PASSWORD</code>, and the air-gap bundle&#x27;s <code>up</code>
+generates <code>TRUSTEE1_PASSWORD</code> to <code>TRUSTEE3_PASSWORD</code> on its first run. The
+unattended trustee runners sign in with these values, so set each one as the
+matching trustee account&#x27;s password during its first login. Never set a trustee&#x27;s
+password to its username. Updating templates
 or configuration files does not rotate existing deployed accounts. For existing
 realms, replace passwords for the seeded human accounts or disable unused accounts,
 terminate their sessions and inspect their login events. Coordinate changes with
