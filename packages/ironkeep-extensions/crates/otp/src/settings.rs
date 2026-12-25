@@ -87,7 +87,7 @@ impl Settings {
 
     /// What is not there, or makes no sense, has the value that a new step gets.
     pub fn read<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Self {
-        let get = |name: &str| get(name).map(str::trim);
+        let get = |name: &str| get(name).map(str::trim).filter(|value| !value.is_empty());
         let is_on = |name: &str| get(name).is_some_and(|value| value.eq_ignore_ascii_case("true"));
         let number = |name: &str, usual: u32, most: u32| {
             get(name).and_then(|text| text.parse::<u32>().ok()).unwrap_or(usual).min(most)
@@ -113,7 +113,8 @@ impl Settings {
             tries: if tries == 0 { 5 } else { tries.into() },
             // Who enrolls has typed the contact just now.
             disclosure: if is_deferred || is_named { Disclosure::Named } else { Disclosure::Neutral },
-            test_code: get(key::TEST_CODE).or(Some("123456")).filter(|_| is_on(key::TEST_MODE)).map(str::to_owned),
+            // It has to be written down: what the console proposes is no code of a realm that has none.
+            test_code: get(key::TEST_CODE).filter(|_| is_on(key::TEST_MODE)).map(str::to_owned),
             reuse: Some(number(key::REUSE, 1, u32::MAX)).filter(|most| *most > 0).map(Into::into),
             countries: get(key::COUNTRIES)
                 .unwrap_or_default()
@@ -169,6 +170,18 @@ mod tests {
         assert_eq!(with(&[(key::COUNTRIES, "+34##+63")]).countries, ["+34", "+63"]);
         assert_eq!(with(&[(key::TEST_CODE, "111111")]).test_code, None, "only in test mode");
         assert_eq!(with(&[(key::TEST_MODE, "true"), (key::TEST_CODE, "111111")]).test_code.as_deref(), Some("111111"));
+        assert_eq!(with(&[(key::TEST_MODE, "true")]).test_code, None);
+    }
+
+    #[test]
+    fn an_empty_setting_is_none() {
+        for empty in ["", " ", "\t"] {
+            let names = [key::TEST_CODE, key::COURIER, key::PHONE, key::SENDER, key::COUNTRIES];
+            let values = names.map(|name| (name, empty)).into_iter().chain([(key::TEST_MODE, "true")]);
+            let read = with(&values.collect::<Vec<_>>());
+            assert_eq!((read.test_code, read.courier, read.phone.as_str()), (None, Courier::Both, MOBILE_NUMBER));
+            assert!(read.sender == "Keycloak" && read.countries.is_empty(), "{empty:?}");
+        }
     }
 
     #[test]
