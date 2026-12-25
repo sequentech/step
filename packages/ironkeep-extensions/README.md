@@ -107,7 +107,7 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | `crates/recovery/src/expiry.rs` | `crates/recovery/src/expiry.rs`, `crates/recovery/tests/api/expiry.rs`, `crates/recovery/tests/api/sending.rs` |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | `crates/recovery/src/choose_user.rs` | `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
 | `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | `crates/recovery/src/temporary_password.rs` | `crates/recovery/src/temporary_password.rs`, `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
-| `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | `crates/otp/src/step.rs` | `crates/otp/tests/api/step.rs` |
+| `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | `crates/otp/src/step.rs`, `crates/otp/src/messenger.rs` | `crates/otp/tests/api/step.rs`, `crates/otp/tests/api/messenger.rs` |
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-direct` | `MultiAttributePasswordDirectGrantAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-form` | `MultiAttributePasswordAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
 | `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | `crates/recovery/src/reset_link.rs` | `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
@@ -214,6 +214,10 @@ And the same options, here as on the command line:
   count, whatever `timestamp-validation-enabled` says.
 - Whoever wants to change how they get their codes (`message-channel-ra`, `email-otp-ra`, `mobile-otp-ra`) in an application that
   they have logged in to before first proves again who they are, as far as the levels of the login flow go.
+- `message-otp-authenticator` sends codes by Messenger only where its page names the contact (`code-page-disclosure` is `NAMED`,
+  or somebody enrolls). On a neutral page whoever has Messenger gets no code. The page has a link to the chat and a button that
+  asks how far it got, but no QR code, and it does not ask by itself. `message-channel-ra` does not offer Messenger.
+- `code-progress-policy` counts the codes of a login only on pages that name the contact.
 - After a login with a temporary password from the page for forgotten passwords, people choose a password of their own.
 - A one-time link that is opened in another browser than the one that asked for it shows a page with the button "Continue" first.
 - [Logins with OpenID for Verifiable Presentations](../../docs/docusaurus/docs/07-developers/06-keycloak/oid4vp_testing_guide.md)
