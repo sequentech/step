@@ -170,13 +170,11 @@ async fn is_set_up(turn: &mut Turn, settings: &Settings) -> Result<bool> {
     Ok(settings.is_deferred || settings.auto_create || credential::has_one(turn).await?)
 }
 
-/// Whether an optional step asks: whoever is set up, and whoever has proven who they are and has no other second factor,
-/// but a contact. They are set up as soon as the code was right.
+/// Whether an optional step can send a code: to whoever is set up, and to whoever has proven who they are and has a contact.
+/// They are set up as soon as the code was right. If they have something that another alternative asks for, the flow begins
+/// with that one.
 async fn can_use(turn: &mut Turn, settings: &Settings) -> Result<bool> {
-    if is_set_up(turn, settings).await? {
-        return Ok(true);
-    }
-    Ok(turn.is_proven() && !targets(turn, settings).is_empty() && !credential::has_second_factor(turn).await?)
+    Ok(is_set_up(turn, settings).await? || turn.is_proven() && !targets(turn, settings).is_empty())
 }
 
 fn targets(turn: &Turn, settings: &Settings) -> Vec<Target> {

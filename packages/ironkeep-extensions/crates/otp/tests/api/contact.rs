@@ -58,6 +58,8 @@ async fn a_new_address_counts_once_its_code_came_back_and_the_old_one_hears_of_i
     let user = site.user("hal").await;
     assert_eq!((user.email.as_deref(), user.email_verified), (Some("new@x.test"), true));
     assert_eq!(user.attributes.0["sequent.read-only.message-channel"], ["EMAIL"]);
+    // From now on codes are something that Hal has set up.
+    assert_eq!(site.credentials("hal").await, ["password", "message-otp"]);
     assert_eq!(mails.next().await.to, "hal@x.test");
 }
 

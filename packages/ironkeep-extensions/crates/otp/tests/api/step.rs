@@ -301,13 +301,22 @@ async fn whoever_has_only_a_contact_gets_a_code_after_the_password() {
         {"type": "otp", "secretData": r#"{"value":"12345678901234567890"}"#,
          "credentialData": r#"{"subType":"totp","digits":6,"counter":0,"period":30,"algorithm":"HmacSHA1"}"#},
     ]});
-    let users = json!({"users": [person("joy", json!({})), person("kim", app)]});
+    // The flow has no step for this one.
+    let passkey = json!({"credentials": [
+        {"type": "password", "value": "pw"},
+        {"type": "webauthn-passwordless", "secretData": "{}", "credentialData": "{}"},
+    ]});
+    let users = json!({"users": [person("joy", json!({})), person("kim", app), person("lou", passkey)]});
     let flow = with_flow("auth-username-password-form", "REQUIRED", &CHOICE, &settings);
     let site = Site::new(all([flow, users.clone()])).await;
-    let (mut browser, page) = site.with_password("joy").await;
-    let code = codes("joy@x.test", 1).await.remove(0);
-    assert!(browser.answer(&page, &[("code", &code)]).await.is_in());
-    assert_eq!(site.credentials("joy").await, ["password", "message-otp"]);
+    for (name, credentials) in
+        [("joy", &["password", "message-otp"][..]), ("lou", &["password", "webauthn-passwordless", "message-otp"])]
+    {
+        let (mut browser, page) = site.with_password(name).await;
+        let code = codes(&format!("{name}@x.test"), 1).await.remove(0);
+        assert!(browser.answer(&page, &[("code", &code)]).await.is_in());
+        assert_eq!(site.credentials(name).await, credentials);
+    }
     // Whoever has an app is asked for that, as before.
     let (_, page) = site.with_password("kim").await;
     assert!(!page.is_in() && !page.names().contains(&"resend"), "{page:?}");

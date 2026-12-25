@@ -23,12 +23,6 @@ pub(crate) async fn has_one(turn: &mut Turn) -> Result<bool> {
     Ok(turn.credentials().await?.iter().any(|row| row.kind == TYPE))
 }
 
-/// Whether the user has set up something else than a password.
-pub(crate) async fn has_second_factor(turn: &mut Turn) -> Result<bool> {
-    let first = [credential::PASSWORD, credential::PASSWORD_HISTORY];
-    Ok(turn.credentials().await?.iter().any(|row| !first.contains(&row.kind.as_str())))
-}
-
 /// Gives the user one, unless there is one already.
 pub async fn ensure(turn: &mut Turn) -> Result<()> {
     let Some(user) = turn.user().map(|user| user.id.clone()) else { return Ok(()) };
