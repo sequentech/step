@@ -75,11 +75,21 @@ says so in a warning and tests nothing: run them yourself then.
 `server/tests/providers.rs` compares these tables with the Java factories, with the files that they name and with what the
 program registers. A provider that is new in `../keycloak-extensions` fails that test until it has a row here.
 Rows that say "Not finished yet." are not compared with what is registered: whoever finishes the module completes them.
+"None yet." instead of tests means that the code is there and that no test asks for this provider by its id.
 
 <!-- providers: compared with the code by server/tests/providers.rs -->
 
 | Module for Keycloak | What | Provider id | Java class | Here | Tests |
 |---|---|---|---|---|---|
+| `ivr-config-provider` | RealmResource | `ivr-config` | `IvrConfigResourceProviderFactory` | `crates/operations/src/ivr.rs` | `crates/operations/src/ivr.rs`, `crates/operations/tests/server.rs` |
+| `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | `crates/otp/src/step.rs` | `crates/otp/tests/api/step.rs` |
+| `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | `crates/otp/src/reset.rs` | None yet. |
+| `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | `crates/otp/src/reset.rs` | None yet. |
+| `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
+| `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | `crates/otp/src/actions.rs` | None yet. |
+| `message-otp-authenticator` | RequiredAction | `mfa-method-selector` | `MFAMethodSelector` | `crates/otp/src/selector.rs` | `crates/otp/tests/api/actions.rs` |
+| `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
+| `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | None yet. |
 
 Left out, and why:
 
@@ -107,17 +117,13 @@ Left out, and why:
 | `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | Not finished yet. |
 | `dummy-email-sender-provider` | EmailSender | `dummy` | `DummyEmailSenderProviderFactory` | Not finished yet. |
 | `idp-linking-authenticator` | Authenticator | `idp-linking-authenticator` | `CustomAttributeIdpLinkingAuthenticatorFactory` | Not finished yet. |
-| `ivr-config-provider` | RealmResource | `ivr-config` | `IvrConfigResourceProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | ActionTokenHandler | `otl-action-token` | `OTLActionTokenHandler` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-direct` | `MultiAttributePasswordDirectGrantAuthenticator` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-form` | `MultiAttributePasswordAuthenticator` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `sequent-trustee-runner-password` | `TrusteeRunnerPassword` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `smart-link` | `SmartLinkAuthenticatorFactory` | Not finished yet. |
 | `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | Not finished yet. |
@@ -125,13 +131,8 @@ Left out, and why:
 | `message-otp-authenticator` | MessageSender | `harvest` | `HarvestMessageSenderProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | Not finished yet. |
 | `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | Not finished yet. |
 | `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `mfa-method-selector` | `MFAMethodSelector` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | SmsSender | `aws` | `AwsSmsSenderProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | Not finished yet. |

@@ -24,12 +24,21 @@ type Provider = (String, String);
 /// Where a row of the tables says that a provider is.
 #[derive(Debug)]
 enum Place {
-    Here { code: Vec<String>, tests: Vec<String> },
-    LeftOut { why: String },
+    /// `tests` is `None` where the row admits that there are none.
+    Here {
+        code: Vec<String>,
+        tests: Option<Vec<String>>,
+    },
+    LeftOut {
+        why: String,
+    },
 }
 
 /// The reason of rows that nobody has completed yet. They may lag behind the code. All others have to be true.
 const UNFINISHED: &str = "Not finished yet.";
+
+/// What a row has in place of the files with the tests, as long as nobody has written any.
+const UNTESTED: &str = "None yet.";
 
 /// The rows whose first cell is a module and whose third is a provider id in backquotes.
 fn tables() -> BTreeMap<Provider, Place> {
@@ -43,7 +52,8 @@ fn tables() -> BTreeMap<Provider, Place> {
         let id = |cell: &str| cell.trim_matches('`').to_owned();
         let (provider, place) = match cells[..] {
             [_, what, name, _, code, tests] => {
-                ((what.to_owned(), id(name)), Place::Here { code: quoted(code), tests: quoted(tests) })
+                let tests = (tests != UNTESTED).then(|| quoted(tests));
+                ((what.to_owned(), id(name)), Place::Here { code: quoted(code), tests })
             }
             [_, what, name, _, why] => ((what.to_owned(), id(name)), Place::LeftOut { why: why.to_owned() }),
             _ => continue,
@@ -190,10 +200,10 @@ fn the_tables_are_true() {
                 if registered == Some(false) {
                     wrong.insert(format!("{what} {id}: the program does not register it"));
                 }
-                if code.is_empty() || tests.is_empty() {
+                if code.is_empty() || tests.as_ref().is_some_and(Vec::is_empty) {
                     wrong.insert(format!("{what} {id}: the row names no file with the code or none with its tests"));
                 }
-                for file in code.iter().chain(&tests) {
+                for file in code.iter().chain(tests.iter().flatten()) {
                     if !workspace().join(file).exists() {
                         wrong.insert(format!("{what} {id}: there is no {file}"));
                     }
