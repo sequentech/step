@@ -24,7 +24,7 @@ pub(crate) async fn has_one(turn: &mut Turn) -> Result<bool> {
 }
 
 /// Gives the user one, unless there is one already.
-pub(crate) async fn ensure(turn: &mut Turn) -> Result<()> {
+pub async fn ensure(turn: &mut Turn) -> Result<()> {
     let Some(user) = turn.user().map(|user| user.id.clone()) else { return Ok(()) };
     // Two answers at the same time make one credential.
     let tx = turn.web.store.begin().await?;

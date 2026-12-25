@@ -7,9 +7,12 @@
 mod accounts;
 mod claims;
 mod conditions;
+mod manual;
 mod security_question;
 mod settings;
 mod x509;
+
+pub use manual::Platform;
 
 use ironkeep::{Extension, ik_core, ik_login};
 
@@ -29,6 +32,7 @@ pub const EXTENSION: Extension = Extension {
             &accounts::RemoveAttribute,
             &accounts::RequirePasskey,
             &accounts::Register,
+            &manual::Config,
             &security_question::Question,
             &x509::Classifier,
             &x509::Resolution,
@@ -40,7 +44,9 @@ pub const EXTENSION: Extension = Extension {
             &conditions::EmailVerified,
         ],
         actions: &[&security_question::QuestionAction],
+        links: &[&manual::Link],
         ..ik_login::extend::Extension::NONE
     },
+    routes: Some(manual::router),
     ..Extension::NONE
 };

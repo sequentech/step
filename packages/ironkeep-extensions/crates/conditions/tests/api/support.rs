@@ -17,14 +17,17 @@ use std::{collections::BTreeMap, ops::Deref, sync::Arc};
 /// Where the application is.
 const APP: &str = "http://app.test/cb";
 
-/// The realm `r` with the user `ada`, whose password is `pw`.
-pub struct Site(TestServer);
+/// A realm, `r` if nobody says something else, with the user `ada`, whose password is `pw`.
+pub struct Site {
+    server: TestServer,
+    name: String,
+}
 
 impl Deref for Site {
     type Target = TestServer;
 
     fn deref(&self) -> &TestServer {
-        &self.0
+        &self.server
     }
 }
 
@@ -81,9 +84,17 @@ impl Site {
     pub async fn new(rows: &Value, user: Value, realm: Value) -> Self {
         // Whichever test comes first does it for all.
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| ironkeep::install(vec![sequent_conditions::EXTENSION]));
+        ONCE.call_once(|| {
+            ironkeep::install(vec![
+                sequent_messaging::EXTENSION,
+                sequent_otp::EXTENSION,
+                sequent_links::EXTENSION,
+                sequent_conditions::EXTENSION,
+            ]);
+        });
+        let modules = sequent_conditions::EXTENSION.routes.map(|routes| routes()).unwrap_or_default();
         let logins = ik_login::router(Protocols::new(&[ik_oidc::protocol()]));
-        let server = TestServer::new(ik_oidc::router().merge(logins)).await;
+        let server = TestServer::new(ik_oidc::router().merge(logins).merge(modules)).await;
         let mut ada = json!({
             "username": "ada", "enabled": true, "email": "ada@x.test", "firstName": "Ada", "lastName": "Test",
             "credentials": [{"type": "password", "value": "pw"}],
@@ -96,12 +107,13 @@ impl Site {
         });
         join(&mut all, flow(rows));
         join(&mut all, realm);
+        let name = all["realm"].as_str().unwrap().to_owned();
         server.create(all).await;
-        Self(server)
+        Self { server, name }
     }
 
     pub async fn realm(&self) -> Arc<Realm> {
-        self.load("r").await
+        self.load(&self.name).await
     }
 
     pub async fn ada(&self) -> UserRow {
@@ -176,7 +188,7 @@ impl Shown {
 
 impl Browser<'_> {
     pub async fn start(&mut self, client: &str) -> Shown {
-        self.start_in("r", client).await
+        self.start_in(&self.site.name, client).await
     }
 
     /// The same in a realm with another name.
@@ -184,6 +196,11 @@ impl Browser<'_> {
         let query = format!("client_id={client}&response_type=code&scope=openid&redirect_uri={APP}");
         let address = self.site.at(&format!("/realms/{realm}/protocol/openid-connect/auth?{query}"));
         self.follow(self.site.http.get(&address), &address).await
+    }
+
+    /// Opens an address, such as that of a link.
+    pub async fn open(&mut self, address: &str) -> Shown {
+        self.follow(self.site.http.get(address), address).await
     }
 
     pub async fn answer(&mut self, shown: &Shown, fields: &[(&str, &str)]) -> Shown {

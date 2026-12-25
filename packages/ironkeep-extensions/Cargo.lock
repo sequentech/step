@@ -2732,12 +2732,16 @@ dependencies = [
  "regex",
  "reqwest",
  "sequent-common",
+ "sequent-links",
+ "sequent-messaging",
+ "sequent-otp",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
  "tracing",
  "unicode-normalization",
+ "url",
  "x509-parser",
 ]
 

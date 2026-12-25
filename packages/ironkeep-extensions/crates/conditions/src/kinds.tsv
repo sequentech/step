@@ -14,6 +14,10 @@ Authenticator	conditional-email-verified	negate	boolean	false
 Authenticator	conditional-user-attr				Condition - Has User Attribute	REQUIRED|DISABLED
 Authenticator	conditional-user-attr	userAttribute	String			
 Authenticator	conditional-user-attr	negate	boolean	false		
+Authenticator	manual-verification-config				Manual Verification Config	REQUIRED|DISABLED
+Authenticator	manual-verification-config	telUserAttribute	String	sequent.read-only.mobile-number		
+Authenticator	manual-verification-config	auto-2fa	boolean	false		
+Authenticator	manual-verification-config	messageCourierAttribute	List	NONE		BOTH|SMS|EMAIL|NONE|CHOSEN
 Authenticator	redirect-to-register				Redirect to Registration	REQUIRED|DISABLED
 Authenticator	remove-user-attribute				User Attribute - remove	REQUIRED|DISABLED
 Authenticator	remove-user-attribute	userAttribute	String			

@@ -114,7 +114,7 @@ impl LinkKind for Bridge {
 }
 
 /// Begins a login for the application of the link, as if that had asked for it.
-async fn begin(turn: &mut Turn, claims: &Claims) -> Result<Option<Move>> {
+pub async fn begin(turn: &mut Turn, claims: &Claims) -> Result<Option<Move>> {
     let address = claims.redirect_uri.clone().or_else(|| home(turn));
     let mut params = vec![("response_type", "code")];
     params.extend(address.as_deref().map(|address| ("redirect_uri", address)));

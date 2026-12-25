@@ -15,6 +15,10 @@ workspace = true
 [dependencies]
 ironkeep.workspace = true
 sequent-common.workspace = true
+sequent-links.workspace = true
+sequent-messaging.workspace = true
+sequent-otp.workspace = true
+axum.workspace = true
 futures-util.workspace = true
 http.workspace = true
 regex.workspace = true
@@ -24,11 +28,11 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
+url.workspace = true
 # Ironkeep reads certificates with it too, but tells nothing of their policies, addresses and types of text.
 x509-parser = "0.18"
 
 [dev-dependencies]
-axum.workspace = true
 base64.workspace = true
 ik-testkit.workspace = true
 # Makes the certificates of an authority and of those that it vouches for.

@@ -8,5 +8,6 @@
 
 mod claims;
 mod flows;
+mod manual;
 mod support;
 mod x509;

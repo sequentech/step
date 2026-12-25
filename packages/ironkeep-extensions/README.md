@@ -82,16 +82,19 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | Module for Keycloak | What | Provider id | Java class | Here | Tests |
 |---|---|---|---|---|---|
 | `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | `crates/messaging/src/aws/ses.rs` | None yet. |
+| `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs`, `crates/conditions/tests/api/manual.rs` |
 | `conditional-authenticators` | Authenticator | `add-user-attribute` | `AddUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `conditional-auth-note` | `ConditionalAuthNoteAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs`, `crates/conditions/tests/api/x509.rs` |
 | `conditional-authenticators` | Authenticator | `conditional-client` | `ConditionalClientAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/support.rs`, `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `conditional-email-verified` | `ConditionalEmailVerified` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `conditional-user-attr` | `ConditionalHasUserAttributeAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs` |
+| `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | `crates/conditions/src/manual.rs` | `crates/conditions/tests/api/manual.rs` |
 | `conditional-authenticators` | Authenticator | `redirect-to-register` | `RedirectToRegisterAuthenticator` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `remove-user-attribute` | `RemoveUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `require-passkey-registration` | `RequirePasskeyRegistration` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `x509-cert-classifier` | `X509CertClassifierAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
 | `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs`, `server/tests/certificates.rs` |
+| `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | `crates/conditions/src/manual/endpoint.rs`, `crates/conditions/src/manual/staff.rs`, `crates/conditions/src/manual/address.rs`, `crates/conditions/src/manual/platform.rs` | `crates/conditions/src/manual/address.rs`, `crates/conditions/src/manual/platform.rs`, `crates/conditions/tests/api/manual.rs` |
 | `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | `crates/operations/src/listener.rs` | `crates/operations/src/listener.rs` |
 | `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
 | `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
@@ -130,12 +133,9 @@ Left out, and why:
 | Module for Keycloak | What | Provider id | Java class | Why |
 |---|---|---|---|---|
 | `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | Not finished yet. |
-| `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | Not finished yet. |
-| `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/src/claims/platform.rs` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/tests/api/claims.rs` |
 | `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
 | `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | `crates/operations/src/trust.rs` | `crates/operations/src/trust.rs` |
-| `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | Not finished yet. |
