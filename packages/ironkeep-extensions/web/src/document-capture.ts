@@ -110,7 +110,7 @@ class Capture {
     constructor(
         private readonly host: HTMLElement,
         private readonly data: DocumentCaptureData,
-        signal: AbortSignal,
+        private readonly signal: AbortSignal,
         private readonly answer: (values: Values) => void
     ) {
         this.say = textsOf(data.texts)
@@ -125,19 +125,22 @@ class Capture {
         // anything.
         if (event.type === "done" && this.state.stage === CaptureStage.Face && verdict) {
             this.confirming = true
+            // The token says enough: no cookies.
+            const ask = (url: string, init: RequestInit) =>
+                fetch(url, {...init, credentials: "omit"})
             this.draw()
-            void askFaceVerdict((url, init) => fetch(url, init), verdict.url, verdict.token).then(
-                (passed) => {
-                    this.confirming = false
-                    this.change({type: passed === false ? "faceFailed" : "done"})
-                }
-            )
+            void askFaceVerdict(ask, verdict.url, verdict.token).then((passed) => {
+                this.confirming = false
+                this.change({type: passed === false ? "faceFailed" : "done"})
+            })
             return
         }
         this.change(event)
     }
 
     private change(event: CaptureEvent) {
+        // Something that took its time may end after the page has gone on.
+        if (this.signal.aborted) return
         this.state = captureReducer(this.state, event)
         this.draw()
     }

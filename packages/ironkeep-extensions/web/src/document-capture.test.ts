@@ -244,8 +244,20 @@ describe("the photo of the person with the document", () => {
         expect(answers[0]).toMatchObject({action: "capture"})
         expect(asked).toHaveBeenCalledExactlyOnceWith(
             "/result",
-            expect.objectContaining({headers: {[TOKEN_HEADER]: "other"}})
+            expect.objectContaining({headers: {[TOKEN_HEADER]: "other"}, credentials: "omit"})
         )
+    })
+
+    test("is not waited for by a page that is gone", async () => {
+        let reply = (_: Response) => {}
+        vi.spyOn(window, "fetch").mockReturnValue(new Promise((resolve) => (reply = resolve)))
+        const {element, answers, heading} = await reachPhoto({livenessResult})
+        await heading("scanovateCheckingTitle")
+        element.remove()
+        reply(Response.json({result: "failed"}))
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(answers).toEqual([])
+        expect(element.childElementCount).toBe(0)
     })
 
     test("comes after another try with the face on an iPad, or a start on a phone", async () => {

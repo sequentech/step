@@ -1434,6 +1434,7 @@ var lu = {
 }, td = class {
 	host;
 	data;
+	signal;
 	answer;
 	state;
 	desktopSite = ai();
@@ -1446,7 +1447,7 @@ var lu = {
 	step = new AbortController();
 	service;
 	constructor(e, t, n, r) {
-		this.host = e, this.data = t, this.answer = r, this.say = sc(t.texts), this.state = ir(t.holding !== void 0, ur()), this.seen = {
+		this.host = e, this.data = t, this.signal = n, this.answer = r, this.say = sc(t.texts), this.state = ir(t.holding !== void 0, ur()), this.seen = {
 			facing: ol(t),
 			document: null,
 			face: null
@@ -1454,12 +1455,15 @@ var lu = {
 	}
 	dispatch = (t) => {
 		let n = this.data.holding?.livenessResult;
-		t.type === "done" && this.state.stage === e.Face && n ? (this.confirming = !0, this.draw(), cr((e, t) => fetch(e, t), n.url, n.token).then((e) => {
+		t.type === "done" && this.state.stage === e.Face && n ? (this.confirming = !0, this.draw(), cr((e, t) => fetch(e, {
+			...t,
+			credentials: "omit"
+		}), n.url, n.token).then((e) => {
 			this.confirming = !1, this.change({ type: e === !1 ? "faceFailed" : "done" });
 		})) : this.change(t);
 	};
 	change(e) {
-		this.state = or(this.state, e), this.draw();
+		this.signal.aborted || (this.state = or(this.state, e), this.draw());
 	}
 	draw() {
 		let { stage: t, problem: n, attempt: r } = this.state;

@@ -30,8 +30,9 @@ Page::new(..).widget("sequent-otp-input", "otp/web/otp-input.js", json!({"code":
   in the language of the page. Places for what only the browser knows stay as they are: `{0}`.
 - The element sends a `CustomEvent` named `answer`, whose `detail` has names with their values. The page sends its form
   with them. They are strings, and the server has to check them like everything else that a browser sends.
-- `covers` lists the names of the form's fields and buttons that the element takes over. The form has to have all of
-  them, for people without scripts.
+- `covers` lists the names of the form's fields and buttons that the element has itself. The form has to have all of them,
+  for people without scripts. A page that knows `covers` leaves them out as soon as the element is there. One that does not
+  shows both.
 - Elements draw into the page itself, without a shadow root, and take the look from its `--ik-*` variables. All their
   rules are in the layer `sequent`, so that the look of a realm wins.
 
