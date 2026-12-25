@@ -4,7 +4,7 @@
 
 //! Where an account gets its messages.
 
-use crate::channel::Channel;
+use crate::{channel::Channel, destination::normalize_number};
 use ironkeep::{ik_model::Map, ik_store::UserRow};
 use sequent_common::names::user;
 use std::collections::BTreeSet;
@@ -41,7 +41,9 @@ impl std::fmt::Debug for VoterChannel {
 
 impl VoterChannel {
     pub fn new(channel: Channel, destination: impl Into<String>, source: Source) -> Self {
-        Self { channel, destination: destination.into(), page: None, source }
+        let destination = destination.into();
+        let destination = if channel.has_number() { normalize_number(&destination) } else { destination };
+        Self { channel, destination, page: None, source }
     }
 
     pub fn messenger(id: impl Into<String>, page: impl Into<String>, source: Source) -> Self {
@@ -185,6 +187,8 @@ mod tests {
             (Some(""), "mobile-number=+5", Some((Sms, "+5", Legacy))),
             (None, "message-channel=FAX;mobile-number=+5", Some((Sms, "+5", Legacy))),
             (None, "mobile-number=", None),
+            // One number, however it was written.
+            (None, "message-channel=VIBER;message-number=+34 (600) 123-456", Some((Viber, "+34600123456", Recorded))),
         ];
         for (email, text, expected) in cases {
             let found = VoterChannel::resolve(email, &attributes(text));

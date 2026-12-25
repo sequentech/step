@@ -20,6 +20,7 @@ use ironkeep::{
     ik_store::UserRow,
     ik_web::Params,
 };
+use sequent_messaging::destination::normalize_number;
 
 /// The field with the new number or address, and the button that leads back to it.
 const CONTACT: &str = "contact";
@@ -107,7 +108,7 @@ fn read_contact(channel: &Channel, typed: &str) -> Option<String> {
         return is_whole.then(|| typed.to_lowercase());
     }
     let is_number = typed.chars().all(|c| c.is_ascii_digit() || "+-() .".contains(c));
-    (is_number && typed.chars().any(|c| c.is_ascii_digit())).then(|| typed.to_owned())
+    (is_number && typed.chars().any(|c| c.is_ascii_digit())).then(|| normalize_number(typed))
 }
 
 impl NewContact {
@@ -404,6 +405,7 @@ mod tests {
             (Channel::Email, "ada@x", None),
             (Channel::Email, "ada lovelace@x.test", None),
             (Channel::Sms, " +34600123456 ", Some("+34600123456")),
+            (Channel::Sms, "+34 (600) 12.34-56", Some("+34600123456")),
             (Channel::Sms, "ada@x.test", None),
             (Channel::Sms, "+", None),
             (Channel::Sms, "  ", None),

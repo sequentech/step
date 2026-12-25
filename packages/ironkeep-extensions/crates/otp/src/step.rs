@@ -30,7 +30,7 @@ use ironkeep::{
 };
 use sequent_common::names::note;
 use sequent_links::one_time::{self, Standing};
-use sequent_messaging::contacts::holders;
+use sequent_messaging::{contacts::holders, destination::normalize_number};
 
 /// Errors of events.
 pub(crate) const INVALID: &str = "invalid otp Code";
@@ -340,6 +340,10 @@ async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<(
         // A code that went to a telephone too does not prove who reads the mails.
         if !targets.is_empty() && targets.iter().all(Target::is_mail) {
             turn.set_note(EMAIL_VERIFIED, "true");
+        }
+        // The account gets the number as others will be compared with it.
+        if let Some(number) = turn.note::<String>(&settings.phone) {
+            turn.set_note(&settings.phone, normalize_number(&number));
         }
         // The account that comes out of the enrollment gets this channel. The code of the test mode proves nothing.
         if let [Target { channel: Channel::Chosen(channel), to }] = targets.as_slice()

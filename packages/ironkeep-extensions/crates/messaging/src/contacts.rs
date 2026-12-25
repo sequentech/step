@@ -6,6 +6,7 @@
 
 use crate::{
     channel::Channel,
+    destination::normalize_number,
     voter::{Source, VoterChannel},
 };
 use ironkeep::{
@@ -135,7 +136,7 @@ pub async fn holders(
     contact: &str,
     mobile: &str,
 ) -> Result<BTreeSet<String>> {
-    let contact = contact.trim();
+    let contact = if channel.has_number() { normalize_number(contact) } else { contact.trim().to_owned() };
     // The database could not even ask for a text with a zero in it.
     if contact.is_empty() || contact.contains('\0') {
         return Ok(BTreeSet::new());
@@ -151,7 +152,7 @@ pub async fn holders(
     };
     let mut holders = BTreeSet::new();
     for name in attributes.iter().filter(|name| !name.trim().is_empty()) {
-        let filter = UserFilter { attributes: vec![((*name).to_owned(), contact.to_owned())], ..UserFilter::default() };
+        let filter = UserFilter { attributes: vec![((*name).to_owned(), contact.clone())], ..UserFilter::default() };
         let most = i64::try_from(MOST_HOLDERS).unwrap_or(i64::MAX);
         let users = conn.users(&realm.id, &filter, Page { first: 0, max: Some(most) }).await?;
         holders.extend(users.into_iter().map(|user| user.id));

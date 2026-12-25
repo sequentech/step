@@ -7,11 +7,12 @@
 use futures_util::future::BoxFuture;
 use ik_testkit::TestServer;
 use ironkeep::{
-    ik_core::Realm,
-    ik_login::{self, Protocols},
+    Extension,
+    ik_core::{Error, Realm},
+    ik_login::{self, Move, Protocols, Turn, extend::Step},
     ik_oidc,
     ik_store::{EventFilter, Page, UserRow},
-    ik_web::Web,
+    ik_web::{Params, Web},
 };
 use sequent_messaging::{Post, codes::Refusal};
 use sequent_otp::send::{Message, NotSent, Sender, Sent, Target, install_sender};
@@ -76,6 +77,46 @@ pub fn other_than(code: &str) -> &'static str {
     if code == "000000" { "111111" } else { "000000" }
 }
 
+/// Stands for the form of an enrollment, and for the end of it: writes the notes that its setting says, and keeps the number
+/// that is there then.
+struct Form;
+
+/// The step [`Form`].
+pub const FORM_STEP: &str = "test-form";
+static NUMBER: Mutex<Option<String>> = Mutex::new(None);
+
+const FORM: Extension = Extension {
+    name: "test-form",
+    login: ik_login::extend::Extension { steps: &[&Form], ..ik_login::extend::Extension::NONE },
+    ..Extension::NONE
+};
+
+impl Step for Form {
+    fn id(&self) -> &'static str {
+        FORM_STEP
+    }
+
+    fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move, Error>> {
+        Box::pin(async {
+            let notes: BTreeMap<String, String> = serde_json::from_str(turn.setting("notes").unwrap_or("{}")).unwrap();
+            for (name, value) in notes {
+                turn.set_note(&name, value);
+            }
+            *NUMBER.lock().unwrap() = turn.note(PHONE);
+            Ok(Move::Pass)
+        })
+    }
+
+    fn answer<'a>(&'a self, turn: &'a mut Turn, _: &'a Params) -> BoxFuture<'a, Result<Move, Error>> {
+        self.start(turn)
+    }
+}
+
+/// The number that the last [`Form`] has seen.
+pub fn number_of_form() -> Option<String> {
+    NUMBER.lock().unwrap().clone()
+}
+
 /// The realm `r`.
 pub struct Site(TestServer);
 
@@ -133,7 +174,12 @@ impl Site {
         // Whichever test comes first does it for all.
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            ironkeep::install(vec![sequent_messaging::EXTENSION, sequent_links::EXTENSION, sequent_otp::EXTENSION]);
+            ironkeep::install(vec![
+                sequent_messaging::EXTENSION,
+                sequent_links::EXTENSION,
+                sequent_otp::EXTENSION,
+                FORM,
+            ]);
         });
         let server =
             TestServer::new(ik_oidc::router().merge(ik_login::router(Protocols::new(&[ik_oidc::protocol()])))).await;

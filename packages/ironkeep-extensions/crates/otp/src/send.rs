@@ -223,7 +223,8 @@ pub(crate) fn contacts(courier: Courier, phone: Option<&str>, email: Option<&str
         let to = to.map(str::trim).filter(|to| !to.is_empty())?.to_owned();
         Some(Target { channel, to })
     };
-    let sms = target(Channel::Sms, phone).filter(|_| courier.has_sms());
+    let phone = phone.map(destination::normalize_number);
+    let sms = target(Channel::Sms, phone.as_deref()).filter(|_| courier.has_sms());
     let mail = target(Channel::Email, email).filter(|_| courier.has_mail());
     sms.into_iter().chain(mail).collect()
 }

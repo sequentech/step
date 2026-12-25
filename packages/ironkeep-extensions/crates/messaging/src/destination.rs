@@ -32,6 +32,12 @@ pub fn is_number(text: &str) -> bool {
     (7..=15).contains(&digits.len()) && !digits.starts_with('0') && are_digits(digits)
 }
 
+/// A number without what people write between its digits. The platform stores and compares numbers like this: one phone
+/// is one contact, however somebody writes it.
+pub fn normalize_number(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '-' | '(' | ')' | '.')).collect()
+}
+
 /// A mail address as the platform stores them, in lower case. None if it is not one.
 pub fn normalize_mail(text: &str) -> Option<String> {
     let mail = text.trim().to_lowercase();
@@ -72,7 +78,7 @@ fn mask_mail(mail: &str) -> Option<String> {
 }
 
 fn mask_number(number: &str) -> Option<String> {
-    let compact: String = number.chars().filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '.')).collect();
+    let compact = normalize_number(number);
     let digits = compact.strip_prefix('+')?;
     if !(8..=15).contains(&digits.len()) || !are_digits(digits) {
         return None;

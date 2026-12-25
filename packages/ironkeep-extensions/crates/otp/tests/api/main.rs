@@ -8,6 +8,7 @@
 
 mod actions;
 mod contact;
+mod enroll;
 mod link;
 mod mail;
 mod step;
