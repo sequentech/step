@@ -15,7 +15,12 @@ use crate::{
     voter::VoterChannel,
 };
 use ironkeep::{
-    ik_core::{App, Realm, event::EventKind, mail::MailError, text::Texts},
+    ik_core::{
+        App, Realm,
+        event::EventKind,
+        mail::{Letter, MailError, Written},
+        text::Texts,
+    },
     ik_crypto::{digest::sha256, encoding::hex},
     ik_login::Turn,
     ik_store::UserRow,
@@ -151,7 +156,7 @@ pub async fn record(turn: &Turn, kind: EventKind, sent: &[Sent]) {
 impl<'a> Post<'a> {
     /// With the senders of this server.
     pub fn new(app: &'a App, realm: &'a Realm, texts: &'a Texts) -> Self {
-        Self { app, realm, texts, messaging: Messaging::get() }
+        Self { app, realm, texts, messaging: Messaging::of(app) }
     }
 
     /// For a step or an action.
@@ -180,8 +185,9 @@ impl<'a> Post<'a> {
 
     /// Sends a mail from this server, through the carrier of the option or the mail server of the realm.
     pub async fn mail(&self, to: &str, mail: &Mail) -> Result<(), MailError> {
-        let _ = (to, mail, self.app);
-        Err(MailError::Internal("mails with own words are not sent yet".to_owned()))
+        let mut written = Written::new(mail.subject.as_str(), mail.body.clone());
+        written.plain = Some(mail.plain.clone());
+        self.app.send_mail(&Letter::to(self.realm, to, self.texts.locale(), written)).await
     }
 
     /// Sends a code. `user` is none for somebody who enrolls; `voter` is the account that the enrollment found.
@@ -394,6 +400,11 @@ fn filled(text: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        sender::Policy,
+        sms::{Outbox, Sms},
+    };
+    use ik_testkit::{MailOptions, TestApp, TestMail};
 
     #[test]
     fn events_get_no_contact() {
@@ -424,5 +435,41 @@ mod tests {
         ] {
             assert_eq!(is_safe_link(link), expected, "{link}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_code_goes_out_in_a_mail_with_the_words_of_the_realm() {
+        let mut mails = TestMail::with(MailOptions::default()).await;
+        let app = TestApp::trusting(mails.authority()).await;
+        let texts = json!({"en": {
+            "messageOtp.sendCode.email.subject": "Code of {0}",
+            "messageOtp.sendCode.email.htmlBody": "<p>Yours is <b>{1}</b> for {2} minutes</p>",
+            "messageOtp.sendCode.email.textBody": "Yours is {1} for {2} minutes",
+        }});
+        let realm = json!({
+            "realm": "tenant-acme-event-1", "displayName": "Acme <b>", "enabled": true,
+            "smtpServer": mails.settings(), "localizationTexts": texts,
+        });
+        app.create(realm).await;
+        let realm = app.load("tenant-acme-event-1").await;
+        let texts = realm.texts_for("en");
+        let messaging = Messaging { harvest: None, policy: Policy::KeycloakOnly, sms: Sms::Kept(Outbox::default()) };
+        let post = Post { app: &app, realm: &realm, texts: &texts, messaging: &messaging };
+        assert_eq!((post.tenant(), post.election_event()), (Some("acme"), Some("1")));
+
+        let code = Code { id: "1", secret: "123456", is_link: false, seconds: 300, until: 0 };
+        let courier = |courier, number| CodeTo::Courier { courier, email: Some("voter@example.org"), number };
+        let sent = post.send_code(None, None, courier(Courier::Both, Some("+34600111222")), code).await.unwrap();
+        let channels: Vec<_> = sent.sent.iter().map(|sent| sent.channel).collect();
+        assert_eq!((sent.state, channels), (State::Accepted, vec![Some(Channel::Sms), Some(Channel::Email)]));
+        let mail = mails.next().await;
+        assert_eq!((&*mail.to, &*mail.subject), ("voter@example.org", "Code of Acme <b>"));
+        assert_eq!(mail.text, "Yours is 123456 for 5 minutes\n");
+        assert!(mail.html.contains("<strong>123456</strong>"), "{}", mail.html);
+
+        // Nobody may believe that a code is on its way if it is not.
+        mails.refuse("550 no");
+        let refused = post.send_code(None, None, courier(Courier::Email, None), code).await;
+        assert!(matches!(refused, Err(NotSent::Mail(_))), "{refused:?}");
     }
 }

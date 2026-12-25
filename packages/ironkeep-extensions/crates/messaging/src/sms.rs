@@ -55,14 +55,14 @@ pub enum SmsError {
 
 impl Sms {
     pub(crate) fn read(
-        option: &impl Fn(&str, Option<&str>, &str) -> Option<String>,
+        option: &impl Fn(&str) -> Option<String>,
         environment: &impl Fn(&str) -> Option<String>,
     ) -> Self {
-        let provider = option("sms-sender", None, "provider").unwrap_or_default();
+        let provider = option("spi-sms-sender--provider").unwrap_or_default();
         match provider.trim() {
             "aws" => {
-                let setting =
-                    |names: [&str; 2]| names.into_iter().find_map(|name| option("sms-sender", Some("aws"), name));
+                let find = |name: &str| option(&format!("spi-sms-sender--aws--{name}"));
+                let setting = |names: [&str; 2]| names.into_iter().find_map(find);
                 Self::Aws(aws::sns::Sns {
                     sender_id: setting(["sender-id", "senderId"]),
                     origination_number: setting(["origination-number", "originationNumber"]),

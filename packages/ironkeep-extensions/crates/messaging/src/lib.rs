@@ -45,6 +45,7 @@ pub const EXTENSION: Extension = Extension {
     core: ik_core::extend::Extension {
         name: "messaging",
         kinds: include_str!("kinds.tsv"),
+        options: config::OPTIONS,
         carriers: &[&aws::ses::Ses, &carriers::Dummy],
         ..ik_core::extend::Extension::NONE
     },

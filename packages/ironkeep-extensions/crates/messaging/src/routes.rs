@@ -25,7 +25,7 @@ pub(crate) fn router() -> Router<Web> {
 /// Everybody may ask. Those who show their token get the channels of their own elections.
 async fn channels(InRealm { realm, call }: InRealm, web: axum::extract::State<Web>) -> Response {
     let found = match user(&web, &realm, &call).await {
-        Some(user) => change::for_user(&realm, Messaging::get().sender(&realm), &user),
+        Some(user) => change::for_user(&realm, Messaging::of(&web).sender(&realm), &user),
         None => change::for_event(&realm),
     };
     let names = |channels: Vec<Channel>| channels.into_iter().map(Channel::name).collect::<Vec<_>>();
