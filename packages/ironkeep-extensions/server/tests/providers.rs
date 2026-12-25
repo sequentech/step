@@ -147,7 +147,7 @@ fn is_registered(extensions: &[Extension], (what, id): &Provider) -> Option<bool
         let mut rows = extensions.iter().flat_map(|extension| extension.core.kinds.lines());
         rows.any(|row| {
             let mut cells = row.split('\t');
-            cells.next() == Some(group) && cells.next() == Some(id) && cells.next() == Some("")
+            cells.next() == Some(group) && cells.next() == Some(id)
         })
     };
     let logins = || extensions.iter().map(|extension| extension.login);
@@ -159,7 +159,8 @@ fn is_registered(extensions: &[Extension], (what, id): &Provider) -> Option<bool
                     || logins().any(|login| login.conditions.iter().any(|condition| condition.id() == id)))
         }
         "RequiredAction" => {
-            has_kind("RequiredAction") && logins().any(|login| login.actions.iter().any(|action| action.alias() == id))
+            // Only the settings of an action have rows among the kinds. The action itself has none.
+            logins().any(|login| login.actions.iter().any(|action| action.alias() == id))
         }
         "FormAction" => has_kind("FormAction") && logins().any(|login| login.parts.iter().any(|part| part.id() == id)),
         "ActionTokenHandler" => logins().any(|login| login.links.iter().any(|link| link.id() == id)),
@@ -243,7 +244,7 @@ fn whatever_is_registered_has_a_row() {
     for extension in sequent_ironkeep::extensions() {
         for row in extension.core.kinds.lines() {
             let cells: Vec<&str> = row.split('\t').collect();
-            let [group, id, "", ..] = cells[..] else { continue };
+            let [group, id, ..] = cells[..] else { continue };
             let what = group.split(' ').next().unwrap();
             if ["Authenticator", "RequiredAction", "FormAction", "ProtocolMapper"].contains(&what)
                 && !rows.contains_key(&(what.to_owned(), id.to_owned()))
