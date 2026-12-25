@@ -60,7 +60,7 @@ impl Action for Selector {
             let Some(user) = turn.user() else { return Ok(false) };
             let is_pending =
                 |alias: &&str| user.required_actions.iter().any(|own| own == alias) || turn.is_demanded(alias);
-            if SETUPS.iter().any(is_pending) {
+            if SETUPS.iter().any(is_pending) || crate::trustee::is_verified(turn).await? {
                 return Ok(false);
             }
             Ok(!has_factor(turn).await?)

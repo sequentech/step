@@ -24,3 +24,4 @@ RequiredAction	mobile-otp-ra	max_auth_age	String	300
 RequiredAction	email-otp-ra	max_auth_age	String	300		
 RequiredAction	verify-email-otp-ra	max_auth_age	String	300		
 RequiredAction	mfa-method-selector	max_auth_age	String	300		
+Authenticator	sequent-trustee-runner-password				Sequent Trustee Runner Password	REQUIRED

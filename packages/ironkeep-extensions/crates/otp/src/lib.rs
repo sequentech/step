@@ -19,13 +19,14 @@ mod selector;
 pub mod send;
 pub mod settings;
 mod step;
+mod trustee;
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "otp",
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
     login: ik_login::extend::Extension {
-        steps: &[&step::MessageOtp, &reset::MESSAGE_OTP, &reset::ALL_OTP],
+        steps: &[&step::MessageOtp, &reset::MESSAGE_OTP, &reset::ALL_OTP, &trustee::RunnerPassword],
         actions: &[&actions::MESSAGE, &actions::MOBILE, &actions::EMAIL, &actions::VERIFY_EMAIL, &selector::Selector],
         ..ik_login::extend::Extension::NONE
     },
