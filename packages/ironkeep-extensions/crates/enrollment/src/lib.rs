@@ -4,13 +4,15 @@
 
 //! Voters enroll: windows, the form, and the match with the census.
 
+pub mod census;
+
 use ironkeep::{Extension, ik_core, ik_login};
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "enrollment",
-    core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
-    login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
+    core: ik_core::extend::Extension { kinds: concat!(include_str!("census/kinds.tsv"), include_str!("kinds.tsv")), ..ik_core::extend::Extension::NONE },
+    login: ik_login::extend::Extension { steps: &[&census::Lookup], ..ik_login::extend::Extension::NONE },
     ..Extension::NONE
 };
 
