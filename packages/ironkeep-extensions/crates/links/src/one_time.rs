@@ -61,6 +61,12 @@ impl LinkKind for OneTimeLink {
         KIND
     }
 
+    /// Mails open in the browser of the program for them, or on the phone. So the login goes on there, and not where it has
+    /// begun any more.
+    fn moves_login(&self) -> bool {
+        true
+    }
+
     fn follow<'a>(&'a self, turn: &'a mut Turn, claims: &'a Map<String, Value>) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async move {
             let expected = turn.note::<String>(MESSAGE);

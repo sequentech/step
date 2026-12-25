@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
 
 mod idp_linking;
+mod one_time;
 mod redirect;
 mod smart_link;
 mod support;
