@@ -8,7 +8,12 @@
 //! steps read some of these notes, such as the number for a code. They have notes of their own too, which say what was
 //! proven: so only names from a list become notes, or somebody could write a code or another voter into the form.
 
-use ironkeep::{ik_core::Result, ik_crypto::Secret, ik_login::Turn, ik_web::Params};
+use ironkeep::{
+    ik_core::{Realm, Result, profile::By},
+    ik_crypto::Secret,
+    ik_login::Turn,
+    ik_web::Params,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The names of the fields, between `;`.
@@ -31,7 +36,9 @@ const OF_CHANNELS: [&str; 5] = [CHANNEL, WHATSAPP, VIBER, CONSENT, SECOND_FACTOR
 pub const OFFERED: &str = "sequent.offered-otp-channels";
 
 /// Fields of the form that are no attributes.
-const OTHERS: [&str; 5] = ["username", "email", "firstName", "lastName", "termsAccepted"];
+const OTHERS: [&str; 2] = [PASSWORD, "termsAccepted"];
+/// Attributes that the form has even if the profile does not.
+const USUAL: [&str; 4] = ["username", "email", "firstName", "lastName"];
 
 /// What only steps write. An attribute with such a name does not come out of the form.
 const RESERVED: [&str; 32] = [
@@ -124,8 +131,9 @@ const OUTDATED: [&str; 18] = [
     "sequent.messenger-state",
 ];
 
-/// Whether a field of the form may become a note.
-fn is_kept(name: &str, is_attribute: bool, asks_for_channel: bool) -> bool {
+/// Whether a field of the form may become a note. Of the attributes these are the ones that the form shows: somebody can
+/// send others too, such as those that only administrators may change.
+fn is_kept(realm: &Realm, name: &str, asks_for_channel: bool) -> bool {
     let is_reserved = RESERVED.contains(&name)
         || RESERVED_TOO.contains(&name)
         || CONTACTS.contains(&name)
@@ -138,7 +146,8 @@ fn is_kept(name: &str, is_attribute: bool, asks_for_channel: bool) -> bool {
     if OF_CHANNELS.contains(&name) {
         return asks_for_channel;
     }
-    name == PASSWORD || OTHERS.contains(&name) || is_attribute
+    let may_edit = realm.profile.attribute(name).map(|one| one.may_edit(&realm.settings, By::User, true));
+    OTHERS.contains(&name) || may_edit.unwrap_or_else(|| USUAL.contains(&name))
 }
 
 /// Keeps what somebody has typed, and forgets what was proven about something that they had typed before. `voter` is the
@@ -156,10 +165,8 @@ pub fn keep(turn: &mut Turn, typed: &Params, voter: Option<&str>, asks_for_chann
         turn.remove_note(&name);
     }
     let sent: BTreeSet<&str> = typed.iter().map(|(name, _)| name).collect();
-    let (kept, ignored): (Vec<_>, Vec<_>) = sent.into_iter().partition(|name| {
-        let is_attribute = turn.realm.profile.attribute(name).is_some();
-        !without.contains(name) && is_kept(name, is_attribute, asks_for_channel)
-    });
+    let (kept, ignored): (Vec<_>, Vec<_>) =
+        sent.into_iter().partition(|name| !without.contains(name) && is_kept(&turn.realm, name, asks_for_channel));
     let ignored = ignored.into_iter().filter(|name| *name != PASSWORD_AGAIN).count();
     if ignored > 0 {
         tracing::warn!(ignored, "the form has come with fields that it does not have");
@@ -209,19 +216,45 @@ fn context(turn: &Turn) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ik_testkit::TestApp;
+    use serde_json::json;
+    use std::sync::Arc;
 
-    #[test]
-    fn keeps_what_steps_write_out_of_the_form() {
-        let steps = RESERVED.iter().chain(&RESERVED_TOO).chain(&CONTACTS).chain(&OF_DIAGNOSIS);
-        for name in steps.chain(&["lastName;code", "scanovate-diagnostic-other", PASSWORD_AGAIN]) {
-            assert!(!is_kept(name, true, true), "{name}");
+    /// A realm in which people may edit the attributes with these names. The others are for administrators.
+    async fn realm(app: &TestApp, own: &[&str], others: &[&str]) -> Arc<Realm> {
+        let attribute = |name: &str, by: &[&str]| json!({"name": name, "permissions": {"view": by, "edit": by}});
+        let own = own.iter().map(|name| attribute(name, &["admin", "user"]));
+        let attributes: Vec<_> = own.chain(others.iter().map(|name| attribute(name, &["admin"]))).collect();
+        let profile = json!({"attributes": attributes}).to_string();
+        app.create(
+            json!({"realm": "r", "enabled": true, "components": {"org.keycloak.userprofile.UserProfileProvider": [
+                {"providerId": "declarative-user-profile", "config": {"kc.user.profile.config": [profile]}},
+            ]}}),
+        )
+        .await;
+        app.load("r").await
+    }
+
+    #[tokio::test]
+    async fn keeps_what_steps_write_out_of_the_form() {
+        let app = TestApp::new().await;
+        let steps = RESERVED.iter().chain(&RESERVED_TOO).chain(&CONTACTS).chain(&OF_DIAGNOSIS).copied();
+        let steps: Vec<_> = steps.chain(["scanovate-diagnostic-other", PASSWORD_AGAIN]).collect();
+        // Such as `Email verified`, which no attribute can be called.
+        let names = steps.iter().copied().filter(|name| !name.contains(' '));
+        let own: Vec<_> = ["username", "email", "embassy"].into_iter().chain(names).collect();
+        let realm = realm(&app, &own, &["lastName", "area-id"]).await;
+        for name in steps.into_iter().chain(["lastName;code", "country"]) {
+            assert!(!is_kept(&realm, name, true), "{name}");
         }
-        assert!(is_kept("embassy", true, false) && !is_kept("embassy", false, true));
-        for name in OTHERS.iter().chain(&[PASSWORD]) {
-            assert!(is_kept(name, false, false), "{name}");
+        for name in OTHERS.iter().chain(&["username", "email", "firstName", "embassy"]) {
+            assert!(is_kept(&realm, name, false), "{name}");
+        }
+        for name in ["lastName", "area-id"] {
+            assert!(!is_kept(&realm, name, true), "only administrators may change {name}");
         }
         for name in OF_CHANNELS {
-            assert!(is_kept(name, false, true) && !is_kept(name, false, false), "{name}");
+            assert!(is_kept(&realm, name, true) && !is_kept(&realm, name, false), "{name}");
         }
     }
 
