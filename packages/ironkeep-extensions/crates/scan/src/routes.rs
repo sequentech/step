@@ -22,6 +22,7 @@ use ironkeep::{
     ik_core::{Error, Result},
     ik_web::{Query, Web, body},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// Results of the scanner have several pictures in them.
@@ -93,6 +94,24 @@ async fn verify(
     Err(UNAUTHORIZED)
 }
 
+/// Only the scanner comes with the secret that belongs to the token.
+async fn admit(web: &Web, service: Service, token: &str, secret: &str) -> Result<(), Status> {
+    if sessions::is_known(web, service, token, secret).await? { Ok(()) } else { Err(UNAUTHORIZED) }
+}
+
+/// The token of a message that has it inside. Nothing else of the message is kept on the way there.
+fn token_inside(message: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Message {
+        onprem_params: Params,
+    }
+    #[derive(Deserialize)]
+    struct Params {
+        token: String,
+    }
+    serde_json::from_slice(message).ok().map(|message: Message| message.onprem_params.token)
+}
+
 /// The scanner says that a session has started, or what it has found.
 async fn record(
     State(web): State<Web>,
@@ -105,16 +124,20 @@ async fn record(
     let secret = params.get("secret").ok_or(UNAUTHORIZED)?;
     let (token, body) = match text(&headers, TOKEN) {
         // Whoever does not know the secret sends us no pictures.
-        Some(token) if sessions::is_known(&web, service, token, secret).await? => {
-            (Some(token), body::read_trusted(body, LARGEST_RESULT).await?)
+        Some(token) => {
+            admit(&web, service, token, secret).await?;
+            (token.to_owned(), body::read_trusted(body, LARGEST_RESULT).await?)
         }
-        Some(_) => return Err(UNAUTHORIZED),
-        None => (None, body::read(&web, body, LARGEST_RESULT).await?),
+        // Taken apart, a message needs many times its size, so that is only done for the scanner too.
+        None => {
+            let body = body::read(&web, body, LARGEST_RESULT).await?;
+            let token = token_inside(&body).ok_or(UNAUTHORIZED)?;
+            admit(&web, service, &token, secret).await?;
+            (token, body)
+        }
     };
     let message: Option<Value> = serde_json::from_slice(&body).ok();
     drop(body);
-    let token_inside = || message.as_ref()?.pointer("/onprem_params/token")?.as_str();
-    let token = token.or_else(token_inside).ok_or(UNAUTHORIZED)?.to_owned();
     let recorded = sessions::record(&web, service, &token, secret, message.as_ref().unwrap_or(&Value::Null)).await?;
     match recorded {
         Recorded::Done(end) => {

@@ -286,6 +286,48 @@ async fn only_the_scanner_brings_results() {
 }
 
 #[tokio::test]
+async fn the_token_can_be_in_the_message() {
+    let scene = Scene::new(json!({})).await;
+    let (mut browser, shown) = scene.begin().await;
+    for (name, mut message) in [("ocr", document()), ("liveness", person())] {
+        let frame = Frame::of(&shown, name);
+        message["onprem_params"] = json!({"case_id": frame.case, "token": frame.token});
+        for (secret, status) in [("wrong", 401), (SECRET, 200)] {
+            let path = format!("/realms/r/identity-verification/{name}/callback?secret={secret}");
+            let told = scene.site.http.post(scene.site.at(&path)).json(&message).send().await.unwrap();
+            assert_eq!(told.status(), status, "{name} {secret}");
+        }
+    }
+    let shown = browser.answer(&shown, CAPTURE).await;
+    assert_eq!(page_of(&shown), "sequent-scan-confirmation", "{shown:?}");
+}
+
+/// The most memory that this process has had, in KiB.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+    line.trim().trim_end_matches(" kB").parse().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn messages_are_only_taken_apart_for_the_scanner() {
+    let scene = Scene::new(json!({})).await;
+    let url = scene.site.at("/realms/other/identity-verification/ocr/callback?secret=x");
+    let tell = |body: String| scene.site.http.post(&url).body(body).send();
+    assert_eq!(tell("{}".to_owned()).await.unwrap().status(), 401);
+    // Small parts, each of which would need much more memory than it has letters.
+    let parts = vec![r#"{"":0}"#; 4 * 1024 * 1024 / 7].join(",");
+    let before = peak();
+    for body in [format!("[{parts}]"), format!(r#"{{"onprem_params":{{"token":"wrong"}},"scan":[{parts}]}}"#)] {
+        assert_eq!(tell(body).await.unwrap().status(), 401);
+    }
+    let more = (peak() - before) / 1024;
+    assert!(more < 64, "{more} MiB");
+}
+
+#[tokio::test]
 async fn photos_of_people_have_a_limit() {
     let scene = Scene::new(json!({"holding-photo": "REQUIRED"})).await;
     let (_, shown) = scene.begin().await;
