@@ -119,6 +119,18 @@ async fn many_requests_at_once_get_no_more_tries() {
     assert_eq!(all_at_once(&site, alone, &["right"]).await, 0);
 }
 
+/// If a realm does not count the failures of its people, those of the values are the only limit, also for one person.
+#[tokio::test]
+async fn one_person_has_no_more_tries_in_a_realm_that_counts_no_failures() {
+    let (born_on, off) = ("1999-09-09", json!({"bruteForceProtected": false}));
+    let people = [born("dan", born_on, "right")];
+    let step = json!(["R", "multi-attribute-password-form", {"matchAttributes": "born", "tupleMaxFailures": "3"}]);
+    let site = Site::with_step_and("browserFlow", step, &people, off).await;
+    // They have used up the tries, so not even the right one helps now.
+    assert_eq!(all_at_once(&site, born_on, &["wrong"; 12]).await, 0);
+    assert_eq!(all_at_once(&site, born_on, &["right"; 3]).await, 0);
+}
+
 /// The secret of the example of the platform. Its key is a variable of the program, so the test runs itself with it.
 #[tokio::test]
 async fn a_sealed_secret_gets_no_more_tries_either() {
