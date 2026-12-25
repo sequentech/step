@@ -86,6 +86,15 @@ async fn is_right(turn: &Turn, rule: &Rule, form: &Params) -> Result<bool> {
     Ok(verdict.is_right())
 }
 
+/// Lets whoever knows the answer go on. One question is enough for a login, wherever it comes first.
+async fn passed(turn: &mut Turn, rule: &Rule, form: &Params) -> Result<Move> {
+    if !is_right(turn, rule, form).await? {
+        return Ok(page(turn, true));
+    }
+    turn.set_note(ASKED, "true");
+    Ok(Move::Pass)
+}
+
 fn page(turn: &Turn, is_wrong: bool) -> Move {
     let texts = &turn.texts;
     let error = is_wrong.then(|| texts.get("secretQuestionInvalid", &[]));
@@ -112,7 +121,7 @@ impl Step for Question {
     fn answer<'a>(&'a self, turn: &'a mut Turn, form: &'a Params) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             let rule = Rule::new(turn.setting("user-attribute"), turn.setting("num-last-chars"));
-            Ok(if is_right(turn, &rule, form).await? { Move::Pass } else { page(turn, true) })
+            passed(turn, &rule, form).await
         })
     }
 }
@@ -145,11 +154,7 @@ impl Action for QuestionAction {
     fn answer<'a>(&'a self, turn: &'a mut Turn, _: Option<&'a str>, form: &'a Params) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             let rule = Rule::of(of_step(&turn.realm, STEP));
-            if !is_right(turn, &rule, form).await? {
-                return Ok(page(turn, true));
-            }
-            turn.set_note(ASKED, "true");
-            Ok(Move::Pass)
+            passed(turn, &rule, form).await
         })
     }
 }

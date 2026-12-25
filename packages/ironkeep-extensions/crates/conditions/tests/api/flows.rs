@@ -183,6 +183,14 @@ async fn the_question_is_an_action_for_those_with_only_a_password() {
     assert_eq!((shown.kind(), shown.error().is_empty()), ("code", false), "{shown:?}");
     assert!(browser.answer(&shown, &[("security-answer", "56")]).await.is_in());
 
+    // Whoever has answered in the flow is not asked by the action again.
+    let in_flow = json!(["R", "security-question-authenticator", {"user-attribute": "phone", "num-last-chars": "2"}]);
+    let site = Site::new(&json!([password(), in_flow]), phone(), action.clone()).await;
+    let mut browser = site.browser();
+    let mut shown = browser.start("app").await;
+    shown = browser.answer(&shown, &[("username", "ada"), ("password", "pw")]).await;
+    assert!(browser.answer(&shown, &[("security-answer", "56")]).await.is_in());
+
     let secret = json!({"value": "0123456789abcdefghij"}).to_string();
     let data = json!({"subType": "totp", "digits": 6, "counter": 0, "period": 30, "algorithm": "HmacSHA1"}).to_string();
     let user = json!({"credentials": [
