@@ -111,8 +111,8 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-direct` | `MultiAttributePasswordDirectGrantAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
 | `message-otp-authenticator` | Authenticator | `multi-attribute-password-form` | `MultiAttributePasswordAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
 | `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | `crates/recovery/src/reset_link.rs` | `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
-| `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | `crates/otp/src/reset.rs` | None yet. |
-| `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | `crates/otp/src/reset.rs` | None yet. |
+| `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | `crates/otp/src/reset.rs` | `crates/otp/tests/api/reset.rs` |
+| `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | `crates/otp/src/reset.rs` | `crates/otp/tests/api/reset.rs` |
 | `message-otp-authenticator` | Authenticator | `sequent-trustee-runner-password` | `TrusteeRunnerPassword` | `crates/otp/src/trustee.rs` | `crates/otp/tests/api/trustee.rs` |
 | `message-otp-authenticator` | Authenticator | `smart-link` | `SmartLinkAuthenticatorFactory` | `crates/links/src/smart_link.rs` | `crates/links/tests/api/smart_link.rs` |
 | `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` |
@@ -122,11 +122,11 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | `crates/links/src/redirect.rs` | `crates/links/src/redirect.rs`, `crates/links/tests/api/redirect.rs` |
 | `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | `crates/otp/tests/api/contact.rs` |
-| `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | `crates/otp/src/actions.rs` | None yet. |
-| `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | None yet. |
+| `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/confirm.rs` |
+| `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | `crates/otp/tests/api/confirm.rs` |
 | `message-otp-authenticator` | RequiredAction | `mfa-method-selector` | `MFAMethodSelector` | `crates/otp/src/selector.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
-| `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | None yet. |
+| `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/confirm.rs` |
 | `message-otp-authenticator` | SmsSender | `aws` | `AwsSmsSenderProviderFactory` | `crates/messaging/src/sms.rs`, `crates/messaging/src/aws/sns.rs` | `crates/messaging/src/aws/sns.rs` |
 | `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | `crates/messaging/src/sms.rs` | `crates/messaging/src/sms.rs` |
 | `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | `crates/messaging/src/sms.rs` | `crates/messaging/src/sms.rs` |

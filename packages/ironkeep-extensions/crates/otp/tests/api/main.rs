@@ -7,11 +7,13 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
 
 mod actions;
+mod confirm;
 mod contact;
 mod enroll;
 mod link;
 mod mail;
 mod messenger;
+mod reset;
 mod step;
 mod support;
 mod trustee;
