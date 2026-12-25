@@ -114,6 +114,8 @@ enum Mood {
     Content,
     /// It knows nothing about areas.
     WithoutAreas,
+    /// It needs ten seconds for the areas.
+    Slow,
     Broken,
     /// It never answers.
     Stuck,
@@ -140,6 +142,9 @@ impl Platform {
             let is_about_areas = query.contains("sequent_backend_area_contest(");
             asked.lock().unwrap().push(if is_about_areas { "areas" } else { "elections" }.to_owned());
             let mood = *moods.lock().unwrap();
+            if mood == Mood::Slow && is_about_areas {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
             match (mood, is_about_areas) {
                 (Mood::Stuck, _) => std::future::pending().await,
                 (Mood::Broken, _) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({}))),
@@ -279,6 +284,17 @@ async fn voters_get_their_elections_from_the_platform() {
     let many = futures_util::future::join_all((0..20).map(|_| first(&site, "ada"))).await;
     assert_eq!(many, vec![elections(&["e-1", "e-3", "e-3"]); 20]);
     assert_eq!(platform.questions(), ["areas", "elections"]);
+
+    // Nobody waits for areas longer than for elections, but the answer is there for whoever comes next.
+    platform.becomes(Mood::Slow);
+    site.clock.advance(10 * 60);
+    let before = std::time::Instant::now();
+    first(&site, "ada").await;
+    assert!(before.elapsed().as_millis() < 9700, "{:?}", before.elapsed());
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(platform.questions(), ["areas", "elections"]);
+    assert_eq!(first(&site, "ada").await, elections(&["e-1", "e-3", "e-3"]));
+    assert_eq!(platform.questions(), [""; 0]);
 
     // Nobody waits forever.
     platform.becomes(Mood::Stuck);
