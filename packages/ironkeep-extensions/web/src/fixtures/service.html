@@ -1,0 +1,13 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<title>A page of a service that reads documents, for tests</title>
+<button id="done">Done</button>
+<button id="broken">Broken</button>
+<script>
+    const say = (message) => parent.postMessage(message, "*")
+    document.getElementById("done").onclick = () => say({type: "done"})
+    document.getElementById("broken").onclick = () => say({type: "error", error_code: 1016})
+</script>
