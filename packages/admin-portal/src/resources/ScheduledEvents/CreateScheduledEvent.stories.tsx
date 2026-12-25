@@ -315,6 +315,8 @@ export const SchedulerRejects: Story = {
         await typeSelect(canvasElement)
         setDate(canvasElement)
         await save(canvasElement)
+        // The voting opening's refusal says what to change, so it is shown as the
+        // server gives it rather than as the generic error.
         await expectNotification("Synthetic schedule conflict")
         expect(scheduled()).toHaveLength(1)
         // The drawer stays open with the chosen date.

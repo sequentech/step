@@ -600,6 +600,7 @@ fn browser_workbook_seeds_two_members_from_different_posts_for_each_trustee() {
     };
     let permitted = ImportUsersPrivileges {
         group_assignment: GroupAssignmentPolicy::AnyGroup,
+        trustee: crate::services::import::import_users::TrusteePolicy::Allowed,
         ..Default::default()
     };
     let mut members = proof.members.clone();

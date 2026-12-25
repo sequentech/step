@@ -7,7 +7,7 @@
 //! A result without instant-runoff rounds (any plurality result, an
 //! instant-runoff area or tally sheet counted without rounds) elects the
 //! candidates with the most votes; the explicit blank and explicit invalid
-//! options never win. When candidates tie for the last seats, more of them
+//! options and disabled candidates never win. When candidates tie for the last seats, more of them
 //! than there are seats left, the contest's tie-breaking policy decides, as it
 //! does for a full instant-runoff tie:
 //! - `random`: a lot ([`super::lot`]) draws one tied candidate per seat left,
@@ -84,12 +84,16 @@ pub fn winning_order(a: &CandidateResult, b: &CandidateResult) -> Ordering {
 }
 
 /// The candidates of `result` who can win: every one but the explicit blank
-/// and explicit invalid options.
+/// and explicit invalid options and the disabled candidates.
 pub fn eligible(result: &ContestResult) -> Vec<&CandidateResult> {
     result
         .candidate_result
         .iter()
-        .filter(|c| !c.candidate.is_explicit_blank() && !c.candidate.is_explicit_invalid())
+        .filter(|c| {
+            !c.candidate.is_explicit_blank()
+                && !c.candidate.is_explicit_invalid()
+                && !c.candidate.is_disabled()
+        })
         .collect()
 }
 
@@ -293,6 +297,7 @@ mod tests {
                         name: Some(id.to_uppercase()),
                         presentation: Some(CandidatePresentation {
                             is_explicit_blank: Some(*id == "blank"),
+                            is_disabled: Some(*id == "disabled"),
                             ..CandidatePresentation::default()
                         }),
                         ..Candidate::default()
@@ -331,6 +336,30 @@ mod tests {
             TieBreakingPolicy::RANDOM,
         );
         assert_eq!(elected_by_count(&r), vec!["a"]);
+    }
+
+    #[test]
+    fn a_disabled_candidate_neither_wins_nor_takes_part_in_a_tie() {
+        // Tied with the disabled candidate alone, `b` needs no lot.
+        let mut r = result(
+            2,
+            &[("a", 5), ("disabled", 3), ("b", 3)],
+            TieBreakingPolicy::RANDOM,
+        );
+        decide(&mut r, &mut seed(1).stream("s"));
+        assert!(r.tie_break.is_none());
+        assert_eq!(elected_by_count(&r), vec!["a", "b"]);
+
+        // In a tie of enabled candidates no lot can draw it.
+        for byte in 0..16u8 {
+            let mut r = result(
+                1,
+                &[("a", 0), ("b", 0), ("disabled", 0)],
+                TieBreakingPolicy::RANDOM,
+            );
+            decide(&mut r, &mut seed(byte).stream("s"));
+            assert_eq!(r.tie_break.unwrap().tied_candidate_ids, vec!["a", "b"]);
+        }
     }
 
     #[test]

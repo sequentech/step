@@ -297,6 +297,8 @@ test.describe("schedule administrator", () => {
             .getByRole("textbox", {name: "Scheduled at", exact: true})
             .fill("2026-02-01T09:00")
         await drawer.getByRole("button", {name: "Save", exact: true}).click()
+        // A voting opening's refusal says what to change, so it is shown as the server
+        // gives it rather than as the generic error.
         await expect(notification(page, "Synthetic overlapping schedule")).toBeVisible()
         await expect(drawer.getByRole("textbox", {name: "Scheduled at", exact: true})).toHaveValue(
             "2026-02-01T09:00"
