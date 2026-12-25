@@ -4,7 +4,7 @@
 
 //! The step of the login.
 
-use crate::support::{PHONE, Site, all, codes, enrollment, other_than, person, with_code};
+use crate::support::{PHONE, Site, all, codes, enrollment, other_than, person, with_code, with_flow};
 use serde_json::json;
 
 #[tokio::test]
@@ -157,4 +157,66 @@ async fn a_neutral_page_does_not_tell_who_has_no_contact() {
     }
     assert_eq!(pages[0], pages[1]);
     assert_eq!(pages[0], pages[2]);
+}
+
+/// Where a neutral step is not the only way on, or only for some, a name that nobody has goes the way of the others.
+#[tokio::test]
+async fn an_optional_neutral_step_does_not_tell_which_names_there_are() {
+    let settings = json!({"messageCourierAttribute": "EMAIL", "autoCreateCredentialAttribute": "true"});
+    let named = all([settings.clone(), json!({"code-page-disclosure": "NAMED"})]);
+    let users = json!({"users": [person("hal", json!({})), person("ida", json!({"enabled": false}))]});
+    let choice = ("REQUIRED", CHOICE);
+    let condition =
+        ("CONDITIONAL", [("REQUIRED", "conditional-user-configured"), ("REQUIRED", "message-otp-authenticator")]);
+    for (need, steps) in [choice, condition] {
+        for (settings, is_neutral) in [(&settings, true), (&named, false)] {
+            let flow = with_flow("auth-username-form", need, &steps, settings);
+            let site = Site::new(all([flow, users.clone()])).await;
+            let mut kinds = Vec::new();
+            for name in ["hal", "nobody"] {
+                let mut browser = site.browser();
+                let page = browser.start().await;
+                let page = browser.answer(&page, &[("username", name)]).await;
+                let parts = |page: &serde_json::Value| json!([page["kind"], page["title"], page["text"]]);
+                let mut seen = vec![json!(page.names()), parts(&page.page)];
+                if page.kind() == "code" {
+                    seen.push(parts(&browser.answer(&page, &[("code", "")]).await.page));
+                }
+                kinds.push(seen);
+            }
+            assert_eq!(kinds[0] == kinds[1], is_neutral, "{need} {kinds:?}");
+            assert_eq!(kinds[0][1][0], "code");
+        }
+    }
+}
+
+const CHOICE: [(&str, &str); 2] = [("ALTERNATIVE", "message-otp-authenticator"), ("ALTERNATIVE", "auth-otp-form")];
+
+/// Accounts from a census have a contact, and nobody has set up a second factor for them.
+#[tokio::test]
+async fn whoever_has_only_a_contact_gets_a_code_after_the_password() {
+    let settings = json!({"messageCourierAttribute": "EMAIL", "code-page-disclosure": "NAMED"});
+    let app = json!({"credentials": [
+        {"type": "password", "value": "pw"},
+        {"type": "otp", "secretData": r#"{"value":"12345678901234567890"}"#,
+         "credentialData": r#"{"subType":"totp","digits":6,"counter":0,"period":30,"algorithm":"HmacSHA1"}"#},
+    ]});
+    let users = json!({"users": [person("joy", json!({})), person("kim", app)]});
+    let flow = with_flow("auth-username-password-form", "REQUIRED", &CHOICE, &settings);
+    let site = Site::new(all([flow, users.clone()])).await;
+    let (mut browser, page) = site.with_password("joy").await;
+    let code = codes("joy@x.test", 1).await.remove(0);
+    assert!(browser.answer(&page, &[("code", &code)]).await.is_in());
+    assert_eq!(site.credentials("joy").await, ["password", "message-otp"]);
+    // Whoever has an app is asked for that, as before.
+    let (_, page) = site.with_password("kim").await;
+    assert!(!page.is_in() && !page.names().contains(&"resend"), "{page:?}");
+    codes("kim@x.test", 0).await;
+    // Without the password nothing is sent to them.
+    let site = Site::new(all([with_flow("auth-username-form", "REQUIRED", &CHOICE, &settings), users])).await;
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    let page = browser.answer(&page, &[("username", "joy")]).await;
+    assert!(!page.is_in() && !page.names().contains(&"resend"), "{page:?}");
+    codes("joy@x.test", 1).await;
 }

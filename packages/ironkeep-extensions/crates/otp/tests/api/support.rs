@@ -165,6 +165,29 @@ pub fn flow(steps: &[(&str, &Value)]) -> Value {
     })
 }
 
+/// The same, where a flow of its own follows the first step. It has these steps, each with its requirement.
+pub fn with_flow(first: &str, need: &str, steps: &[(&str, &str)], settings: &Value) -> Value {
+    let row = |at: usize, need: &str, step: &str| json!({"requirement": need, "priority": at, "authenticator": step, "authenticatorFlow": false});
+    let below = steps.iter().zip(0..).map(|((need, step), at)| {
+        let config = if *step == STEP { json!({"authenticatorConfig": "codes"}) } else { json!({}) };
+        all([row(at, need, step), config])
+    });
+    let inner = json!({"requirement": need, "priority": 1, "flowAlias": "inner", "authenticatorFlow": true});
+    let flow = |alias: &str, is_top: bool, rows: Vec<Value>| {
+        json!({
+            "alias": alias, "providerId": "basic-flow", "topLevel": is_top, "builtIn": false,
+            "authenticationExecutions": rows,
+        })
+    };
+    json!({
+        "authenticationFlows": [
+            flow("mine", true, vec![row(0, "REQUIRED", first), inner]), flow("inner", false, below.collect()),
+        ],
+        "authenticatorConfig": [{"alias": "codes", "config": settings}],
+        "browserFlow": "mine",
+    })
+}
+
 /// The password and then a code, with these settings.
 pub fn with_code(settings: &Value) -> Value {
     flow(&[("auth-username-password-form", &Value::Null), (STEP, settings)])

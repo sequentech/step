@@ -68,7 +68,7 @@ impl Step for MessageOtp {
         Box::pin(async {
             let settings = Settings::of(turn);
             // An alternative is only one for those who can use it.
-            if !turn.is_required() && !is_set_up(turn, &settings).await? || !has_turn(turn, &settings) {
+            if !turn.is_required() && !can_use(turn, &settings).await? || !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
             let mut challenge = Challenge::find(turn, &settings.mark()).await?;
@@ -130,19 +130,36 @@ fn receiver(turn: &Turn) -> Option<&UserRow> {
     turn.user().filter(|user| user.enabled)
 }
 
-/// Whether there is something to ask for. If there is no such account, only a neutral step that everybody has to pass
-/// asks all the same.
-fn has_turn(turn: &Turn, settings: &Settings) -> bool {
-    let is_neutral = settings.disclosure == Disclosure::Neutral;
-    settings.is_deferred || receiver(turn).is_some() || is_neutral && turn.is_required()
+/// Whether somebody gave a name that no account has, or none that is switched on.
+fn is_missing(turn: &Turn) -> bool {
+    turn.is_for_nobody() || turn.user().is_some_and(|user| !user.enabled)
 }
 
-/// Whether the user can get a code: there is a contact, and the user has got one before, or that does not matter here.
+/// Whether there is something to ask for. If there is no such account, a neutral step asks all the same.
+fn has_turn(turn: &Turn, settings: &Settings) -> bool {
+    let is_neutral = settings.disclosure == Disclosure::Neutral;
+    settings.is_deferred || receiver(turn).is_some() || is_neutral && (turn.is_required() || is_missing(turn))
+}
+
+/// Whether the user can get a code: there is a contact, and the user has got one before, or that does not matter here. A
+/// neutral step takes whoever is not there for somebody who can: otherwise the way of the flow would tell it.
 async fn is_set_up(turn: &mut Turn, settings: &Settings) -> Result<bool> {
+    if !settings.is_deferred && is_missing(turn) {
+        return Ok(settings.disclosure == Disclosure::Neutral);
+    }
     if targets(turn, settings).is_empty() {
         return Ok(false);
     }
     Ok(settings.is_deferred || settings.auto_create || credential::has_one(turn).await?)
+}
+
+/// Whether an optional step asks: whoever is set up, and whoever has proven who they are and has no other second factor,
+/// but a contact. They are set up as soon as the code was right.
+async fn can_use(turn: &mut Turn, settings: &Settings) -> Result<bool> {
+    if is_set_up(turn, settings).await? {
+        return Ok(true);
+    }
+    Ok(turn.is_proven() && !targets(turn, settings).is_empty() && !credential::has_second_factor(turn).await?)
 }
 
 fn targets(turn: &Turn, settings: &Settings) -> Vec<Target> {
