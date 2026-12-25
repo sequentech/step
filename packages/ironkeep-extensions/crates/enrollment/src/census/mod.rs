@@ -5,6 +5,7 @@
 //! The match with the census: what somebody has typed becomes an application, the platform decides about it, and the
 //! voter of the census gets what the application says.
 
+mod app;
 mod application;
 mod notice;
 mod platform;
@@ -18,8 +19,10 @@ use ironkeep::ik_login;
 use serde_json::Value;
 
 pub use application::{IdentityMethod, NoMatchingVoterPolicy, SecondFactor};
+pub use platform::install_platform;
 pub use reference::support_reference;
 pub use step::Lookup;
+pub(crate) use step::session;
 
 /// What steps of an enrollment remember. The names are those that realms know from their flows.
 pub mod note {

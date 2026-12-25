@@ -14,7 +14,7 @@ use sequent_common::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{sync::LazyLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Bytes of an answer.
@@ -119,11 +119,21 @@ pub(super) struct Platform {
     tokens: ServiceTokens,
 }
 
-/// The one of the environment.
-pub(super) static PLATFORM: LazyLock<Platform> = LazyLock::new(|| {
-    let read = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
-    Platform { address: read("HARVEST_DOMAIN"), tokens: ServiceTokens::new(Account::from_environment(read)) }
-});
+static PLATFORM: OnceLock<Platform> = OnceLock::new();
+
+/// The one that was installed, else the one of the environment.
+pub(super) fn platform() -> &'static Platform {
+    PLATFORM.get_or_init(|| {
+        let read = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+        Platform { address: read("HARVEST_DOMAIN"), tokens: ServiceTokens::new(Account::from_environment(read)) }
+    })
+}
+
+/// Hands applications in at this host and port instead of that of the environment, as this account. False if there was an
+/// application before, or if somebody has said it already.
+pub fn install_platform(address: String, account: Account) -> bool {
+    PLATFORM.set(Platform { address: Some(address), tokens: ServiceTokens::new(Some(account)) }).is_ok()
+}
 
 impl Platform {
     /// Hands an application in. The answer is the decision.

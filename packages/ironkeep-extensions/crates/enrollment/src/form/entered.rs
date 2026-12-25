@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn forgets_only_what_steps_have_written() {
         let is_known = |name: &&str| RESERVED.contains(name) || RESERVED_TOO.contains(name) || **name == *SECOND_FACTOR;
-        assert!(OUTDATED.iter().all(|name| is_known(name)));
+        assert!(OUTDATED.iter().all(is_known));
         for name in ["ttl", "code-attempts", "code-paced"] {
             assert!(!OUTDATED.contains(&name), "{name} keeps people from trying again and again");
         }

@@ -2739,14 +2739,17 @@ dependencies = [
 name = "sequent-enrollment"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
  "http",
  "ik-testkit",
  "ironkeep",
  "jiff",
  "regex",
+ "reqwest",
  "sequent-common",
  "sequent-messaging",
+ "sequent-otp",
  "serde",
  "serde_json",
  "thiserror",

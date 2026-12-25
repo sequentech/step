@@ -6,7 +6,9 @@
 
 use ironkeep::{Extension, ik_core, ik_login};
 
+pub mod channels;
 pub mod consent;
+mod deferred;
 pub mod entered;
 pub mod finish;
 pub mod hints;
@@ -20,7 +22,7 @@ pub const EXTENSION: Extension = Extension {
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
     login: ik_login::extend::Extension {
         steps: &[&steps::RedirectToRegister, &steps::ShowFinish],
-        parts: &[&window_check::WindowCheck],
+        parts: &[&window_check::WindowCheck, &deferred::Deferred],
         ..ik_login::extend::Extension::NONE
     },
     ..Extension::NONE
