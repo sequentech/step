@@ -37,7 +37,7 @@ fn offered(turn: &Turn) -> Vec<&'static str> {
 fn page(turn: &Turn, wrong: Option<&str>) -> Page {
     let texts = &turn.texts;
     let button = |alias: &'static str| {
-        let label = texts.optional(&format!("selector2FA.{alias}"), &[]);
+        let label = texts.optional(&format!("requiredAction.{alias}.label"), &[]);
         let label = label.or_else(|| texts.optional(&format!("requiredAction.{alias}"), &[]));
         Button::new(Weight::Secondary, label.unwrap_or(alias.into())).named(CHOICE, alias)
     };
