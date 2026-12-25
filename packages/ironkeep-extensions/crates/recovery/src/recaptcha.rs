@@ -38,6 +38,9 @@ struct Judgement {
     success: bool,
     #[serde(default)]
     score: f64,
+    /// What the page that asked was for.
+    #[serde(default)]
+    action: String,
 }
 
 impl Recaptcha {
@@ -52,6 +55,7 @@ impl Recaptcha {
         };
         let min_score = match text("recaptchaMinScore") {
             Ok(text) => text.parse().ok().filter(|score: &f64| (0.0..=1.0).contains(score)),
+            // What the console proposes for a new step.
             Err(_) => Some(0.5),
         };
         Ok(Some(Self {
@@ -96,7 +100,9 @@ impl Recaptcha {
     }
 
     fn is_enough(&self, body: &[u8]) -> bool {
-        serde_json::from_slice(body).is_ok_and(|judged: Judgement| judged.success && judged.score > self.min_score)
+        serde_json::from_slice(body).is_ok_and(|judged: Judgement| {
+            judged.success && judged.score > self.min_score && judged.action == self.action
+        })
     }
 }
 
@@ -128,11 +134,14 @@ mod tests {
         let own = [&ON[..], &[("recaptchaMinScore", "0.6")]].concat();
         let recaptcha = Recaptcha::read(&table(&own)).unwrap().unwrap();
         for (body, wanted) in [
-            (r#"{"success": true, "score": 0.7}"#, true),
-            (r#"{"success": true, "score": 0.6}"#, false),
-            (r#"{"success": true}"#, false),
-            (r#"{"success": false, "score": 0.9}"#, false),
-            (r#"{"score": 0.9}"#, false),
+            (r#"{"success": true, "score": 0.7, "action": "login"}"#, true),
+            (r#"{"success": true, "score": 0.6, "action": "login"}"#, false),
+            (r#"{"success": true, "action": "login"}"#, false),
+            // One for another page of the same site.
+            (r#"{"success": true, "score": 0.7, "action": "contact"}"#, false),
+            (r#"{"success": true, "score": 0.7}"#, false),
+            (r#"{"success": false, "score": 0.9, "action": "login"}"#, false),
+            (r#"{"score": 0.9, "action": "login"}"#, false),
             ("nonsense", false),
         ] {
             assert_eq!(recaptcha.is_enough(body.as_bytes()), wanted, "{body}");
