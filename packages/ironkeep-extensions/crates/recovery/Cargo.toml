@@ -28,4 +28,5 @@ zeroize.workspace = true
 [dev-dependencies]
 ik-testkit.workspace = true
 reqwest.workspace = true
+sequent-enrollment.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

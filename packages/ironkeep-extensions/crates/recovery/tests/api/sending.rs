@@ -53,6 +53,27 @@ async fn site(sender: &str, browser: &[Value]) -> (Site, TestMail, Outbox) {
             "forgotPassword.sms.text": "{0} minutes: {1}",
         }},
     });
+    // The enrollment form in which people log in. It has a name of its own for the attribute.
+    let mut fields = flow(
+        "fields",
+        json!([{
+            "authenticator": "deferred-registration-user-creation", "requirement": "REQUIRED", "priority": 0,
+            "authenticatorConfig": "fields",
+        }]),
+    );
+    (fields["providerId"], fields["topLevel"]) = (json!("form-flow"), json!(false));
+    configs.push(json!({"alias": "fields", "config": {
+        "form-mode": "LOGIN", "search-attributes": "firstName,lastName", "password-expiration-user-attribute": "over",
+    }}));
+    flows.push(fields);
+    flows.push(flow(
+        "form",
+        json!([{
+            "authenticator": "registration-page-form", "requirement": "REQUIRED", "priority": 0,
+            "authenticatorFlow": true, "flowAlias": "fields",
+        }]),
+    ));
+    (more["registrationFlow"], more["registrationAllowed"]) = (json!("form"), json!(true));
     if !login.is_empty() {
         flows.push(flow("mine", json!(login)));
         more["browserFlow"] = json!("mine");
@@ -65,9 +86,10 @@ async fn site(sender: &str, browser: &[Value]) -> (Site, TestMail, Outbox) {
     let mut gone = person("gone", json!({}));
     gone["enabled"] = json!(false);
     let ada = person("ada", json!({"emailVerified": true}));
-    // Her password is over.
+    // Their passwords are over.
     let cat = person("cat", json!({"attributes": {END: ["1000"]}}));
-    (Site::new(&[ada, person("bea", bea), cat, gone], more).await, mails, outbox)
+    let dan = person("dan", json!({"attributes": {"over": ["1000"]}}));
+    (Site::new(&[ada, person("bea", bea), cat, dan, gone], more).await, mails, outbox)
 }
 
 async fn ask(browser: &mut Browser<'_>, name: &str) -> Shown {
@@ -144,6 +166,21 @@ async fn a_password_that_takes_the_place_of_an_ended_one_has_no_end() {
     ask(&mut site.browser(), "cat").await;
     follow(&site, mails.next().await.link(), "cat").await;
     assert!(log_in(&site, "cat", NEW).await.is_in());
+
+    let fill_in = async |password: &str| {
+        let mut browser = site.browser();
+        let page = browser.open("registrations").await;
+        let name = [("username", "dan"), ("firstName", "dan"), ("lastName", "Test"), ("email", "dan@x.test")];
+        browser.answer(&page, &[&name[..], &[("password", password)]].concat()).await
+    };
+    site.events().await;
+    let page = fill_in("pw").await;
+    assert_eq!((page.is_in(), page.kind()), (false, "register"), "{page:?}");
+    assert_eq!(site.events().await, ["REGISTER_ERROR expired_code"]);
+    ask(&mut site.browser(), "dan").await;
+    follow(&site, mails.next().await.link(), "dan").await;
+    let page = fill_in(NEW).await;
+    assert!(page.is_in(), "{page:?}");
 }
 
 /// The answer is the same for everybody, and so are the addresses in it.

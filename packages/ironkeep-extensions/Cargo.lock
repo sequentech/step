@@ -2881,6 +2881,7 @@ dependencies = [
  "ironkeep",
  "reqwest",
  "sequent-common",
+ "sequent-enrollment",
  "sequent-messaging",
  "serde",
  "serde_json",

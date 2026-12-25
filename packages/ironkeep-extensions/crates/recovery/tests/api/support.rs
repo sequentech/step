@@ -94,7 +94,7 @@ impl Site {
     pub async fn new(people: &[Value], more: Value) -> Self {
         // Whichever test comes first does it for all.
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| ironkeep::install(vec![sequent_recovery::EXTENSION]));
+        ONCE.call_once(|| ironkeep::install(vec![sequent_recovery::EXTENSION, sequent_enrollment::form::EXTENSION]));
         let logins = ik_login::router(Protocols::new(&[ik_oidc::protocol()]));
         let server = TestServer::new(ik_oidc::router().merge(logins)).await;
         let client = json!({
@@ -234,8 +234,13 @@ impl Shown {
 
 impl Browser<'_> {
     pub async fn start(&mut self) -> Shown {
+        self.open("auth").await
+    }
+
+    /// Begins at another address of the protocol, such as `registrations`.
+    pub async fn open(&mut self, what: &str) -> Shown {
         let query = format!("client_id=app&response_type=code&scope=openid&redirect_uri={APP}");
-        let address = self.site.at(&format!("/realms/{}/protocol/openid-connect/auth?{query}", self.site.1));
+        let address = self.site.at(&format!("/realms/{}/protocol/openid-connect/{what}?{query}", self.site.1));
         self.go(&address).await
     }
 
