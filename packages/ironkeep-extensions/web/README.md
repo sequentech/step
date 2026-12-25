@@ -49,6 +49,7 @@ The interfaces in the sources describe the data. This is what they are for.
 | `sequent-document-capture` | `document-capture.js` | `DocumentCaptureData` in `src/capture/data.ts` | `action=capture` when all is done, or `action=retry`; both with words for the log |
 | `sequent-phone-input`      | `phone-input.js`      | `PhoneInputData` in `src/phone-input.ts`       | the number as `+34612345678` under its name, and `country_code=es`                |
 | `sequent-accessibility`    | `accessibility.js`    | `AccessibilityData` in `src/accessibility.ts`  | nothing: it changes the page itself                                               |
+| `sequent-language`         | `language.js`         | `LanguageData` in `src/language.ts`            | nothing: it remembers the language for the portals                                |
 | `sequent-recaptcha`        | `recaptcha.js`        | `RecaptchaData` in `src/recaptcha.ts`          | nothing by itself: the page asks it for `g-recaptcha-response` before it sends    |
 
 ### `sequent-otp-input`

@@ -3,11 +3,21 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+sequent-accessibility {
+    display: block;
+}
+/* It stands in a line of the footer, next to the choice of the language. */
 .sequent-accessibility-button {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 0.5em;
+    gap: var(--ik-space-1, 0.25rem);
+    min-height: 0;
+    padding: 0;
+    border: 0;
+}
+.sequent-accessibility-button .sequent-icon {
+    width: 1.25em;
+    height: 1.25em;
 }
 .sequent-accessibility {
     box-sizing: border-box;
