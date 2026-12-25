@@ -2,14 +2,32 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! One-time codes in messages: the login step and the required actions around it.
+//! One-time codes in messages: the login step, the required actions around it, and what goes with them.
+//!
+//! The rules for codes are in [`challenge`]: they are random, only a hash of the last one is stored, and wrong codes and
+//! messages are counted for each login in the database, so all servers count together. [`send`] is where the messages
+//! leave: something else has to say how, with [`send::install_sender`].
 
 use ironkeep::{Extension, ik_core, ik_login};
+
+mod actions;
+mod challenge;
+pub mod credential;
+mod page;
+mod reset;
+mod selector;
+pub mod send;
+pub mod settings;
+mod step;
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "otp",
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
-    login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
+    login: ik_login::extend::Extension {
+        steps: &[&step::MessageOtp, &reset::MESSAGE_OTP, &reset::ALL_OTP],
+        actions: &[&actions::MESSAGE, &actions::MOBILE, &actions::EMAIL, &actions::VERIFY_EMAIL, &selector::Selector],
+        ..ik_login::extend::Extension::NONE
+    },
     ..Extension::NONE
 };

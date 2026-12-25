@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A realm whose messages the tests can read.
+
+use futures_util::future::BoxFuture;
+use ik_testkit::TestServer;
+use ironkeep::{
+    ik_core::Realm,
+    ik_login::{self, Protocols},
+    ik_oidc,
+    ik_store::UserRow,
+    ik_web::Web,
+};
+use sequent_otp::send::{Message, NotSent, Sender, Target, install_sender};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    ops::Deref,
+    sync::{Mutex, Once},
+};
+
+/// Where the application is.
+const APP: &str = "http://app.test/cb";
+/// The attribute with the number of a telephone.
+pub const PHONE: &str = "sequent.read-only.mobile-number";
+
+/// Keeps what is sent: the contact and the code. Nothing gets to an address that begins with `lost`.
+struct Outbox(Mutex<Vec<(String, String)>>);
+
+static OUTBOX: Outbox = Outbox(Mutex::new(Vec::new()));
+
+impl Sender for Outbox {
+    fn chosen(&self, _: &Realm, _: &UserRow) -> Option<Target> {
+        None
+    }
+
+    fn send<'a>(&'a self, _: &'a Web, _: &'a Realm, message: &'a Message) -> BoxFuture<'a, Result<(), NotSent>> {
+        Box::pin(async {
+            if message.target.to.starts_with("lost") {
+                return Err(NotSent("lost".to_owned()));
+            }
+            let code = message.code.expose().to_owned();
+            self.0.lock().unwrap().push((message.target.to.clone(), code));
+            Ok(())
+        })
+    }
+}
+
+/// The codes that a contact has got, once there are so many. Neutral pages send after the answer.
+pub async fn codes(contact: &str, count: usize) -> Vec<String> {
+    for _ in 0..100 {
+        let codes: Vec<_> = {
+            let sent = OUTBOX.0.lock().unwrap();
+            sent.iter().filter(|(to, _)| to == contact).map(|(_, code)| code.clone()).collect()
+        };
+        if codes.len() >= count {
+            assert_eq!(codes.len(), count, "messages to {contact}");
+            return codes;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("{contact} has not got {count} messages");
+}
+
+/// A code that is not this one.
+pub fn other_than(code: &str) -> &'static str {
+    if code == "000000" { "111111" } else { "000000" }
+}
+
+/// The realm `r`.
+pub struct Site(TestServer);
+
+impl Deref for Site {
+    type Target = TestServer;
+
+    fn deref(&self) -> &TestServer {
+        &self.0
+    }
+}
+
+/// Somebody with the password `pw`.
+pub fn person(name: &str, more: Value) -> Value {
+    let usual = json!({
+        "username": name, "enabled": true, "email": format!("{name}@x.test"), "emailVerified": true,
+        "firstName": name, "lastName": "Test", "credentials": [{"type": "password", "value": "pw"}],
+    });
+    all([usual, more])
+}
+
+/// Joins the parts of a realm. What comes later counts.
+pub fn all<const N: usize>(parts: [Value; N]) -> Value {
+    Value::Object(parts.into_iter().flat_map(|part| part.as_object().unwrap().clone()).collect())
+}
+
+/// The password and then a code, with these settings.
+pub fn with_code(settings: &Value) -> Value {
+    let step = |at: usize, name: &str| json!({"requirement": "REQUIRED", "priority": at, "authenticator": name, "authenticatorFlow": false});
+    let code = all([step(1, "message-otp-authenticator"), json!({"authenticatorConfig": "codes"})]);
+    json!({
+        "authenticationFlows": [{
+            "alias": "mine", "providerId": "basic-flow", "topLevel": true, "builtIn": false,
+            "authenticationExecutions": [step(0, "auth-username-password-form"), code],
+        }],
+        "authenticatorConfig": [{"alias": "codes", "config": settings}],
+        "browserFlow": "mine",
+    })
+}
+
+/// Actions that the realm knows, with whether everybody has to do them.
+pub fn with_actions(list: &[&str]) -> Value {
+    let action = |alias: &&str| json!({"alias": alias, "name": alias, "providerId": alias, "enabled": true, "defaultAction": false, "priority": 5});
+    json!({"requiredActions": list.iter().map(action).collect::<Vec<_>>()})
+}
+
+impl Site {
+    /// With changes of the realm.
+    pub async fn new(changes: Value) -> Self {
+        // Whichever test comes first does it for all.
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            ironkeep::install(vec![sequent_otp::EXTENSION]);
+            install_sender(&OUTBOX);
+        });
+        let server =
+            TestServer::new(ik_oidc::router().merge(ik_login::router(Protocols::new(&[ik_oidc::protocol()])))).await;
+        let realm = json!({
+            "realm": "r", "enabled": true, "sslRequired": "none", "eventsEnabled": true,
+            "clients": [{"clientId": "app", "publicClient": true, "redirectUris": [APP]}],
+        });
+        server.create(all([realm, changes])).await;
+        Self(server)
+    }
+
+    pub async fn user(&self, name: &str) -> UserRow {
+        let (realm, conn) = (self.load("r").await, self.store.get().await.unwrap());
+        self.find_user(&conn, &realm, name).await.unwrap().unwrap()
+    }
+
+    /// The types of the credentials that somebody has.
+    pub async fn credentials(&self, name: &str) -> Vec<String> {
+        let user = self.user(name).await;
+        let rows = self.store.get().await.unwrap().credentials(&user.id).await.unwrap();
+        rows.into_iter().map(|row| row.kind).collect()
+    }
+
+    pub fn browser(&self) -> Browser<'_> {
+        Browser { site: self, cookies: BTreeMap::new() }
+    }
+
+    /// Logs in with the password, and gives the page after it.
+    pub async fn with_password(&self, name: &str) -> (Browser<'_>, Shown) {
+        let mut browser = self.browser();
+        let page = browser.start().await;
+        let page = browser.answer(&page, &[("username", name), ("password", "pw")]).await;
+        (browser, page)
+    }
+}
+
+/// Asks for pages as our interface does, and gets their descriptions.
+pub struct Browser<'a> {
+    site: &'a Site,
+    cookies: BTreeMap<String, String>,
+}
+
+/// What a browser ends up with.
+#[derive(Debug)]
+pub struct Shown {
+    /// The last one, with those of others.
+    pub address: String,
+    pub page: Value,
+}
+
+impl Shown {
+    pub fn kind(&self) -> &str {
+        self.page["kind"].as_str().unwrap_or_default()
+    }
+
+    /// Whether the browser is back at the application, with a code.
+    pub fn is_in(&self) -> bool {
+        self.address.starts_with(APP) && self.address.contains("code=")
+    }
+
+    /// The names of the fields and buttons.
+    pub fn names(&self) -> Vec<&str> {
+        let of = |part: &str| self.page["form"][part].as_array().into_iter().flatten();
+        of("fields").chain(of("buttons")).filter_map(|item| item["name"].as_str()).collect()
+    }
+
+    /// What is wrong with the first field.
+    pub fn error(&self) -> &str {
+        self.page["form"]["fields"][0]["error"].as_str().unwrap_or_default()
+    }
+}
+
+impl Browser<'_> {
+    pub async fn start(&mut self) -> Shown {
+        let query = format!("client_id=app&response_type=code&scope=openid&state=s&redirect_uri={APP}");
+        let address = self.site.at(&format!("/realms/r/protocol/openid-connect/auth?{query}"));
+        self.follow(self.site.http.get(&address), &address).await
+    }
+
+    pub async fn answer(&mut self, shown: &Shown, fields: &[(&str, &str)]) -> Shown {
+        let address = shown.page["form"]["action"].as_str().unwrap_or_else(|| panic!("no form: {shown:?}"));
+        self.follow(self.site.http.post(address).form(fields), address).await
+    }
+
+    async fn follow(&mut self, mut request: reqwest::RequestBuilder, address: &str) -> Shown {
+        let mut address = address.to_owned();
+        for _ in 0..8 {
+            let cookies: Vec<_> = self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
+            request = request.header("accept", "application/ironkeep+json").header("cookie", cookies.join("; "));
+            let answer = request.send().await.unwrap();
+            let headers = answer.headers().clone();
+            for cookie in headers.get_all("set-cookie") {
+                let (name, value) = cookie.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();
+                self.cookies.insert(name.to_owned(), value.to_owned());
+            }
+            let page: Value = serde_json::from_str(&answer.text().await.unwrap()).unwrap_or_default();
+            let next = headers.get("location").map(|next| next.to_str().unwrap().to_owned());
+            let next = next.or_else(|| page["href"].as_str().filter(|_| page["kind"] == "redirect").map(str::to_owned));
+            match next {
+                Some(next) if next.starts_with(&self.site.url) => {
+                    request = self.site.http.get(&next);
+                    address = next;
+                }
+                Some(address) => return Shown { address, page },
+                None => return Shown { address, page },
+            }
+        }
+        panic!("too many redirects, the last one to {address}");
+    }
+}
