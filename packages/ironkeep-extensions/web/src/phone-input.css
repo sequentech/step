@@ -1,0 +1,21 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+.sequent-phone {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ik-space-2, 0.5rem);
+}
+.sequent-phone select {
+    flex: 1 1 9rem;
+}
+.sequent-phone input {
+    flex: 2 1 11rem;
+}
+.sequent-help {
+    margin: calc(var(--ik-space-1, 0.25rem) * 1.5) 0 0;
+    color: var(--ik-text-muted, GrayText);
+    font-size: var(--ik-text-small, 0.875rem);
+}

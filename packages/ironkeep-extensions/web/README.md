@@ -46,6 +46,8 @@ The interfaces in the sources describe the data. This is what they are for.
 | -------------------------- | --------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------- |
 | `sequent-otp-input`        | `otp-input.js`        | `OtpInputData` in `src/otp-input.ts`           | `code`, or `resend=true`, or the name and value of another button                 |
 | `sequent-document-capture` | `document-capture.js` | `DocumentCaptureData` in `src/capture/data.ts` | `action=capture` when all is done, or `action=retry`; both with words for the log |
+| `sequent-phone-input`      | `phone-input.js`      | `PhoneInputData` in `src/phone-input.ts`       | the number as `+34612345678` under its name, and `country_code=es`                |
+| `sequent-accessibility`    | `accessibility.js`    | `AccessibilityData` in `src/accessibility.ts`  | nothing: it changes the page itself                                               |
 
 ### `sequent-otp-input`
 
@@ -69,6 +71,19 @@ without movement, and people look at it before it is sent.
 
 The rules for messages, cameras and stillness are those of `packages/keycloak-ui/src/login/scanovate`, imported from
 there, so both login pages behave alike. Their tests are there too.
+
+### `sequent-phone-input`
+
+A list of countries and a number. It understands numbers as people write them: `+34 612..`, `0034612..`, or `0171..` inside
+of the chosen country. The time zone decides which country comes first. With `submit` it has a button of its own and
+answers. Without, two hidden inputs go out with the form that the element stands in, which has to be around it.
+
+### `sequent-accessibility`
+
+A button for a dialog with the size of the text, contrast, spacing and motion. The choices are in the cookie
+`USER_ACCESSIBILITY` for all sites of the same owner, and in attributes of `<html>`, both as in the voting portal. Loading the
+file is enough for what was chosen before to hold on a page. `texts` is the block `accessibility` of the portal's
+translations (`packages/ui-core/src/translations`).
 
 ## Working on them
 
