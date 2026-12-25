@@ -185,13 +185,14 @@ pub(super) fn consent(turn: &Turn) -> Consent<'_> {
     Consent { organization: realm.display_name(), version: consent_version(realm), now: turn.web.clock.millis() }
 }
 
-/// What events say about the voter in the census: the first value of each attribute, without contacts.
-pub(super) fn attributes_for_events(user: &UserRow) -> String {
-    let first = |(name, values): (&String, &Vec<String>)| {
-        let value = values.first().filter(|value| !is_contact(name, value))?;
-        Some((name.clone(), Value::String(value.clone())))
-    };
-    Value::Object(user.attributes.0.iter().filter_map(first).collect()).to_string()
+/// What events say about the voter in the census: the names, and the first value of each attribute, without contacts.
+pub(crate) fn attributes_for_events(user: &UserRow) -> String {
+    let own = user.attributes.0.iter().filter_map(|(name, values)| Some((name.as_str(), values.first()?)));
+    let names = [("firstName", user.first_name.as_ref()), ("lastName", user.last_name.as_ref())];
+    let names = names.into_iter().filter_map(|(name, value)| Some((name, value?)));
+    let all = own.chain(names).chain([("username", &user.username)]);
+    let all = all.filter(|(name, value)| !is_contact(name, value));
+    Value::Object(all.map(|(name, value)| (name.to_owned(), Value::String(value.clone()))).collect()).to_string()
 }
 
 #[cfg(test)]
@@ -250,7 +251,12 @@ mod tests {
 
     #[test]
     fn events_have_no_contacts() {
-        let mut user = UserRow::default();
+        let mut user = UserRow {
+            username: "v-cruz".to_owned(),
+            email: Some("maria.cruz@example.test".to_owned()),
+            last_name: Some("Cruz".to_owned()),
+            ..UserRow::default()
+        };
         for (name, value) in [
             ("sequent.read-only.mobile-number", "+639171234567"),
             ("other.email", "maria.cruz@example.test"),
@@ -260,7 +266,10 @@ mod tests {
         ] {
             user.attributes.0.insert(name.to_owned(), vec![value.to_owned()]);
         }
-        assert_eq!(attributes_for_events(&user), r#"{"embassy":"Synthetic Post"}"#);
+        let all = r#"{"embassy":"Synthetic Post","lastName":"Cruz","username":"v-cruz"}"#;
+        assert_eq!(attributes_for_events(&user), all);
+        user.username = "maria.cruz@example.test".to_owned();
+        assert!(!attributes_for_events(&user).contains("maria"));
     }
 
     #[test]

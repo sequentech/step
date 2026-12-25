@@ -10,17 +10,13 @@ use super::{
     channels::{self, Policy},
     consent::{self, Approved, Placement},
     entered,
+    hints::Prefill,
 };
-use crate::census::session;
+use crate::census::{attributes_for_events, session};
 use futures_util::future::BoxFuture;
 use http::StatusCode;
 use ironkeep::{
-    ik_core::{
-        Error, Result,
-        event::{Event, EventKind},
-        policy::Owner,
-        user::NewUser,
-    },
+    ik_core::{Error, Result, event::EventKind, policy::Owner, user::NewUser},
     ik_crypto::Secret,
     ik_login::{
         Button, Choice, Field, FieldKind, Move, Remarks, Turn,
@@ -33,6 +29,7 @@ use ironkeep::{
 use sequent_common::names::note;
 use sequent_messaging::{Channel, Offer, contacts::is_contact};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct Deferred;
@@ -83,6 +80,8 @@ struct Settings {
     /// The field with the post, which decides about the channels.
     post: Option<String>,
     channels: Policy,
+    /// The client can say what is in the form at first.
+    takes_hints: bool,
     /// The consent to messages stands before the button that sends the form.
     has_late_consent: bool,
 }
@@ -105,6 +104,7 @@ impl Settings {
             post: turn.setting("post-election-attribute").map(str::to_owned),
             // Who logs in has chosen before.
             channels: if mode == Mode::Login { Policy::Nothing } else { channels },
+            takes_hints: turn.setting("prefill-parameters-policy") == Some("ACCEPT"),
             has_late_consent: mode == Mode::Registration
                 && channels.asks()
                 && turn.setting("messaging-consent-placement") == Some("BEFORE_SUBMIT"),
@@ -122,6 +122,15 @@ impl Settings {
 
     fn post<'a>(&self, typed: &'a Params) -> Option<&'a str> {
         typed.get(self.post.as_deref()?)
+    }
+
+    /// What nobody can say about themselves in this form: what it hides, and that they are verified.
+    fn not_asked(&self) -> Vec<&str> {
+        self.hidden.iter().chain([&self.status]).map(String::as_str).collect()
+    }
+
+    fn hints(&self, turn: &Turn) -> Prefill {
+        if self.takes_hints { Prefill::of(turn, &self.not_asked()) } else { Prefill::default() }
     }
 }
 
@@ -169,6 +178,7 @@ impl Part for Deferred {
         Box::pin(async {
             let settings = Settings::of(turn);
             sheet.fields.retain(|field| !is_hidden(turn, &settings, &field.name));
+            settings.hints(turn).fill_in(sheet);
             if !sheet.is_again {
                 begin_again(turn, sheet);
                 choose_usual(turn, sheet);
@@ -228,18 +238,17 @@ impl Part for Deferred {
                 let (error, text) = ("different_user_authenticating", "expiredActionMessage");
                 return Ok(turn.refuse(error, StatusCode::BAD_REQUEST, text, &[]));
             }
-            let voter = find_voter(turn, &settings.search, typed).await?.map(|voter| voter.id);
-            let mut without: Vec<&str> = settings.hidden.iter().map(String::as_str).collect();
-            // It says that a voter is verified, which nobody can say about themselves.
-            without.push(&settings.status);
-            entered::keep(turn, typed, voter.as_deref(), settings.channels.asks(), &without);
+            let voter = find_voter(turn, &settings.search, typed).await?;
+            let id = voter.as_ref().map(|voter| voter.id.as_str());
+            entered::keep(turn, typed, id, settings.channels.asks(), &settings.not_asked());
             if settings.channels.asks() {
                 keep_channels(turn, &settings, typed);
             }
             let event = turn.event(EventKind::Register).detail("register_method", "form");
-            let event = describe(turn, &settings, typed, event);
-            let event = match voter {
-                Some(voter) => event.user(voter),
+            let details = describe(turn, &settings, typed, voter.as_ref());
+            let event = details.iter().fold(event, |event, (name, value)| event.detail(name, value));
+            let event = match id {
+                Some(id) => event.user(id),
                 None => event,
             };
             turn.web.record(&turn.realm, event).await;
@@ -403,15 +412,23 @@ fn posts(turn: &Turn, attribute: &str) -> Vec<String> {
     options.filter_map(Value::as_str).filter(|post| !post.trim().is_empty()).map(str::to_owned).collect()
 }
 
-/// Says in the event what the form had in it, but neither passwords nor how to reach the voter.
-fn describe(turn: &Turn, settings: &Settings, typed: &Params, event: Event) -> Event {
+/// What events say about an answer: what the form had in it and what the census has about the voter, but neither passwords
+/// nor how to reach anybody.
+fn describe(turn: &Turn, settings: &Settings, typed: &Params, voter: Option<&UserRow>) -> BTreeMap<String, String> {
     let is_known = |name: &str| turn.realm.profile.attribute(name).is_some() && !is_hidden(turn, settings, name);
     let is_told = |(name, value): &(&str, &str)| {
         is_known(name) && !value.is_empty() && !RESERVED_DETAILS.contains(name) && !is_contact(name, value)
     };
-    let told = typed.iter().filter(is_told);
-    told.fold(event, |event, (name, value)| event.detail(name, value))
-        .detail("authenticator_class_name", "DeferredRegistrationUserCreation")
+    let mut details = BTreeMap::new();
+    for (name, value) in typed.iter().filter(is_told) {
+        let all: &mut String = details.entry(name.to_owned()).or_default();
+        // Events have one text for each name.
+        all.push_str(if all.is_empty() { "" } else { "::" });
+        all.push_str(value);
+    }
+    details.extend(voter.map(|voter| ("user_attributes".to_owned(), attributes_for_events(voter))));
+    details.insert("authenticator_class_name".to_owned(), "DeferredRegistrationUserCreation".to_owned());
+    details
 }
 
 fn keep_channels(turn: &mut Turn, settings: &Settings, typed: &Params) {
@@ -435,8 +452,18 @@ async fn judge(
         let text = turn.texts.get("unexpectedErrorHandlingRequestMessage", &[]).into_owned();
         return Ok(Some(Problem::new("invalid_registration", "", text)));
     }
+    let changed = settings.hints(turn).changed(turn, typed);
+    if !changed.is_empty() {
+        return Ok(Some(Problem { error: "invalid_registration".to_owned(), remarks: changed }));
+    }
     let mut found = None;
     let voter = find_voter(turn, &settings.search, typed).await?;
+    for (name, value) in describe(turn, settings, typed, voter.as_ref()) {
+        turn.blame_detail(&name, value);
+    }
+    if let Some(voter) = &voter {
+        turn.blame_user(&voter.id);
+    }
     if !wrong.is_empty() {
         if settings.is_login() && settings.needs_password {
             waste_time(turn).await?;

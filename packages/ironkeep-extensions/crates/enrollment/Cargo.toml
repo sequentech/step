@@ -29,5 +29,6 @@ tracing.workspace = true
 axum.workspace = true
 ik-testkit.workspace = true
 reqwest.workspace = true
+sequent-conditions.workspace = true
 sequent-otp.workspace = true
 tokio.workspace = true

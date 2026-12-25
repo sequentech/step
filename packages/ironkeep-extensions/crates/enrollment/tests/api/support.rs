@@ -184,12 +184,23 @@ pub fn listed(username: &str, last_name: &str) -> Value {
     })
 }
 
-/// Settings of the steps that differ from the usual ones.
+/// Settings of the steps that differ from the usual ones, and what else is in the realm.
 #[derive(Default)]
 pub struct Steps {
     pub form: Value,
     pub code: Value,
     pub lookup: Value,
+    /// Parts of the form in front of ours, and behind it.
+    pub before: &'static [&'static str],
+    pub after: &'static [&'static str],
+    /// Attributes of the realm.
+    pub realm: Value,
+    /// What the profile says about attributes, by their names.
+    pub profile: Value,
+    /// After the form, voters who are enrolled already see that, and nothing else.
+    pub knows_enrolled: bool,
+    /// Nobody enrolls: after the form there is only the code.
+    pub is_login: bool,
 }
 
 fn with(mut usual: Value, more: Value) -> Value {
@@ -206,6 +217,7 @@ impl Site {
             ironkeep::install(vec![
                 sequent_messaging::EXTENSION,
                 sequent_otp::EXTENSION,
+                sequent_conditions::EXTENSION,
                 sequent_enrollment::EXTENSION,
                 sequent_enrollment::form::EXTENSION,
             ]);
@@ -235,10 +247,23 @@ impl Site {
                 "annotations": {"inputType": "multiselect-checkboxes", "default": ["email"]},
             }),
         );
-        let profile = json!({"attributes": [
-            hidden, address, attribute("firstName"), attribute("lastName"), attribute("dateOfBirth"),
-            attribute("embassy"), attribute(PHONE), status, ways,
-        ]});
+        let mut attributes = [
+            hidden,
+            address,
+            attribute("firstName"),
+            attribute("lastName"),
+            attribute("dateOfBirth"),
+            attribute("embassy"),
+            attribute(PHONE),
+            status,
+            ways,
+        ];
+        for one in &mut attributes {
+            if let Some(more) = steps.profile.get(one["name"].as_str().unwrap()).cloned() {
+                join(one, more);
+            }
+        }
+        let profile = json!({ "attributes": attributes });
         let form = with(json!({"user-status": VALIDATED}), steps.form);
         let code = with(
             json!({"messageCourierAttribute": "EMAIL", "deferredUserAttribute": "true", "ttl": "300", "length": "6"}),
@@ -261,10 +286,26 @@ impl Site {
             })
         };
         let config = |alias: &str, config: Value| json!({"alias": alias, "config": config});
-        let deferred = step(0, "deferred-registration-user-creation");
+        let parts = steps.before.iter().chain(&["deferred-registration-user-creation"]).chain(steps.after);
+        let parts = parts.enumerate().map(|(at, name)| match *name {
+            name @ "deferred-registration-user-creation" => step(at, name),
+            name => {
+                json!({"requirement": "REQUIRED", "priority": at, "authenticator": name, "authenticatorFlow": false})
+            }
+        });
+        let mut all = vec![below];
+        if steps.knows_enrolled {
+            all.push(json!({"requirement": "CONDITIONAL", "priority": 1, "authenticatorFlow": true, "flowAlias": "enrolled"}));
+        }
+        all.push(step(2, "message-otp-authenticator"));
+        if !steps.is_login {
+            all.push(step(3, "lookup-and-update-user"));
+        }
+        let finish = json!({"requirement": "REQUIRED", "priority": 1, "authenticator": "show-finish-and-restart-flow", "authenticatorFlow": false});
+        let enrolled = json!({"conditional-auth-note-key": VALIDATED, "conditional-auth-note-value": "VERIFIED"});
         server
             .create(json!({
-                "realm": realm, "displayName": "Synthetic Election", "enabled": true, "sslRequired": "none",
+                "realm": realm, "displayName": "Synthetic Election", "attributes": steps.realm, "enabled": true, "sslRequired": "none",
                 "eventsEnabled": true, "registrationAllowed": true, "duplicateEmailsAllowed": false,
                 "passwordPolicy": "length(8) and digits(1)", "smtpServer": mail.settings(), "users": voters,
                 "clients": [
@@ -272,15 +313,15 @@ impl Site {
                     {"clientId": "voting-portal", "publicClient": true, "rootUrl": "https://vote.example.org"},
                 ],
                 "authenticationFlows": [
-                    flow("enroll", "basic-flow", true, vec![
-                        below, step(1, "message-otp-authenticator"), step(2, "lookup-and-update-user"),
-                    ]),
-                    flow("fields", "form-flow", false, vec![deferred]),
+                    flow("enroll", "basic-flow", true, all),
+                    flow("fields", "form-flow", false, parts.collect()),
+                    flow("enrolled", "basic-flow", false, vec![step(0, "conditional-auth-note"), finish]),
                 ],
                 "authenticatorConfig": [
                     config("deferred-registration-user-creation", form),
                     config("message-otp-authenticator", code),
                     config("lookup-and-update-user", lookup),
+                    config("conditional-auth-note", enrolled),
                 ],
                 "registrationFlow": "enroll",
                 "components": {"org.keycloak.userprofile.UserProfileProvider": [{
@@ -386,9 +427,10 @@ impl Shown {
         fields.filter_map(|item| item["name"].as_str()).collect()
     }
 
+    /// One field of the form. Nothing, if there is none with this name.
     pub fn field(&self, name: &str) -> &Value {
-        let mut fields = self.page["form"]["fields"].as_array().into_iter().flatten();
-        fields.find(|item| item["name"] == name).unwrap_or(&Value::Null)
+        let fields = self.page["form"]["fields"].as_array().into_iter().flatten();
+        fields.into_iter().find(|item| item["name"] == name).unwrap_or(&Value::Null)
     }
 
     /// The remarks about the fields.
@@ -408,7 +450,12 @@ impl Shown {
 impl Browser<'_> {
     /// Begins a login (`auth`), or an enrollment (`registrations`).
     pub async fn open(&mut self, what: &str) -> Shown {
-        let query = format!("client_id=app&response_type=code&scope=openid&state=s&redirect_uri={APP}");
+        self.open_with(what, "").await
+    }
+
+    /// The same with more parameters: `&name=value`.
+    pub async fn open_with(&mut self, what: &str, more: &str) -> Shown {
+        let query = format!("client_id=app&response_type=code&scope=openid&state=s&redirect_uri={APP}{more}");
         let address = self.site.at(&format!("/realms/{}/protocol/openid-connect/{what}?{query}", self.site.realm));
         self.follow(self.site.http.get(&address), &address).await
     }

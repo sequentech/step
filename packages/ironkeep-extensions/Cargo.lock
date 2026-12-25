@@ -2753,6 +2753,7 @@ dependencies = [
  "regex",
  "reqwest",
  "sequent-common",
+ "sequent-conditions",
  "sequent-messaging",
  "sequent-otp",
  "serde",

@@ -119,7 +119,11 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | `scanovate-authenticator` | RealmResource | `identity-verification` | `IdentityVerificationResourceFactory` | `crates/scan/src/routes.rs` | `crates/scan/tests/api/main.rs` |
 | `security-question-authenticator` | Authenticator | `security-question-authenticator` | `SecurityQuestionAuthenticatorFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
 | `security-question-authenticator` | RequiredAction | `security-question-ra` | `SecurityQuestionRequiredActionFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
-| `voter-enrollment` | Authenticator | `lookup-and-update-user` | `LookupAndUpdateUser` | `crates/enrollment/src/census/step.rs` | None yet. |
+| `voter-enrollment` | Authenticator | `lookup-and-update-user` | `LookupAndUpdateUser` | `crates/enrollment/src/census/step.rs` | `crates/enrollment/tests/api/main.rs` |
+| `voter-enrollment` | Authenticator | `show-finish-and-restart-flow` | `ShowFinishAndRestartFlow` | `crates/enrollment/src/form/steps.rs` | `crates/enrollment/tests/api/main.rs` |
+| `voter-enrollment` | FormAction | `deferred-registration-user-creation` | `DeferredRegistrationUserCreation` | `crates/enrollment/src/form/deferred.rs` | `crates/enrollment/tests/api/main.rs` |
+| `voter-enrollment` | FormAction | `enrollment-window-check` | `EnrollmentWindowCheck` | `crates/enrollment/src/form/window_check.rs`, `crates/enrollment/src/form/windows.rs` | `crates/enrollment/src/form/window_check.rs`, `crates/enrollment/src/form/windows.rs`, `crates/enrollment/tests/api/main.rs` |
+| `voter-enrollment` | FormAction | `login-hint-registration-prefill` | `LoginHintRegistrationPrefill` | `crates/enrollment/src/form/hints.rs` | `crates/enrollment/src/form/hints.rs`, `crates/enrollment/tests/api/main.rs` |
 
 Left out, and why:
 
@@ -144,10 +148,6 @@ Left out, and why:
 | `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | Spi | `messageSender` | `MessageSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-message-sender--..` stay the same, and `crates/messaging` reads them. |
 | `message-otp-authenticator` | Spi | `smsSender` | `SmsSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-sms-sender--..` stay the same, and `crates/messaging` reads them. |
-| `voter-enrollment` | Authenticator | `show-finish-and-restart-flow` | `ShowFinishAndRestartFlow` | Not finished yet. |
-| `voter-enrollment` | FormAction | `deferred-registration-user-creation` | `DeferredRegistrationUserCreation` | Not finished yet. |
-| `voter-enrollment` | FormAction | `enrollment-window-check` | `EnrollmentWindowCheck` | Not finished yet. |
-| `voter-enrollment` | FormAction | `login-hint-registration-prefill` | `LoginHintRegistrationPrefill` | Not finished yet. |
 
 <!-- end of providers -->
 

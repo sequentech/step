@@ -59,7 +59,7 @@ impl Part for WindowCheck {
             if let Some(key) = refusal(state) {
                 log(&turn.realm.name, &post, state, &entry);
                 if !post.is_empty() {
-                    turn.detail(POST_FIELD, post.as_str());
+                    turn.blame_detail(POST_FIELD, post.as_str());
                 }
                 wrong.push((POST_FIELD.to_owned(), turn.texts.get(key, &[&post]).into_owned()));
             }

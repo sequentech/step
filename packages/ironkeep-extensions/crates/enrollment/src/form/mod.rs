@@ -11,7 +11,7 @@ pub mod consent;
 mod deferred;
 pub mod entered;
 pub mod finish;
-pub mod hints;
+mod hints;
 mod steps;
 mod window_check;
 pub mod windows;
@@ -22,7 +22,8 @@ pub const EXTENSION: Extension = Extension {
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
     login: ik_login::extend::Extension {
         steps: &[&steps::RedirectToRegister, &steps::ShowFinish],
-        parts: &[&window_check::WindowCheck, &deferred::Deferred],
+        parts: &[&window_check::WindowCheck, &hints::Prefills, &deferred::Deferred],
+        families: &[hints::FAMILY],
         ..ik_login::extend::Extension::NONE
     },
     ..Extension::NONE

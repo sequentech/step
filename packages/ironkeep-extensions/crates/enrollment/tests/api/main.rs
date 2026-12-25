@@ -264,3 +264,307 @@ async fn the_form_can_be_a_login() {
     let page = browser.answer(&page, &answer("Jurado", PASSWORD)).await;
     assert_eq!(page.kind(), "code", "{page:?}");
 }
+
+#[tokio::test]
+async fn a_link_can_fill_in_what_people_may_edit() {
+    let profile = json!({
+        "firstName": {"annotations": {"loginHintPrefillPolicy": "READ_ONLY"}},
+        "embassy": {"annotations": {"loginHintPrefillPolicy": "IGNORE"}},
+    });
+    let accept = || json!({"prefill-parameters-policy": "ACCEPT"});
+    let hints = format!(
+        "&login_hint__firstName=Eve&login_hint__lastName=Kalaw&login_hint__embassy=Elsewhere&login_hint__{VALIDATED}=VERIFIED\
+         &login_hint__username=somebody"
+    );
+    let site =
+        Site::new(json!([listed("v-kalaw", "Kalaw")]), Steps { form: accept(), profile, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open_with("registrations", &hints).await;
+    let shown = |page: &Shown, name: &str| (page.field(name)["value"].clone(), page.field(name)["readonly"] == true);
+    assert_eq!(shown(&page, "firstName"), (json!("Eve"), true), "{page:?}");
+    assert_eq!(shown(&page, "lastName"), (json!("Kalaw"), false));
+    assert_eq!(shown(&page, "embassy"), (Value::Null, false));
+    assert!(!page.text().contains("VERIFIED") && !page.text().contains("somebody"), "{page:?}");
+
+    // Whoever changes what is fixed gets it back. What else they have typed stays.
+    let mut other = typed("Kalaw-Reyes", "kalaw@example.org");
+    other[0].1 = "Adam";
+    let page = browser.answer(&page, &other).await;
+    assert_eq!(page.kind(), "register", "{page:?}");
+    assert_eq!(page.field("firstName")["error"], "loginHintReadOnlyFieldModified", "{page:?}");
+    assert_eq!(shown(&page, "firstName"), (json!("Eve"), true));
+    assert_eq!(shown(&page, "lastName"), (json!("Kalaw-Reyes"), false));
+    assert!(codes("kalaw@example.org").is_empty());
+    let page = browser.answer(&page, &typed("Kalaw", "kalaw@example.org")).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    // The voter is as unproven as with any other form.
+    assert_eq!(site.user("v-kalaw").await.attributes.0.get(VALIDATED), None);
+}
+
+#[tokio::test]
+async fn hints_count_only_where_the_flow_takes_them() {
+    let known = |page: &Shown| page.field("lastName")["value"].clone();
+    let site = Site::new(json!([]), Steps::default()).await;
+    let page = site.browser().open_with("registrations", "&login_hint__lastName=Lim").await;
+    assert_eq!((page.kind(), known(&page)), ("register", Value::Null), "{page:?}");
+    // Wrong ones do not get as far as the flow.
+    for bad in ["&login_hint__lastName=", "&login_hint__a=1&login_hint__a=2", "&login_hint__first%20name=x"] {
+        for what in ["registrations", "auth"] {
+            let page = site.browser().open_with(what, bad).await;
+            let told = json!({"error": "invalid_request", "error_description": "Invalid login hint parameters"});
+            assert_eq!((page.status, page.page), (400, told), "{what} {bad}");
+        }
+    }
+    let six: String = (0..6).map(|at| format!("&login_hint__f{at}=v")).collect();
+    assert_eq!(site.browser().open_with("registrations", &six).await.status, 400);
+}
+
+#[tokio::test]
+async fn a_part_of_the_form_takes_hints_too() {
+    let steps = Steps { before: &["login-hint-registration-prefill"], ..Steps::default() };
+    let site = Site::new(json!([]), steps).await;
+    let mut browser = site.browser();
+    let page = browser.open_with("registrations", "&login_hint__lastName=Mabini").await;
+    assert_eq!(page.field("lastName")["value"], "Mabini", "{page:?}");
+    // A form that comes back has what was typed.
+    let page = browser.answer(&page, &[("lastName", "Mabini-Cruz"), ("email", "")]).await;
+    assert_eq!((page.kind(), &page.field("lastName")["value"]), ("register", &json!("Mabini-Cruz")), "{page:?}");
+}
+
+#[tokio::test]
+async fn events_say_what_was_typed_but_never_how_to_reach_somebody() {
+    let form = json!({"search-attributes": "lastName,dateOfBirth"});
+    let mut voter = listed("v-navarro", "Navarro");
+    voter["attributes"][PHONE] = json!(["+639171234567"]);
+    let site = Site::new(json!([voter]), Steps { form, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let mut fields = typed("Navarro", "navarro@example.org");
+    fields.extend([(PHONE, "+639177654321"), ("type", "SENT"), ("unknown", "field")]);
+    let mut weak = fields.clone();
+    weak.retain(|(name, _)| *name != "password");
+    weak.push(("password", "short"));
+    let page = browser.answer(&page, &weak).await;
+    assert_eq!(page.kind(), "register", "{page:?}");
+    let page = browser.answer(&page, &fields).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    let events = site.events().await;
+    let names: Vec<_> = events.iter().map(|(name, _)| name.split(' ').next().unwrap()).collect();
+    assert_eq!(names[..2], ["REGISTER_ERROR", "REGISTER"], "{events:?}");
+    for (name, said) in &events[..2] {
+        assert_eq!(said["lastName"], "Navarro", "{name} {said}");
+        assert_eq!((&said["embassy"], &said["register_method"]), (&json!("Synthetic Post"), &json!("form")), "{name}");
+        assert_eq!(said["authenticator_class_name"], "DeferredRegistrationUserCreation", "{name}");
+        let census: Value = serde_json::from_str(said["user_attributes"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            (&census["username"], &census["dateOfBirth"]),
+            (&json!("v-navarro"), &json!("1980-02-03")),
+            "{name}"
+        );
+        assert!(said.get("type").is_none() && said.get("unknown").is_none(), "{name} {said}");
+        let said = said.to_string();
+        for secret in ["navarro@", "+63", PASSWORD, "short"] {
+            assert!(!said.contains(secret), "{name} {secret} {said}");
+        }
+    }
+}
+
+/// The notice of the consent, with the text that somebody has approved for one version of it.
+fn notice(version: &str) -> Value {
+    json!({
+        "scope": "TRANSACTIONAL", "consentVersion": version,
+        "notice": {"en": "Synthetic notice."}, "consentLabel": {"en": "Synthetic label."},
+    })
+}
+
+#[tokio::test]
+async fn a_consent_before_the_button_needs_an_approved_text() {
+    let form = || {
+        json!({
+            "form-mode": "REGISTRATION", "channel-choice-policy": "OTP_CHANNELS",
+            "messaging-consent-placement": "BEFORE_SUBMIT",
+        })
+    };
+    let code = || json!({"messageCourierAttribute": "CHOSEN"});
+    let mut fields = typed("Ocampo", "ocampo@example.org");
+    fields.push(("sequent.otp-channel", "EMAIL"));
+    let mut agreed = fields.clone();
+    agreed.push(("sequent.message-consent", "1:EMAIL"));
+
+    let realm = json!({"sequent.message-consent-placement": notice("1").to_string()});
+    let site = Site::new(json!([]), Steps { form: form(), code: code(), realm, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    assert_eq!(page.page["data"]["messagingConsentPlacement"], notice("1"), "{page:?}");
+    let page = browser.answer(&page, &fields).await;
+    assert_eq!(page.kind(), "register", "{page:?}");
+    let page = browser.answer(&page, &agreed).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+
+    // Without a text for this version nobody can agree to anything.
+    let realm = json!({"sequent.message-consent-placement": notice("2").to_string()});
+    let site = Site::new(json!([]), Steps { form: form(), code: code(), realm, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    assert_eq!(page.page["data"].get("messagingConsentPlacement"), None, "{page:?}");
+    let page = browser.answer(&page, &agreed).await;
+    assert_eq!(page.kind(), "register", "{page:?}");
+    assert_eq!(codes("ocampo@example.org").len(), 1);
+    let events = site.events().await;
+    assert_eq!(events[0].0, "REGISTER_ERROR invalid_registration");
+}
+
+#[tokio::test]
+async fn posts_take_enrollments_only_in_their_window() {
+    // The clock of the tests decides.
+    let probe = Site::new(json!([]), Steps::default()).await;
+    let day = 24 * 60 * 60;
+    let at = |days: i64| jiff::Timestamp::from_second(probe.clock.now() + days * day).unwrap().to_string();
+    let window = |opens: Option<i64>, closes: Option<i64>| {
+        json!({
+            "election_id": "e1", "opens_at": opens.map(at), "closes_at": closes.map(at), "time_zone": "Asia/Dubai",
+            "close_time_zone": "Asia/Manila",
+        })
+    };
+    let windows = json!({
+        "Open Post": window(Some(-1), Some(1)), "Later Post": window(Some(1), Some(2)),
+        "Late Post": window(Some(-2), Some(-1)), "Odd Post": {"problem": "ambiguous-post"},
+    });
+    let realm = json!({"enrollment_windows": windows.to_string()});
+    let steps = Steps { before: &["enrollment-window-check"], realm, ..Steps::default() };
+    let site = Site::new(json!([]), steps).await;
+    for (post, state, remark) in [
+        ("Open Post", Some("open"), None),
+        ("Later Post", Some("before"), Some("enrollment.postNotOpen")),
+        ("Late Post", Some("closed"), Some("enrollment.postNotOpen")),
+        ("Odd Post", Some("not-configured"), Some("enrollment.postNotConfigured")),
+        ("Synthetic Post", None, None),
+    ] {
+        let address = format!("{}@example.org", post.replace(' ', "-").to_lowercase());
+        let mut browser = site.browser();
+        let page = browser.open("registrations").await;
+        let rows = page.page["data"]["enrollmentWindows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4, "{page:?}");
+        let row = rows.iter().find(|row| row["embassy"] == post);
+        assert_eq!(row.and_then(|row| row["state"].as_str()), state, "{post}");
+        let mut fields = typed("Padilla", &address);
+        fields[3].1 = post;
+        let page = browser.answer(&page, &fields).await;
+        assert_eq!(page.kind(), if remark.is_some() { "register" } else { "code" }, "{post} {page:?}");
+        assert_eq!(page.errors(), remark.into_iter().collect::<Vec<_>>(), "{post}");
+        let (kind, details) = site.events().await.remove(0);
+        assert_eq!(kind, if remark.is_some() { "REGISTER_ERROR invalid_registration" } else { "REGISTER" }, "{post}");
+        assert_eq!(details["embassy"], post);
+    }
+}
+
+#[tokio::test]
+async fn a_form_with_the_password_of_the_realm_asks_for_it_once() {
+    let form = json!({"form-mode": "REGISTRATION", "password-required": "false"});
+    let steps = Steps { form, after: &["registration-password-action"], ..Steps::default() };
+    let site = Site::new(json!([listed("v-quizon", "Quizon")]), steps).await;
+    let voter = site.user("v-quizon").await;
+    decide("Quizon", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b1"));
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    for name in ["password", "password-confirm"] {
+        assert_eq!(page.names().iter().filter(|field| **field == name).count(), 1, "{page:?}");
+    }
+    let mut weak = typed("Quizon", "quizon@example.org");
+    weak.truncate(5);
+    let page =
+        browser.answer(&page, &[&weak[..], &[("password", "short"), ("password-confirm", "short")]].concat()).await;
+    assert_eq!((page.kind(), page.errors().len()), ("register", 1), "{page:?}");
+    let (mut browser, page) = site.enroll(&typed("Quizon", "quizon@example.org")).await;
+    assert_eq!(page.kind(), "sequent-registration-finish", "{page:?}");
+    assert_eq!(site.credentials("v-quizon").await, ["message-otp", "password"]);
+    let page = browser.open("auth").await;
+    let page = browser.answer(&page, &[("username", "v-quizon"), ("password", PASSWORD)]).await;
+    assert!(page.is_in(), "{page:?}");
+}
+
+#[tokio::test]
+async fn no_two_voters_may_share_what_is_unique() {
+    let number = |id: &str, name: &str, number: &str| {
+        let mut voter = listed(id, name);
+        voter["attributes"]["embassy"] = json!([number]);
+        voter
+    };
+    let voters =
+        json!([number("v-ramos", "Ramos", "A1"), number("v-other", "Other", "A1"), number("v-sison", "Sison", "B2")]);
+    let form = json!({"search-attributes": "lastName", "unique-attributes": "embassy"});
+    let site = Site::new(voters, Steps { form, ..Steps::default() }).await;
+    for (name, number, kind) in [("Ramos", "A1", "register"), ("Sison", "B2", "code"), ("Sison", "C3", "code")] {
+        let address = format!("{}-{number}@example.org", name.to_lowercase());
+        let mut fields = typed(name, &address);
+        fields[3].1 = number;
+        let mut browser = site.browser();
+        let page = browser.open("registrations").await;
+        let page = browser.answer(&page, &fields).await;
+        assert_eq!(page.kind(), kind, "{name} {number} {page:?}");
+    }
+    assert_eq!(site.events().await[0].0, "REGISTER_ERROR User Attributes Not Unique: embassy");
+}
+
+#[tokio::test]
+async fn a_login_by_the_form_ends_at_the_application() {
+    let form = json!({"form-mode": "LOGIN", "search-attributes": "lastName,dateOfBirth"});
+    let code = json!({"deferredUserAttribute": "false"});
+    let mut voter = listed("v-tolentino", "Tolentino");
+    (voter["credentials"], voter["email"]) =
+        (json!([{"type": "password", "value": PASSWORD}]), "tolentino@example.org".into());
+    let site = Site::new(json!([voter]), Steps { form, code, is_login: true, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let answer =
+        [("lastName", "Tolentino"), ("dateOfBirth", "1980-02-03"), ("email", "t@example.org"), ("password", PASSWORD)];
+    let page = browser.answer(&page, &answer).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    // The code goes to the address of the account, whatever was typed.
+    assert!(codes("t@example.org").is_empty());
+    let sent = codes("tolentino@example.org");
+    let page = browser.answer(&page, &[("code", sent.last().unwrap())]).await;
+    assert!(page.is_in(), "{page:?}");
+    let events: Vec<_> = site.events().await.into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(events, ["REGISTER", "LOGIN"]);
+}
+
+#[tokio::test]
+async fn an_accepted_voter_can_be_logged_in_at_once() {
+    let lookup = json!({"auto-login": "true"});
+    let site = Site::new(json!([listed("v-uy", "Uy")]), Steps { lookup, ..Steps::default() }).await;
+    let voter = site.user("v-uy").await;
+    decide("Uy", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000d1"));
+    let (mut browser, page) = site.enroll(&typed("Uy", "uy@example.org")).await;
+    assert!(page.is_in(), "{page:?}");
+    // The browser has a session now.
+    assert!(browser.open("auth").await.is_in());
+    let events = site.events().await;
+    assert_eq!((events[2].0.as_str(), &events[2].1["auto_login"]), ("LOGIN", &json!("true")));
+}
+
+#[tokio::test]
+async fn whoever_is_enrolled_already_hears_that_and_nothing_else() {
+    let mut enrolled = listed("v-villar", "Villar");
+    enrolled["attributes"][VALIDATED] = json!(["VERIFIED"]);
+    enrolled["credentials"] = json!([{"type": "password", "value": PASSWORD}]);
+    let form = json!({"search-attributes": "lastName,dateOfBirth", "unset-attributes": VALIDATED});
+    let steps = Steps { form, knows_enrolled: true, ..Steps::default() };
+    let site = Site::new(json!([enrolled, listed("v-wenceslao", "Wenceslao")]), steps).await;
+    let before = site.user("v-villar").await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let page = browser.answer(&page, &typed("Villar", "villar@example.org")).await;
+    assert_eq!((page.kind(), page.status), ("sequent-message-finish", 200), "{page:?}");
+    assert!(codes("villar@example.org").is_empty() && asked("Villar").is_empty());
+    // It leads to a login, and nobody is logged in yet.
+    let page = browser.open("auth").await;
+    assert_eq!(page.kind(), "username-password", "{page:?}");
+    let after = site.user("v-villar").await;
+    assert_eq!((after.email, after.attributes.0), (before.email, before.attributes.0));
+    // The others go on.
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let page = browser.answer(&page, &typed("Wenceslao", "wenceslao@example.org")).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+}

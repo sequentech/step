@@ -18,6 +18,7 @@ use ik_login::Turn;
 use ironkeep::ik_login;
 use serde_json::Value;
 
+pub(crate) use application::attributes_for_events;
 pub use application::{IdentityMethod, NoMatchingVoterPolicy, SecondFactor};
 pub use platform::install_platform;
 pub use reference::support_reference;
