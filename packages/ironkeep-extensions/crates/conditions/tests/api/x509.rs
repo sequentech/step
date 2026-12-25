@@ -4,7 +4,7 @@
 
 //! Logins with certificates that a proxy tells in a header.
 
-use crate::support::{Browser, Site};
+use crate::support::{Browser, Site, password};
 use ik_testkit::set_options;
 use ironkeep::ik_crypto::{SigAlg, SigningKey, cert};
 use rcgen::{
@@ -168,6 +168,55 @@ async fn whom_an_authority_of_the_server_vouches_for_gets_in() {
         let headers = [("ssl-client-cert", certificate.as_str()), ("x-client-cert-proxy-secret", "s3cret")];
         let shown = with(&site, &headers).start("app").await;
         assert_eq!(shown.is_in(), is_in, "{pattern} {shown:?}");
+    }
+}
+
+/// A flow with two factors is about one person.
+#[tokio::test]
+async fn the_certificate_is_of_whoever_the_steps_before_know() {
+    let ours = Authority::new("Some CA");
+    let certificate = ours.issue(of("ada", None));
+    let headers = [("ssl-client-cert", certificate.as_str()), ("x-client-cert-proxy-secret", "s3cret")];
+    let person = |name: &str| {
+        json!({
+            "username": name, "enabled": true, "email": format!("{name}@x.test"), "firstName": name, "lastName": "Test",
+            "credentials": [{"type": "password", "value": "pw"}],
+        })
+    };
+    let people = json!({"users": [person("ada"), person("bob")]});
+    for has_page in [false, true] {
+        let resolution = json!({
+            "x509-cert-auth.mapper-selection": "Username or Email",
+            "x509-cert-auth.regular-expression": "(?:CN=)([^,]*)",
+            "x509-cert-auth.confirmation-page-disallowed": (!has_page).to_string(),
+            "cert-header-trust-policy": "REQUIRE_PROXY_SECRET", "cert-proxy-secret": "s3cret",
+        });
+        let resolution = json!(["R", "x509-user-resolution", resolution]);
+        let site = Site::new(&json!([password(), resolution]), json!({}), people.clone()).await;
+        site.trust.bring("test", ours.pem().as_bytes()).unwrap();
+        for (name, is_same) in [("ada", true), ("bob", false)] {
+            let mut browser = with(&site, &headers);
+            let page = browser.start("app").await;
+            let mut shown = browser.answer(&page, &[("username", name), ("password", "pw")]).await;
+            if has_page {
+                let shows_name = shown.kind() == "info" && shown.page["messages"][0]["text"] == "ada";
+                assert_eq!(shows_name, is_same, "{name} {shown:?}");
+            }
+            if is_same && has_page {
+                shown = browser.answer(&shown, &[("login", "true")]).await;
+            }
+            assert_eq!(shown.is_in(), is_same, "{name} {shown:?}");
+            let events = site.events().await;
+            let tells_it = events.iter().any(|(kind, _)| kind == "LOGIN_ERROR different_user_authenticated");
+            assert_eq!(tells_it, !is_same, "{name} {events:?}");
+        }
+        // A name that nobody has is asked for a password like any other, and a certificate does not stand in for it.
+        let rows = json!([["R", "auth-username-form"], resolution]);
+        let site = Site::new(&rows, json!({}), json!({})).await;
+        site.trust.bring("test", ours.pem().as_bytes()).unwrap();
+        let mut browser = with(&site, &headers);
+        let page = browser.start("app").await;
+        assert!(!browser.answer(&page, &[("username", "nobody")]).await.is_in());
     }
 }
 

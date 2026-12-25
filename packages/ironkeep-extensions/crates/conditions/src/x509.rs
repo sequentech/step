@@ -213,6 +213,10 @@ async fn resolve(turn: &mut Turn) -> Result<Found> {
         }
     };
     let Some(user) = user else { return Ok(Found::Nobody("user_not_found")) };
+    // What the steps before have asked for counts only for whom they know.
+    if turn.is_for_nobody() || turn.user().is_some_and(|known| known.id != user.id) {
+        return Ok(Found::Nobody("different_user_authenticated"));
+    }
     let failure = turn.web.failures(&conn, &turn.realm, &user.id).await?;
     if failure.is_out || !user.enabled || user.service_client.is_some() {
         return Ok(Found::Nobody("user_disabled"));
