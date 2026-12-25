@@ -15,12 +15,14 @@ workspace = true
 [dependencies]
 ironkeep.workspace = true
 sequent-common.workspace = true
-sequent-messaging.workspace = true
 futures-util.workspace = true
+http.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 ik-testkit.workspace = true
+reqwest.workspace = true
 tokio.workspace = true

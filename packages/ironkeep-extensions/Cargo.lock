@@ -2721,10 +2721,12 @@ name = "sequent-conditions"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "http",
  "ik-testkit",
  "ironkeep",
+ "regex",
+ "reqwest",
  "sequent-common",
- "sequent-messaging",
  "serde",
  "serde_json",
  "tokio",

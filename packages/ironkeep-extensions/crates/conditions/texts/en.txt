@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+clientCertificate=X509 client certificate:
+credentialSetupRequired=Cannot login, credential setup required.
+doIgnore=Ignore
+secretQuestionInvalid=This answer is not right. Try again.

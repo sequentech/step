@@ -4,12 +4,40 @@
 
 //! Conditions, certificates, manual verification, security questions and claims for the platform.
 
+mod accounts;
+mod conditions;
+mod security_question;
+mod settings;
+mod x509;
+
 use ironkeep::{Extension, ik_core, ik_login};
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "conditions",
-    core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
-    login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
+    core: ik_core::extend::Extension {
+        kinds: include_str!("kinds.tsv"),
+        texts: &[("en", include_str!("../texts/en.txt"))],
+        ..ik_core::extend::Extension::NONE
+    },
+    login: ik_login::extend::Extension {
+        steps: &[
+            &accounts::AddAttribute,
+            &accounts::RemoveAttribute,
+            &accounts::RequirePasskey,
+            &accounts::Register,
+            &security_question::Question,
+            &x509::Classifier,
+            &x509::Resolution,
+        ],
+        conditions: &[
+            &conditions::ByClient,
+            &conditions::HasAttribute,
+            &conditions::HasNote,
+            &conditions::EmailVerified,
+        ],
+        actions: &[&security_question::QuestionAction],
+        ..ik_login::extend::Extension::NONE
+    },
     ..Extension::NONE
 };
