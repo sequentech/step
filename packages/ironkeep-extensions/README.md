@@ -174,8 +174,8 @@ The modules read the same variables as those for Keycloak:
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_SERVICE_SID` | The SMS sender `twilio-verify` |
 | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and the others that the tools of AWS know | The senders `aws-ses` and `aws`. Roles of web identities, containers and machines work too |
 | `VIZ_OCR_URL`, `VIZ_OCR_TIMEOUT_MS`, `VIZ_OCR_ENABLED` | The service that reads the printed side of passports |
-| `QUEUE_DB__HOST`, `..__PORT`, `..__DBNAME`, `..__USER`, `..__PASSWORD`, `QUEUE_DB_CA_PATH`, `ENV_SLUG`, `ELECTORAL_LOG_TASK` | The queue for the electoral log |
-| `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request` or `log-and-continue`, if that queue does not answer |
+| `QUEUE_DB__HOST`, `..__PORT`, `..__DBNAME`, `..__USER`, `..__PASSWORD`, `QUEUE_DB_CA_PATH`, `ENV_SLUG`, `ELECTORAL_LOG_TASK` | The queue for the electoral log. The server does not start without it if a realm has the listener `custom-event-listener` |
+| `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request`: events wait in the database of the server until the queue takes them, and a request whose event cannot be written down there fails. `log-and-continue`: what the queue does not take at once goes to the log of the server |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
 And the same options, here as on the command line. Those of modules that are not finished, as the tables above say, have no

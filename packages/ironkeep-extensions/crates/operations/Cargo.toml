@@ -16,6 +16,7 @@ workspace = true
 axum.workspace = true
 ironkeep.workspace = true
 sequent-common.workspace = true
+sequent-messaging.workspace = true
 futures-util.workspace = true
 http.workspace = true
 jiff.workspace = true

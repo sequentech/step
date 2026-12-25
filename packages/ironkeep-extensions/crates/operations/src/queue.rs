@@ -19,13 +19,14 @@ use std::{
 };
 use tokio::{
     sync::Semaphore,
-    time::{Instant, sleep, timeout},
+    time::{Instant, timeout},
 };
 use tokio_postgres::{Client, Config, config::SslMode};
 
 pub const NAME: &str = "electoral_log_event_queue";
-/// The message goes as text: without that word the database would ask us for its own form of JSON.
-const SEND: &str = "SELECT pgmq.send($1, CAST($2::text AS jsonb))";
+/// All messages or none, in their order. They go as text: without that word the database would ask us for its own form of JSON.
+const SEND: &str = "SELECT count(sent) FROM unnest($2::text[]) WITH ORDINALITY AS given(message, place) \
+                    CROSS JOIN LATERAL pgmq.send($1, CAST(given.message AS jsonb)) AS sent";
 /// Which environment the queue belongs to.
 const OWNER: &str = "SELECT environment FROM step_queue.installation";
 
@@ -35,11 +36,6 @@ const STATEMENT: &str = "-c statement_timeout=5s";
 const ANSWER: Duration = Duration::from_secs(10);
 /// So long an event waits for a connection.
 const TURN: Duration = Duration::from_secs(5);
-/// Between attempts. It doubles each time.
-const FIRST_PAUSE: Duration = Duration::from_millis(100);
-const LONGEST_PAUSE: Duration = Duration::from_secs(5);
-/// Afterwards an event is given up. The server allows a listener a minute for each event.
-const PATIENCE: Duration = Duration::from_secs(45);
 /// Connections that nobody has used for so long, or that are so old, are closed.
 const IDLE: Duration = Duration::from_secs(300);
 const LIFETIME: Duration = Duration::from_secs(1800);
@@ -73,14 +69,30 @@ fn describe(error: &tokio_postgres::Error) -> String {
         .map_or_else(|| error.to_string(), |error| format!("{} ({})", error.message(), error.code().code()))
 }
 
+impl Problem {
+    /// Whether the messages are at fault. With anything else the queue takes no others either.
+    pub fn is_about_messages(&self) -> bool {
+        let Self::Database(error) = self else { return false };
+        // A value that cannot be stored, or one that is too large.
+        error.code().is_some_and(|code| code.code().starts_with("22") || code.code().starts_with("54"))
+    }
+}
+
 /// What happens with an event that the queue does not take.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Policy {
-    /// It is tried again and again for a while. Requests do not fail: they have their answer by then.
+    /// It waits in the database of the server until the queue takes it. A request whose event cannot be written down there
+    /// fails.
     #[default]
-    Insist,
+    FailRequest,
     /// The log of the server gets it at once.
     LogAndContinue,
+}
+
+impl Policy {
+    pub fn from_env() -> Result<Self, Problem> {
+        env::var("ELECTORAL_LOG_PUBLISH_FAILURE_POLICY").unwrap_or_default().parse()
+    }
 }
 
 impl FromStr for Policy {
@@ -88,7 +100,7 @@ impl FromStr for Policy {
 
     fn from_str(name: &str) -> Result<Self, Problem> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "" | "fail-request" => Ok(Self::Insist),
+            "" | "fail-request" => Ok(Self::FailRequest),
             "log-and-continue" => Ok(Self::LogAndContinue),
             _ => Err(Problem::Policy(name.to_owned())),
         }
@@ -199,20 +211,18 @@ impl Connection {
 pub struct Queue {
     settings: Settings,
     connector: Connector,
-    policy: Policy,
     turns: Semaphore,
     idle: Mutex<Vec<Connection>>,
 }
 
 impl Queue {
     pub fn from_env() -> Result<Self, Problem> {
-        let policy = env::var("ELECTORAL_LOG_PUBLISH_FAILURE_POLICY").unwrap_or_default().parse()?;
-        Self::new(Settings::from_env()?, policy)
+        Self::new(Settings::from_env()?)
     }
 
-    pub fn new(settings: Settings, policy: Policy) -> Result<Self, Problem> {
+    pub fn new(settings: Settings) -> Result<Self, Problem> {
         let (connector, turns) = (settings.connector()?, Semaphore::new(settings.connections));
-        Ok(Self { settings, connector, policy, turns, idle: Mutex::default() })
+        Ok(Self { settings, connector, turns, idle: Mutex::default() })
     }
 
     /// Whether the queue is there, and ours.
@@ -220,33 +230,20 @@ impl Queue {
         self.with(async |_| Ok(())).await
     }
 
-    /// Puts a message into the queue. If that does not work, the log of the server gets it: nothing is lost silently, not
-    /// even when nobody waits any more for the end of this.
-    pub async fn deliver(&self, message: &Value) {
-        let mut letter =
-            Letter { message, why: "the server ends or has no more time for it".to_owned(), arrived: false };
-        let end = Instant::now() + PATIENCE;
-        let mut pause = FIRST_PAUSE;
-        loop {
-            match self.send(message).await {
-                Ok(()) => {
-                    letter.arrived = true;
-                    return;
-                }
-                Err(problem) => letter.why = problem.to_string(),
-            }
-            if self.policy == Policy::LogAndContinue || Instant::now() + pause > end {
-                return;
-            }
-            tracing::warn!(queue = NAME, why = letter.why, "the task queue does not take an event yet");
-            sleep(pause).await;
-            pause = (pause * 2).min(LONGEST_PAUSE);
-        }
+    /// Puts messages into the queue, all of them or none.
+    pub async fn send(&self, messages: &[Value]) -> Result<(), Problem> {
+        let messages: Vec<_> = messages.iter().map(Value::to_string).collect();
+        self.with(async |client| Ok(client.query_one(SEND, &[&NAME, &messages]).await.map(drop)?)).await
     }
 
-    async fn send(&self, message: &Value) -> Result<(), Problem> {
-        let message = message.to_string();
-        self.with(async |client| Ok(client.query_one(SEND, &[&NAME, &message]).await.map(drop)?)).await
+    /// Tries once to put a message into the queue. If that does not work, the log of the server gets it, also when nobody
+    /// waits any more for the end of this.
+    pub async fn try_to_send(&self, message: Value) {
+        let mut letter = Letter { message, why: "the server has no more time for it".to_owned(), arrived: false };
+        match self.send(std::slice::from_ref(&letter.message)).await {
+            Ok(()) => letter.arrived = true,
+            Err(problem) => letter.why = problem.to_string(),
+        }
     }
 
     /// Does something with a connection. One with which something went wrong is not used again.
@@ -290,16 +287,16 @@ impl Queue {
 }
 
 /// A message on its way. One that has not arrived when it is dropped goes into the log.
-struct Letter<'a> {
-    message: &'a Value,
+struct Letter {
+    message: Value,
     why: String,
     arrived: bool,
 }
 
-impl Drop for Letter<'_> {
+impl Drop for Letter {
     fn drop(&mut self) {
         if !self.arrived {
-            lose(self.message, &self.why);
+            lose(&self.message, &self.why);
         }
     }
 }
@@ -310,9 +307,9 @@ pub fn lose(message: &Value, why: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use ik_testkit::Database;
+    use ik_testkit::{Database, Log};
     use serde_json::json;
 
     const GIVEN: [(&str, &str); 5] = [
@@ -356,21 +353,23 @@ mod tests {
     #[test]
     fn what_happens_when_the_queue_is_away() {
         let policy = |name: &str| name.parse::<Policy>().ok();
-        assert_eq!(policy(""), Some(Policy::Insist));
-        assert_eq!(policy("fail-request"), Some(Policy::Insist));
+        assert_eq!(policy(""), Some(Policy::FailRequest));
+        assert_eq!(policy("fail-request"), Some(Policy::FailRequest));
         assert_eq!(policy("LOG-and-continue "), Some(Policy::LogAndContinue));
         assert_eq!(policy("ignore"), None);
     }
 
-    /// A database with the part of the queue that we use.
-    async fn database(environment: &str) -> (Database, Settings) {
+    /// A database with the part of the queue that we use. It takes no messages with a member `poison`.
+    pub async fn database(environment: &str) -> (Database, Settings) {
         let database = Database::new().await;
         let (client, connection) = tokio_postgres::connect(&database.url, tokio_postgres::NoTls).await.unwrap();
         tokio::spawn(connection);
         let sql = format!(
-            "create schema pgmq; create schema step_queue; create table pgmq.sent (queue text, message jsonb); \
-             create function pgmq.send(text, jsonb) returns setof bigint language sql as \
-             'insert into pgmq.sent values ($1, $2) returning 1::bigint'; \
+            "create schema pgmq; create schema step_queue; \
+             create table pgmq.sent (place serial, queue text, message jsonb); \
+             create function pgmq.send(text, jsonb) returns setof bigint language plpgsql as $$ begin \
+             if $2 ? 'poison' or $2 #>> '{{headers,id}}' = 'poison' then raise data_exception; end if; \
+             return query insert into pgmq.sent (queue, message) values ($1, $2) returning place::bigint; end $$; \
              create table step_queue.installation (environment text); \
              insert into step_queue.installation values ('{environment}')"
         );
@@ -392,43 +391,49 @@ mod tests {
         (database, settings)
     }
 
+    const SENT: &str = "select count(*) from pgmq.sent";
+
     #[tokio::test]
-    async fn messages_arrive_once_and_connections_are_used_again() {
+    async fn messages_arrive_in_their_order_and_connections_are_used_again() {
         let (database, settings) = database("dev").await;
-        let queue = Queue::new(settings, Policy::Insist).unwrap();
+        let queue = Queue::new(settings).unwrap();
         queue.check().await.unwrap();
-        let messages: Vec<_> = (0..20).map(|number| json!({ "headers": { "id": number } })).collect();
-        futures_util::future::join_all(messages.iter().map(|message| queue.deliver(message))).await;
-        let count = "select count(distinct message) from pgmq.sent where queue = 'electoral_log_event_queue'";
-        assert_eq!(database.number(count).await, 20);
-        assert_eq!(database.number("select count(*) from pgmq.sent").await, 20);
-        assert!(queue.idle().len() <= 2);
+        let batch = |from: i64| (from..from + 50).map(|number| json!({ "number": number })).collect::<Vec<_>>();
+        for from in [1, 51] {
+            queue.send(&batch(from)).await.unwrap();
+        }
+        let ordered = "select count(*) from pgmq.sent where queue = 'electoral_log_event_queue' \
+                       and (message ->> 'number')::int = place";
+        assert_eq!((database.number(ordered).await, database.number(SENT).await), (100, 100));
+        assert_eq!(queue.idle().len(), 1);
     }
 
     #[tokio::test]
-    async fn a_queue_that_comes_back_gets_what_has_waited() {
+    async fn a_batch_arrives_as_a_whole_or_not_at_all() {
         let (database, settings) = database("dev").await;
-        let queue = Queue::new(settings, Policy::Insist).unwrap();
-        queue.check().await.unwrap();
+        let queue = Queue::new(settings).unwrap();
+        let problem = queue.send(&[json!({}), json!({ "poison": 1 })]).await.unwrap_err();
+        assert!(problem.is_about_messages(), "{problem}");
+        assert_eq!(database.number(SENT).await, 0);
+        queue.send(&[json!({})]).await.unwrap();
         // This also ends the connection that the queue has.
         database.set_read_only(true).await;
-        let message = json!({ "headers": { "id": "a" } });
-        let back = async {
-            sleep(Duration::from_millis(400)).await;
-            assert_eq!(database.number("select count(*) from pgmq.sent").await, 0);
-            database.set_read_only(false).await;
-        };
-        futures_util::future::join(queue.deliver(&message), back).await;
-        assert_eq!(database.number("select count(*) from pgmq.sent").await, 1);
+        for _ in 0..2 {
+            let problem = queue.send(&[json!({})]).await.unwrap_err();
+            assert!(!problem.is_about_messages(), "{problem}");
+        }
     }
 
     #[tokio::test]
     async fn the_queue_of_others_gets_nothing() {
         let (database, settings) = database("production").await;
-        let queue = Queue::new(settings, Policy::LogAndContinue).unwrap();
-        let error = queue.check().await.unwrap_err().to_string();
-        assert_eq!(error, "the task queue belongs to the environment production, and not to dev");
-        queue.deliver(&json!({})).await;
-        assert_eq!(database.number("select count(*) from pgmq.sent").await, 0);
+        let queue = Queue::new(settings).unwrap();
+        let error = queue.check().await.unwrap_err();
+        assert_eq!(error.to_string(), "the task queue belongs to the environment production, and not to dev");
+        assert!(!error.is_about_messages());
+        let log = Log::start();
+        queue.try_to_send(json!({ "lost": 1 })).await;
+        assert!(log.text().contains(r#"{"lost":1}"#), "{}", log.text());
+        assert_eq!(database.number(SENT).await, 0);
     }
 }

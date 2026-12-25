@@ -7,7 +7,7 @@
 use crate::{
     log::Log,
     network::{self, Browser, Evidence},
-    queue::{self, Queue},
+    queue::{self, Policy, Problem, Queue},
     task::{AdminChange, UserEvent, envelope},
 };
 use futures_util::future::BoxFuture;
@@ -15,13 +15,18 @@ use ironkeep::{
     ik_core::{
         App, Error, Realm,
         event::{AdminEvent, Event, EventKind},
-        extend::Listener,
+        extend::{Listener, News, Note, Refusal},
         session::new_id,
     },
     ik_web::Web,
 };
+use sequent_messaging::contacts::is_contact;
 use serde_json::Value;
-use std::{env, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    env,
+    sync::{LazyLock, OnceLock},
+};
 
 /// The task of the workers that writes into the log, unless the environment names another.
 const TASK: &str = "enqueue_electoral_log_event";
@@ -35,33 +40,52 @@ const AGENT: &str = "user-agent";
 /// The country of the address, from the proxy in front of the server.
 const COUNTRY: &str = "cf-ipcountry";
 
-/// None if the settings are missing or make no sense. The log of the server says why.
-static QUEUE: LazyLock<Option<Queue>> = LazyLock::new(|| match Queue::from_env() {
-    Ok(queue) => Some(queue),
-    Err(problem) => {
-        tracing::error!(%problem, "there is no task queue: events only go into the log of the server");
-        None
-    }
-});
+/// So many events can wait for the queue, about 1 KB each. Afterwards requests that cause new ones fail.
+const MOST: u32 = 500_000;
+
+static POLICY: LazyLock<Result<Policy, Problem>> = LazyLock::new(Policy::from_env);
+static QUEUE: OnceLock<Result<Queue, Problem>> = OnceLock::new();
+
+fn queue() -> &'static Result<Queue, Problem> {
+    QUEUE.get_or_init(Queue::from_env)
+}
+
+/// The server does not start if a realm wants its events in the log of the platform, and the settings for that are missing or
+/// make no sense.
+pub fn check(web: &Web) -> BoxFuture<'_, Result<(), String>> {
+    Box::pin(async {
+        let Some(problem) = POLICY.as_ref().err().or(queue().as_ref().err()) else { return Ok(()) };
+        let realms = async { web.store.get().await?.realms_that_tell(ID, 1).await };
+        match realms.await.map_err(|error| error.to_string())?.first() {
+            Some(realm) => Err(format!("{problem}, and the realm {realm} has the listener {ID}")),
+            None => Ok(()),
+        }
+    })
+}
 
 /// Says at the start, and not only with the first login, that something is wrong with the queue.
 pub fn start(_: &Web) {
     tokio::spawn(async {
-        let Some(queue) = &*QUEUE else { return };
-        if let Err(problem) = queue.check().await {
-            tracing::warn!(%problem, "the task queue cannot take events yet");
+        let problem = match queue() {
+            Ok(queue) => queue.check().await.err().map(|problem| problem.to_string()),
+            Err(problem) => Some(problem.to_string()),
+        };
+        if let Some(problem) = problem {
+            tracing::warn!(problem, "the task queue cannot take events yet");
         }
     });
 }
+
+const ID: &str = "custom-event-listener";
 
 pub struct ElectoralLog;
 
 impl Listener for ElectoralLog {
     fn id(&self) -> &'static str {
-        "custom-event-listener"
+        ID
     }
 
-    /// Each event has its time, so they need no order. Most of the time goes into waiting for the queue.
+    /// What it hears here may come in any order. Most of the time goes into waiting for the queue.
     fn at_once(&self) -> usize {
         64
     }
@@ -73,24 +97,69 @@ impl Listener for ElectoralLog {
     fn heard<'a>(&'a self, app: &'a App, realm: &'a Realm, event: &'a Event) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             note_network(app, Log::of(&realm.name), event);
-            if let Some(task) = told(app, realm, event).await {
-                send(&task).await;
+            if !self.insists() {
+                try_to_send(told(app, realm, event).await).await;
             }
         })
     }
 
     fn heard_admin<'a>(&'a self, app: &'a App, realm: &'a Realm, event: &'a AdminEvent) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            if let Some(task) = changed(app, realm, event).await {
-                send(&task).await;
+            if !self.insists() {
+                try_to_send(changed(app, realm, event).await).await;
             }
         })
     }
+
+    fn insists(&self) -> bool {
+        !matches!(&*POLICY, Ok(Policy::LogAndContinue))
+    }
+
+    fn note<'a>(
+        &'a self,
+        app: &'a App,
+        realm: &'a Realm,
+        news: News<'a>,
+    ) -> BoxFuture<'a, Result<Option<String>, Error>> {
+        Box::pin(async move {
+            let task = match news {
+                News::User(event) => told(app, realm, event).await,
+                News::Admin(event) => changed(app, realm, event).await,
+            };
+            Ok(task.map(|task| task.to_string()))
+        })
+    }
+
+    fn take<'a>(&'a self, _: &'a App, _: &'a Realm, notes: &'a [Note]) -> BoxFuture<'a, Result<(), Refusal>> {
+        Box::pin(async move {
+            // It waits until somebody starts the server with other settings.
+            let queue = queue().as_ref().map_err(|problem| Refusal::Away(problem.to_string()))?;
+            put(queue, notes).await
+        })
+    }
+
+    fn most(&self) -> u32 {
+        MOST
+    }
+}
+
+/// Whoever reads the queue knows by the id if a message came twice.
+async fn put(queue: &Queue, notes: &[Note]) -> Result<(), Refusal> {
+    let messages: Vec<_> = notes.iter().map(|note| envelope(&note.id, &TASK_NAME, &note.text)).collect();
+    queue.send(&messages).await.map_err(|problem| {
+        let refusal = if problem.is_about_messages() { Refusal::Bad } else { Refusal::Away };
+        refusal(problem.to_string())
+    })
 }
 
 /// What the log gets to know about an event. None if it is not for the log.
 async fn told(app: &App, realm: &Realm, event: &Event) -> Option<Value> {
     let log = Log::of(&realm.name);
+    let mut details = Cow::Borrowed(&event.details);
+    // How to reach somebody is not for the log, whoever has written the form.
+    if event.kind == EventKind::Register {
+        details.to_mut().retain(|name, value| !is_contact(name, value));
+    }
     let told = UserEvent {
         kind: event.kind.name(event.error.is_some()),
         error: event.error.as_deref(),
@@ -98,7 +167,7 @@ async fn told(app: &App, realm: &Realm, event: &Event) -> Option<Value> {
         user: event.user.as_deref(),
         username: None,
         time: event.at,
-        details: &event.details,
+        details: &details,
     };
     if !told.is_for(log) {
         return None;
@@ -161,11 +230,12 @@ fn known<T>(found: Result<Option<T>, Error>, what: &str) -> Option<T> {
     })
 }
 
-async fn send(task: &Value) {
-    let message = envelope(&new_id(), &TASK_NAME, task);
-    match &*QUEUE {
-        Some(queue) => queue.deliver(&message).await,
-        None => queue::lose(&message, "there is no task queue"),
+async fn try_to_send(task: Option<Value>) {
+    let Some(task) = task else { return };
+    let message = envelope(&new_id(), &TASK_NAME, &task.to_string());
+    match queue() {
+        Ok(queue) => queue.try_to_send(message).await,
+        Err(problem) => queue::lose(&message, &problem.to_string()),
     }
 }
 
@@ -174,7 +244,7 @@ mod tests {
     use super::*;
     use ik_testkit::TestApp;
     use ironkeep::{
-        ik_core::event::{Actor, Operation},
+        ik_core::event::{self, Actor, Operation},
         ik_model::Map,
         ik_store::{AdminEventFilter, EventFilter, Page},
     };
@@ -254,6 +324,90 @@ mod tests {
         let conn = app.store.get().await.unwrap();
         let kept = conn.admin_events(&realm.id, &AdminEventFilter::default(), Page::ALL).await.unwrap();
         assert_eq!(kept[0].auth_ip.as_deref(), Some("192.0.2.7"));
+    }
+
+    /// What a person does who asks for something, and what they get to know.
+    async fn request(app: &App, realm: &Realm, event: Event) -> bool {
+        event::answering(Map::new(), app.record(realm, event)).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn events_wait_for_the_queue_and_arrive_in_their_order() {
+        let (tasks, settings) = queue::tests::database("dev").await;
+        QUEUE.set(Queue::new(settings)).ok().unwrap();
+        let app = app(EVENT).await;
+        let realm = app.load(EVENT).await;
+        tasks.set_read_only(true).await;
+        assert!(request(&app, &realm, login().detail("number", "0")).await);
+        app.serve_outbox().await.unwrap();
+        // The server ends, and another one goes on. The queue is still away.
+        let other = app.node().await;
+        assert!(request(&other, &realm, login().detail("number", "1")).await);
+        // No queue takes this one.
+        let poison = "with new as (insert into outbox (listener, realm_id, id, created_at, body) \
+                      select listener, realm_id, 'poison', 0, '' from outbox limit 1 returning 1) select count(*) from new";
+        assert_eq!(app.database.number(poison).await, 1);
+        assert!(request(&other, &realm, login().detail("number", "2")).await);
+        tasks.set_read_only(false).await;
+        other.clock.advance(5);
+        other.serve_outbox().await.unwrap();
+        let sent = "select count(distinct message #>> '{headers,id}') from pgmq.sent where \
+                    convert_from(decode(message ->> 'body', 'base64'), 'UTF8')::jsonb \
+                    #>> '{1,input,details,details,number}' = (place - (select min(place) from pgmq.sent))::text";
+        // Those that were taken back have used up numbers, but the order is that of the requests.
+        assert_eq!(tasks.number("select count(*) from pgmq.sent").await, 3);
+        assert_eq!(tasks.number(sent).await, 3);
+        assert_eq!(app.database.number("select count(*) from outbox where tries = 1 and id = 'poison'").await, 1);
+        assert_eq!(app.database.number("select count(*) from outbox").await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_fails_if_its_event_cannot_be_written_down() {
+        let app = app(EVENT).await;
+        let realm = app.load(EVENT).await;
+        app.database.set_read_only(true).await;
+        assert!(!request(&app, &realm, login()).await);
+        app.database.set_read_only(false).await;
+        // This has ended the connections of the server, which notices it a moment later.
+        let mut tries = 0;
+        while !request(&app, &realm, login()).await {
+            tries += 1;
+            assert!(tries < 100, "the database is back");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Without settings it waits.
+        app.serve_outbox().await.unwrap();
+        assert_eq!(app.database.number("select count(*) from outbox").await, 1);
+        let text = "select count(*) from outbox where body like '%192.0.2.7%'";
+        assert_eq!(app.database.number(text).await, 0, "nobody writes down from where somebody comes");
+    }
+
+    #[tokio::test]
+    async fn a_realm_with_the_listener_needs_the_settings_of_the_queue() {
+        let app = app("shop").await;
+        let web = Web::new(app.clone(), ironkeep::ik_web::Options::default());
+        let problem = check(&web).await.unwrap_err();
+        assert_eq!(
+            problem,
+            "QUEUE_DB__HOST is required for electoral-log events, and the realm shop has the listener \
+             custom-event-listener"
+        );
+        app.create(json!({ "realm": "other", "enabled": true })).await;
+        let config = serde_json::from_value(json!({ "eventsListeners": [] })).unwrap();
+        app.configure_events(&*app.load("shop").await, config).await.unwrap();
+        assert_eq!(check(&web).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn registrations_leave_no_contacts_in_the_log() {
+        let app = app(EVENT).await;
+        let realm = app.load(EVENT).await;
+        let event = Event::new(EventKind::Register, PLACE).error("invalid_registration");
+        let event = event.detail("email", "ada@example.org").detail("username", "ada@example.org");
+        let event = event.detail("homePhone", "600111222").detail("note", "+34600111222").detail("post", "Madrid");
+        let task = told(&app, &realm, &event).await.unwrap().to_string();
+        assert!(task.contains("Madrid"), "{task}");
+        assert!(!task.contains("example.org") && !task.contains("600111222"), "{task}");
     }
 
     #[tokio::test]

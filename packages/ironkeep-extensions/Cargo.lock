@@ -2843,6 +2843,7 @@ dependencies = [
  "regex",
  "reqwest",
  "sequent-common",
+ "sequent-messaging",
  "serde",
  "serde_json",
  "thiserror",

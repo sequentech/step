@@ -173,9 +173,9 @@ fn task(input: Value) -> Value {
 }
 
 /// The message that stands in the queue. Readers know by the id if they have seen it before.
-pub fn envelope(id: &str, name: &str, task: &Value) -> Value {
+pub fn envelope(id: &str, name: &str, task: &str) -> Value {
     json!({
-        "body": b64(task.to_string()),
+        "body": b64(task),
         "content-encoding": "utf-8",
         "content-type": "application/json",
         "headers": { "id": id, "task": name, "timelimit": [null, null] },
@@ -220,7 +220,7 @@ mod tests {
         let event = UserEvent { username: Some("voter@example.com"), ..event("LOGIN", None, &nothing) };
         let mut task = event.task(OF_ELECTION);
         task[1]["input"].as_object_mut().unwrap().remove("details");
-        let message = envelope(id, "enqueue_electoral_log_event", &task);
+        let message = envelope(id, "enqueue_electoral_log_event", &task.to_string());
         assert_eq!(body(&message), body(&known));
         assert_eq!(message["headers"], known["headers"]);
         assert_eq!(message["properties"], known["properties"]);

@@ -32,6 +32,7 @@ pub const EXTENSION: Extension = Extension {
     },
     login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
     routes: Some(ivr::routes),
+    check: Some(listener::check),
     start: Some(listener::start),
     ..Extension::NONE
 };
