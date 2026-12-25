@@ -18,7 +18,7 @@ mod settings;
 mod step;
 mod text;
 
-use ironkeep::{Extension, ik_core, ik_login};
+use ironkeep::{Asset, Extension, ik_core, ik_login};
 
 /// A setting of a realm has a mistake. What it says is for administrators, in the log, and never has the value.
 #[derive(Debug, thiserror::Error)]
@@ -41,5 +41,10 @@ pub const EXTENSION: Extension = Extension {
     },
     login: ik_login::extend::Extension { steps: &[&step::Scan], ..ik_login::extend::Extension::NONE },
     routes: Some(routes::router),
+    assets: &[Asset {
+        path: "web/document-capture.js",
+        kind: "text/javascript; charset=utf-8",
+        content: include_bytes!("../../../web/dist/document-capture.js"),
+    }],
     ..Extension::NONE
 };
