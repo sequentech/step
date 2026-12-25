@@ -33,6 +33,7 @@ axum = { version = "0.8", default-features = false, features = ["json", "query",
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 http = "1"
+jiff = "1.1"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
@@ -41,6 +42,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tokio-postgres = "0.7"
 tracing = "0.1"
+unicode-normalization = "0.1"
 url = "2"
 
 [workspace.lints.rust]

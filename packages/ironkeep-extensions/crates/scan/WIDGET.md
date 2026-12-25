@@ -14,7 +14,7 @@ can move over as it is.
 
 - `kind`: `sequent-scan-capture`. The other two pages of the crate are plain forms: `sequent-scan-confirmation` and
   `sequent-scan-error`.
-- `widget`: `{"element": "sequent-document-capture", "src": "web/document-capture.js", "data": {..}}`.
+- `widget`: `{"element": "sequent-document-capture", "src": "scan/web/document-capture.js", "data": {..}}`.
 - `form`: no fields, one button `action=retry` (start over), and `back=true` where the flow has a step before this one.
   Without scripts this is all there is: a scan cannot work then.
 
@@ -82,7 +82,7 @@ Both take the token in the header `X-Capture-Token`, never in the address. Send 
 
 - `PUT {holding.url}`: the photo, a JPEG of at most 8 MiB, `Content-Type: image/jpeg`. The last one counts.
   `200` stored, `400` empty, `401` the token is unknown or over (start over), `413` too large, `415` not a JPEG.
-- `GET {holding.livenessResult.url}`: `200 {"result": "passed" | "failed" | "pending"}`, `401` as above. Ask up to 8 times,
+- `GET {holding.livenessResult.url}`: `200 {"result": "passed" | "failed" | "pending"}`, also `pending` for an unknown token. Ask up to 8 times,
   500 ms apart, after the frame of the face says `done`; go on if it is still `pending`.
 
 Every answer has `Cache-Control: no-store`. A token ends with its login attempt, after 30 minutes, or when the page is

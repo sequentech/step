@@ -2852,15 +2852,21 @@ dependencies = [
 name = "sequent-scan"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
+ "http",
  "ik-testkit",
  "ironkeep",
- "sequent-common",
- "sequent-messaging",
+ "jiff",
+ "regex",
+ "reqwest",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
+ "unicode-normalization",
+ "url",
 ]
 
 [[package]]
