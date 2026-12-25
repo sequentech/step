@@ -354,12 +354,26 @@ async fn by_attribute(
     secret: &Secret,
 ) -> Result<std::result::Result<(), Failure>> {
     turn.web.compare_with_nobody(&turn.realm, secret).await?;
-    let free = not_locked(turn, &people).await?;
-    let only =
-        [&people, &free].into_iter().find_map(|some| if let [user] = some.as_slice() { Some(user) } else { None });
-    if !if only.is_some() { tries.take_for_one(turn).await? } else { tries.take(turn).await? } {
+    let has_try = if people.len() == 1 { tries.take_for_one(turn).await? } else { tries.take(turn).await? };
+    if !has_try {
         return Ok(Err(NOBODY));
     }
+    if let [user] = people.as_slice() {
+        // Compared inside, where many attempts at the same time go one after the other as soon as few are left.
+        let verdict = attempt(turn, user, async { Ok(seal.fits(user, secret)) }).await?;
+        return match after(turn, tries, user, verdict).await? {
+            Some(user) => {
+                turn.set_user(user);
+                turn.proven_by("pwd");
+                Ok(Ok(()))
+            }
+            None => Ok(Err(Failure {
+                error: verdict.event_error(WRONG).unwrap_or(WRONG),
+                user: Some(Box::new(user.clone())),
+            })),
+        };
+    }
+    let free = not_locked(turn, &people).await?;
     // Locked people count as well: a secret that two have is nobody's.
     let mut right = Vec::new();
     for user in &people {
@@ -375,8 +389,8 @@ async fn by_attribute(
         turn.proven_by("pwd");
         return Ok(Ok(()));
     }
-    if let Some(user) = only {
-        let verdict = charge(turn, user).await?;
+    if let [user] = free.as_slice() {
+        let verdict = attempt(turn, user, async { Ok(false) }).await?;
         return Ok(Err(Failure {
             error: verdict.event_error(WRONG).unwrap_or(WRONG),
             user: Some(Box::new(user.clone())),
@@ -388,7 +402,12 @@ async fn by_attribute(
 /// Whether somebody with the right secret gets in now. Many attempts at the same time could all have begun before the first
 /// one failed, so the failures of this person have the last word.
 async fn let_in(turn: &Turn, tries: &Tries, user: &UserRow) -> Result<Option<UserRow>> {
-    let verdict = turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, async { Ok(true) }).await?;
+    let verdict = attempt(turn, user, async { Ok(true) }).await?;
+    after(turn, tries, user, verdict).await
+}
+
+/// The person as they are after an attempt, if it let them in. The tries are theirs again then.
+async fn after(turn: &Turn, tries: &Tries, user: &UserRow, verdict: Verdict) -> Result<Option<UserRow>> {
     if verdict != Verdict::Right {
         return Ok(None);
     }
@@ -403,14 +422,14 @@ async fn let_in(turn: &Turn, tries: &Tries, user: &UserRow) -> Result<Option<Use
     Ok(user)
 }
 
-async fn charge(turn: &Turn, user: &UserRow) -> Result<Verdict> {
-    turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, async { Ok(false) }).await
+async fn attempt(turn: &Turn, user: &UserRow, check: impl Future<Output = Result<bool>>) -> Result<Verdict> {
+    turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, check).await
 }
 
 async fn fail_for_all(turn: &Turn, rules: &Rules, people: &[UserRow]) -> Result<std::result::Result<(), Failure>> {
     if rules.charges_all && turn.realm.settings.brute_force.enabled {
         for user in people {
-            charge(turn, user).await?;
+            attempt(turn, user, async { Ok(false) }).await?;
         }
     }
     Ok(Err(NOBODY))

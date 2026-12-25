@@ -18,8 +18,8 @@ use std::{collections::BTreeMap, ops::Deref, sync::Arc};
 /// Where the application is.
 const APP: &str = "http://app.test/cb";
 
-/// The realm `r`.
-pub struct Site(TestServer);
+/// The realm `r`, unless a test wants another name for it.
+pub struct Site(TestServer, String);
 
 impl Deref for Site {
     type Target = TestServer;
@@ -105,12 +105,13 @@ impl Site {
             "bruteForceProtected": true, "failureFactor": 3, "quickLoginCheckMilliSeconds": 0, "users": people, "clients": [client],
         });
         join(&mut all, more);
+        let name = all["realm"].as_str().unwrap().to_owned();
         server.create(all).await;
-        Self(server)
+        Self(server, name)
     }
 
     pub async fn realm(&self) -> Arc<Realm> {
-        self.load("r").await
+        self.load(&self.1).await
     }
 
     pub async fn user(&self, name: &str) -> UserRow {
@@ -224,7 +225,7 @@ impl Shown {
 impl Browser<'_> {
     pub async fn start(&mut self) -> Shown {
         let query = format!("client_id=app&response_type=code&scope=openid&redirect_uri={APP}");
-        let address = self.site.at(&format!("/realms/r/protocol/openid-connect/auth?{query}"));
+        let address = self.site.at(&format!("/realms/{}/protocol/openid-connect/auth?{query}", self.site.1));
         self.go(&address).await
     }
 

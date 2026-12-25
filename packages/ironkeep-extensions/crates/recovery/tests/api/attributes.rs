@@ -119,6 +119,48 @@ async fn many_requests_at_once_get_no_more_tries() {
     assert_eq!(all_at_once(&site, alone, &["right"]).await, 0);
 }
 
+/// The secret of the example of the platform. Its key is a variable of the program, so the test runs itself with it.
+#[tokio::test]
+async fn a_sealed_secret_gets_no_more_tries_either() {
+    let example: Value = serde_json::from_str(include_str!("../../src/testdata/voter-secret-v1.json")).unwrap();
+    if std::env::var("MASTER_SECRET").is_err() {
+        let mut same = std::process::Command::new(std::env::current_exe().unwrap());
+        same.args(["--exact", "attributes::a_sealed_secret_gets_no_more_tries_either", "--nocapture"]);
+        let done = same.env("MASTER_SECRET", example["master"].as_str().unwrap()).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        return;
+    }
+    let (day, code, right) = ("2001-01-01", "login-code", example["plaintext"].as_str().unwrap());
+    let attribute = |name: &str, more: Value| {
+        let mut attribute = json!({"name": name, "permissions": {"view": ["admin"], "edit": ["admin"]}});
+        attribute.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        attribute
+    };
+    let secret = json!({"annotations": {"sequent.secret": "true"}});
+    let names = ["username", "email", "firstName", "lastName", "born"].map(|name| attribute(name, json!({})));
+    let names = [&names[..], &[attribute(code, secret)]].concat();
+    let profile = json!({"attributes": names});
+    let realm = json!({
+        "realm": "tenant-tenant-event-event", "failureFactor": 3,
+        "components": {"org.keycloak.userprofile.UserProfileProvider": [{
+            "providerId": "declarative-user-profile", "config": {"kc.user.profile.config": [profile.to_string()]},
+        }]},
+    });
+    let mut eve = person("eve", json!({"attributes": {"born": [day], code: [example["envelope"]]}}));
+    eve["id"] = example["user"].clone();
+    let own = json!({
+        "matchAttributes": "born", "credentialPolicy": "SECRET_ATTRIBUTE", "credentialSecretAttribute": code,
+        "tupleMaxFailures": "1",
+    });
+    let step = json!(["R", "multi-attribute-password-form", own]);
+    let site = Site::with_step_and("browserFlow", step, &[eve], realm).await;
+    assert_eq!(all_at_once(&site, day, &[right]).await, 1);
+    assert_eq!(all_at_once(&site, day, &["wrong"; 12]).await, 0);
+    site.settle_failures(&site.user("eve").await.id).await.unwrap();
+    assert_eq!(site.failures("eve").await, 3);
+    assert_eq!(all_at_once(&site, day, &[right]).await, 0);
+}
+
 #[tokio::test]
 async fn a_right_password_gives_the_try_back() {
     let site = form_in(json!({"tupleMaxFailures": "2"}), json!({"failureFactor": 1000})).await;
