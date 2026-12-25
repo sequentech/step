@@ -74,13 +74,13 @@ says so in a warning and tests nothing: run them yourself then.
 
 `server/tests/providers.rs` compares these tables with the Java factories, with the files that they name and with what the
 program registers. A provider that is new in `../keycloak-extensions` fails that test until it has a row here.
-Rows that say "Not finished yet." are not compared with what is registered: whoever finishes the module completes them.
 "None yet." instead of tests means that the code is there and that no test asks for this provider by its id.
 
 <!-- providers: compared with the code by server/tests/providers.rs -->
 
 | Module for Keycloak | What | Provider id | Java class | Here | Tests |
 |---|---|---|---|---|---|
+| `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | `crates/links/src/bridge.rs`, `crates/links/src/smart_link.rs` | `crates/links/tests/api/smart_link.rs` |
 | `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | `crates/messaging/src/aws/ses.rs` | None yet. |
 | `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs`, `crates/conditions/tests/api/manual.rs` |
 | `conditional-authenticators` | Authenticator | `add-user-attribute` | `AddUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
@@ -94,6 +94,8 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | `conditional-authenticators` | Authenticator | `require-passkey-registration` | `RequirePasskeyRegistration` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `x509-cert-classifier` | `X509CertClassifierAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs` |
 | `conditional-authenticators` | Authenticator | `x509-user-resolution` | `X509UserResolutionAuthenticatorFactory` | `crates/conditions/src/x509.rs` | `crates/conditions/src/x509.rs`, `crates/conditions/tests/api/x509.rs`, `server/tests/certificates.rs` |
+| `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/src/claims/platform.rs` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/tests/api/claims.rs` |
+| `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
 | `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | `crates/conditions/src/manual/endpoint.rs`, `crates/conditions/src/manual/staff.rs`, `crates/conditions/src/manual/address.rs`, `crates/conditions/src/manual/platform.rs` | `crates/conditions/src/manual/address.rs`, `crates/conditions/src/manual/platform.rs`, `crates/conditions/tests/api/manual.rs` |
 | `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | `crates/operations/src/listener.rs` | `crates/operations/src/listener.rs` |
 | `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
@@ -102,16 +104,26 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | `idp-linking-authenticator` | Authenticator | `idp-linking-authenticator` | `CustomAttributeIdpLinkingAuthenticatorFactory` | `crates/links/src/idp_linking.rs` | `crates/links/src/idp_linking.rs`, `crates/links/tests/api/idp_linking.rs` |
 | `ivr-config-provider` | RealmResource | `ivr-config` | `IvrConfigResourceProviderFactory` | `crates/operations/src/ivr.rs` | `crates/operations/src/ivr.rs`, `crates/operations/tests/server.rs` |
 | `message-otp-authenticator` | ActionTokenHandler | `otl-action-token` | `OTLActionTokenHandler` | `crates/links/src/one_time.rs` | `crates/links/src/one_time.rs` |
+| `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | `crates/recovery/src/expiry.rs` | `crates/recovery/src/expiry.rs`, `crates/recovery/tests/api/expiry.rs`, `crates/recovery/tests/api/sending.rs` |
+| `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | `crates/recovery/src/choose_user.rs` | `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
+| `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | `crates/recovery/src/temporary_password.rs` | `crates/recovery/src/temporary_password.rs`, `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
 | `message-otp-authenticator` | Authenticator | `message-otp-authenticator` | `MessageOTPAuthenticatorFactory` | `crates/otp/src/step.rs` | `crates/otp/tests/api/step.rs` |
+| `message-otp-authenticator` | Authenticator | `multi-attribute-password-direct` | `MultiAttributePasswordDirectGrantAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
+| `message-otp-authenticator` | Authenticator | `multi-attribute-password-form` | `MultiAttributePasswordAuthenticator` | `crates/recovery/src/multi_attribute.rs` | `crates/recovery/src/multi_attribute.rs`, `crates/recovery/tests/api/attributes.rs` |
+| `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | `crates/recovery/src/reset_link.rs` | `crates/recovery/tests/api/forgotten.rs`, `crates/recovery/tests/api/sending.rs` |
 | `message-otp-authenticator` | Authenticator | `reset-message-otp` | `ResetMessageOTP` | `crates/otp/src/reset.rs` | None yet. |
 | `message-otp-authenticator` | Authenticator | `reset-otp-sequent` | `ResetOTP` | `crates/otp/src/reset.rs` | None yet. |
+| `message-otp-authenticator` | Authenticator | `sequent-trustee-runner-password` | `TrusteeRunnerPassword` | `crates/otp/src/trustee.rs` | `crates/otp/tests/api/trustee.rs` |
+| `message-otp-authenticator` | Authenticator | `smart-link` | `SmartLinkAuthenticatorFactory` | `crates/links/src/smart_link.rs` | `crates/links/tests/api/smart_link.rs` |
 | `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` |
 | `message-otp-authenticator` | MessageSender | `default` | `DefaultMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs` |
 | `message-otp-authenticator` | MessageSender | `harvest` | `HarvestMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` |
 | `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | `crates/messaging/src/routes.rs` | None yet. |
 | `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | `crates/links/src/redirect.rs` | `crates/links/src/redirect.rs`, `crates/links/tests/api/redirect.rs` |
 | `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
+| `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | `crates/otp/tests/api/contact.rs` |
 | `message-otp-authenticator` | RequiredAction | `message-otp-ra` | `ResetMessageOTPRequiredActionFactory` | `crates/otp/src/actions.rs` | None yet. |
+| `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | None yet. |
 | `message-otp-authenticator` | RequiredAction | `mfa-method-selector` | `MFAMethodSelector` | `crates/otp/src/selector.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | None yet. |
@@ -122,6 +134,7 @@ Rows that say "Not finished yet." are not compared with what is registered: whoe
 | `scanovate-authenticator` | RealmResource | `identity-verification` | `IdentityVerificationResourceFactory` | `crates/scan/src/routes.rs` | `crates/scan/tests/api/main.rs` |
 | `security-question-authenticator` | Authenticator | `security-question-authenticator` | `SecurityQuestionAuthenticatorFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
 | `security-question-authenticator` | RequiredAction | `security-question-ra` | `SecurityQuestionRequiredActionFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
+| `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | `crates/operations/src/trust.rs` | `crates/operations/src/trust.rs` |
 | `voter-enrollment` | Authenticator | `lookup-and-update-user` | `LookupAndUpdateUser` | `crates/enrollment/src/census/step.rs` | `crates/enrollment/tests/api/main.rs` |
 | `voter-enrollment` | Authenticator | `show-finish-and-restart-flow` | `ShowFinishAndRestartFlow` | `crates/enrollment/src/form/steps.rs` | `crates/enrollment/tests/api/main.rs` |
 | `voter-enrollment` | FormAction | `deferred-registration-user-creation` | `DeferredRegistrationUserCreation` | `crates/enrollment/src/form/deferred.rs` | `crates/enrollment/tests/api/main.rs` |
@@ -132,20 +145,6 @@ Left out, and why:
 
 | Module for Keycloak | What | Provider id | Java class | Why |
 |---|---|---|---|---|
-| `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | Not finished yet. |
-| `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/src/claims/platform.rs` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/tests/api/claims.rs` |
-| `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
-| `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | `crates/operations/src/trust.rs` | `crates/operations/src/trust.rs` |
-| `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `forgot-password-send-new-password` | `SendNewPassword` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `multi-attribute-password-direct` | `MultiAttributePasswordDirectGrantAuthenticator` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `multi-attribute-password-form` | `MultiAttributePasswordAuthenticator` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `reset-credential-notification` | `ResetCredentialNotification` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `sequent-trustee-runner-password` | `TrusteeRunnerPassword` | Not finished yet. |
-| `message-otp-authenticator` | Authenticator | `smart-link` | `SmartLinkAuthenticatorFactory` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | Not finished yet. |
-| `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | Spi | `messageSender` | `MessageSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-message-sender--..` stay the same, and `crates/messaging` reads them. |
 | `message-otp-authenticator` | Spi | `smsSender` | `SmsSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-sms-sender--..` stay the same, and `crates/messaging` reads them. |
 
@@ -178,8 +177,7 @@ The modules read the same variables as those for Keycloak:
 | `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request`: events wait in the database of the server until the queue takes them, and a request whose event cannot be written down there fails. `log-and-continue`: what the queue does not take at once goes to the log of the server |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
-And the same options, here as on the command line. Those of modules that are not finished, as the tables above say, have no
-effect yet; the server names them when it starts:
+And the same options, here as on the command line:
 
 | Option | What it is for |
 |---|---|
@@ -205,9 +203,8 @@ effect yet; the server names them when it starts:
 - `--features`, `-D..` and options for the cache or the Java machine have no effect. The server names them in a warning when it
   starts.
 - FreeMarker themes and the React themes of `../keycloak-ui` are not read. `crates/theme` has the look and the texts instead.
-- `idp-linking-authenticator` believes an address only if the provider says that it is verified, and never what somebody types
-  on the page for the profile. Before a realm moves, check that its provider sends `email_verified`, or set `idp-claim` to
-  `sub` and fill the attribute with the ids of the accounts.
+- `idp-linking-authenticator` compares addresses that the provider calls verified (`email_verified`). For a provider that does
+  not send this claim, set `idp-claim` to `sub` and fill the attribute with the ids of the accounts.
 - `add-user-attribute` writes the value in its settings. The module for Keycloak always writes the name of the attribute, which
   is what this one does without a value: look at realms that have both before they move.
 - In the realm of an election event only the authorities that Harvest names for this event vouch for certificates. In other

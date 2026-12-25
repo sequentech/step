@@ -34,9 +34,6 @@ enum Place {
     },
 }
 
-/// The reason of rows that nobody has completed yet. They may lag behind the code. All others have to be true.
-const UNFINISHED: &str = "Not finished yet.";
-
 /// What a row has in place of the files with the tests, as long as nobody has written any.
 const UNTESTED: &str = "None yet.";
 
@@ -215,13 +212,6 @@ fn the_tables_are_true() {
                 };
                 if registered.is_none() && !code.iter().any(says_id) {
                     wrong.insert(format!("{what} {id}: its code does not contain this id"));
-                }
-            }
-            Place::LeftOut { why } if why == UNFINISHED => {
-                if registered == Some(true) {
-                    eprintln!(
-                        "{what} {id}: it is registered by now, so its row belongs into the table of what is here"
-                    );
                 }
             }
             Place::LeftOut { why } => {
