@@ -70,7 +70,7 @@ impl Step for MessageOtp {
         Box::pin(async {
             let settings = Settings::of(turn);
             // An alternative is only one for those who can use it.
-            if !turn.is_required() && !can_use(turn, &settings).await? || !has_turn(turn, &settings) {
+            if !turn.is_required() && !asks(turn, &settings).await? || !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
             let mut challenge = Challenge::find(turn, &name(turn)).await?;
@@ -177,6 +177,13 @@ async fn can_use(turn: &mut Turn, settings: &Settings) -> Result<bool> {
     Ok(is_set_up(turn, settings).await? || turn.is_proven() && !targets(turn, settings).is_empty())
 }
 
+/// Whether an optional step asks. As long as nothing is proven, a neutral one asks everybody: going on to the next step
+/// would tell whose name it is.
+async fn asks(turn: &mut Turn, settings: &Settings) -> Result<bool> {
+    let hides = settings.disclosure == Disclosure::Neutral && !settings.is_deferred && !turn.is_proven();
+    Ok(hides || can_use(turn, settings).await?)
+}
+
 fn targets(turn: &Turn, settings: &Settings) -> Vec<Target> {
     if settings.is_deferred {
         return send::targets_of_form(turn, settings);
@@ -227,9 +234,11 @@ fn is_for_the_same(turn: &Turn, settings: &Settings, challenge: &Challenge) -> b
     challenge.is_for(turn, contact(turn, settings).as_deref())
 }
 
-/// Sends a new code or link, if there is a contact. If nobody could, the page says so, unless it is a neutral one.
+/// Sends a new code or link, if there is a contact. If nobody could, the page says so, unless it is a neutral one. An
+/// optional step sends nothing to whom it only asks to hide that there is nothing to ask for.
 async fn send_code(turn: &mut Turn, settings: &Settings, challenge: &mut Challenge, is_again: bool) -> Result<()> {
-    let targets = targets(turn, settings);
+    let may_send = turn.is_required() || can_use(turn, settings).await?;
+    let targets = if may_send { targets(turn, settings) } else { Vec::new() };
     // Of a link this is the name of its message, which nobody is asked for.
     let code = if settings.is_link { random::token(24) } else { digits(settings.length) };
     let is_neutral = settings.disclosure == Disclosure::Neutral;

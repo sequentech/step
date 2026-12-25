@@ -290,6 +290,42 @@ async fn an_optional_neutral_step_does_not_tell_which_names_there_are() {
     }
 }
 
+/// The same where a contact alone is not enough: a step that nobody has to pass asks for a code all the same, but it sends
+/// one only to those who have set that up.
+#[tokio::test]
+async fn an_optional_neutral_step_does_not_tell_who_has_set_up_codes() {
+    let settings = json!({"messageCourierAttribute": "EMAIL"});
+    let with = |credentials: serde_json::Value| json!({"credentials": credentials});
+    let ready = with(json!([{"type": "message-otp", "secretData": "{}", "credentialData": r#"{"setup":true}"#}]));
+    let users = json!({"users": [
+        person("vic", json!({})), person("wes", with(json!([]))), person("xia", json!({"email": null})),
+        person("yan", json!({"enabled": false})), person("zoe", ready),
+    ]});
+    let flow = with_flow("auth-username-form", "REQUIRED", &CHOICE, &settings);
+    let site = Site::new(all([flow, users])).await;
+    let mut seen = Vec::new();
+    for name in ["nobody", "vic", "wes", "xia", "yan", "zoe"] {
+        let mut browser = site.browser();
+        let page = browser.start().await;
+        let page = browser.answer(&page, &[("username", name)]).await;
+        let wrong = browser.answer(&page, &[("code", "")]).await;
+        let error = wrong.error().split_once(" code_id: ").map(|(error, _)| error.to_owned());
+        site.clock.advance(61);
+        let again = browser.answer(&page, &[("resend", "true")]).await;
+        let parts = [&page, &wrong, &again].map(|shown| {
+            let page = &shown.page;
+            json!([page["kind"], page["title"], page["text"], page["data"]["digits"], shown.names()])
+        });
+        seen.push((parts, error));
+    }
+    assert!(seen.iter().all(|other| *other == seen[0]), "{seen:?}");
+    assert_eq!(seen[0].0[0][0], "code");
+    codes("zoe@x.test", 2).await;
+    for name in ["vic", "wes", "yan"] {
+        codes(&format!("{name}@x.test"), 0).await;
+    }
+}
+
 const CHOICE: [(&str, &str); 2] = [("ALTERNATIVE", "message-otp-authenticator"), ("ALTERNATIVE", "auth-otp-form")];
 
 /// Accounts from a census have a contact, and nobody has set up a second factor for them.
