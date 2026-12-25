@@ -23,6 +23,7 @@ pub const VOTING: &[File] = files!("voting/": "ca" "en" "es" "eu" "fr" "gl" "nl"
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ironkeep::ik_core::text::Texts;
     use std::{
         collections::{BTreeMap, BTreeSet},
         fs,
@@ -117,5 +118,81 @@ mod tests {
         }
         missing.retain(|key| !LEFT_OUT.contains(&key.as_str()));
         assert!(missing.is_empty(), "{missing:#?}");
+    }
+
+    /// What is between the brackets after `&[`, as the number of arguments.
+    fn arguments(list: &str) -> usize {
+        let (mut depth, mut is_quoted, mut before) = (0, false, ' ');
+        let (mut count, mut has_some) = (0, false);
+        for c in list.chars() {
+            match c {
+                '"' if before != '\\' => is_quoted = !is_quoted,
+                _ if is_quoted => {}
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => break,
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    count += 1;
+                    has_some = false;
+                }
+                _ => {}
+            }
+            before = c;
+            has_some |= !c.is_whitespace() && (c != ',' || depth > 0);
+        }
+        count + usize::from(has_some)
+    }
+
+    /// All keys that our crates ask for by their name, with the number of arguments that they give.
+    fn asked() -> Vec<(String, String, usize)> {
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..")];
+        let mut all = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "rs") {
+                    let code = fs::read_to_string(&path).unwrap();
+                    for call in [".get(", ".optional(", ".rich("] {
+                        for (_, call) in code
+                            .split(call)
+                            .skip(1)
+                            .filter_map(|rest| rest.trim_start().split_once('"'))
+                            .filter(|(before, _)| before.is_empty())
+                        {
+                            let Some((key, rest)) = call.split_once('"') else { continue };
+                            let Some(list) =
+                                rest.strip_prefix(',').and_then(|rest| rest.trim_start().strip_prefix("&["))
+                            else {
+                                continue;
+                            };
+                            all.push((path.display().to_string(), key.to_owned(), arguments(list)));
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn every_text_that_we_ask_for_is_there() {
+        ironkeep::install(vec![crate::EXTENSION]);
+        let texts = Texts::ours("en");
+        let patterns = texts.patterns(|_| true);
+        let mut problems = BTreeSet::new();
+        let asked = asked();
+        assert!(!asked.is_empty());
+        for (file, key, arguments) in asked {
+            if texts.optional(&key, &[]).is_none() {
+                problems.insert(format!("{file}: there is no {key}"));
+            }
+            let wanted = patterns.get(&*key).and_then(|text| gaps(text).last().copied());
+            if wanted.is_some_and(|last| last as usize >= arguments) {
+                problems.insert(format!("{file}: {key} needs more than {arguments} arguments"));
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 }
