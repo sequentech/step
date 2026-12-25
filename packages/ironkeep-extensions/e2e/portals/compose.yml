@@ -6,8 +6,10 @@
 # stack.sh starts it. $BACKEND holds the files of the revision of step that Harvest was built from.
 name: ironkeep-portals
 
+# The services are called by names that nobody else in the shared network has: Docker answers there for the names of
+# services too, and with a common name such as `postgres` one stack ends up in the database of another.
 services:
-  postgres:
+  portals-postgres:
     image: ${POSTGRES_IMAGE:-step-backend-e2e-postgresql:local}
     command: postgres -c config_file=/etc/postgresql/postgresql.conf -c logging_collector=off -c log_statement=none
     env_file: [{path: "${BACKEND}/env.development"}]
@@ -27,15 +29,15 @@ services:
       timeout: 5s
       retries: 60
     mem_limit: 1g
-    networks: {default: {}, shared: {aliases: [portals-postgres]}}
+    networks: [default, shared]
 
-  hasura:
+  portals-hasura:
     image: hasura/graphql-engine:v2.51.9.cli-migrations-v3
     environment:
       HASURA_GRAPHQL_MIGRATIONS_SERVER_TIMEOUT: 60
       HASURA_GRAPHQL_MIGRATIONS_DIR: /hasura-migrations
       HASURA_GRAPHQL_METADATA_DIR: /hasura-metadata
-      HASURA_GRAPHQL_METADATA_DATABASE_URL: &database postgres://postgres:postgrespassword@postgres:5432/postgres
+      HASURA_GRAPHQL_METADATA_DATABASE_URL: &database postgres://postgres:postgrespassword@portals-postgres:5432/postgres
       PG_DATABASE_URL: *database
       HASURA_GRAPHQL_SERVER_PORT: 18240
       GHCRTS: -N4
@@ -52,16 +54,16 @@ services:
       - ${BACKEND}/hasura/migrations:/hasura-migrations:ro
       - ${BACKEND}/hasura/metadata:/hasura-metadata:ro
     ports: ["127.0.0.1:18240:18240"]
-    depends_on: {postgres: {condition: service_healthy}}
+    depends_on: {portals-postgres: {condition: service_healthy}}
     healthcheck:
       test: [CMD, curl, -fsS, "http://127.0.0.1:18240/healthz"]
       interval: 3s
       timeout: 5s
       retries: 100
     mem_limit: 1500m
-    networks: {default: {}, shared: {aliases: [portals-hasura]}}
+    networks: [default, shared]
 
-  minio:
+  portals-minio:
     profiles: [harvest]
     image: step-backend-e2e-minio:local
     command: server --console-address ":9001" /data
@@ -73,23 +75,24 @@ services:
       timeout: 5s
       retries: 60
     mem_limit: 512m
-    networks: {default: {}, shared: {aliases: [portals-minio]}}
+    networks: [default, shared]
 
-  queues:
+  portals-queues:
     profiles: [harvest]
     image: &runtime step-backend-e2e-cargo-packages:local
     entrypoint: [/opt/bin/windmill, setup-queue-database]
     volumes: &programs ["${PROGRAMS:-/nowhere}:/opt/bin:ro"]
     env_file: [{path: "${BACKEND}/env.development"}]
     environment:
+      QUEUE_DB__HOST: portals-postgres
       QUEUE_DB__USER: queue_owner
       QUEUE_DB__PASSWORD: queue_owner_dev
       QUEUE_DB_WORKER_ROLE: queue_worker
       QUEUE_DB_PRODUCER_ROLE: queue_producer
       QUEUE_DB_READER_ROLE: queue_reader
-    depends_on: {postgres: {condition: service_healthy}}
+    depends_on: {portals-postgres: {condition: service_healthy}}
 
-  harvest:
+  portals-harvest:
     profiles: [harvest]
     image: *runtime
     entrypoint: [/opt/bin/harvest]
@@ -104,11 +107,15 @@ services:
       # The names that Keycloak's tables have, as views on those of Ironkeep
       KEYCLOAK_DB__USER: harvest_keycloak
       KEYCLOAK_DB__PASSWORD: harvest_keycloak
-      KEYCLOAK_DB__HOST: postgres
+      KEYCLOAK_DB__HOST: portals-postgres
       KEYCLOAK_DB__DBNAME: ironkeep
+      HASURA_PG_HOST: portals-postgres
+      QUEUE_DB__HOST: portals-postgres
+      ELECTORAL_LOG_PG_HOST: portals-postgres
+      AWS_S3_PRIVATE_URI: http://portals-minio:9000
       QUEUE_DB__USER: queue_producer
       QUEUE_DB__PASSWORD: queue_producer_dev
-      HASURA_ENDPOINT: http://hasura:18240/v1/graphql
+      HASURA_ENDPOINT: http://portals-hasura:18240/v1/graphql
       AWS_ACCESS_KEY_ID: minio_user
       AWS_SECRET_ACCESS_KEY: minio_pass
       AWS_S3_ACCESS_KEY: minio_user
@@ -117,9 +124,9 @@ services:
       VOTING_PORTAL_URL: http://localhost:18221
       ADMIN_PORTAL_URL: http://localhost:18220
     depends_on:
-      queues: {condition: service_completed_successfully}
-      minio: {condition: service_healthy}
-      hasura: {condition: service_healthy}
+      portals-queues: {condition: service_completed_successfully}
+      portals-minio: {condition: service_healthy}
+      portals-hasura: {condition: service_healthy}
     healthcheck:
       # Not /ready at port 3030: it waits for services that this stack does not have
       test: [CMD-SHELL, "curl -s -o /dev/null http://127.0.0.1:8400/"]
@@ -127,7 +134,7 @@ services:
       timeout: 5s
       retries: 60
     mem_limit: 2g
-    networks: {default: {}, shared: {aliases: [portals-harvest]}}
+    networks: [default, shared]
 
 volumes:
   database:

@@ -16,6 +16,8 @@ const EVENT = "33f18502-a67c-4853-8333-a58630663559"
 const [ADMIN, VOTING, SERVER] = ["http://localhost:18220", "http://localhost:18221", "http://localhost:18230"]
 const ADMINS = `tenant-${TENANT}`
 const VOTERS = `tenant-${TENANT}-event-${EVENT}`
+const OTHERS = "http://localhost:18210/_log"
+const CODE = "input[name=code], input[autocomplete=one-time-code]"
 const SHOTS = `${process.env.PORTALS}/shots`
 mkdirSync(SHOTS, {recursive: true})
 
@@ -52,6 +54,32 @@ class Person {
         return this.tokens[count - 1]
     }
 
+    // The code of the newest mail to somebody that came after the one numbered `last`
+    async code(address, last) {
+        for (let n = 0; n < 100; n++) {
+            const {entries} = await (await this.context.request.get(OTHERS)).json()
+            const mail = entries.filter((entry) => entry.kind === "mail" && entry.n > last && JSON.stringify(entry).includes(address)).at(-1)
+            const code = mail && JSON.stringify(mail.text ?? mail).match(/\b\d{6}\b/)?.[0]
+            if (code) return code
+            await this.page.waitForTimeout(100)
+        }
+        throw new Error("no mail with a code came")
+    }
+
+    async loginWithCode(username, password, address) {
+        const {last} = await (await this.context.request.get(OTHERS)).json()
+        await this.login(username, password)
+        const field = this.page.locator(CODE).first()
+        await field.waitFor({state: "attached", timeout: 10000}).catch(async () => {
+            await this.shot("instead-of-code")
+            throw new Error(`no page asks for a code: ${(await this.page.locator("body").innerText()).slice(0, 120).replaceAll("\n", " ")}`)
+        })
+        await this.shot("code")
+        await field.fill(await this.code(address, last))
+        // The page may send the form by itself after the last digit
+        await field.press("Enter").catch(() => {})
+    }
+
     async login(username, password) {
         await this.page.locator("input[name=username]").waitFor({timeout: 15000})
         await this.shot("login")
@@ -63,7 +91,8 @@ class Person {
 
 const openAdmin = async (person) => {
     await person.page.goto(ADMIN)
-    await person.login("admin", "admin")
+    if (process.env.E2E_WITHOUT_CODES) await person.login("admin", "admin")
+    else await person.loginWithCode("admin", "admin", "admin@example.org")
     return person.token()
 }
 
@@ -133,21 +162,11 @@ const FLOWS = {
         return `role ${hasura["x-hasura-default-role"]}, claims ${Object.keys(hasura).join(" ")}`
     },
     async "voter-code"(person) {
-        await openVoting(person, "voter2")
-        const code = person.page.locator("input[name=otp], input[name=code], input[autocomplete=one-time-code]").first()
-        await code.waitFor({timeout: 10000}).catch(async () => {
-            await person.shot("instead-of-code")
-            throw new Error(`no page asks for a code: ${(await person.page.locator("body").innerText()).slice(0, 200)}`)
-        })
-        await person.shot("code")
-        const log = await (await person.context.request.get("http://localhost:18210/_log")).text()
-        const sent = [...log.matchAll(/\b(\d{6})\b/g)].at(-1)?.[1]
-        must(sent, "no code was sent")
-        await code.fill(sent)
-        await code.press("Enter")
+        await person.page.goto(`${VOTING}/tenant/${TENANT}/event/${EVENT}/login`)
+        await person.loginWithCode("voter2", "correct horse", "voter2@example.org")
         await person.token()
         await person.shot("home")
-        return "with the code that was sent"
+        return "with the code from the mail"
     },
     async "voter-language"(person) {
         await person.page.goto(`${VOTING}/tenant/${TENANT}/event/${EVENT}/login?lang=es`)

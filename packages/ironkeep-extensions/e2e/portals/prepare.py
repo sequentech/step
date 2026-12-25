@@ -4,11 +4,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """prepare.py SERVER [without-codes]: what an administrator does after the import of the realms of the development container.
 
-The addresses of the portals differ here, the user `admin` gets a password and need not change it, and there is a voter.
+The addresses of the portals differ here, the user `admin` gets a password and need not change it, and there are three voters.
 It can run again.
 
-`without-codes` switches off the parts of the two browser flows that ask for a code, for a program that does not have
-these modules yet. Whoever logs in then needs the password only, so this says nothing about the second factor.
+`without-codes` switches off the parts of the two browser flows that ask for a code, and the action that makes
+administrators set up a second factor, for a program that cannot send codes yet. Whoever logs in then needs the password only, so this says nothing about the second factor.
 """
 
 import json
@@ -75,13 +75,24 @@ def codes(realm, *parts):
 
 portal(ADMINS, "admin-portal", "http://localhost:18220")
 portal(VOTERS, "voting-portal", "http://localhost:18221")
-user(ADMINS, "admin", "admin", requiredActions=[], firstName="Ada", lastName="Admin", email="admin@example.org")
+for realm in (ADMINS, VOTERS):
+    ask("PUT", realm, {"smtpServer": {"host": "localhost", "port": "18211", "from": "portals@example.org"}})
+# Who has an address gets a code by mail; who has no second factor would have to set one up first
+address = "admin@example.org"
+user(ADMINS, "admin", "admin", requiredActions=[], firstName="Ada", lastName="Admin", email=address, emailVerified=True, attributes={"tenant-id": [TENANT]})
 for number in range(1, 4):
+    # The second one has chosen to get codes by mail, which the flow then asks for
+    channel = {"sequent.read-only.message-channel": ["EMAIL"]} if number == 2 else {}
     voter = user(
         VOTERS, f"voter{number}", "correct horse", firstName=f"Vera{number}", lastName="Voter", email=f"voter{number}@example.org", emailVerified=True,
-        attributes={"tenant-id": [TENANT], "area-id": [AREA], "sequent.read-only.mobile-number": [f"+3460000000{number}"]},
+        attributes={"tenant-id": [TENANT], "area-id": [AREA], **channel},
     )
     group = next(g for g in ask("GET", f"{VOTERS}/groups") if g["name"] == "voter")
     ask("PUT", f"{VOTERS}/users/{voter}/groups/{group['id']}")
+setup = ask("GET", f"{ADMINS}/authentication/required-actions/mfa-method-selector")
+if setup["enabled"] == ("without-codes" in sys.argv[2:]):
+    setup["enabled"] = not setup["enabled"]
+    ask("PUT", f"{ADMINS}/authentication/required-actions/mfa-method-selector", setup)
+    print(f"{ADMINS}: 'mfa-method-selector' is {'on' if setup['enabled'] else 'off'} now", file=sys.stderr)
 codes(ADMINS, "Email Message OTP Subflow", "Mobile Message OTP Subflow")
 codes(VOTERS, "message channel OTP")

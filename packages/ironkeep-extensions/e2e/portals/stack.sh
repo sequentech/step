@@ -31,7 +31,7 @@ export PROGRAMS=${E2E_PROGRAMS:-}
 export HARVEST_DOMAIN=portals-harvest:8400
 [ -n "$PROGRAMS" ] || HARVEST_DOMAIN=$BOX:18210
 STANDINS=${E2E_STANDINS:-$PWD/../standins.py}
-# Set E2E_WITHOUT_CODES for a program without the modules that ask for codes: people then log in with the password only
+# Set E2E_WITHOUT_CODES for a program that cannot send codes: people then log in with the password only
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/target/m-portals}
 REALMS=${E2E_REALMS:-$(git rev-parse --show-toplevel)/.devcontainer/keycloak/import}
 STATE=${E2E_STATE:-${XDG_RUNTIME_DIR:-/tmp}/ironkeep-portals-$(id -u)}
@@ -44,7 +44,7 @@ wait_for() { # URL SECONDS NAME
   for _ in $(seq "$2"); do answers "$1" && return; sleep 1; done
   say "$3 does not answer; see: $0 log"; return 1
 }
-sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -qtAU postgres "$@"; }
+sql() { docker compose exec -T portals-postgres psql -v ON_ERROR_STOP=1 -qtAU postgres "$@"; }
 address() { docker inspect "$BOX" --format "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}"; }
 # In $BOX: NAME PORT COMMAND.. unless something listens there
 background() {
@@ -119,7 +119,7 @@ forward() {
 }
 
 up() {
-  compose up -d postgres --wait
+  compose up -d portals-postgres --wait
   forward; others
   background hasura 18240 python3 "$STANDINS" forward portals-hasura 18240
   ironkeep
@@ -127,9 +127,9 @@ up() {
   $RUN python3 "$PWD/prepare.py" http://localhost:18230 ${E2E_WITHOUT_CODES:+without-codes}
   sql -d ironkeep < keycloak-views.sql
   if [ -n "$PROGRAMS" ]; then # Harvest does not start without its buckets
-    compose up -d minio --wait
+    compose up -d portals-minio --wait
     for bucket in public election-event-documents; do
-      compose exec -T minio curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user minio_user:minio_pass -X PUT "http://127.0.0.1:9000/$bucket"
+      compose exec -T portals-minio curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user minio_user:minio_pass -X PUT "http://127.0.0.1:9000/$bucket"
     done
   fi
   compose up -d --wait
@@ -142,8 +142,8 @@ case ${1:-} in
   fresh) "$0" down; up ;;
   restart) stop ironkeep sequent-ironkeep; ironkeep ;;
   build) $RUN cargo build -q -p sequent-ironkeep --manifest-path "$PWD/../../Cargo.toml" ;;
-  test) shift; $RUN env PORTALS="$PORTALS" PLAYWRIGHT_FROM="${E2E_PLAYWRIGHT:?a folder whose node_modules have playwright}" node "$PWD/flows.mjs" "$@" ;;
-  log) case ${2:-} in ironkeep | serve | standins) $RUN cat "/tmp/portals-$2.log" ;; *) compose logs --no-log-prefix "${2:?of what?}" ;; esac ;;
+  test) shift; $RUN env E2E_WITHOUT_CODES="${E2E_WITHOUT_CODES:-}" PORTALS="$PORTALS" PLAYWRIGHT_FROM="${E2E_PLAYWRIGHT:?a folder whose node_modules have playwright}" node "$PWD/flows.mjs" "$@" ;;
+  log) case ${2:-} in ironkeep | serve | standins) $RUN cat "/tmp/portals-$2.log" ;; *) compose logs --no-log-prefix "portals-${2:?of what?}" ;; esac ;;
   down)
     stop ironkeep sequent-ironkeep; stop serve serve.py; stop hasura standins.py; stop standins standins.py
     [ ! -e "$STATE/forward.pid" ] || kill "$(cat "$STATE/forward.pid")" 2> /dev/null || true
