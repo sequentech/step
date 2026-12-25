@@ -590,10 +590,15 @@ def scan(site, see):
                        {"Content-Type": "application/json", "x-token": session["token"]})
         return {"verify": [asked.status, asked.json()], "callback": [told.status, told.json()]}
 
+    def seen(step, page):
+        """Pages of the scan are drawn in the browser, so not all of them say what they ask for."""
+        see.add(step, {"to": page.gone.split("?")[0]} if page.gone else {"status": page.status}, " / ".join(page.errors) or page.kind)
+        return page
+
     for case in ("unreadable", "good"):
         user = voter(site, firstName="Eve", lastName="Listed")
         browser = site.browser()
-        page = see.page(f"{case}: page of the scan", sign_in(site, browser, site.begin(browser, EVENT_REALM, *app), user))
+        page = seen(f"{case}: page of the scan", sign_in(site, browser, site.begin(browser, EVENT_REALM, *app), user))
         links = {}
         for link in re.findall(r"http://127.0.0.1:18210/scan/[^\"'\s<>\\]+", html.unescape(page.answer.body).replace("\\/", "/").replace("\\u0026", "&")):
             path, _, query = link.partition("?")
@@ -620,11 +625,11 @@ def scan(site, see):
             got = request("GET", f"{root}/capture/liveness", headers={"X-Capture-Token": links["liveness"]["token"]})
             see.add(f"{case}: how the face check ended", {"status": got.status, "body": got.json(), "cache": got.header("cache-control")})
         site.forget()
-        page = see.page(f"{case}: the browser goes on", browser.submit(page, {"action": "capture"}))
-        see.add(f"{case}: page", {"again": "retry" in page.answer.body}, page.kind)
+        page = seen(f"{case}: the browser goes on", browser.submit(page, {"action": "capture"}))
+        see.add(f"{case}: can try again", "retry" in page.answer.body)
         see.add(f"{case}: asked outside", sorted({e["path"] for e in site.got("http", wait=1) if "face" in e["path"] or "live" in e["path"] or "read" in e["path"]}))
         if case == "good" and page.forms:
-            page = see.page("good: confirmed", browser.submit(page, {"action": "confirm"}))
+            page = seen("good: confirmed", browser.submit(page, {"action": "confirm"}))
 
 
 def flow_document_scan(site, see):

@@ -37,6 +37,10 @@ TENANT_REALM = f"tenant-{TENANT}"
 EVENT_REALM = f"{TENANT_REALM}-event-{EVENT}"
 
 
+# Fields that belong to the looks of a page: boxes for single digits, the choice of the language, buttons
+LOOKS = {"credentialId", "login", "cancel-aia", "locale", "logout-sessions", *(f"otp{n}" for n in range(1, 7))}
+
+
 class Notes:
     def __init__(self):
         self.seen, self.seconds = {}, 0
@@ -51,7 +55,7 @@ class Notes:
             told = {k: v for k, v in page.query.items() if k in ("error", "error_description", "kc_action_status")}
             self.add(step, {"to": address.split("#")[0], "with": sorted(set(page.query) - {"iss"}), **told})
         else:
-            fields = [f for f in page.fields() if f not in ("credentialId", "login", "cancel-aia")]
+            fields = [f for f in page.fields() if f not in LOOKS]
             self.add(step, {"status": page.status, "asks": fields, "complains": bool(page.errors)}, " / ".join(page.errors))
         return page
 
