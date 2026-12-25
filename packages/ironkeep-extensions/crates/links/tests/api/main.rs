@@ -8,4 +8,5 @@
 
 mod idp_linking;
 mod redirect;
+mod smart_link;
 mod support;

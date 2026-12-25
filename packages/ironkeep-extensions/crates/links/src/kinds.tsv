@@ -1,3 +1,9 @@
 Authenticator	idp-linking-authenticator				Link an account by an attribute of the user	ALTERNATIVE|REQUIRED|DISABLED
 Authenticator	idp-linking-authenticator	idp-claim	String	email		
 Authenticator	idp-linking-authenticator	user-attribute	String	linked_idp_identities		
+Authenticator	smart-link				Sign in with a link by mail	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	smart-link	smart-create-nonexistent-user	boolean	true		
+Authenticator	smart-link	smart-update-profile-action	boolean	false		
+Authenticator	smart-link	smart-update-password-action	boolean	false		
+Authenticator	smart-link	smart-allow-token-reuse	boolean	true		
+Authenticator	smart-link	smart-mark-email-verified	boolean	true		

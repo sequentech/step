@@ -138,7 +138,7 @@ impl Site {
     pub async fn new(changes: Value) -> Self {
         // Whichever test comes first does it for all.
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| ironkeep::install(vec![sequent_links::EXTENSION]));
+        ONCE.call_once(|| ironkeep::install(vec![sequent_theme::EXTENSION, sequent_links::EXTENSION]));
         let far = Router::new()
             .route("/realms/{realm}/broker/far/login", get(leave))
             .route("/realms/{realm}/broker/far/endpoint", get(come_back));
@@ -195,6 +195,11 @@ impl Shown {
         self.page["kind"].as_str().unwrap_or_default()
     }
 
+    /// The first message of the page.
+    pub fn message(&self) -> &str {
+        self.page["messages"][0]["text"].as_str().unwrap_or_default()
+    }
+
     /// Whether the browser is back at the application, with a code.
     pub fn is_in(&self) -> bool {
         self.address.starts_with(APP) && self.address.contains("code=")
@@ -220,6 +225,12 @@ impl Browser<'_> {
         let (_, state) = away.address.split_once("state=").unwrap_or_else(|| panic!("not away: {away:?}"));
         let address = self.site.at(&format!("/realms/r/broker/far/endpoint?state={state}&{query}"));
         self.get(&address).await
+    }
+
+    /// Answers a page with a form.
+    pub async fn answer(&mut self, shown: &Shown, fields: &[(&str, &str)]) -> Shown {
+        let address = shown.page["form"]["action"].as_str().unwrap_or_else(|| panic!("no form: {shown:?}"));
+        self.follow(self.site.http.post(address).form(fields), address).await
     }
 
     async fn follow(&mut self, mut request: reqwest::RequestBuilder, address: &str) -> Shown {
