@@ -68,7 +68,9 @@ mod tests {
             let english = files.iter().find(|(language, _)| *language == "en").map(|file| read(*file).0).unwrap();
             for file in files {
                 for (key, text) in read(*file).0 {
-                    let Some(ours) = english.get(key).map(|text| gaps(text)) else { continue };
+                    // What another text says is checked there.
+                    let ours = english.get(key).filter(|text| !text.starts_with('@'));
+                    let Some(ours) = ours.map(|text| gaps(text)) else { continue };
                     if !gaps(text).is_subset(&ours) {
                         problems.push(format!("{}: {key} has other gaps than {ours:?}: {text}", file.0));
                     }
