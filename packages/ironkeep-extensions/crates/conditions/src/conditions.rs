@@ -103,7 +103,7 @@ impl Condition for EmailVerified {
     fn holds<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async {
             // Realms have this condition also without any settings, and then it never holds.
-            let (Some(user), Some(_)) = (turn.user(), turn.setting(NEGATE)) else { return Ok(false) };
+            let Some(user) = turn.user().filter(|_| turn.has_settings()) else { return Ok(false) };
             Ok(user.email_verified != has(turn, NEGATE))
         })
     }

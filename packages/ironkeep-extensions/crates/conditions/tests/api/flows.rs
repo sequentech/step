@@ -54,6 +54,20 @@ async fn proven_addresses_decide() {
         let (settings, user) = (json!({"negate": negate}), json!({"emailVerified": verified}));
         assert_eq!(holds("conditional-email-verified", settings, user, "app").await, expected, "{verified} {negate}");
     }
+    // Whoever gives it settings and says nothing about turning it around does not want that. Without any it is not set up.
+    for (settings, verified, expected) in [
+        (json!({}), true, true),
+        (json!({}), false, false),
+        (json!({"negate": ""}), true, true),
+        (json!({"negate": "maybe"}), true, true),
+        (Value::Null, true, true),
+    ] {
+        let user = json!({"emailVerified": verified});
+        assert_eq!(holds("conditional-email-verified", settings.clone(), user, "app").await, expected, "{settings}");
+    }
+    let bare = json!(["C", ["R", "conditional-email-verified"], ["R", "deny-access-authenticator"]]);
+    let site = Site::new(&json!([password(), bare]), json!({"emailVerified": true}), json!({})).await;
+    assert!(site.log_in("app").await.is_in());
 }
 
 #[tokio::test]
