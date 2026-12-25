@@ -2763,13 +2763,17 @@ dependencies = [
 name = "sequent-links"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
+ "http",
  "ik-testkit",
  "ironkeep",
+ "reqwest",
  "sequent-common",
  "sequent-messaging",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
 ]

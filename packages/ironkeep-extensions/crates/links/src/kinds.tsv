@@ -1,0 +1,3 @@
+Authenticator	idp-linking-authenticator				Link an account by an attribute of the user	ALTERNATIVE|REQUIRED|DISABLED
+Authenticator	idp-linking-authenticator	idp-claim	String	email		
+Authenticator	idp-linking-authenticator	user-attribute	String	linked_idp_identities		
