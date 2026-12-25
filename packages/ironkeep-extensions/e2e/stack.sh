@@ -7,6 +7,7 @@
 #
 #   up [ironkeep|keycloak]     starts what does not run yet, with the realm files of the development container
 #   fresh ironkeep|keycloak    the same with an empty database
+#   fresh others               starts the stand-ins again
 #   build                      compiles the program first
 #   log ironkeep|keycloak      its log
 #   down                       stops and removes everything
@@ -94,7 +95,7 @@ own_database() { # NAME [SCRIPT]
 
 others() {
   answers http://127.0.0.1:18210/_log && return
-  $RUN bash -c "ss -ltn 2>/dev/null | grep -q :18210 || setsid python3 '$PWD/standins.py' serve 18210 18211 18212 > /tmp/e2e-standins.log 2>&1 < /dev/null &"
+  $RUN bash -c "setsid python3 '$PWD/standins.py' serve 18210 18211 18212 > /tmp/e2e-standins.log 2>&1 < /dev/null & echo \$! > /tmp/e2e-standins.pid"
   setsid python3 standins.py forward "$(address)" 18200 18210 18211 > "$STATE/forward.log" 2>&1 < /dev/null &
   echo $! > "$STATE/forward.pid"
   wait_for http://127.0.0.1:18210/_log 15 "The stand-ins" true
@@ -116,9 +117,15 @@ ironkeep() {
   wait_for http://127.0.0.1:18200/realms/master 40 Ironkeep true
 }
 
-stop_ironkeep() {
-  $RUN bash -c 'p=$(cat /tmp/e2e-ironkeep.pid 2>/dev/null) || exit 0; grep -q sequent-ironkeep /proc/$p/cmdline 2>/dev/null || exit 0
-    kill $p; for _ in $(seq 50); do [ -e /proc/$p ] || break; sleep 0.1; done'
+stop() { # NAME WHAT_ITS_COMMAND_CONTAINS: only the process that this script has started itself
+  $RUN bash -c 'p=$(cat "/tmp/e2e-$1.pid" 2>/dev/null) || exit 0; grep -q "$2" "/proc/$p/cmdline" 2>/dev/null || exit 0
+    kill $p; for _ in $(seq 50); do [ -e /proc/$p ] || break; sleep 0.1; done' - "$1" "$2"
+}
+stop_ironkeep() { stop ironkeep sequent-ironkeep; }
+stop_others() {
+  stop standins standins.py
+  local p; p=$(cat "$STATE/forward.pid" 2>/dev/null) || return 0
+  ! grep -q standins.py "/proc/$p/cmdline" 2>/dev/null || kill "$p"
 }
 
 keycloak() {
@@ -135,21 +142,21 @@ keycloak() {
 }
 
 case ${1:-} in
-  build) $RUN cargo build -q -p sequent-ironkeep --manifest-path "$PWD/../Cargo.toml" ;;
+  build) $RUN env CARGO_TARGET_DIR="$CARGO_TARGET_DIR" cargo build -q -p sequent-ironkeep --manifest-path "$PWD/../Cargo.toml" ;;
   up) others; case ${2:-both} in both) keycloak & ironkeep; wait ;; ironkeep | keycloak) $2 ;; esac ;;
   fresh)
+    [ "${2:-}" != others ] || stop_others
     others
     case ${2:-} in
       ironkeep) stop_ironkeep; for d in e2e_ironkeep e2e_queue_ironkeep; do sql -d postgres -c "drop database if exists $d with (force)"; done ;;
       keycloak) docker rm -f "$REF" > /dev/null 2>&1 || true; for d in e2e_keycloak e2e_queue_keycloak; do sql -d postgres -c "drop database if exists $d with (force)"; done ;;
+      others) ;;
       *) say "fresh what?"; exit 2 ;;
     esac
     $2 ;;
   log) case ${2:-} in ironkeep) $RUN cat /tmp/e2e-ironkeep.log ;; keycloak) docker logs "$REF" 2>&1 ;; *) exit 2 ;; esac ;;
   down)
-    stop_ironkeep; docker rm -f "$REF" > /dev/null 2>&1 || true
-    $RUN bash -c 'pkill -f "standins.py serve 18210" || true'
-    [ ! -e "$STATE/forward.pid" ] || kill "$(cat "$STATE/forward.pid")" 2>/dev/null || true
+    stop_ironkeep; stop_others; docker rm -f "$REF" > /dev/null 2>&1 || true
     for d in e2e_ironkeep e2e_queue_ironkeep e2e_keycloak e2e_queue_keycloak; do sql -d postgres -c "drop database if exists $d with (force)"; done ;;
-  *) sed -n '7,22s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '7,23s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

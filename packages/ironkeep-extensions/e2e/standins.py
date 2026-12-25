@@ -63,14 +63,14 @@ def usual(path, body):
     if path == "/v1/graphql":
         return 200, graphql(body)
     if path == "/messages/send":
-        return 200, {"attempt_state": "ACCEPTED", "message_id": "m-1"}
+        return 200, {"message_id": "m-1", "state": "ACCEPTED", "reason": None}
     if path == "/manual-verification-authority":
         return 204, None
     if path.endswith("/certificate-authorities/pem"):
         return 404, {"error": "no authorities"}
     if path.endswith("/policy"):
         return 200, {"network_data_policy": "forensic-store"}
-    if path.startswith("/internal/") or "signin" in path:
+    if path == "/privacy/sign-in-network":
         return 204, None
     return 200, {}
 

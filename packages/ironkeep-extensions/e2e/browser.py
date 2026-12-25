@@ -106,7 +106,7 @@ class Page:
         self.forms, self.links, self.title = reader.forms, reader.links, reader.title
         self.text = " ".join("".join(reader.text).split())
         self.data = reader.data if isinstance(reader.data, dict) else None
-        self.errors = []
+        self.errors, self.kind = [], None
         if self.data:
             said = [m.get("text") for m in self.data.get("messages", [])]
             form = self.data.get("form") or {}
@@ -118,7 +118,10 @@ class Page:
             for said in reader.errors:
                 if not any(known in said for known in self.errors):
                     self.errors.append(said)
-            self.kind = None
+        action = re.search(r'"?loginAction"?\s*:\s*"([^"]+)"', answer.body)
+        if action and not self.forms:  # a page that is drawn in the browser
+            self.forms = [{"id": None, "action": action[1].encode().decode("unicode_escape").replace("\\/", "/"), "fields": [], "buttons": []}]
+            self.kind = (re.search(r'"pageId"\s*:\s*"([^"]+)"', answer.body) or [None, None])[1]
 
     @property
     def query(self):

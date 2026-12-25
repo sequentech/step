@@ -3,18 +3,30 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """One of the two servers with everything around it, and the notes that a flow makes."""
 
+import base64
+import hashlib
 import json
 import os
 import re
 import secrets
 import subprocess
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin
 
 from browser import CHALLENGE, VERIFIER, Admin, Browser, claims, request
 
 OTHERS = "http://127.0.0.1:18210"
-BOX = os.environ.get("E2E_BOX", "")
+
+
+def local(name, usual=""):
+    """A value of this machine: from the environment or from local.env, as in stack.sh."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local.env")
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    said = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+    return os.environ.get(name) or said.get(name, usual).strip("'\"")
+
+
+BOX = local("E2E_BOX")
 SERVERS = {
     "ironkeep": {"name": "ironkeep", "url": "http://127.0.0.1:18200", "others": "localhost", "queue": "e2e_queue_ironkeep"},
     "keycloak": {"name": "keycloak", "url": "http://127.0.0.1:18201", "others": BOX, "queue": "e2e_queue_keycloak"},
@@ -61,6 +73,13 @@ class Site:
                 rep["smtpServer"] = {"host": self.others, "port": "18211", "from": "e2e@example.org"}
                 self.admin.call("PUT", f"/admin/realms/{realm}", rep)
 
+    @staticmethod
+    def unique():
+        return f"e2e-{secrets.token_hex(4)}"
+
+    def absolute(self, page, link):
+        return urljoin(page.url, link.replace("&amp;", "&"))
+
     def realm(self, realm, **changes):
         """Changes settings; members of `attributes` one by one."""
         rep = self.admin.call("GET", f"/admin/realms/{realm}").json()
@@ -69,13 +88,73 @@ class Site:
         self.admin.call("PUT", f"/admin/realms/{realm}", rep)
 
     def user(self, realm, password=None, groups=(), attributes=None, **rep):
-        name = rep.pop("username", f"e2e-{secrets.token_hex(4)}")
+        name = rep.pop("username", self.unique())
         body = {"username": name, "enabled": True, "firstName": "Ann", "lastName": "Example",
                 "attributes": attributes or {}, "groups": list(groups), **rep}
         if password:
             body["credentials"] = [{"type": "password", "value": password, "temporary": False}]
         made = self.admin.call("POST", f"/admin/realms/{realm}/users", body)
         return {"id": made.header("location").rsplit("/", 1)[1], "username": name, "password": password, **rep}
+
+    def flow(self, realm, name, steps, provider="basic-flow"):
+        """A flow of steps `(provider, settings)` or `(requirement, provider, settings)`; a list instead of a provider is a
+        flow of its own, `{"form": steps}` a form of registration. Made once: its name says what is in it."""
+        alias = f"{name} {hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()[:6]}"
+        root = f"/admin/realms/{realm}/authentication"
+        if alias in {f["alias"] for f in self.admin.call("GET", f"{root}/flows").json()}:
+            return alias
+        self.admin.call("POST", f"{root}/flows", {"alias": alias, "providerId": provider, "topLevel": True, "builtIn": False})
+        self.fill(root, alias, steps)
+        return alias
+
+    def fill(self, root, alias, steps):
+        for number, step in enumerate(steps):
+            requirement, what, settings = step if len(step) == 3 else ("REQUIRED", *step)
+            path = f"{root}/flows/{quote(alias)}/executions"
+            before = {e["id"] for e in self.admin.call("GET", path).json()}
+            inner = f"{alias} {number}"
+            if isinstance(what, str):
+                self.admin.call("POST", f"{path}/execution", {"provider": what})
+            elif isinstance(what, dict):
+                self.admin.call("POST", f"{path}/flow", {"alias": inner, "type": "form-flow", "provider": "registration-page-form"})
+            else:
+                self.admin.call("POST", f"{path}/flow", {"alias": inner, "type": "basic-flow"})
+            made = next(e for e in self.admin.call("GET", path).json() if e["id"] not in before)
+            self.admin.call("PUT", path, {**made, "requirement": requirement}, expect=(200, 202, 204))
+            if settings:
+                self.admin.call("POST", f"{root}/executions/{made['id']}/config", {"alias": f"{inner} settings", "config": settings})
+            if not isinstance(what, str):
+                self.fill(root, inner, what["form"] if isinstance(what, dict) else what)
+
+    def client(self, realm, name, flow=None, **more):
+        """An application whose login is that flow."""
+        path = f"/admin/realms/{realm}/clients"
+        rep = {"clientId": name, "publicClient": True, "redirectUris": ["http://127.0.0.1:3000/*"], "standardFlowEnabled": True, **more}
+        if flow:
+            flows = self.admin.call("GET", f"/admin/realms/{realm}/authentication/flows").json()
+            rep["authenticationFlowBindingOverrides"] = {"browser": next(f["id"] for f in flows if f["alias"] == flow)}
+        found = self.admin.call("GET", f"{path}?clientId={quote(name)}").json()
+        if found:
+            self.admin.call("PUT", f"{path}/{found[0]['id']}", {**found[0], **rep})
+        else:
+            self.admin.call("POST", path, rep)
+        return name, "http://127.0.0.1:3000/"
+
+    def profile(self, realm, *names):
+        """Lets everybody fill in these attributes when they register."""
+        path = f"/admin/realms/{realm}/users/profile"
+        rep = self.admin.call("GET", path).json()
+        known = {a["name"] for a in rep["attributes"]}
+        new = [n for n in names if n not in known]
+        name = next(a for a in rep["attributes"] if a["name"] == "username")
+        if new or name.setdefault("annotations", {}).get("hidden") != "true":
+            name["annotations"]["hidden"] = "true"  # enrolment does not ask for it
+            rep["attributes"] += [{"name": n, "displayName": n, "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
+                                   "multivalued": False} for n in new]
+            self.admin.call("PUT", path, rep)
+
+    def look(self, realm, user):
+        return self.admin.call("GET", f"/admin/realms/{realm}/users/{user['id']}").json()
 
     def browser(self, **headers):
         return Browser(self.url, {k.replace("_", "-"): v for k, v in headers.items()})
@@ -127,12 +206,10 @@ class Site:
     def events(self, last=20):
         """The messages of the queue for the electoral log, decoded."""
         sql = f"select coalesce(json_agg(message order by msg_id), '[]') from (select * from pgmq.q_electoral_log_event_queue order by msg_id desc limit {last}) q"
-        run = os.environ.get("E2E_RUN", f"docker exec -i {BOX}").split()
+        run = ["docker", "exec", BOX]
         out = subprocess.run([*run, "psql", "-qtA", "-h", "localhost", "-U", "ironkeep", "-d", self.server["queue"], "-c", sql],
                              capture_output=True, text=True, timeout=60, check=True)
-        import base64
-
-        return [json.loads(base64.b64decode(m["body"])) | {"_task": m["headers"]["task"]} for m in json.loads(out.stdout)]
+        return [{"task": m["headers"]["task"], **json.loads(base64.b64decode(m["body"]))[1]["input"]} for m in json.loads(out.stdout)]
 
 
 def code_in(text):
