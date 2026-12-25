@@ -429,6 +429,29 @@ async fn the_form_can_be_a_login() {
 }
 
 #[tokio::test]
+async fn a_login_by_the_form_can_ask_for_a_pin() {
+    let mut voter = listed("v-abad", "Abad");
+    voter["credentials"] = json!([{"type": "password", "value": "0234567890123456"}]);
+    let form = json!({"form-mode": "LOGIN", "search-attributes": "lastName,dateOfBirth"});
+    let realm = json!({
+        "credential-input-policy": "structured", "credential-input-pattern": "dddd-dddd-dddd-dddd",
+        "credential-input-placeholder": "#",
+    });
+    let site = Site::new(json!([voter]), Steps { form, realm, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let mut page = browser.open("registrations").await;
+    let field = page.field("password");
+    assert_eq!((&field["label"], &field["placeholder"]), (&json!("PIN"), &json!("####-####-####-####")));
+    assert_eq!(field["pattern"], Value::Null, "browsers would take it for a regular expression");
+    let answer =
+        |pin| [("lastName", "Abad"), ("dateOfBirth", "1980-02-03"), ("email", "a@example.org"), ("password", pin)];
+    for (pin, kind) in [("0234-5678-9012-3457", "register"), ("0234-5678-9012-3456", "code")] {
+        page = browser.answer(&page, &answer(pin)).await;
+        assert_eq!(page.kind(), kind, "{pin} {page:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_link_can_fill_in_what_people_may_edit() {
     let profile = json!({
         "firstName": {"annotations": {"loginHintPrefillPolicy": "READ_ONLY"}},
@@ -454,7 +477,7 @@ async fn a_link_can_fill_in_what_people_may_edit() {
     other[0].1 = "Adam";
     let page = browser.answer(&page, &other).await;
     assert_eq!(page.kind(), "register", "{page:?}");
-    assert_eq!(page.field("firstName")["error"], "loginHintReadOnlyFieldModified", "{page:?}");
+    assert_eq!(page.field("firstName")["error"], "This field was prefilled and cannot be changed", "{page:?}");
     assert_eq!(shown(&page, "firstName"), (json!("Eve"), true));
     assert_eq!(shown(&page, "lastName"), (json!("Kalaw-Reyes"), false));
     assert!(codes("kalaw@example.org").is_empty());
@@ -598,9 +621,15 @@ async fn posts_take_enrollments_only_in_their_window() {
     let site = Site::new(json!([]), steps).await;
     for (post, state, remark) in [
         ("Open Post", Some("open"), None),
-        ("Later Post", Some("before"), Some("enrollment.postNotOpen")),
-        ("Late Post", Some("closed"), Some("enrollment.postNotOpen")),
-        ("Odd Post", Some("not-configured"), Some("enrollment.postNotConfigured")),
+        ("Later Post", Some("before"), Some("Enrollment for the Later Post is not open now.")),
+        ("Late Post", Some("closed"), Some("Enrollment for the Late Post is not open now.")),
+        (
+            "Odd Post",
+            Some("not-configured"),
+            Some(
+                "Enrollment for the Odd Post can't be checked right now, so it isn't accepted. Please contact the election officials.",
+            ),
+        ),
         ("Synthetic Post", None, None),
     ] {
         let address = format!("{}@example.org", post.replace(' ', "-").to_lowercase());

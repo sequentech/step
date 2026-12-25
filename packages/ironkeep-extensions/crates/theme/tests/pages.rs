@@ -13,10 +13,13 @@ use ironkeep::{
 use serde_json::{Value, json};
 
 const APP: &str = "http://app.test/cb";
+/// The password of the only user.
+const PIN: &str = "0234567890123456";
 
 struct Shown {
     headers: http::HeaderMap,
     page: Value,
+    cookies: Vec<String>,
 }
 
 /// The realm `r` with these attributes. It has English, Spanish and Catalan.
@@ -30,7 +33,10 @@ async fn site(attributes: Value) -> TestServer {
         "internationalizationEnabled": true, "supportedLocales": ["en", "es", "ca"], "defaultLocale": "en",
         "loginTheme": "sequent.voting-portal",
         "clients": [{"clientId": "app", "publicClient": true, "redirectUris": [APP]}],
-        "users": [{"username": "ada", "enabled": true, "credentials": [{"type": "password", "value": "pw"}]}],
+        "users": [{
+            "username": "ada", "enabled": true, "email": "ada@x.test", "firstName": "Ada", "lastName": "Test",
+            "credentials": [{"type": "password", "value": PIN}],
+        }],
     });
     server.create(realm).await;
     server
@@ -54,13 +60,21 @@ async fn open(server: &TestServer, path: &str, query: &str, headers: &[(&str, &s
             Some(next) => next.to_str().unwrap().clone_into(&mut address),
             None => {
                 let page = serde_json::from_str(&answer.text().await.unwrap()).unwrap_or_default();
-                return Shown { headers, page };
+                return Shown { headers, page, cookies };
             }
         }
     }
 }
 
 const JSON: (&str, &str) = ("accept", "application/ironkeep+json");
+
+/// Answers the page. Gives the next one, or nothing if the login is done.
+async fn answer(server: &TestServer, shown: &Shown, fields: &[(&str, &str)]) -> Option<Value> {
+    let request = server.http.post(shown.page["form"]["action"].as_str().unwrap()).form(fields);
+    let request = request.header(JSON.0, JSON.1).header("cookie", shown.cookies.join("; "));
+    let page: Value = serde_json::from_str(&request.send().await.unwrap().text().await.unwrap()).unwrap_or_default();
+    page["form"].is_object().then_some(page)
+}
 
 fn elements(shown: &Shown) -> Vec<&str> {
     let elements = shown.page["elements"].as_array().unwrap();
@@ -129,4 +143,33 @@ async fn a_realm_can_decide_about_the_language() {
 
     let server = site(json!({"forced_language_code": "es"})).await;
     assert_eq!(language(&server, "", "USER_LANGUAGE=cat").await, "en", "the browser decides");
+}
+
+#[tokio::test]
+async fn a_realm_can_ask_for_a_pin() {
+    let attributes = json!({"credential-input-policy": "structured", "credential-input-placeholder": "#"});
+    let (server, usual) = (site(attributes).await, site(json!({})).await);
+    let field = |page: &Value, name: &str| {
+        let fields = page["form"]["fields"].as_array().unwrap();
+        fields.iter().find(|field| field["name"] == name).unwrap().clone()
+    };
+    let shown = open(&server, "auth", "", &[JSON]).await;
+    let password = field(&shown.page, "password");
+    assert_eq!(password["label"], "PIN");
+    assert_eq!(password["help"], "Enter the PIN from your Voter Information Letter.");
+    assert_eq!(password["placeholder"], "####-####-####-####");
+    let password = field(&open(&usual, "auth", "", &[JSON]).await.page, "password");
+    assert_eq!((&password["label"], &password["placeholder"]), (&json!("Password"), &Value::Null));
+
+    let enter = async |server: &TestServer, pin: &str| {
+        let shown = open(server, "auth", "", &[JSON]).await;
+        answer(server, &shown, &[("username", "ada"), ("password", pin)]).await
+    };
+    for pin in [PIN, "0234-5678-9012-3456", "0234 5678 9012 3456"] {
+        assert_eq!(enter(&server, pin).await, None, "{pin}");
+    }
+    let page = enter(&server, "0234-5678-9012-3457").await.unwrap();
+    assert_eq!(field(&page, "username")["error"], "Incorrect username or PIN.");
+    let page = enter(&usual, "0234-5678-9012-3456").await.unwrap();
+    assert_eq!(field(&page, "username")["error"], "The username or the password is wrong.");
 }

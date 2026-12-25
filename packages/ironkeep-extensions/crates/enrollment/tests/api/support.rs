@@ -234,6 +234,7 @@ impl Site {
                 sequent_conditions::EXTENSION,
                 sequent_enrollment::EXTENSION,
                 sequent_enrollment::form::EXTENSION,
+                sequent_theme::EXTENSION,
             ]);
             install_sender(&OUTBOX);
             open_office();

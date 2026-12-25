@@ -7,6 +7,7 @@
 pub mod moment;
 pub mod names;
 pub mod notes;
+pub mod pin;
 pub mod portal;
 pub mod realm_name;
 pub mod remote;

@@ -56,6 +56,28 @@ async fn a_password_finds_the_one_of_several() {
     assert_eq!(site.events().await[0], "LOGIN");
 }
 
+/// The digits of a letter, with hyphens or spaces between the groups or without.
+#[tokio::test]
+async fn a_pin_is_typed_as_the_letter_shows_it() {
+    let is_in = async |policy: &str, stored: &str, typed: &str| {
+        let step = json!(["R", "multi-attribute-password-form", {"matchAttributes": "born"}]);
+        let realm = json!({"attributes": {"credential-input-policy": policy}});
+        let site = Site::with_step_and("browserFlow", step, &[born("ada", TWINS, stored)], realm).await;
+        let mut browser = site.browser();
+        let page = browser.start().await;
+        let (label, is_pin) = (&page.page["form"]["fields"][1]["label"], policy != "standard");
+        assert_eq!(label, if is_pin { "PIN" } else { "Password" });
+        browser.answer(&page, &[("born", TWINS), ("password", typed)]).await.is_in()
+    };
+    let digits = "0234567890123456";
+    assert!(is_in("structured", digits, "0234-5678-9012-3456").await);
+    assert!(is_in("pattern", digits, " 0234 5678 9012 3456 ").await);
+    assert!(is_in("structured", digits, digits).await);
+    assert!(!is_in("structured", digits, "0234-5678-9012-3457").await);
+    assert!(!is_in("standard", digits, "0234-5678-9012-3456").await);
+    assert!(is_in("standard", "0234-5678", "0234-5678").await, "a password may have hyphens");
+}
+
 #[tokio::test]
 async fn whoever_fails_learns_nothing() {
     let site = form(json!({"tupleMaxFailures": "100"})).await;

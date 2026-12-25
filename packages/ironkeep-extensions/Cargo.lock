@@ -2761,6 +2761,7 @@ dependencies = [
  "sequent-conditions",
  "sequent-messaging",
  "sequent-otp",
+ "sequent-theme",
  "serde",
  "serde_json",
  "thiserror",
@@ -2884,6 +2885,7 @@ dependencies = [
  "sequent-common",
  "sequent-enrollment",
  "sequent-messaging",
+ "sequent-theme",
  "serde",
  "serde_json",
  "tokio",
@@ -2920,6 +2922,7 @@ dependencies = [
  "http",
  "ik-testkit",
  "ironkeep",
+ "sequent-common",
  "serde_json",
  "tokio",
 ]

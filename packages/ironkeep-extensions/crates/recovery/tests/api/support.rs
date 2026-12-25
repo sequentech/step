@@ -94,7 +94,8 @@ impl Site {
     pub async fn new(people: &[Value], more: Value) -> Self {
         // Whichever test comes first does it for all.
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| ironkeep::install(vec![sequent_recovery::EXTENSION, sequent_enrollment::form::EXTENSION]));
+        let ours = [sequent_recovery::EXTENSION, sequent_enrollment::form::EXTENSION, sequent_theme::EXTENSION];
+        ONCE.call_once(|| ironkeep::install(ours.into()));
         let logins = ik_login::router(Protocols::new(&[ik_oidc::protocol()]));
         let server = TestServer::new(ik_oidc::router().merge(logins)).await;
         let client = json!({

@@ -31,4 +31,5 @@ ik-testkit.workspace = true
 reqwest.workspace = true
 sequent-conditions.workspace = true
 sequent-otp.workspace = true
+sequent-theme.workspace = true
 tokio.workspace = true

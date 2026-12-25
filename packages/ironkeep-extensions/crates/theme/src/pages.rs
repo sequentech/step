@@ -10,12 +10,14 @@ use ironkeep::{
         Realm,
         text::{Block, BlockKind, Rich, Span, Texts, Wishes},
     },
+    ik_crypto::Secret,
     ik_login::{
         Kind, Page,
         extend::{Surround, View},
     },
     ik_web::{self, Call},
 };
+use sequent_common::pin::Pin;
 use serde_json::json;
 use std::sync::LazyLock;
 
@@ -43,6 +45,16 @@ impl Surround for Pages {
         if matches!(page.kind, Kind::UsernamePassword | Kind::Username) {
             login(settings, view, page);
         }
+        if matches!(page.kind, Kind::UsernamePassword | Kind::Password)
+            && let Some(pin) = Pin::of(view.realm)
+        {
+            ask_for_pin(&pin, view.texts, page);
+        }
+    }
+
+    fn password(&self, realm: &Realm, typed: Secret) -> Secret {
+        let digits = Pin::of(realm).and_then(|pin| pin.digits(typed.expose()));
+        digits.map_or(typed, Secret::new)
     }
 
     fn language<'a>(&self, call: &'a Call, realm: &'a Realm, wishes: &mut Wishes<'a>) {
@@ -98,6 +110,17 @@ fn of_portal(name: &str) -> &str {
 
 fn is_registration(path: &str) -> bool {
     ["/login-actions/registration", "/protocol/openid-connect/registrations"].iter().any(|end| path.ends_with(end))
+}
+
+/// The password of the realm is a PIN. Whoever types a wrong one reads that, whether or not there is such a name.
+fn ask_for_pin(pin: &Pin, texts: &Texts, page: &mut Page) {
+    let Some(form) = &mut page.form else { return };
+    for field in form.fields.iter_mut().filter(|field| ["username", "password"].contains(&field.name.as_ref())) {
+        field.error = field.error.take().map(|_| Pin::error(texts));
+        if field.name == "password" {
+            pin.ask(texts, field);
+        }
+    }
 }
 
 /// The page that asks who somebody is, with their password or without.

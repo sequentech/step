@@ -94,7 +94,7 @@ impl Step for Form {
             turn.set_name(None);
             let values = typed(turn, &questions.attributes, form);
             let asked = asked(&questions.attributes, &values, |name| is_optional(turn, &questions, name));
-            let secret = Secret::new(form.given("password").unwrap_or_default());
+            let secret = turn.read_password(form);
             match resolver::resolve(turn, FORM, &questions.rules, &asked, &values, &secret).await? {
                 Ok(()) => Ok(Move::Pass),
                 Err(failure) => {

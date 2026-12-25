@@ -29,4 +29,5 @@ zeroize.workspace = true
 ik-testkit.workspace = true
 reqwest.workspace = true
 sequent-enrollment.workspace = true
+sequent-theme.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

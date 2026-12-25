@@ -26,7 +26,7 @@ use ironkeep::{
     ik_store::{Match, Page, UserFilter, UserRow},
     ik_web::Params,
 };
-use sequent_common::names::note;
+use sequent_common::{names::note, pin::Pin};
 use sequent_messaging::{Channel, Offer, contacts::is_contact};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -115,9 +115,14 @@ impl Settings {
         self.mode == Mode::Login
     }
 
+    /// How a login asks for the PIN, if the password is one.
+    fn pin(&self, turn: &Turn) -> Option<Pin> {
+        Pin::of(&turn.realm).filter(|_| self.is_login() && self.needs_password)
+    }
+
     /// Whether a login says no more than that it did not work.
     fn is_terse(&self, turn: &Turn) -> bool {
-        self.is_login() && self.needs_password && turn.realm.attribute("credential-input-policy") == Some("structured")
+        self.pin(turn).is_some()
     }
 
     fn post<'a>(&self, typed: &'a Params) -> Option<&'a str> {
@@ -226,7 +231,7 @@ impl Part for Deferred {
                 }
                 turn.blame(problem.error);
                 *wrong = if settings.is_terse(turn) {
-                    vec![(PASSWORD.to_owned(), turn.texts.get("structuredCredentialError", &[]).into_owned())]
+                    vec![(PASSWORD.to_owned(), Pin::error(&turn.texts))]
                 } else {
                     problem.remarks
                 };
@@ -308,18 +313,10 @@ fn choose_usual(turn: &Turn, sheet: &mut Sheet) {
 
 fn add_password(turn: &Turn, settings: &Settings, sheet: &mut Sheet) {
     let texts = &turn.texts;
-    let (label, usage) = if settings.is_terse(turn) {
-        ("structuredCredentialLabel", "current-password")
-    } else if settings.is_login() {
-        (PASSWORD, "current-password")
-    } else {
-        (PASSWORD, "new-password")
-    };
-    let mut password = Field::password(PASSWORD, texts.get(label, &[]), usage).required();
-    if settings.is_terse(turn) {
-        password.help = texts.optional("structuredCredentialHint", &[]).map(Into::into);
-        password.pattern = turn.realm.attribute("credential-input-pattern").map(str::to_owned);
-        password.placeholder = turn.realm.attribute("credential-input-placeholder").map(str::to_owned);
+    let usage = if settings.is_login() { "current-password" } else { "new-password" };
+    let mut password = Field::password(PASSWORD, texts.get(PASSWORD, &[]), usage).required();
+    if let Some(pin) = settings.pin(turn) {
+        pin.ask(texts, &mut password);
     }
     let mut added = vec![password];
     if settings.mode == Mode::Registration {
@@ -630,11 +627,11 @@ async fn log_in(turn: &mut Turn, settings: &Settings, voter: &UserRow, typed: &P
     let say = |turn: &Turn, error: &str, key: &str| {
         Some(Problem::new(error, PASSWORD, turn.texts.get(key, &[]).into_owned()))
     };
-    let Some(password) = typed.get(PASSWORD) else {
+    let password = turn.read_password(typed);
+    if password.is_empty() {
         waste_time(turn).await?;
         return Ok(say(turn, "Missing Fields", "missingPasswordMessage"));
-    };
-    let password = Secret::new(password.to_owned());
+    }
     if let Some(error) = turn.compare_password(Some(voter.clone()), &voter.username, &password).await? {
         // The error says why. People read the same in all cases.
         return Ok(say(turn, error, "invalidPasswordMessage"));
