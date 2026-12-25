@@ -381,7 +381,6 @@ fn ask_for_channel(turn: &Turn, settings: &Settings, sheet: &mut Sheet) {
         fields.push(factor_field(turn, sheet));
     }
     fields.extend(all.iter().filter_map(|channel| number_field(turn, sheet, *channel)));
-    let page = page.as_deref();
     fields.extend(all.iter().map(|channel| consent_field(turn, sheet, *channel, approved.as_ref(), page)));
     sheet.fields.extend(fields);
 }

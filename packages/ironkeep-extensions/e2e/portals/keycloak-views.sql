@@ -41,5 +41,23 @@ create or replace view group_role_mapping as select role_id, group_id from publi
 create or replace view credential as
     select id, user_id, type, label as user_label, created_at as created_date from public.credentials;
 
+-- As step's own set-up of the database (.devcontainer/postgresql/init.sh) has it
+create extension if not exists unaccent with schema keycloak;
+set search_path = keycloak;
+CREATE OR REPLACE FUNCTION normalize_text(input_text TEXT)
+    RETURNS TEXT AS $$
+    BEGIN
+    RETURN lower(
+            regexp_replace(
+                unaccent(btrim(input_text)),
+                '[-\s]+', -- Match hyphens and whitespace
+                '',
+                'g'      -- Globally replace
+            )
+            );
+    END;
+    $$ LANGUAGE plpgsql IMMUTABLE;
+reset search_path;
+
 grant usage on schema keycloak to harvest_keycloak;
 grant select on all tables in schema keycloak to harvest_keycloak;
