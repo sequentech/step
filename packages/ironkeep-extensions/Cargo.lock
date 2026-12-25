@@ -2910,6 +2910,7 @@ dependencies = [
 name = "sequent-theme"
 version = "0.1.0"
 dependencies = [
+ "http",
  "ik-testkit",
  "ironkeep",
  "serde_json",

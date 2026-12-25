@@ -9,7 +9,14 @@ import {build} from "vite"
  * Every element is one file that needs no other, because the server's modules embed them one by
  * one.
  */
-const ELEMENTS = ["otp-input", "document-capture", "phone-input", "accessibility", "recaptcha"]
+const ELEMENTS = [
+    "otp-input",
+    "document-capture",
+    "phone-input",
+    "accessibility",
+    "recaptcha",
+    "language",
+]
 
 const BANNER = `/*! SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
  *  SPDX-License-Identifier: AGPL-3.0-only

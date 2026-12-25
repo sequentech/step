@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the attributes and texts of a realm change on the pages for logging in.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
+
+use ik_testkit::TestServer;
+use ironkeep::{
+    ik_login::{self, Protocols},
+    ik_oidc,
+};
+use serde_json::{Value, json};
+
+const APP: &str = "http://app.test/cb";
+
+struct Shown {
+    headers: http::HeaderMap,
+    page: Value,
+}
+
+/// The realm `r` with these attributes. It has English, Spanish and Catalan.
+async fn site(attributes: Value) -> TestServer {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| ironkeep::install(vec![sequent_theme::EXTENSION]));
+    let logins = ik_login::router(Protocols::new(&[ik_oidc::protocol()]));
+    let server = TestServer::new(ik_oidc::router().merge(logins)).await;
+    let realm = json!({
+        "realm": "r", "enabled": true, "sslRequired": "none", "registrationAllowed": true, "attributes": attributes,
+        "internationalizationEnabled": true, "supportedLocales": ["en", "es", "ca"], "defaultLocale": "en",
+        "loginTheme": "sequent.voting-portal",
+        "clients": [{"clientId": "app", "publicClient": true, "redirectUris": [APP]}],
+        "users": [{"username": "ada", "enabled": true, "credentials": [{"type": "password", "value": "pw"}]}],
+    });
+    server.create(realm).await;
+    server
+}
+
+/// Opens a page as our interface does (then `page` describes it), or as a browser without scripts.
+async fn open(server: &TestServer, path: &str, query: &str, headers: &[(&str, &str)]) -> Shown {
+    let common = format!("client_id=app&response_type=code&scope=openid&redirect_uri={APP}{query}");
+    let mut address = server.at(&format!("/realms/r/protocol/openid-connect/{path}?{common}"));
+    let mut cookies = Vec::new();
+    loop {
+        let mut request = server.http.get(&address).header("cookie", cookies.join("; "));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let answer = request.send().await.unwrap();
+        let headers = answer.headers().clone();
+        let new = headers.get_all("set-cookie").iter().map(|cookie| cookie.to_str().unwrap());
+        cookies.extend(new.map(|cookie| cookie.split(';').next().unwrap().to_owned()));
+        match headers.get("location") {
+            Some(next) => next.to_str().unwrap().clone_into(&mut address),
+            None => {
+                let page = serde_json::from_str(&answer.text().await.unwrap()).unwrap_or_default();
+                return Shown { headers, page };
+            }
+        }
+    }
+}
+
+const JSON: (&str, &str) = ("accept", "application/ironkeep+json");
+
+fn elements(shown: &Shown) -> Vec<&str> {
+    let elements = shown.page["elements"].as_array().unwrap();
+    elements.iter().map(|element| element["element"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_realm_chooses_what_stands_on_all_pages() {
+    let server = site(json!({"voter-accessibility-settings-policy": "enabled"})).await;
+    let shown = open(&server, "auth", "", &[JSON]).await;
+    assert_eq!(elements(&shown), ["sequent-accessibility", "sequent-language"]);
+    assert!(shown.page["elements"][0]["src"].as_str().unwrap().ends_with("/ext/theme/web/accessibility.js"));
+    assert_eq!(shown.page["elements"][0]["data"]["texts"]["button"], "Accessibility");
+    assert_eq!(shown.page["footer"][0]["spans"][0]["text"], "Powered by Sequent Tech Inc");
+
+    let server = site(json!({"voter-accessibility-settings-policy": "disabled"})).await;
+    assert_eq!(elements(&open(&server, "auth", "", &[JSON]).await), ["sequent-language"]);
+}
+
+#[tokio::test]
+async fn nobody_can_record_the_screen_of_a_registration() {
+    let server = site(json!({})).await;
+    let policy = async |path| open(&server, path, "", &[]).await.headers.get("permissions-policy").cloned();
+    assert_eq!(policy("registrations").await.unwrap(), "display-capture=()");
+    assert_eq!(policy("auth").await, None);
+}
+
+#[tokio::test]
+async fn a_name_that_the_application_gives_can_be_locked() {
+    let server = site(json!({"loginHintUsernamePolicy": "READ_ONLY"})).await;
+    let locked = async |server: &TestServer, query: &str| {
+        let shown = open(server, "auth", query, &[JSON]).await;
+        let field = shown.page["form"]["fields"][0].clone();
+        assert_eq!(field["name"], "username");
+        field["readonly"] == true
+    };
+    assert!(locked(&server, "&login_hint=ada").await);
+    assert!(!locked(&server, "").await, "somebody has to type it");
+    assert!(!locked(&site(json!({})).await, "&login_hint=ada").await);
+}
+
+#[tokio::test]
+async fn a_realm_can_decide_about_the_language() {
+    let language = async |server: &TestServer, query: &str, cookie: &str| {
+        let headers = [JSON, ("accept-language", "en"), ("cookie", cookie)];
+        let shown = open(server, "auth", query, &headers).await;
+        shown.page["realm"]["locale"].as_str().unwrap().to_owned()
+    };
+    let forced = json!({"language_detection_policy": "force-default", "forced_language_code": "es"});
+    let server = site(forced).await;
+    assert_eq!(language(&server, "", "").await, "es");
+    assert_eq!(language(&server, "&ui_locales=en", "").await, "es", "whatever the application says");
+    assert_eq!(language(&server, "", "USER_LANGUAGE=cat").await, "ca", "chosen in a portal");
+    assert_eq!(language(&server, "", "USER_LANGUAGE=xx").await, "es");
+    let data = &open(&server, "auth", "", &[JSON]).await.page["elements"][0]["data"];
+    assert_eq!(data, &json!({"cookie": "USER_LANGUAGE", "language": "es"}));
+
+    let server = site(json!({"forced_language_code": "es"})).await;
+    assert_eq!(language(&server, "", "USER_LANGUAGE=cat").await, "en", "the browser decides");
+}
