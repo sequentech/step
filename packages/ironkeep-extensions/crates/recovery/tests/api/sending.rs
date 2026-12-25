@@ -13,6 +13,8 @@ use sequent_messaging::{
 use serde_json::{Value, json};
 
 const NEW: &str = "correct horse battery staple";
+/// The attribute with the end of a password.
+const END: &str = "sequent.read-only.expirationDate";
 
 /// A flow for forgotten passwords that sends something, with a mail server and an outbox for SMS. `browser` is the flow of
 /// the login if it is not the usual one.
@@ -63,7 +65,9 @@ async fn site(sender: &str, browser: &[Value]) -> (Site, TestMail, Outbox) {
     let mut gone = person("gone", json!({}));
     gone["enabled"] = json!(false);
     let ada = person("ada", json!({"emailVerified": true}));
-    (Site::new(&[ada, person("bea", bea), gone], more).await, mails, outbox)
+    // Her password is over.
+    let cat = person("cat", json!({"attributes": {END: ["1000"]}}));
+    (Site::new(&[ada, person("bea", bea), cat, gone], more).await, mails, outbox)
 }
 
 async fn ask(browser: &mut Browser<'_>, name: &str) -> Shown {
@@ -89,13 +93,57 @@ async fn a_temporary_password_has_to_be_changed() {
     // The first one is for the log of messages.
     assert_eq!(site.events().await, ["SEND_RESET_PASSWORD", "UPDATE_PASSWORD", "SEND_RESET_PASSWORD"]);
     assert!(!site.is_password("ada", "pw").await);
-    let until: i64 = site.user("ada").await.attributes.0["sequent.read-only.expirationDate"][0].parse().unwrap();
+    let until: i64 = site.user("ada").await.attributes.0[END][0].parse().unwrap();
     assert!((7100..=7200).contains(&(until - site.clock.now())), "{until}");
+    assert!(site.user("ada").await.email_verified);
 
     let page = browser.answer(&page, &[("username", "ada"), ("password", password)]).await;
     assert!(change(&mut browser, &page).await.is_in());
     assert!(!site.is_password("ada", password).await);
     assert!(site.is_password("ada", NEW).await);
+}
+
+async fn log_in(site: &Site, name: &str, password: &str) -> Shown {
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    browser.answer(&page, &[("username", name), ("password", password)]).await
+}
+
+#[tokio::test]
+async fn only_the_temporary_password_ends() {
+    let steps = [json!(["expiry-username-password-form", {}])];
+    let (site, mut mails, _) = site("forgot-password-send-new-password", &steps).await;
+    let mut temporary = String::new();
+    // Each has an end, however soon it comes after the one before.
+    for _ in 0..2 {
+        ask(&mut site.browser(), "ada").await;
+        temporary = mails.next().await.text.trim().strip_prefix("It is ").unwrap().to_owned();
+        assert!(site.user("ada").await.attributes.0.contains_key(END));
+    }
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    let page = browser.answer(&page, &[("username", "ada"), ("password", &temporary)]).await;
+    assert!(change(&mut browser, &page).await.is_in());
+    assert!(!site.user("ada").await.attributes.0.contains_key(END));
+    site.clock.advance(7201);
+    assert!(log_in(&site, "ada", NEW).await.is_in());
+
+    // One that nobody has changed is over then.
+    ask(&mut site.browser(), "ada").await;
+    temporary = mails.next().await.text.trim().strip_prefix("It is ").unwrap().to_owned();
+    site.clock.advance(7201);
+    let page = log_in(&site, "ada", &temporary).await;
+    assert_eq!((page.is_in(), page.kind()), (false, "username-password"), "{page:?}");
+}
+
+#[tokio::test]
+async fn a_password_that_takes_the_place_of_an_ended_one_has_no_end() {
+    let steps = [json!(["expiry-username-password-form", {}])];
+    let (site, mut mails, _) = site("reset-credential-notification", &steps).await;
+    assert!(!log_in(&site, "cat", "pw").await.is_in());
+    ask(&mut site.browser(), "cat").await;
+    follow(&site, mails.next().await.link(), "cat").await;
+    assert!(log_in(&site, "cat", NEW).await.is_in());
 }
 
 /// The answer is the same for everybody, and so are the addresses in it.

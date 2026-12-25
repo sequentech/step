@@ -22,7 +22,11 @@ use ironkeep::{Asset, Extension, ik_core, ik_login};
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "recovery",
-    core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
+    core: ik_core::extend::Extension {
+        kinds: include_str!("kinds.tsv"),
+        password_attributes: Some(expiry::ends),
+        ..ik_core::extend::Extension::NONE
+    },
     login: ik_login::extend::Extension {
         steps: &[
             &choose_user::ChooseUser,

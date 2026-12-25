@@ -137,20 +137,22 @@ async fn renew(turn: &Turn, rules: &Rules) -> Result<()> {
         notice::note(turn, user, Some((NOT_SENT, &reason))).await;
         return Ok(());
     }
-    let until = turn.web.clock.now().saturating_add(rules.lifespan).to_string();
+    let until = turn.web.clock.now().saturating_add(rules.lifespan);
+    // It is stored together with the password. The end counts whether the profile of the realm knows the attribute or not,
+    // and a change by an administrator would lose it then.
+    let change = |_: &UserRow, user: &mut UserRow| {
+        let end = user.attributes.0.entry(rules.end.clone()).or_default();
+        // One that stays the same goes with the password before.
+        let until = if *end == [until.to_string()] { until.saturating_add(1) } else { until };
+        *end = vec![until.to_string()];
+        Ok(())
+    };
     // The message promises that the user is asked for another one at once.
     let new = NewCredentials { password: Some(password), is_temporary: true, ..NewCredentials::default() };
-    if let Err(error) = turn.web.update_user_with(&turn.realm, &user.id, new, |_| Ok(())).await {
+    if let Err(error) = turn.web.update_user_by(&turn.realm, By::Mapper, &user.id, new, change).await {
         notice::note(turn, user, Some(("password_rejected", &error.to_string()))).await;
         return if error.is_callers() { Ok(()) } else { Err(error) };
     }
-    // The end counts whether the profile of the realm knows the attribute or not, and an administrator's change would lose
-    // it then.
-    let end = |user: &mut UserRow| {
-        user.attributes.0.insert(rules.end.clone(), vec![until]);
-        Ok(())
-    };
-    turn.web.update_user(&turn.realm, By::Mapper, &user.id, end).await?;
     turn.web.record(&turn.realm, turn.event(EventKind::UpdatePassword).user(&user.id)).await;
     notice::note(turn, user, None).await;
     Ok(())

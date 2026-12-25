@@ -18,7 +18,7 @@ use futures_util::future::BoxFuture;
 use http::StatusCode;
 use ironkeep::{
     ik_core::{
-        Result,
+        Realm, Result,
         credential::PASSWORD,
         event::EventKind,
         lockout::{Factor, Verdict},
@@ -28,12 +28,17 @@ use ironkeep::{
     ik_store::{Page as Rows, UserFilter, UserRow},
     ik_web::Params,
 };
+use std::collections::BTreeSet;
 
 pub struct Expiry;
 
 const ID: &str = "expiry-username-password-form";
 /// Where the end of a password stands unless the realm says something else.
 pub const END: &str = "sequent.read-only.expirationDate";
+
+/// The settings with the name of another attribute for it: that of the steps here, and that of the enrollment form.
+const NAMES: [&str; 2] = [NAME, "password-expiration-user-attribute"];
+const NAME: &str = "passwordExpirationUserAttribute";
 
 /// Values that differ only in upper and lower case. If there are more, nobody is meant.
 const MOST: u8 = 20;
@@ -62,8 +67,18 @@ impl Rules {
 
 /// The attribute with the end of a password.
 pub fn end(settings: &impl Settings) -> String {
-    let own = settings.text("passwordExpirationUserAttribute").map(str::trim).filter(|name| !name.is_empty());
+    let own = settings.text(NAME).map(str::trim).filter(|name| !name.is_empty());
     own.unwrap_or(END).to_owned()
+}
+
+/// All attributes that have the end of a password in a realm. They are about one password only, so they go with it: whoever
+/// sets another one has it without an end.
+pub fn ends(realm: &Realm) -> Vec<String> {
+    let settings = realm.authenticator_configs.iter().filter_map(|step| step.config.as_ref());
+    let own = settings.flat_map(|settings| NAMES.iter().filter_map(|name| settings.get(*name)));
+    let own = own.map(|name| name.trim()).filter(|name| !name.is_empty());
+    let ends: BTreeSet<&str> = own.chain([END]).collect();
+    ends.into_iter().map(str::to_owned).collect()
 }
 
 /// Whether the password of a user is over, at a time in seconds. An end that nobody can read has passed.
