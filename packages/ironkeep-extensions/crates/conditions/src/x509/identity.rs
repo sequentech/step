@@ -4,7 +4,8 @@
 
 //! Which part of a certificate names the user, and how the user is found with it.
 
-use ironkeep::ik_crypto::cert::CertInfo;
+use super::contents::Contents;
+use ironkeep::ik_crypto::encoding::{b64, hex};
 use regex::RegexBuilder;
 
 /// The part that names the user.
@@ -15,8 +16,26 @@ pub(super) enum Source {
     /// One attribute of the name of the subject.
     SubjectPart(&'static str),
     IssuerPart(&'static str),
+    /// An address in the name of the subject.
+    SubjectEmail,
+    /// One among its other names.
+    OtherEmail,
+    /// The name that Microsoft gives users.
+    PrincipalName,
     Serial,
+    /// Two values: a serial number is only unique for its issuer.
+    SerialAndIssuer,
     Thumbprint,
+    Whole,
+}
+
+/// How settings want parts of certificates to be written.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Forms {
+    /// Names in the canonical form instead of the usual one.
+    pub(super) is_canonical: bool,
+    /// Serial numbers in hexadecimal digits.
+    pub(super) is_hex: bool,
 }
 
 impl Source {
@@ -27,8 +46,13 @@ impl Source {
             "Match IssuerDN using regular expression" => Self::Issuer,
             "Subject's Common Name" => Self::SubjectPart("CN"),
             "Issuer's Common Name" => Self::IssuerPart("CN"),
+            "Subject's e-mail" => Self::SubjectEmail,
+            "Subject's Alternative Name E-mail" => Self::OtherEmail,
+            "Subject's Alternative Name otherName (UPN)" => Self::PrincipalName,
             "Certificate Serial Number" => Self::Serial,
+            "Certificate Serial Number and IssuerDN" => Self::SerialAndIssuer,
             "SHA-256 Thumbprint" => Self::Thumbprint,
+            "Full Certificate in PEM format" => Self::Whole,
             _ => {
                 tracing::warn!(source = text, "a step for certificates reads a part of them that is not known here");
                 return None;
@@ -36,17 +60,34 @@ impl Source {
         })
     }
 
-    /// What the certificate says there. The pattern has one group, and is only for the names as a whole.
-    pub(super) fn read(self, info: &CertInfo, pattern: &str) -> Option<String> {
+    /// What the certificate says there, and nothing if any of it is missing. The pattern has one group, and is only for the
+    /// names as a whole.
+    pub(super) fn read(self, contents: &Contents, pattern: &str, forms: Forms) -> Vec<String> {
+        self.values(contents, pattern, forms)
+            .filter(|values| values.iter().all(|value| !value.is_empty()))
+            .unwrap_or_default()
+    }
+
+    fn values(self, contents: &Contents, pattern: &str, forms: Forms) -> Option<Vec<String>> {
+        let info = &contents.info;
+        let name = |usual: &str, canonical: &str| if forms.is_canonical { canonical.to_owned() } else { spaced(usual) };
+        let issuer = || name(&info.issuer, &contents.issuer);
+        let serial = || if forms.is_hex { hex(&contents.serial) } else { info.serial.clone() };
         let text = match self {
-            Self::Subject => find(pattern, &spaced(&info.subject))?,
-            Self::Issuer => find(pattern, &spaced(&info.issuer))?,
+            Self::Subject => find(pattern, &name(&info.subject, &contents.subject))?,
+            Self::Issuer => find(pattern, &issuer())?,
             Self::SubjectPart(name) => part(&info.subject, name)?,
             Self::IssuerPart(name) => part(&info.issuer, name)?,
-            Self::Serial => info.serial.clone(),
-            Self::Thumbprint => info.sha256.iter().map(|byte| format!("{byte:02x}")).collect(),
+            Self::SubjectEmail => contents.subject_email.clone()?,
+            Self::OtherEmail => contents.email.clone()?,
+            Self::PrincipalName => contents.principal_name.clone()?,
+            Self::Serial => serial(),
+            Self::SerialAndIssuer => return Some(vec![serial(), issuer()]),
+            Self::Thumbprint => hex(info.sha256),
+            // Without the lines around it.
+            Self::Whole => b64(&contents.der),
         };
-        Some(text.trim().to_owned()).filter(|text| !text.is_empty())
+        Some(vec![text.trim().to_owned()])
     }
 }
 
@@ -109,12 +150,16 @@ fn find(pattern: &str, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ironkeep::ik_crypto::{SigAlg, SigningKey, cert};
+    use ironkeep::ik_crypto::{
+        SigAlg, SigningKey,
+        cert::{self, CertInfo},
+    };
 
-    fn info(subject: &str) -> CertInfo {
+    fn contents(subject: &str) -> Contents {
         let key = SigningKey::generate(SigAlg::ES256, 0).unwrap();
-        let info = cert::info(&cert::self_signed(&key, "x", 0, 1000).unwrap()).unwrap();
-        CertInfo { subject: subject.to_owned(), issuer: "CN=Some CA,O=Org".to_owned(), serial: "17".to_owned(), ..info }
+        let read = Contents::read(&cert::self_signed(&key, "x", 0, 1000).unwrap()).unwrap();
+        let (subject, issuer) = (subject.to_owned(), "CN=Some CA,O=Org".to_owned());
+        Contents { info: CertInfo { subject, issuer, serial: "17".to_owned(), ..read.info }, ..read }
     }
 
     #[test]
@@ -137,8 +182,10 @@ mod tests {
             ("Certificate Serial Number", "", "CN=ada", Some("17")),
             ("Something new", usual, "CN=ada", None),
         ] {
-            let found = Source::new(source).and_then(|source| source.read(&info(name), pattern));
-            assert_eq!(found.as_deref(), expected, "{source} {pattern} {name}");
+            let source = Source::new(source);
+            let found = source.map(|source| source.read(&contents(name), pattern, Forms::default()));
+            let expected: Vec<_> = expected.into_iter().collect();
+            assert_eq!(found.unwrap_or_default(), expected, "{source:?} {pattern} {name}");
         }
     }
 
@@ -152,5 +199,44 @@ mod tests {
         ] {
             assert_eq!(parts(name), expected);
         }
+    }
+
+    #[test]
+    fn settings_say_how_parts_are_written() {
+        let all = cert::from_pem(include_str!("../../tests/names.pem"));
+        let (ada, email) = (Contents::read(&all[0]).unwrap(), Contents::read(&all[2]).unwrap());
+        let (usual, other) = (Forms::default(), Forms { is_canonical: true, is_hex: true });
+        let whole = "(.*?)(?:$)";
+        for (source, contents, forms, expected) in [
+            ("Match SubjectDN using regular expression", &ada, usual, vec!["CN=ada, OU=Staff, O=Org, C=ES"]),
+            ("Match SubjectDN using regular expression", &ada, other, vec!["cn=ada,ou=staff,o=org,c=es"]),
+            ("Match IssuerDN using regular expression", &ada, other, vec!["cn=ada,ou=staff,o=org,c=es"]),
+            ("Certificate Serial Number", &ada, usual, vec!["61858"]),
+            ("Certificate Serial Number", &ada, other, vec!["00f1a2"]),
+            ("Certificate Serial Number and IssuerDN", &ada, usual, vec!["61858", "CN=ada, OU=Staff, O=Org, C=ES"]),
+            ("Certificate Serial Number and IssuerDN", &ada, other, vec!["00f1a2", "cn=ada,ou=staff,o=org,c=es"]),
+            ("Subject's e-mail", &email, usual, vec!["Ada@X.test"]),
+            ("Subject's e-mail", &ada, usual, vec![]),
+            ("Subject's Alternative Name E-mail", &ada, usual, vec!["ada@x.test"]),
+            ("Subject's Alternative Name otherName (UPN)", &ada, usual, vec!["ada@corp.test"]),
+        ] {
+            let found = Source::new(source).unwrap().read(contents, whole, forms);
+            assert_eq!(found, expected, "{source} {forms:?}");
+        }
+        let found = Source::new("Full Certificate in PEM format").unwrap().read(&ada, whole, usual).concat();
+        assert!(cert::pem(&all[0]).replace('\n', "").contains(&found) && !found.contains('-'));
+        assert!(
+            Contents::read(&cert::self_signed(&SigningKey::generate(SigAlg::ES256, 0).unwrap(), "x", 0, 1).unwrap())
+                .is_some_and(|none| Source::OtherEmail.read(&none, whole, usual).is_empty())
+        );
+    }
+
+    /// The table offers exactly what is read here.
+    #[test]
+    fn all_choices_are_known() {
+        let table = include_str!("../kinds.tsv").lines().map(|line| line.split('\t').collect::<Vec<_>>());
+        let row = table.into_iter().find(|cells| cells.get(2) == Some(&"x509-cert-auth.mapping-source-selection"));
+        let row = row.unwrap();
+        assert!(row[6].split('|').count() == 11 && row[6].split('|').all(|choice| Source::new(choice).is_some()));
     }
 }

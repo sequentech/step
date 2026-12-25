@@ -27,7 +27,7 @@ Authenticator	x509-cert-classifier	cert-header-name	String	ssl-client-cert
 Authenticator	x509-cert-classifier	cert-header-trust-policy	List	ANY_REQUEST		ANY_REQUEST|REQUIRE_PROXY_SECRET
 Authenticator	x509-cert-classifier	cert-proxy-secret	Password		secret	
 Authenticator	x509-user-resolution				X509 Certificate Authentication with User Resolution	REQUIRED|ALTERNATIVE|DISABLED
-Authenticator	x509-user-resolution	x509-cert-auth.mapping-source-selection	List	Match SubjectDN using regular expression		Match SubjectDN using regular expression|Match IssuerDN using regular expression|Subject's Common Name|Certificate Serial Number|SHA-256 Thumbprint
+Authenticator	x509-user-resolution	x509-cert-auth.mapping-source-selection	List	Match SubjectDN using regular expression		Match SubjectDN using regular expression|Subject's e-mail|Subject's Alternative Name E-mail|Subject's Alternative Name otherName (UPN)|Subject's Common Name|Match IssuerDN using regular expression|Issuer's Common Name|Certificate Serial Number|Certificate Serial Number and IssuerDN|SHA-256 Thumbprint|Full Certificate in PEM format
 Authenticator	x509-user-resolution	x509-cert-auth.regular-expression	String	(.*?)(?:$)		
 Authenticator	x509-user-resolution	x509-cert-auth.mapper-selection	List	Custom Attribute Mapper		Custom Attribute Mapper|Username or Email
 Authenticator	x509-user-resolution	x509-cert-auth.mapper-selection.user-attribute-name	MultivaluedString	usercertificate		
@@ -38,11 +38,11 @@ Authenticator	x509-user-resolution	x509-cert-auth.revalidate-certificate-enabled
 Authenticator	x509-user-resolution	x509-cert-auth.canonical-dn-enabled	boolean	false		
 Authenticator	x509-user-resolution	x509-cert-auth.serialnumber-hex-enabled	boolean	false		
 Authenticator	x509-user-resolution	x509-cert-auth.timestamp-validation-enabled	boolean	true		
-Authenticator	x509-user-resolution	x509-cert-auth.crl-checking-enabled	boolean			
-Authenticator	x509-user-resolution	x509-cert-auth.crldp-checking-enabled	boolean	false		
+Authenticator	x509-user-resolution	x509-cert-auth.crl-checking-enabled	boolean		unsupported	
+Authenticator	x509-user-resolution	x509-cert-auth.crldp-checking-enabled	boolean	false	unsupported	
 Authenticator	x509-user-resolution	x509-cert-auth.crl-relative-path	MultivaluedString	crl.pem		
 Authenticator	x509-user-resolution	x509-cert-auth-crl-abort-if-non-updated	boolean	true		
-Authenticator	x509-user-resolution	x509-cert-auth.ocsp-checking-enabled	boolean			
+Authenticator	x509-user-resolution	x509-cert-auth.ocsp-checking-enabled	boolean		unsupported	
 Authenticator	x509-user-resolution	x509-cert-auth.ocsp-fail-open	boolean	false		
 Authenticator	x509-user-resolution	x509-cert-auth.ocsp-responder-uri	String			
 Authenticator	x509-user-resolution	x509-cert-auth.ocsp-responder-certificate	Text			

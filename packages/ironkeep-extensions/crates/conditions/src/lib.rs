@@ -20,6 +20,7 @@ pub const EXTENSION: Extension = Extension {
         kinds: include_str!("kinds.tsv"),
         texts: &[("en", include_str!("../texts/en.txt"))],
         mappers: &[&claims::Attribute],
+        options: x509::OPTIONS,
         ..ik_core::extend::Extension::NONE
     },
     login: ik_login::extend::Extension {

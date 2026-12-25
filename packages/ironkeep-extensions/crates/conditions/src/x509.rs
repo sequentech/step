@@ -9,12 +9,14 @@
 //! header, and a certificate is no secret. So one is only read if the server is configured for such a proxy, or if the
 //! proxy proves itself with the secret of the step.
 
+mod contents;
 mod identity;
 mod presented;
 
 use crate::settings::{has, is_on, note};
+use contents::Contents;
 use futures_util::future::BoxFuture;
-use identity::{Finder, Source};
+use identity::{Finder, Forms, Source};
 use ironkeep::{
     ik_core::{Realm, Result, mapper::attribute_values},
     ik_crypto::cert::{self, CertInfo},
@@ -23,6 +25,7 @@ use ironkeep::{
     ik_web::Params,
 };
 use presented::Chain;
+pub(crate) use presented::OPTIONS;
 
 pub(crate) struct Classifier;
 pub(crate) struct Resolution;
@@ -156,31 +159,44 @@ fn confirmation(turn: &Turn, user: &UserRow) -> Move {
 async fn resolve(turn: &mut Turn) -> Result<Found> {
     let Some(chain) = presented::read(turn, None) else { return Ok(Found::Nothing) };
     let Some(leaf) = chain.certificates.first() else { return Ok(Found::Nothing) };
-    let Ok(info) = cert::info(leaf) else { return Ok(Found::Nothing) };
+    let Some(contents) = Contents::read(leaf) else { return Ok(Found::Nothing) };
+    let info = &contents.info;
     turn.detail("x509_cert_serial_number", info.serial.as_str());
     turn.detail("x509_cert_subject_distinguished_name", info.subject.as_str());
     turn.detail("x509_cert_issuer_distinguished_name", info.issuer.as_str());
-    if let Err(problem) = check(turn, &chain, &info).await {
+    if let Err(problem) = check(turn, &chain, &contents).await {
         tracing::warn!(realm = turn.realm.name, problem, "a certificate does not count");
         return Ok(Found::Nobody("invalid_user_credentials"));
     }
     let source = turn.setting("x509-cert-auth.mapping-source-selection");
     let pattern = turn.setting("x509-cert-auth.regular-expression").unwrap_or("(.*?)(?:$)");
-    let name = source.map_or(Some(Source::Subject), Source::new).and_then(|source| source.read(&info, pattern));
-    let Some(name) = name else { return Ok(Found::Nobody("invalid_user_credentials")) };
+    let forms = Forms {
+        is_canonical: is_on(turn.setting("x509-cert-auth.canonical-dn-enabled")),
+        is_hex: is_on(turn.setting("x509-cert-auth.serialnumber-hex-enabled")),
+    };
+    let source = source.map_or(Some(Source::Subject), Source::new);
+    let values = source.map(|source| source.read(&contents, pattern, forms)).unwrap_or_default();
+    if values.is_empty() {
+        return Ok(Found::Nobody("invalid_user_credentials"));
+    }
+    let name = values.join(SEPARATOR);
     turn.detail("username", name.as_str());
 
     let conn = turn.web.store.get().await?;
     let user = match Finder::new(turn.setting("x509-cert-auth.mapper-selection")) {
         Finder::Name => turn.web.find_user(&conn, &turn.realm, &name).await?,
         Finder::Attribute => {
-            let attribute = turn.setting("x509-cert-auth.mapper-selection.user-attribute-name");
-            let attribute = attribute.unwrap_or("usercertificate");
-            let attributes = vec![(attribute.to_owned(), name.clone())];
-            let filter = UserFilter { attributes, people: true, ..UserFilter::default() };
+            let names = turn.setting("x509-cert-auth.mapper-selection.user-attribute-name");
+            let names: Vec<_> = names.unwrap_or("usercertificate").split(SEPARATOR).map(str::trim).collect();
+            // Each value has its own attribute, and all of them have to be right.
+            if names.len() != values.len() {
+                return Ok(Found::Nobody("invalid_user_credentials"));
+            }
+            let attributes: Vec<_> = names.into_iter().map(str::to_owned).zip(values).collect();
+            let filter = UserFilter { attributes: attributes.clone(), people: true, ..UserFilter::default() };
             let mut users = conn.users(&turn.realm.id, &filter, ik_store::Page::new(0, 10)).await?;
             // The search does not look at the case of letters, but a certificate means it.
-            users.retain(|user| attribute_values(user, attribute).contains(&name));
+            users.retain(|user| attributes.iter().all(|(name, value)| attribute_values(user, name).contains(value)));
             let user = users.pop();
             // If it could be somebody else as well, it is nobody.
             if !users.is_empty() {
@@ -200,22 +216,29 @@ async fn resolve(turn: &mut Turn) -> Result<Found> {
     Ok(Found::User(Box::new(user)))
 }
 
-/// Settings that demand something that nobody does here. A step that has one of them lets nobody in.
-const UNKNOWN: [&str; 6] = [
+/// Between the values of a setting that has several.
+const SEPARATOR: &str = "##";
+
+/// Settings that demand something that nobody does here. A step that has one of them on lets nobody in. The table of kinds
+/// says the same, so that whoever imports such a realm is told.
+const UNSUPPORTED: [&str; 3] = [
     "x509-cert-auth.crl-checking-enabled",
     "x509-cert-auth.crldp-checking-enabled",
     "x509-cert-auth.ocsp-checking-enabled",
-    "x509-cert-auth.certificate-policy",
-    "x509-cert-auth.canonical-dn-enabled",
-    "x509-cert-auth.serialnumber-hex-enabled",
 ];
 
 /// Whether the certificate counts: an authority of the realm has signed it, it has not expired, and it is for this.
-async fn check(turn: &Turn, chain: &Chain, info: &CertInfo) -> std::result::Result<(), &'static str> {
-    if UNKNOWN.iter().any(|name| turn.setting(name).is_some_and(|value| !value.eq_ignore_ascii_case("false"))) {
+async fn check(turn: &Turn, chain: &Chain, contents: &Contents) -> std::result::Result<(), &'static str> {
+    let is_demanded = |value: &str| !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case("false");
+    if let Some(setting) = UNSUPPORTED.iter().find(|name| turn.setting(name).is_some_and(is_demanded)) {
+        let step = Resolution.id();
+        tracing::error!(realm = turn.realm.name, step, setting, "nobody gets past a step with this setting");
         return Err("the step demands something that this server does not do");
     }
+    let info = &contents.info;
     check_usage(turn.setting("x509-cert-auth.keyusage"), turn.setting("x509-cert-auth.extendedkeyusage"), info)?;
+    let mode = turn.setting("x509-cert-auth.certificate-policy-mode");
+    check_policies(turn.setting("x509-cert-auth.certificate-policy"), mode, &contents.policies)?;
     // The server itself has checked those that come with the connection, but against the authorities of all realms.
     if chain.is_checked && !is_on(turn.setting("x509-cert-auth.revalidate-certificate-enabled")) {
         return Ok(());
@@ -227,22 +250,31 @@ async fn check(turn: &Turn, chain: &Chain, info: &CertInfo) -> std::result::Resu
     cert::check_chain(&chain.certificates, &roots, turn.web.clock.now()).map_err(|_| "no authority vouches for it")
 }
 
+/// The entries of a list with commas.
+fn listed(list: Option<&str>) -> Vec<&str> {
+    list.unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty()).collect()
+}
+
+/// Whether it was issued under the policies that the settings want: under all of them, or under one if the mode is `Any`.
+fn check_policies(wanted: Option<&str>, mode: Option<&str>, has: &[String]) -> std::result::Result<(), &'static str> {
+    let wanted = listed(wanted);
+    let has = |policy: &&str| has.iter().any(|known| known == policy);
+    let is_any = mode.is_some_and(|mode| mode.trim().eq_ignore_ascii_case("any"));
+    let is_good = if is_any { wanted.iter().any(has) } else { wanted.iter().all(has) };
+    if wanted.is_empty() || is_good { Ok(()) } else { Err("it was issued under other policies") }
+}
+
 /// Whether the certificate says that it is for what the settings want. They are lists with commas.
 fn check_usage(usage: Option<&str>, purposes: Option<&str>, info: &CertInfo) -> std::result::Result<(), &'static str> {
-    let wanted = |list: Option<&str>| {
-        let names = list.unwrap_or_default().split(',').map(|name| name.trim().to_owned());
-        names.filter(|name| !name.is_empty()).collect::<Vec<_>>()
-    };
-    let has_usage = |name: &String| info.key_usage.iter().flatten().any(|usage| usage.eq_ignore_ascii_case(name));
-    if info.key_usage.is_some() && !wanted(usage).iter().all(has_usage) {
+    let has_usage = |name: &&str| info.key_usage.iter().flatten().any(|usage| usage.eq_ignore_ascii_case(name));
+    if info.key_usage.is_some() && !listed(usage).iter().all(has_usage) {
         return Err("it is for another usage");
     }
-    let has_purpose = |name: &String| {
-        let id =
-            PURPOSES.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map_or(name.as_str(), |(_, id)| id);
+    let has_purpose = |name: &&str| {
+        let id = PURPOSES.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map_or(*name, |(_, id)| id);
         info.extended_key_usage.iter().flatten().any(|purpose| purpose == id)
     };
-    if info.extended_key_usage.is_some() && !wanted(purposes).iter().all(has_purpose) {
+    if info.extended_key_usage.is_some() && !listed(purposes).iter().all(has_purpose) {
         return Err("it is for another purpose");
     }
     Ok(())
@@ -299,5 +331,32 @@ mod tests {
         // Those that say nothing are for everything.
         let info = CertInfo { key_usage: None, extended_key_usage: None, ..info };
         assert!(check_usage(Some("keyCertSign"), Some("serverAuth"), &info).is_ok());
+    }
+
+    #[test]
+    fn policies_have_to_be_the_wanted_ones() {
+        let has = ["1.2.3.4".to_owned(), "2.16.724.1.2".to_owned()];
+        for (wanted, mode, has, is_good) in [
+            (None, None, &[][..], true),
+            (Some(" , "), Some("Any"), &[], true),
+            (Some("1.2.3.4"), None, &has, true),
+            (Some("1.2.3.4"), None, &[], false),
+            (Some("1.2.3.4"), Some("Any"), &[], false),
+            (Some("1.2.3.4, 2.16.724.1.2"), Some("All"), &has, true),
+            (Some("1.2.3.4,1.2.3"), Some("All"), &has, false),
+            (Some("1.2.3.4,1.2.3"), Some("Any"), &has, true),
+            (Some("1.2.3.4,1.2.3"), Some("Some"), &has, false),
+            (Some("1.2.3"), Some("Any"), &has, false),
+        ] {
+            assert_eq!(check_policies(wanted, mode, has).is_ok(), is_good, "{wanted:?} {mode:?} {has:?}");
+        }
+    }
+
+    /// Those that let nobody in are marked in the table that tells it at the import.
+    #[test]
+    fn the_table_says_what_is_not_supported() {
+        let marked = include_str!("kinds.tsv").lines().map(|line| line.split('\t').collect::<Vec<_>>());
+        let marked = marked.filter(|cells| cells.get(5).is_some_and(|flags| flags.contains("unsupported")));
+        assert_eq!(marked.filter_map(|cells| cells.get(2).copied()).collect::<Vec<_>>(), UNSUPPORTED);
     }
 }

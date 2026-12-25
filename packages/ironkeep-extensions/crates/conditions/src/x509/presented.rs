@@ -8,7 +8,6 @@ use ironkeep::{
     ik_crypto::{cert, digest},
     ik_login::Turn,
 };
-use std::sync::LazyLock;
 
 /// A certificate of a person, and those above it as far as the browser sent them.
 pub(super) struct Chain {
@@ -44,32 +43,21 @@ impl Policy {
     }
 }
 
-/// How the server gets to know the certificates of people.
-struct Lookup {
-    /// Whether a proxy in front of it ends the connections, and tells them in a header.
-    is_by_header: bool,
-    header: String,
-}
-
-/// From the options `spi-x509cert-lookup-provider` and `spi-x509cert-lookup-nginx-ssl-client-cert`.
-static LOOKUP: LazyLock<Lookup> = LazyLock::new(|| {
-    let option = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
-    let header = option("KC_SPI_X509CERT_LOOKUP_NGINX_SSL_CLIENT_CERT");
-    Lookup {
-        is_by_header: option("KC_SPI_X509CERT_LOOKUP_PROVIDER").is_some_and(|provider| provider == "nginx"),
-        header: header.unwrap_or_else(|| "ssl-client-cert".to_owned()),
-    }
-});
+const PROVIDER: &str = "spi-x509cert-lookup--provider";
+const HEADER: &str = "spi-x509cert-lookup--nginx--ssl-client-cert";
+pub(crate) const OPTIONS: &[&str] = &[PROVIDER, HEADER];
 
 /// The certificate of this request. `header` is where the settings of the step say that it is.
 pub(super) fn read(turn: &Turn, header: Option<&str>) -> Option<Chain> {
     let policy = Policy::new(turn.setting("cert-header-trust-policy"));
     let is_told = match policy {
-        Policy::AnyRequest => LOOKUP.is_by_header,
+        // Whether a proxy in front of the server ends the connections, and tells certificates in a header.
+        Policy::AnyRequest => turn.web.option(PROVIDER) == Some("nginx"),
         Policy::RequireSecret => is_secret(turn.setting("cert-proxy-secret"), turn.call.header(SECRET)),
     };
     if is_told {
-        let certificates = from_header(turn.call.header(header.unwrap_or(&LOOKUP.header))?);
+        let header = header.or(turn.web.option(HEADER)).unwrap_or("ssl-client-cert");
+        let certificates = from_header(turn.call.header(header)?);
         return (!certificates.is_empty()).then_some(Chain { certificates, is_checked: false });
     }
     let shown = turn.call.certificates.as_ref().filter(|_| policy == Policy::AnyRequest)?;

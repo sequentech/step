@@ -130,6 +130,7 @@ Left out, and why:
 | `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
+| `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | `crates/operations/src/trust.rs` | `crates/operations/src/trust.rs` |
 | `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |
@@ -143,7 +144,6 @@ Left out, and why:
 | `message-otp-authenticator` | RequiredAction | `messaging-app-otp-ra` | `LegacyMessagingAppOTPRequiredAction` | Not finished yet. |
 | `message-otp-authenticator` | Spi | `messageSender` | `MessageSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-message-sender--..` stay the same, and `crates/messaging` reads them. |
 | `message-otp-authenticator` | Spi | `smsSender` | `SmsSenderSpi` | The interface that Java finds the senders by, no provider. Its options `--spi-sms-sender--..` stay the same, and `crates/messaging` reads them. |
-| `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | Not finished yet. |
 | `voter-enrollment` | Authenticator | `show-finish-and-restart-flow` | `ShowFinishAndRestartFlow` | Not finished yet. |
 | `voter-enrollment` | FormAction | `deferred-registration-user-creation` | `DeferredRegistrationUserCreation` | Not finished yet. |
 | `voter-enrollment` | FormAction | `enrollment-window-check` | `EnrollmentWindowCheck` | Not finished yet. |
@@ -175,7 +175,6 @@ The modules read the same variables as those for Keycloak:
 | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and the others that the tools of AWS know | The senders `aws-ses` and `aws`. Roles of web identities, containers and machines work too |
 | `VIZ_OCR_URL`, `VIZ_OCR_TIMEOUT_MS`, `VIZ_OCR_ENABLED` | The service that reads the printed side of passports |
 | `QUEUE_DB__HOST`, `..__PORT`, `..__DBNAME`, `..__USER`, `..__PASSWORD`, `QUEUE_DB_CA_PATH`, `ENV_SLUG`, `ELECTORAL_LOG_TASK` | The queue for the electoral log |
-| `KC_SPI_X509CERT_LOOKUP_PROVIDER`, `KC_SPI_X509CERT_LOOKUP_NGINX_SSL_CLIENT_CERT` | `nginx`, and the header in which the proxy says which certificate it has checked. Only from the environment |
 | `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request` or `log-and-continue`, if that queue does not answer |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
@@ -190,8 +189,10 @@ effect yet; the server names them when it starts:
 | `--spi-message-sender--provider` | `default`, `harvest` or `auto` |
 | `--spi-message-sender--auto--policy` | As `MESSAGE_SENDER_POLICY` |
 | `--spi-message-sender--harvest--url`, `..--channels`, `..--timeout-seconds` | How to reach Harvest, and for which channels |
+| `--spi-x509cert-lookup--provider` | `nginx` if a proxy ends the connections and tells the certificates of people in a header, and nothing but this proxy reaches the server. Without it they come from the connection itself, see `--https-client-auth` |
+| `--spi-x509cert-lookup--nginx--ssl-client-cert` | This header, `ssl-client-cert` by default. The certificates in it are always checked again, so `..--trust-proxy-verification` has no effect |
 | `--spi-truststore--provider` | `file` or `url` |
-| `--spi-truststore--url--url`, `..--refresh-interval-seconds`, `..--hostname-verification-policy` | Certificate authorities from an address |
+| `--spi-truststore--url--url`, `..--refresh-interval-seconds`, `..--hostname-verification-policy` | Certificate authorities from an address, in addition to those of the system. The names of servers are always checked |
 
 ## Limits
 
@@ -209,5 +210,8 @@ effect yet; the server names them when it starts:
   `sub` and fill the attribute with the ids of the accounts.
 - `add-user-attribute` writes the value in its settings. The module for Keycloak always writes the name of the attribute, which
   is what this one does without a value: look at realms that have both before they move.
+- `x509-user-resolution` asks nobody whether a certificate was revoked. If `crl-checking-enabled`, `crldp-checking-enabled` or
+  `ocsp-checking-enabled` is on, nobody gets past the step, and the log names the setting. The dates of certificates always
+  count, whatever `timestamp-validation-enabled` says.
 - [Logins with OpenID for Verifiable Presentations](../../docs/docusaurus/docs/07-developers/06-keycloak/oid4vp_testing_guide.md)
   come from somebody else's module for Keycloak, and are not here.

@@ -2734,6 +2734,8 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "unicode-normalization",
+ "x509-parser",
 ]
 
 [[package]]

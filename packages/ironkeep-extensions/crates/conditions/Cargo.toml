@@ -21,6 +21,9 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+unicode-normalization.workspace = true
+# Ironkeep reads certificates with it too, but tells nothing of their policies, addresses and types of text.
+x509-parser = "0.18"
 
 [dev-dependencies]
 base64.workspace = true
