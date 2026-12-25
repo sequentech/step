@@ -171,8 +171,10 @@ The modules read the same variables as those for Keycloak:
 | `MASTER_SECRET` | The key of attributes that are stored encrypted, the same as for Harvest and Windmill |
 | `MESSAGE_SENDER_POLICY` | How `auto` chooses between Harvest and the senders of the server |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_SERVICE_SID` | The SMS sender `twilio-verify` |
+| `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and the others that the tools of AWS know | The senders `aws-ses` and `aws`. Roles of web identities, containers and machines work too |
 | `VIZ_OCR_URL`, `VIZ_OCR_TIMEOUT_MS`, `VIZ_OCR_ENABLED` | The service that reads the printed side of passports |
 | `QUEUE_DB__HOST`, `..__PORT`, `..__DBNAME`, `..__USER`, `..__PASSWORD`, `QUEUE_DB_CA_PATH`, `ENV_SLUG`, `ELECTORAL_LOG_TASK` | The queue for the electoral log |
+| `KC_SPI_X509CERT_LOOKUP_PROVIDER`, `KC_SPI_X509CERT_LOOKUP_NGINX_SSL_CLIENT_CERT` | `nginx`, and the header in which the proxy says which certificate it has checked. Only from the environment |
 | `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request` or `log-and-continue`, if that queue does not answer |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
