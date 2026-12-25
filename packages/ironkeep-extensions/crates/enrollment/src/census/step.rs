@@ -54,7 +54,9 @@ impl Step for Lookup {
 
 async fn run(turn: &mut Turn) -> Result<Move> {
     if courier(turn).is_none() {
-        return Err(Error::internal("the setting messageCourierAttribute of lookup-and-update-user has an unknown value"));
+        return Err(Error::internal(
+            "the setting messageCourierAttribute of lookup-and-update-user has an unknown value",
+        ));
     }
     if let Some(late) = turn.note::<LateRejection>(note::LATE_REJECTION) {
         return reject_email_in_use(turn, late).await;
@@ -72,9 +74,7 @@ async fn run(turn: &mut Turn) -> Result<Move> {
     note_decision(turn, &decision);
 
     let voter = match &decision.user_id {
-        Some(id) if decision.status == Status::Accepted => {
-            turn.web.store.get().await?.user(&turn.realm.id, id).await?
-        }
+        Some(id) if decision.status == Status::Accepted => turn.web.store.get().await?.user(&turn.realm.id, id).await?,
         _ => None,
     };
     let mut outcome = Outcome::new(turn, &decision);
@@ -103,29 +103,28 @@ impl From<Error> for NoDecision {
     }
 }
 
-async fn hand_in(
-    turn: &Turn,
-    password: &Secret,
-    applicant: &Map<String, Value>,
-) -> Result<Decision, NoDecision> {
+async fn hand_in(turn: &Turn, password: &Secret, applicant: &Map<String, Value>) -> Result<Decision, NoDecision> {
     let now = turn.web.clock.millis();
     // The platform keeps the hash, and gives it to the voter if people approve the application later.
     let (text, params) = (password.clone(), *turn.realm.settings.password_policy.params());
     let hash = turn.web.cpu.run(&turn.realm.id, move || PasswordHash::hash(text.expose(), &params)).await?;
-    let factor = app_credential(turn, now).unwrap_or_else(|| NewCredential::message_codes(now));
+    let factor = app_credential(turn, now)?.unwrap_or_else(|| NewCredential::message_codes(now));
     let credentials = [NewCredential::password(&hash, now), factor];
     let annotations = Rules::of(turn).annotations(&session(turn), identity_method(turn), &credentials)?;
     let application = Application { applicant, annotations: &annotations };
     PLATFORM.verify(&turn.web, &turn.realm, application).await.map_err(NoDecision::Trouble)
 }
 
-/// The app that the voter has set up in this enrollment.
-fn app_credential(turn: &Turn, now: i64) -> Option<NewCredential> {
+/// The app that the voter has set up in this enrollment. Its secret is sealed until here, as the password is.
+fn app_credential(turn: &Turn, now: i64) -> Result<Option<NewCredential>> {
     use super::SecondFactor;
     let is_wanted = turn.note(note::SECOND_FACTOR) == Some(SecondFactor::AuthenticatorApp);
     let is_confirmed = typed(turn, note::APP_CONFIRMED).as_deref() == Some("true");
-    let secret = turn.note::<Secret>(note::APP_SECRET).filter(|secret| is_wanted && is_confirmed && !secret.is_empty())?;
-    Some(NewCredential::app(&secret, &turn.realm.settings.otp, now))
+    let sealed = turn.note::<String>(note::APP_SECRET).filter(|_| is_wanted && is_confirmed);
+    let Some(sealed) = sealed else { return Ok(None) };
+    let secret = turn.web.vault.open(&format!("enrollment app {}", turn.realm.id), &sealed);
+    let secret = secret.map_err(|error| Error::internal(error.to_string()))?;
+    Ok((!secret.is_empty()).then(|| NewCredential::app(&secret, &turn.realm.settings.otp, now)))
 }
 
 /// The id under which events and the platform know this enrollment.
@@ -249,7 +248,7 @@ async fn accept(
 async fn change(turn: &Turn, voter: &UserRow, changes: &Changes, password: Secret) -> Result<UserRow> {
     let now = turn.web.clock.now();
     let millis = turn.web.clock.millis();
-    let factor = app_credential(turn, millis);
+    let factor = app_credential(turn, millis)?;
     let factor = factor.or_else(|| has_setting(turn, "auto-2fa").then(|| NewCredential::message_codes(millis)));
     let stored = factor.map(|factor| factor.to_row(&voter.id)).transpose()?;
     let new = |password: Option<Secret>| NewCredentials {

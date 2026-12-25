@@ -147,13 +147,7 @@ impl Platform {
     }
 
     /// Says that an application that was accepted is rejected after all, since somebody else has the address.
-    pub async fn reject_email_in_use(
-        &self,
-        app: &App,
-        realm: &Realm,
-        session: &str,
-        late: &LateRejection,
-    ) -> Recorded {
+    pub async fn reject_email_in_use(&self, app: &App, realm: &Realm, session: &str, late: &LateRejection) -> Recorded {
         let application = late.application.as_deref().filter(|id| !id.trim().is_empty());
         let Some((application, tenant)) = application.zip(tenant::tenant_id(&realm.name)) else {
             return Recorded::Failed;

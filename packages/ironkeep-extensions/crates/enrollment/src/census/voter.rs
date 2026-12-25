@@ -10,9 +10,9 @@ use ik_core::{
     user::{TERMS_AND_CONDITIONS, accept_terms},
 };
 use ik_login::Turn;
+use ik_model::Map;
 use ik_store::{Conn, UserRow};
 use ironkeep::{ik_core, ik_login, ik_model, ik_store};
-use ik_model::Map;
 
 /// Voters with this document keep the first and the middle name of the census: the part of a passport that machines read
 /// has both in one field.
@@ -57,7 +57,8 @@ impl Changes {
         let documents = typed_values(turn, note::DOCUMENT_TYPE).unwrap_or_default();
         let document = documents.first().map(String::as_str);
         let is_yes = |name: &str, yes: &str| typed(turn, name).is_some_and(|text| text.eq_ignore_ascii_case(yes));
-        let has_terms = turn.realm.required_action(TERMS_AND_CONDITIONS).is_some_and(|action| action.enabled == Some(true));
+        let has_terms =
+            turn.realm.required_action(TERMS_AND_CONDITIONS).is_some_and(|action| action.enabled == Some(true));
         Self {
             values: select(attributes, document, post_differs(fields_match), |name| typed_values(turn, name)),
             has_proven_email: is_yes(EMAIL_VERIFIED, "true"),

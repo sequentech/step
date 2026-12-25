@@ -71,12 +71,7 @@ pub(super) struct NewCredential {
 impl NewCredential {
     pub fn password(hash: &PasswordHash, now: i64) -> Self {
         let (secret, data) = hash.to_stored();
-        Self {
-            r#type: "password",
-            created_date: now,
-            secret_data: secret.expose().to_owned(),
-            credential_data: data,
-        }
+        Self { r#type: "password", created_date: now, secret_data: secret.expose().to_owned(), credential_data: data }
     }
 
     /// Says that the user gets codes in messages. There is no secret in it.

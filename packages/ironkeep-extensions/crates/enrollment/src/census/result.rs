@@ -13,10 +13,7 @@ use crate::form::{
     finish::{Notice, UnderReview, complete, refused, under_review},
     windows::{POST_FIELD, Windows, reply_by, reply_by_text},
 };
-use ironkeep::{
-    ik_login::{Page, Turn},
-    ik_model::Map,
-};
+use ironkeep::ik_login::{Page, Turn};
 use jiff::Timestamp;
 use sequent_common::names::setting;
 use sequent_messaging::{Courier, NoticeTo, destination::display, notice::MOBILE};
@@ -76,7 +73,10 @@ impl Outcome {
                 let channel = notice_channel(turn);
                 let notice = channel.as_ref().map(|(channel, address)| Notice { channel, address: Some(address) });
                 let (reply_by, reference) = (time.as_deref(), reference.as_deref());
-                under_review(&turn.texts, UnderReview { reason, differences: self.shown(), reply_by, notice, reference })
+                under_review(
+                    &turn.texts,
+                    UnderReview { reason, differences: self.shown(), reply_by, notice, reference },
+                )
             }
         }
     }

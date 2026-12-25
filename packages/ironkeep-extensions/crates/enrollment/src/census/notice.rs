@@ -9,19 +9,10 @@ use super::{
     result::{Outcome, courier, mobile_attribute},
     typed,
 };
-use ironkeep::{
-    ik_core::event::EventKind,
-    ik_login::Turn,
-    ik_model::Map,
-    ik_store::UserRow,
-};
+use ironkeep::{ik_core::event::EventKind, ik_login::Turn, ik_model::Map, ik_store::UserRow};
 use sequent_common::tenant::{PortalPage, portal_url};
 use sequent_messaging::{
-    Courier, Notice, NoticeTo, Ours, Post,
-    mail::Confirmation,
-    notice::MOBILE,
-    post::record,
-    voter::first,
+    Courier, Notice, NoticeTo, Ours, Post, mail::Confirmation, notice::MOBILE, post::record, voter::first,
 };
 
 /// Where the voter votes.
@@ -50,13 +41,7 @@ pub(super) async fn accepted(turn: &Turn, voter: &UserRow, fields_match: Option<
         return true;
     }
     let mobile = first(&voter.attributes.0, mobile_attribute(turn));
-    let url = |page| {
-        portal_url(&turn.realm, page).unwrap_or_else(|| {
-            tracing::warn!(realm = turn.realm.name, "a message has no address of the voting portal");
-            String::new()
-        })
-    };
-    let (enrollment_url, login_url) = (url(PortalPage::Enroll), url(PortalPage::Login));
+    let (enrollment_url, login_url) = (portal(turn, PortalPage::Enroll).await, portal(turn, PortalPage::Login).await);
     let is_same_post = fields_match.and_then(|fields| fields.get(POST)) == Some(&true);
     let about = Confirmation {
         realm: turn.realm.display_name(),
@@ -69,6 +54,18 @@ pub(super) async fn accepted(turn: &Turn, voter: &UserRow, fields_match: Option<
     let notice = Notice::confirmed(&turn.texts, &about, mobile);
     let (email, mobile) = (voter.email.clone(), mobile.map(str::to_owned));
     send(turn, &NoticeTo::of_user(Some(voter)), email, mobile, &notice).await
+}
+
+/// An address of the voting portal. A message without it still says that the voter is enrolled.
+async fn portal(turn: &Turn, page: PortalPage) -> String {
+    let url = portal_url(&turn.web, &turn.realm, page).await.unwrap_or_else(|error| {
+        tracing::error!(%error, "the address of the voting portal cannot be read");
+        None
+    });
+    if url.is_none() {
+        tracing::warn!(realm = turn.realm.name, "a message has no address of the voting portal");
+    }
+    url.unwrap_or_default()
 }
 
 async fn send(turn: &Turn, to: &NoticeTo, email: Option<String>, number: Option<String>, notice: &Notice) -> bool {
