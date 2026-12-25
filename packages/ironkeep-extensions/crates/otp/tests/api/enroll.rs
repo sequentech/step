@@ -73,6 +73,14 @@ async fn an_account_gets_its_number_in_one_spelling() {
 }
 
 #[tokio::test]
+async fn a_code_that_goes_two_ways_does_not_tell_whose_the_other_contact_is() {
+    let others = json!([person("ada", json!({"attributes": {PHONE: [NEW]}}))]);
+    let notes = json!({"email": "new@x.test", PHONE: NEW});
+    let both = json!({"messageCourierAttribute": "BOTH"});
+    assert_eq!(enroll(notes, both, others, "new@x.test").await, None);
+}
+
+#[tokio::test]
 async fn whoever_enrolls_gets_the_code_where_they_chose() {
     let notes = json!({
         "email": "new@x.test", PHONE: NEW, "sequent.otp-channel": "SMS", "sequent.offered-otp-channels": "EMAIL,SMS",

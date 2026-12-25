@@ -311,6 +311,10 @@ async fn judge(
 /// was right: nobody else learns that a contact is known here.
 async fn is_in_use(turn: &Turn, settings: &Settings) -> Result<bool> {
     let Some(most) = settings.reuse else { return Ok(false) };
+    // A code that goes two ways proves neither contact.
+    if settings.courier == Courier::Both {
+        return Ok(false);
+    }
     for target in targets(turn, settings) {
         if count_users(turn, settings, &target, None).await? >= most {
             return Ok(true);
