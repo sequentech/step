@@ -71,6 +71,15 @@ async fn proven_addresses_decide() {
 }
 
 #[tokio::test]
+async fn an_attribute_without_a_value_is_there_afterwards() {
+    let add = json!(["R", "add-user-attribute", {"userAttribute": "seen"}]);
+    let seen = deny_if("conditional-user-attr", json!({"userAttribute": "seen"}));
+    let site = Site::new(&json!([password(), add, seen]), json!({}), json!({})).await;
+    assert_eq!(site.log_in("app").await.kind(), "error");
+    assert_eq!(json!(site.ada().await.attributes.0), json!({"seen": ["seen"]}));
+}
+
+#[tokio::test]
 async fn a_note_that_is_missing_never_decides() {
     for negate in ["false", "true"] {
         let settings =

@@ -42,7 +42,8 @@ impl Step for AddAttribute {
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             let Some(name) = turn.setting(ATTRIBUTE).map(str::to_owned) else { return Ok(Move::Pass) };
-            let value = turn.setting("userAttributeValue").unwrap_or_default().to_owned();
+            // Without a value the name stands for it: other steps ask whether there is anything.
+            let value = turn.setting("userAttributeValue").unwrap_or(&name).to_owned();
             change(turn, |user| user.attributes.0.insert(name, vec![value.clone()]) != Some(vec![value])).await
         })
     }
