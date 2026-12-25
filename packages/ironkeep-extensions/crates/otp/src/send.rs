@@ -4,7 +4,10 @@
 
 //! How a code gets to somebody.
 
-use crate::settings::{Courier, Settings};
+use crate::{
+    feedback,
+    settings::{Courier, Settings},
+};
 use futures_util::future::BoxFuture;
 use ironkeep::{
     ik_core::{Realm, text::Texts},
@@ -169,6 +172,9 @@ impl Sender for Platform {
             let outcome = sent.map_err(|why| NotSent(why.to_string()))?;
             if outcome.state == State::Failed {
                 return Err(NotSent(outcome.reason.unwrap_or_else(|| "the sender has refused it".to_owned())));
+            }
+            if let Some(reference) = &outcome.sms_reference {
+                feedback::note(web, realm, &proof.id, reference).await;
             }
             Ok(outcome.sent)
         })

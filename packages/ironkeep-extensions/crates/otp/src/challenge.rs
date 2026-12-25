@@ -21,7 +21,7 @@ use std::fmt::Write;
 const CODES: &str = "message-otp";
 const TRIES: &str = "message-otp-tries";
 /// No login lasts longer. Milliseconds.
-const MEMORY: i64 = 24 * 3600 * 1000;
+pub(crate) const MEMORY: i64 = 24 * 3600 * 1000;
 /// Nobody types more than that.
 const LONGEST: usize = 64;
 
@@ -140,6 +140,11 @@ impl Challenge {
         let tries = conn.counted(realm, TRIES, &key, now).await?;
         let (sent, uses) = ticket.map_or((None, 0), |ticket| (Some(ticket.data), ticket.uses));
         Ok(Self { key, sent, uses, tries })
+    }
+
+    /// The id of the message with the last code.
+    pub fn message(&self) -> Option<String> {
+        self.sent.as_ref().map(|sent| hash(&sent.salt, "message"))
     }
 
     /// Whether there were so many wrong codes that this login gets no further. New codes do not change that.

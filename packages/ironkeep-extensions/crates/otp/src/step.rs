@@ -11,7 +11,7 @@
 
 use crate::{
     challenge::{Challenge, Guess, digits},
-    credential,
+    credential, feedback,
     messenger::{self, Account},
     page::{BACK, CHECK, CODE, Look, RESEND, code_page, instruction, link_page, over_page, with_code_id},
     send::{self, Channel, Message, Proof, Target},
@@ -254,7 +254,9 @@ async fn send_code(turn: &mut Turn, settings: &Settings, challenge: &mut Challen
         let link = turn.make_link(one_time::KIND, claims, seconds).await?;
         send::messages(turn, settings, targets, &Proof { id: code, secret: Secret::new(link), is_link: true })
     } else {
-        send::messages(turn, settings, targets, &Proof::code(&code))
+        let proof = Proof::code(&code);
+        let id = challenge.message().unwrap_or_else(|| proof.id.clone());
+        send::messages(turn, settings, targets, &Proof { id, ..proof })
     };
     let event = turn.event(EventKind::Login).detail("is_resend", is_again.to_string());
     if let [message] = messages.as_slice()
@@ -339,6 +341,9 @@ async fn judge(
         guess = Guess::Missing;
     }
     let is_code = matches!(guess, Guess::Right { .. } | Guess::Expired);
+    if guess == Guess::Wrong {
+        feedback::tell(turn, challenge, false);
+    }
     let mut error = INVALID;
     if let Some(user) = turn.user() {
         let check = async { Ok(is_code) };
@@ -366,12 +371,14 @@ async fn judge(
                 None
             };
             if is_test || !settings.is_deferred || !is_in_use(turn, settings, account.as_ref()).await? {
+                feedback::tell(turn, challenge, true);
                 return Ok(Ok(Proven { is_test, account }));
             }
             error = IN_USE;
             "resetAppOtp.auth.error.maxReceiverReuse"
         }
         Guess::Expired => {
+            feedback::tell(turn, challenge, false);
             error = EXPIRED;
             "messageOtp.auth.codeExpired"
         }

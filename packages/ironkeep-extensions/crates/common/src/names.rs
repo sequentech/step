@@ -97,8 +97,6 @@ pub mod note {
     /// The user whom an enrollment found.
     pub const USER_ID: &str = "userId";
     pub const EMAIL: &str = "email";
-    /// What a provider of SMS calls the code that it sent.
-    pub const SMS_REFERENCE: &str = "SID_TWILIO";
 }
 
 /// Attributes of a realm.

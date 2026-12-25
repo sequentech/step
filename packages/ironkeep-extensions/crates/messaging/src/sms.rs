@@ -113,6 +113,11 @@ impl Sms {
         result
     }
 
+    /// Whether [`Self::feedback`] tells anybody anything.
+    pub fn wants_feedback(&self) -> bool {
+        matches!(self, Self::Twilio(_))
+    }
+
     /// Tells the provider what became of a code that it sent: whether it was right in the end.
     pub async fn feedback(&self, app: &App, reference: &str, was_right: bool) -> Result<(), SmsError> {
         match self {
@@ -137,6 +142,11 @@ struct Verification {
 }
 
 impl Twilio {
+    /// `base` is where the service is, for tests that stand in for it.
+    pub fn new(base: String, account: String, service: String, token: Secret) -> Self {
+        Self { base, account, service, token }
+    }
+
     fn read(environment: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let read = |name: &str| {
             let value = environment(name).filter(|value| !value.trim().is_empty());
@@ -145,12 +155,12 @@ impl Twilio {
             }
             value
         };
-        Some(Self {
-            base: "https://verify.twilio.com".to_owned(),
-            account: read("TWILIO_ACCOUNT_SID")?,
-            service: read("TWILIO_SERVICE_SID")?,
-            token: Secret::new(read("TWILIO_AUTH_TOKEN")?),
-        })
+        Some(Self::new(
+            "https://verify.twilio.com".to_owned(),
+            read("TWILIO_ACCOUNT_SID")?,
+            read("TWILIO_SERVICE_SID")?,
+            Secret::new(read("TWILIO_AUTH_TOKEN")?),
+        ))
     }
 
     async fn send(&self, app: &App, number: &str, key: &str, args: &[&str]) -> Result<String, SmsError> {

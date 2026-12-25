@@ -10,6 +10,7 @@ mod actions;
 mod confirm;
 mod contact;
 mod enroll;
+mod feedback;
 mod link;
 mod mail;
 mod messenger;
