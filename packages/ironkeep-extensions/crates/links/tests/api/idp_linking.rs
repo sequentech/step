@@ -55,6 +55,11 @@ async fn an_attribute_says_whose_account_it_is() {
     let shown = arrive(&site, "id=one&email=ada@corp.test").await;
     assert!(shown.is_in(), "{shown:?}");
     assert_eq!(site.accounts("ada").await, ["one"]);
+
+    // What the administrator has written counts, also after somebody has got another account there.
+    let shown = arrive(&site, "id=two&email=ada@corp.test").await;
+    assert!(shown.is_in(), "{shown:?}");
+    assert_eq!(site.accounts("ada").await, ["two"]);
 }
 
 #[tokio::test]

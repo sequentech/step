@@ -5,18 +5,20 @@
 //! `idp-linking-authenticator`: finds the user of somebody who has logged in at another provider for the first time, by an
 //! attribute that an administrator has filled with what the provider will say, such as their address or an id.
 //!
-//! Users cannot change that attribute, so who has it is the user, and nobody has to prove more.
+//! Users cannot change that attribute, so who has it is the user, and nobody has to prove more. The account at the provider
+//! takes the place of one that the user had there before: what administrators write counts.
 
 use futures_util::future::BoxFuture;
 use http::StatusCode;
 use ironkeep::{
     ik_core::{Result, identity::Identity},
-    ik_login::{Move, Turn, extend::Step},
+    ik_login::{
+        Move, Turn,
+        extend::{IDENTITY, Step},
+    },
     ik_store::{Page, UserFilter, UserRow},
 };
 
-/// The note with what the provider says about somebody who is new here.
-const IDENTITY: &str = "identity";
 const CLAIM: &str = "idp-claim";
 const ATTRIBUTE: &str = "user-attribute";
 const DEFAULT_CLAIM: &str = "email";
@@ -46,7 +48,7 @@ async fn find(turn: &mut Turn) -> Result<Move> {
     }
     let claim = claim.unwrap_or(DEFAULT_CLAIM);
     let attribute = attribute.unwrap_or(DEFAULT_ATTRIBUTE).to_owned();
-    let Some(identity) = turn.note::<Identity>(IDENTITY) else { return Ok(Move::Skip) };
+    let Some(mut identity) = turn.note::<Identity>(IDENTITY) else { return Ok(Move::Skip) };
     let Some(value) = claimed(&identity, claim).map(str::to_owned) else { return Ok(Move::Skip) };
     let (realm, provider) = (turn.realm.name.clone(), identity.provider.clone());
 
@@ -58,6 +60,8 @@ async fn find(turn: &mut Turn) -> Result<Move> {
         return Ok(turn.refuse("identity_provider_error", StatusCode::BAD_REQUEST, key, &[]));
     }
     tracing::info!(realm, provider, attribute, user = user.id, "found the user of an account of a provider");
+    identity.replaces = true;
+    turn.set_note(IDENTITY, identity);
     turn.set_proven_user(user);
     Ok(Move::Pass)
 }
