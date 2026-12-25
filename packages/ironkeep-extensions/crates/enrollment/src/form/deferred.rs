@@ -174,6 +174,9 @@ impl Part for Deferred {
     /// - `messagingAllChannels`: those that any post offers. `messagingOrganization`: who writes the messages.
     ///   `messagingPage`: the name of the page of Messenger.
     /// - `messagingConsentPlacement`: the approved words, if the consent stands before the button.
+    ///
+    /// All of that is for interfaces with a form of their own. The fields say the same: what belongs to a channel is there
+    /// once somebody has chosen it.
     fn show<'a>(&'a self, turn: &'a mut Turn, sheet: &'a mut Sheet) -> BoxFuture<'a, Result<Option<Move>>> {
         Box::pin(async {
             let settings = Settings::of(turn);
@@ -342,7 +345,7 @@ fn place_of_password(turn: &Turn, fields: &[Field]) -> usize {
 }
 
 fn ask_for_channel(turn: &Turn, settings: &Settings, sheet: &mut Sheet) {
-    let (realm, texts) = (&turn.realm, &turn.texts);
+    let realm = &turn.realm;
     let list = |channels: &[Channel]| -> Vec<&str> { channels.iter().map(|channel| channel.name()).collect() };
     let post = sheet.typed.as_ref().and_then(|typed| settings.post(typed));
     let offered = channels::offered(realm, post);
@@ -373,22 +376,84 @@ fn ask_for_channel(turn: &Turn, settings: &Settings, sheet: &mut Sheet) {
         sheet.data.extend(data.into_iter().filter(|(_, value)| !value.is_null()));
     }
 
-    let typed = |name: &str| sheet.typed.as_ref().and_then(|typed| typed.get(name)).map(str::to_owned);
-    let label = |channel: Channel| texts.get(channel.label_key(), &[]).into_owned();
-    let choice = |channel: &Channel| Choice { value: channel.name().to_owned(), label: label(*channel) };
-    let mut choices =
-        Field::new(entered::CHANNEL, FieldKind::Radio, texts.get("messaging.channelChoice.label", &[])).required();
-    choices.options = all.iter().map(choice).collect();
-    choices.value = typed(entered::CHANNEL);
-    let mut fields = vec![choices];
-    for (channel, name) in [(Channel::Whatsapp, entered::WHATSAPP), (Channel::Viber, entered::VIBER)] {
-        if all.contains(&channel) {
-            let mut number = Field::new(name, FieldKind::Tel, label(channel));
-            number.value = typed(name);
-            fields.push(number);
-        }
+    let mut fields = Vec::new();
+    fields.push(channel_field(turn, sheet, &all));
+    if all.contains(&Channel::Email) && settings.channels == Policy::CodesOrApp {
+        fields.push(factor_field(turn, sheet));
     }
+    fields.extend(all.iter().filter_map(|channel| number_field(turn, sheet, *channel)));
+    let page = page.as_deref();
+    fields.extend(all.iter().map(|channel| consent_field(turn, sheet, *channel, approved.as_ref(), page)));
     sheet.fields.extend(fields);
+}
+
+fn typed<'a>(sheet: &'a Sheet, name: &str) -> Option<&'a str> {
+    sheet.typed.as_ref()?.get(name)
+}
+
+fn name_of(turn: &Turn, channel: Channel) -> String {
+    turn.texts.get(channel.label_key(), &[]).into_owned()
+}
+
+/// Has the channels of all posts, because nobody knows yet which post it will be. The answer says if the post does not have
+/// the one that somebody has chosen.
+fn channel_field(turn: &Turn, sheet: &Sheet, all: &[Channel]) -> Field {
+    let label = turn.texts.get("messaging.channelChoice.label", &[]);
+    let mut field = Field::new(entered::CHANNEL, FieldKind::Radio, label).required();
+    let choice = |channel: &Channel| Choice { value: channel.name().to_owned(), label: name_of(turn, *channel) };
+    field.options = all.iter().map(choice).collect();
+    let only = match all {
+        [only] => Some(only.name()),
+        _ => None,
+    };
+    field.value = typed(sheet, entered::CHANNEL).or(only).map(str::to_owned);
+    field
+}
+
+/// Those who choose mail can have codes from an app instead, once their address is confirmed.
+fn factor_field(turn: &Turn, sheet: &Sheet) -> Field {
+    let texts = &turn.texts;
+    let is_chosen = typed(sheet, entered::SECOND_FACTOR) == Some(channels::APP);
+    let field = Field::checkbox(entered::SECOND_FACTOR, texts.get("authenticatorApp.option", &[]), is_chosen);
+    let field = field.value(Some(channels::APP)).help(Some(texts.get("authenticatorApp.optionHelp", &[])));
+    field.when(entered::CHANNEL, Channel::Email.name())
+}
+
+/// The number for a channel that has one of its own.
+fn number_field(turn: &Turn, sheet: &Sheet, channel: Channel) -> Option<Field> {
+    let (name, label) = match channel {
+        Channel::Whatsapp => (entered::WHATSAPP, "messaging.number.WHATSAPP"),
+        Channel::Viber => (entered::VIBER, "messaging.number.VIBER"),
+        // The profile has these.
+        Channel::Sms | Channel::Email | Channel::Messenger => return None,
+    };
+    let (texts, realm) = (&turn.texts, turn.realm.display_name());
+    let field = Field::new(name, FieldKind::Tel, texts.get(label, &[])).required().autocomplete("tel");
+    let field = field.value(typed(sheet, name)).help(Some(texts.get("messaging.number.help", &[realm])));
+    Some(field.when(entered::CHANNEL, channel.name()))
+}
+
+/// The consent to messages of one channel. Its words name the channel and who writes, so each channel has its own, and
+/// nobody has agreed to one by choosing it. It is the last thing before the button, where the approved notice belongs that
+/// some realms have. `page` is the name of our page at Messenger.
+fn consent_field(
+    turn: &Turn,
+    sheet: &Sheet,
+    channel: Channel,
+    approved: Option<&Approved>,
+    page: Option<&str>,
+) -> Field {
+    let texts = &turn.texts;
+    let value = channels::consent(channels::consent_version(&turn.realm), channel);
+    let label = texts.get("messaging.consent", &[turn.realm.display_name(), &name_of(turn, channel)]).into_owned();
+    let help = match channel {
+        Channel::Email => approved.and_then(|all| all.notice(texts.locale(), &label)).map(str::to_owned),
+        Channel::Messenger => page.map(|page| texts.get("messageOtp.messenger.connectHelp", &[page]).into_owned()),
+        Channel::Sms | Channel::Whatsapp | Channel::Viber => None,
+    };
+    let is_given = sheet.typed.as_ref().is_some_and(|typed| typed.all(entered::CONSENT).any(|given| given == value));
+    let field = Field::checkbox(entered::CONSENT, label, is_given).required().value(Some(value));
+    field.help(help).when(entered::CHANNEL, channel.name())
 }
 
 /// Where the consent to messages stands.
@@ -508,8 +573,10 @@ async fn judge(
         let offered = channels::offered(&turn.realm, settings.post(typed));
         let version = channels::consent_version(&turn.realm);
         let problems = channels::check(settings.channels, &offered, version, typed);
-        remarks
-            .extend(problems.into_iter().map(|(field, key)| (field.to_owned(), turn.texts.get(key, &[]).into_owned())));
+        let channel = typed.get(entered::CHANNEL).and_then(Channel::parse);
+        let channel = channel.map(|channel| name_of(turn, channel)).unwrap_or_default();
+        let text = |key: &str| turn.texts.get(key, &[&channel]).into_owned();
+        remarks.extend(problems.into_iter().map(|(field, key)| (field.to_owned(), text(key))));
     }
     if remarks.is_empty() {
         if settings.is_login()

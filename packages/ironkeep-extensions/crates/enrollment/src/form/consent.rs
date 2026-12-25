@@ -106,6 +106,13 @@ impl Approved {
     pub fn speaks<'a>(&self, languages: impl IntoIterator<Item = &'a str>) -> bool {
         languages.into_iter().all(|tag| self.notice.0.contains_key(tag))
     }
+
+    /// The notice in a language, if it was approved together with this label. Another label would be another consent, and
+    /// the same version always means the same words.
+    pub fn notice(&self, language: &str, label: &str) -> Option<&str> {
+        let is_same = self.consent_label.0.get(language).is_some_and(|approved| approved == label);
+        self.notice.0.get(language).filter(|_| is_same).map(String::as_str)
+    }
 }
 
 /// Where the consent stands.

@@ -245,6 +245,42 @@ async fn an_app_can_take_the_place_of_codes_by_mail() {
     assert_eq!(site.credentials("v-ibarra").await, ["otp", "password"]);
 }
 
+/// What the page has is what the server takes: one checkbox for each channel, with the words about that channel.
+#[tokio::test]
+async fn every_channel_has_a_consent_of_its_own() {
+    let form = json!({"form-mode": "REGISTRATION", "channel-choice-policy": "OTP_CHANNELS_AND_AUTHENTICATOR_APP"});
+    let site = Site::new(json!([]), Steps { form, ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let about = |channel: &str| json!({"name": "sequent.otp-channel", "value": channel});
+    let choices: Vec<_> = page.field("sequent.otp-channel")["options"].as_array().unwrap().to_vec();
+    let consents = |page: &Shown| -> Vec<Value> {
+        let fields = page.page["form"]["fields"].as_array().unwrap().iter();
+        fields.filter(|field| field["name"] == "sequent.message-consent").cloned().collect()
+    };
+    assert!(choices.len() > 1);
+    for (choice, consent) in choices.iter().zip(consents(&page)) {
+        let channel = choice["value"].as_str().unwrap();
+        assert_eq!((&consent["when"], &consent["value"]), (&about(channel), &json!(format!("1:{channel}"))));
+        assert_eq!((&consent["kind"], &consent["checked"]), (&json!("checkbox"), &Value::Null), "{consent}");
+    }
+    assert_eq!(consents(&page).len(), choices.len());
+    let app = page.field("sequent.second-factor");
+    assert_eq!((&app["when"], &app["value"]), (&about("EMAIL"), &json!("AUTHENTICATOR_APP")), "{app}");
+
+    let mut fields = typed("Kessler", "kessler@example.org");
+    fields.push(("sequent.otp-channel", "EMAIL"));
+    let page = browser.answer(&page, &fields).await;
+    assert_eq!(page.field("sequent.otp-channel")["value"], "EMAIL", "{page:?}");
+    assert!(!page.errors().is_empty() && page.errors().iter().all(|error| !error.contains("{0}")), "{page:?}");
+    let own = consents(&page).into_iter().find(|consent| consent["when"] == about("EMAIL")).unwrap();
+    assert!(own["error"].is_string(), "{own}");
+    // The page sends what the field has.
+    fields.push(("sequent.message-consent", own["value"].as_str().unwrap()));
+    let page = browser.answer(&page, &fields).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+}
+
 #[tokio::test]
 async fn the_form_can_be_a_login() {
     let form = json!({"form-mode": "LOGIN", "search-attributes": "lastName,dateOfBirth"});

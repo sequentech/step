@@ -46,7 +46,7 @@ impl Policy {
 }
 
 const MESSAGE_CODE: &str = "MESSAGE_CODE";
-const APP: &str = "AUTHENTICATOR_APP";
+pub const APP: &str = "AUTHENTICATOR_APP";
 const CONSENT_VERSION: &str = "sequent.message-consent-version";
 /// The field with the number for SMS.
 pub const MOBILE: &str = "sequent.read-only.mobile-number";
@@ -70,7 +70,8 @@ pub fn consent(version: &str, channel: Channel) -> String {
 /// The consent in an answer, if it is about the channel in it.
 pub fn given_consent(typed: &Params, version: &str) -> Option<String> {
     let consent = consent(version, Channel::parse(typed.get(CHANNEL)?)?);
-    (typed.get(CONSENT) == Some(consent.as_str())).then_some(consent)
+    // Without scripts all of them are there, and somebody may tick more than one.
+    typed.all(CONSENT).any(|given| given == consent).then_some(consent)
 }
 
 /// What is wrong with a choice: the fields, and the keys of the texts about them.
@@ -134,6 +135,7 @@ mod tests {
             // The consent is for one version and one channel.
             (Codes, format!("{channel}EMAIL&email=a%40example.org{consent}1:EMAIL"), vec![NO_CONSENT]),
             (Codes, format!("{channel}EMAIL&email=a%40example.org{consent}2:SMS"), vec![NO_CONSENT]),
+            (Codes, format!("{channel}EMAIL&email=a%40example.org{consent}2:SMS{consent}2:EMAIL"), vec![]),
             (Codes, format!("{channel}SMS&{MOBILE}=%2B34600000000{consent}2:SMS"), vec![]),
             (Codes, format!("{channel}SMS&{MOBILE}=600000000{consent}2:SMS"), vec![(MOBILE, NO_NUMBER)]),
             (Codes, format!("{channel}WHATSAPP&{MOBILE}=%2B34600000000"), vec![(WHATSAPP, NO_NUMBER), NO_CONSENT]),
