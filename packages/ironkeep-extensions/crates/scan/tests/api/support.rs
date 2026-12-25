@@ -125,6 +125,7 @@ fn join(all: &mut Value, more: Value) {
 }
 
 /// Asks for pages as our interface does, and gets their descriptions.
+#[derive(Clone)]
 pub struct Browser<'a> {
     site: &'a Site,
     cookies: BTreeMap<String, String>,

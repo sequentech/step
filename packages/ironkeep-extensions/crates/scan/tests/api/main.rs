@@ -12,6 +12,7 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use support::{Browser, Shown, Site, password};
+use tokio::sync::Barrier;
 use url::Url;
 
 const SECRET: &str = "s3cret";
@@ -19,13 +20,15 @@ const SECRET: &str = "s3cret";
 const PICTURE: &str = "cGljdHVyZQ==";
 
 /// What the services say about pictures.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Verdicts {
     similarity: f64,
     genuine: f64,
+    /// Whoever compares faces meets a test here twice: when it is asked, and before it answers.
+    halt: Option<Arc<Barrier>>,
 }
 
-const GOOD: Verdicts = Verdicts { similarity: 0.9, genuine: 0.8 };
+const GOOD: Verdicts = Verdicts { similarity: 0.9, genuine: 0.8, halt: None };
 
 type Shared = Arc<Mutex<Verdicts>>;
 
@@ -34,7 +37,11 @@ async fn services(verdicts: Shared) -> String {
     let (faces, documents) = (verdicts.clone(), verdicts);
     let compare = move |Json(asked): Json<Value>| async move {
         assert_eq!((&asked["image_1_base64"], &asked["image_2_base64"]), (&json!(PICTURE), &json!(PICTURE)));
-        let similarity = faces.lock().unwrap().similarity;
+        let Verdicts { similarity, halt, .. } = faces.lock().unwrap().clone();
+        if let Some(halt) = halt {
+            halt.wait().await;
+            halt.wait().await;
+        }
         let fine = json!({"code": 0});
         Json(json!({
             "success": true, "similarity": similarity, "threshold": 0.5, "image_1_status": fine, "image_2_status": fine,
@@ -62,6 +69,11 @@ struct Scene {
 impl Scene {
     /// A login with a password and then a document. `more` are other settings of the step.
     async fn new(more: Value) -> Self {
+        Self::after(password(), more).await
+    }
+
+    /// The same with another step before the document.
+    async fn after(first: Value, more: Value) -> Self {
         let verdicts = Shared::new(Mutex::new(GOOD));
         let url = services(verdicts.clone()).await;
         // As the forms for administrators have them at first.
@@ -82,7 +94,7 @@ impl Scene {
             "document-liveness-url": url, "holding-photo": "NONE", "liveness-result-wait-seconds": "1",
         });
         settings.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        let rows = json!([password(), ["R", "scanovate-authenticator", settings]]);
+        let rows = json!([first, ["R", "scanovate-authenticator", settings]]);
         Self { site: Site::new(&rows, json!({}), json!({})).await, verdicts }
     }
 
@@ -208,6 +220,44 @@ async fn failures_are_counted() {
     let old = Shown { address: String::new(), page: first };
     let shown = browser.answer(&old, RETRY).await;
     assert_eq!(shown.page["data"]["error"], "scanovateMaxRetriesError", "{shown:?}");
+}
+
+#[tokio::test]
+async fn cameras_side_by_side_share_the_tries() {
+    let scene = Scene::after(json!(["R", "auth-username-form"]), json!({"max-attempts": "1"})).await;
+    let mut browser = scene.site.browser();
+    let first = browser.start("app").await;
+    let mut cameras = Vec::new();
+    for _ in 0..4 {
+        let camera = browser.answer(&first, &[("username", "ada")]).await;
+        scene.show_all(&camera).await;
+        cameras.push(camera);
+    }
+    let error = |shown: &Shown| shown.page["data"]["error"].clone();
+
+    // One of them is still being judged, and all is well, when another one fails.
+    let halt = Arc::new(Barrier::new(2));
+    scene.verdicts.lock().unwrap().halt = Some(halt.clone());
+    let mut other = browser.clone();
+    let fails = async {
+        halt.wait().await;
+        *scene.verdicts.lock().unwrap() = Verdicts { genuine: 0.1, ..GOOD };
+        let shown = other.answer(&cameras[1], CAPTURE).await;
+        *scene.verdicts.lock().unwrap() = GOOD;
+        halt.wait().await;
+        shown
+    };
+    let (late, failed) = tokio::join!(browser.answer(&cameras[0], CAPTURE), fails);
+    assert_eq!(error(&failed), "scanovateMaxRetriesError", "{failed:?}");
+    assert_eq!(error(&late), "scanovateMaxRetriesError", "{late:?}");
+
+    // Neither those that were opened before count any more, nor does an old page open another one.
+    for fields in [CAPTURE, &[]] {
+        let shown = browser.answer(&cameras[2], fields).await;
+        assert_eq!(error(&shown), "scanovateMaxRetriesError", "{fields:?} {shown:?}");
+    }
+    let shown = browser.answer(&cameras[3], CONFIRM).await;
+    assert_eq!(error(&shown), "scanovateMaxRetriesError", "{shown:?}");
 }
 
 #[tokio::test]

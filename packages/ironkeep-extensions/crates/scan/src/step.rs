@@ -180,6 +180,15 @@ impl<'a> Attempt<'a> {
         Tries { left: most.saturating_sub(self.failures), most }
     }
 
+    /// Old pages can be sent again, and each of them leads to a camera: so not only the start of an attempt asks this.
+    fn must_have_tries(&self) -> Result<(), Stop> {
+        if self.tries().left > 0 {
+            return Ok(());
+        }
+        tracing::warn!("no more tries for a scan");
+        Err(Stop::Broken(pages::NO_MORE, false))
+    }
+
     /// What every event of this attempt says.
     fn describe(&mut self) {
         let id = match self.note(note::ATTEMPT).filter(|id| report::is_allowed("attempt_id", id)) {
@@ -241,9 +250,8 @@ impl<'a> Attempt<'a> {
     }
 
     async fn begin(&mut self) -> Result<Move> {
-        if self.tries().left == 0 {
-            tracing::warn!("no more tries for a scan");
-            return self.end(Err(Stop::Broken(pages::NO_MORE, false))).await;
+        if let Err(stop) = self.must_have_tries() {
+            return self.end(Err(stop)).await;
         }
         self.forget().await?;
         self.new_id();
@@ -265,6 +273,7 @@ impl<'a> Attempt<'a> {
 
     /// Shows the camera. Each time the page is loaded it gets new tokens, and the old ones end.
     async fn show(&mut self) -> Result<Move, Stop> {
+        self.must_have_tries()?;
         let services = self.services()?;
         self.close_sessions().await?;
         let (case, document) = (self.case(), self.document());
@@ -327,6 +336,7 @@ impl<'a> Attempt<'a> {
 
     async fn judge(&mut self, form: &Params, ocr_token: &str) -> Result<Move, Stop> {
         self.report.set("case_id", self.case());
+        self.must_have_tries()?;
         let services = self.services()?;
 
         self.report.set("stage", "ocr");
@@ -478,6 +488,9 @@ impl<'a> Attempt<'a> {
         }
         let kept = rules::keep(&reading, &store).map_err(in_store)?;
 
+        // Other cameras of this login may have used up the tries while this one was judged.
+        self.failures = failures::count(&self.turn.web, &self.turn.realm.id, self.turn.id()).await?;
+        self.must_have_tries()?;
         self.turn.remove_note(note::CASE);
         for row in &kept {
             self.turn.set_note(&row.name, &row.value);
