@@ -126,7 +126,8 @@ const FLOWS = {
         await openAdmin(person)
         await person.page.waitForTimeout(3000)
         await person.page.goto(`${ADMIN}/user-roles`)
-        await person.page.waitForTimeout(6000)
+        // A name that is nowhere else on the page: the rows are there, not only the answer
+        await person.page.getByRole("cell", {name: "api-user"}).waitFor({timeout: 45000})
         await person.shot("users")
         const calls = person.answers.filter((answer) => /user|role/i.test(answer.operation ?? ""))
         must(calls.length, "the page asked for no users")
