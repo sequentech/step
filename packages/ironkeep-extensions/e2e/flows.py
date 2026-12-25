@@ -84,6 +84,7 @@ def flow_admin_login_email_and_mobile(site, see):
     text = site.text()
     told = {k: "THE NUMBER" if v == number else v for k, v in (text or {}).items() if k != "Message"}
     see.add("text to the phone", told, re.sub(r"\d{6}", "CODE", (text or {}).get("Message", "")))
+    time.sleep(1.1)  # two wrong codes in one second may lock the account
     page = see.page("wrong code of the phone", browser.submit(page, {code_field(page): "12"}))
     page = see.page("right code of the phone", browser.submit(page, {code_field(page): code_in(text["Message"])}))
     see.add("claims", hasura(site.claims(TENANT_REALM, *ADMIN_APP, page)))
