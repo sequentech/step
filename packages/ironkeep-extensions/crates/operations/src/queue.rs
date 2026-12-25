@@ -36,6 +36,9 @@ const STATEMENT: &str = "-c statement_timeout=5s";
 const ANSWER: Duration = Duration::from_secs(10);
 /// So long an event waits for a connection.
 const TURN: Duration = Duration::from_secs(5);
+/// After a failure that has taken longer than this, nobody waits for the queue for a while, except for one who tries again.
+const SLOW: Duration = Duration::from_secs(2);
+const REST: Duration = Duration::from_secs(10);
 /// Connections that nobody has used for so long, or that are so old, are closed.
 const IDLE: Duration = Duration::from_secs(300);
 const LIFETIME: Duration = Duration::from_secs(1800);
@@ -58,6 +61,8 @@ pub enum Problem {
     NoOwner,
     #[error("the database of the task queue does not answer in time")]
     Slow,
+    #[error("the database of the task queue did not answer a moment ago")]
+    Resting,
     #[error("the database of the task queue refuses: {}", describe(.0))]
     Database(#[from] tokio_postgres::Error),
 }
@@ -213,6 +218,8 @@ pub struct Queue {
     connector: Connector,
     turns: Semaphore,
     idle: Mutex<Vec<Connection>>,
+    /// When somebody may try again, since it does not answer.
+    rests_until: Mutex<Option<Instant>>,
 }
 
 impl Queue {
@@ -222,7 +229,7 @@ impl Queue {
 
     pub fn new(settings: Settings) -> Result<Self, Problem> {
         let (connector, turns) = (settings.connector()?, Semaphore::new(settings.connections));
-        Ok(Self { settings, connector, turns, idle: Mutex::default() })
+        Ok(Self { settings, connector, turns, idle: Mutex::default(), rests_until: Mutex::default() })
     }
 
     /// Whether the queue is there, and ours.
@@ -237,8 +244,12 @@ impl Queue {
     }
 
     /// Tries once to put a message into the queue. If that does not work, the log of the server gets it, also when nobody
-    /// waits any more for the end of this.
+    /// waits any more for the end of this. While the queue does not answer, it goes there at once: if each message waited for
+    /// that, more would come than go.
     pub async fn try_to_send(&self, message: Value) {
+        if self.rests() {
+            return lose(&message, &Problem::Resting.to_string());
+        }
         let mut letter = Letter { message, why: "the server has no more time for it".to_owned(), arrived: false };
         match self.send(std::slice::from_ref(&letter.message)).await {
             Ok(()) => letter.arrived = true,
@@ -246,11 +257,34 @@ impl Queue {
         }
     }
 
+    /// Whether the queue is left alone right now. After each rest one caller gets a no, and finds out if it answers again.
+    fn rests(&self) -> bool {
+        let (mut until, now) = (lock(&self.rests_until), Instant::now());
+        let rests = until.is_some_and(|until| now < until);
+        if until.is_some() && !rests {
+            *until = Some(now + REST);
+        }
+        rests
+    }
+
     /// Does something with a connection. One with which something went wrong is not used again.
     async fn with(&self, work: impl AsyncFnOnce(&Client) -> Result<(), Problem>) -> Result<(), Problem> {
         let turn = timeout(TURN, self.turns.acquire()).await.map_err(|_| Problem::Slow)?;
+        let start = Instant::now();
+        let done = self.with_connection(work).await;
+        match &done {
+            Ok(()) => *lock(&self.rests_until) = None,
+            // Whatever fails at once holds up nobody.
+            Err(_) if start.elapsed() >= SLOW => *lock(&self.rests_until) = Some(Instant::now() + REST),
+            Err(_) => {}
+        }
+        drop(turn);
+        done
+    }
+
+    async fn with_connection(&self, work: impl AsyncFnOnce(&Client) -> Result<(), Problem>) -> Result<(), Problem> {
         let known = {
-            let mut idle = self.idle();
+            let mut idle = lock(&self.idle);
             idle.retain(Connection::is_good);
             idle.pop()
         };
@@ -260,13 +294,8 @@ impl Queue {
         };
         timeout(ANSWER, work(&connection.client)).await.map_err(|_| Problem::Slow)??;
         connection.used = Instant::now();
-        self.idle().push(connection);
-        drop(turn);
+        lock(&self.idle).push(connection);
         Ok(())
-    }
-
-    fn idle(&self) -> MutexGuard<'_, Vec<Connection>> {
-        self.idle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn connect(&self) -> Result<Connection, Problem> {
@@ -284,6 +313,10 @@ impl Queue {
             None => Err(Problem::NoOwner),
         }
     }
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A message on its way. One that has not arrived when it is dropped goes into the log.
@@ -309,6 +342,7 @@ pub fn lose(message: &Value, why: &str) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use futures_util::StreamExt;
     use ik_testkit::{Database, Log};
     use serde_json::json;
 
@@ -405,7 +439,7 @@ pub(crate) mod tests {
         let ordered = "select count(*) from pgmq.sent where queue = 'electoral_log_event_queue' \
                        and (message ->> 'number')::int = place";
         assert_eq!((database.number(ordered).await, database.number(SENT).await), (100, 100));
-        assert_eq!(queue.idle().len(), 1);
+        assert_eq!(lock(&queue.idle).len(), 1);
     }
 
     #[tokio::test]
@@ -422,6 +456,46 @@ pub(crate) mod tests {
             let problem = queue.send(&[json!({})]).await.unwrap_err();
             assert!(!problem.is_about_messages(), "{problem}");
         }
+    }
+
+    /// So many events can wait for a listener, and this many more come in the meantime.
+    const CROWD: usize = 4096 + 200;
+
+    #[tokio::test(start_paused = true)]
+    async fn while_the_queue_does_not_answer_the_log_gets_everything_at_once() {
+        // It takes connections, and says nothing.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port().to_string();
+        let mut settings = read("QUEUE_DB__PORT", Some(&port)).unwrap();
+        settings.host = "127.0.0.1".to_owned();
+        let queue = Queue::new(settings).unwrap();
+        let (log, start) = (Log::start(), Instant::now());
+        let crowd = futures_util::stream::iter(0..CROWD);
+        crowd.for_each_concurrent(64, |number| queue.try_to_send(json!({ "number": number }))).await;
+        // Without the rest it would be most of an hour.
+        assert!(start.elapsed() < Duration::from_secs(60), "{:?}", start.elapsed());
+        let text = log.text();
+        let missing: Vec<_> =
+            (0..CROWD).filter(|number| !text.contains(&format!(r#"{{"number":{number}}}"#))).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[tokio::test]
+    async fn after_a_rest_one_message_finds_out_whether_the_queue_answers_again() {
+        let (database, settings) = database("dev").await;
+        let queue = Queue::new(settings).unwrap();
+        *lock(&queue.rests_until) = Some(Instant::now() + REST);
+        queue.try_to_send(json!({ "number": 1 })).await;
+        assert_eq!(database.number(SENT).await, 0);
+        *lock(&queue.rests_until) = Some(Instant::now());
+        assert_eq!((queue.rests(), queue.rests()), (false, true));
+        *lock(&queue.rests_until) = Some(Instant::now());
+        queue.try_to_send(json!({ "number": 2 })).await;
+        queue.try_to_send(json!({ "number": 3 })).await;
+        assert_eq!(database.number(SENT).await, 2);
+        // What fails at once holds up nobody, so nobody rests.
+        queue.try_to_send(json!({ "poison": 1 })).await;
+        assert!(!queue.rests());
     }
 
     #[tokio::test]
