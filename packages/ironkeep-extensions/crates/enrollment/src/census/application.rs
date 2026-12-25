@@ -80,7 +80,7 @@ impl NewCredential {
             r#type: "message-otp",
             created_date: now,
             secret_data: json!({"nothing": "nothing"}).to_string(),
-            credential_data: json!({"isSetup": true}).to_string(),
+            credential_data: json!({"setup": true}).to_string(),
         }
     }
 
@@ -236,7 +236,7 @@ mod tests {
         let codes = [NewCredential::message_codes(5)];
         let annotations = rules.annotations("session", Some(IdentityMethod::ManualEntry), &codes).unwrap();
         let credential = json!({
-            "type": "message-otp", "createdDate": 5, "secretData": "{\"nothing\":\"nothing\"}", "credentialData": "{\"isSetup\":true}",
+            "type": "message-otp", "createdDate": 5, "secretData": "{\"nothing\":\"nothing\"}", "credentialData": "{\"setup\":true}",
         });
         assert_eq!(
             annotations,
