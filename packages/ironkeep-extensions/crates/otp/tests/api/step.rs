@@ -185,6 +185,48 @@ async fn going_back_and_forth_gives_neither_more_messages_nor_more_tries() {
     codes("flo@x.test", 3).await;
 }
 
+/// Whoever has gone back and corrected the contact, or the name, gets a code there as soon as another one may leave. Until
+/// then the page does not speak of a message that nobody has sent.
+#[tokio::test]
+async fn whoever_comes_after_a_correction_gets_a_code_of_their_own() {
+    let settings = json!({"messageCourierAttribute": "EMAIL", "code-page-disclosure": "NAMED"});
+    let login = crate::support::flow(&[("auth-username-form", &json!(null)), ("message-otp-authenticator", &settings)]);
+    let users = json!({"users": [person("rob", json!({})), person("sue", json!({}))]});
+    for (realm, field, [old, new]) in [
+        (enrollment(std::slice::from_ref(&settings)), "email", ["tom@x.test", "uma@x.test"]),
+        (all([login, users]), "username", ["rob", "sue"]),
+    ] {
+        let site = Site::new(realm).await;
+        let mut browser = site.browser();
+        let form = browser.start().await;
+        let contact = |who: &str| format!("{}@x.test", who.trim_end_matches("@x.test"));
+        let is_sent = |page: &serde_json::Value| match page["text"].as_str().unwrap() {
+            "messageOtp.auth.noCode" => false,
+            text => text.starts_with("messageOtp.auth.address") || panic!("{text}"),
+        };
+        for (seconds, who, sent, counts) in [
+            (0, old, true, [1, 0]),
+            (0, new, false, [1, 0]),
+            (0, old, true, [1, 0]),
+            // Going back alone sends nothing.
+            (61, old, true, [1, 0]),
+            (0, new, true, [1, 1]),
+            (0, old, false, [1, 1]),
+        ] {
+            site.clock.advance(seconds);
+            let page = browser.answer(&form, &[(field, who)]).await;
+            assert_eq!((page.kind(), is_sent(&page.page)), ("code", sent), "{who} {page:?}");
+            for (who, count) in [old, new].into_iter().zip(counts) {
+                codes(&contact(who), count).await;
+            }
+        }
+        let page = browser.answer(&form, &[(field, new)]).await;
+        let code = codes(&contact(new), 1).await.remove(0);
+        let done = browser.answer(&page, &[("code", &code)]).await;
+        assert!(done.is_in() || done.kind() == "test-ending", "{done:?}");
+    }
+}
+
 /// What a code has proven goes to the steps behind it. Only the channel that somebody has chosen is one to keep.
 #[tokio::test]
 async fn a_step_that_says_itself_where_codes_go_records_no_channel() {

@@ -152,11 +152,16 @@ impl Challenge {
         wait(self.sent.as_ref(), settings, turn.web.clock.millis())
     }
 
-    /// Whether the page has to send something when it is shown: nothing was sent to this user in this login so far. For
-    /// somebody else than before the time has to pass first, or going back would send as many messages as one likes.
-    pub fn wants_message(&self, turn: &Turn, settings: &Settings) -> bool {
+    /// Whether the last message was for this user and, where a code proves one, for this contact.
+    pub fn is_for(&self, turn: &Turn, contact: Option<&str>) -> bool {
         let user = turn.user().map(|user| &user.id);
-        self.sent.as_ref().is_none_or(|sent| sent.user.as_ref() != user && self.wait(turn, settings) == 0)
+        self.sent.as_ref().is_some_and(|sent| sent.user.as_ref() == user && sent.contact.as_deref() == contact)
+    }
+
+    /// Whether the page has to send something when it is shown: the last message of this login was for somebody else, or
+    /// there was none. After one the time has to pass first, or going back would send as many messages as one likes.
+    pub fn wants_message(&self, turn: &Turn, settings: &Settings, contact: Option<&str>) -> bool {
+        !self.is_for(turn, contact) && self.wait(turn, settings) == 0
     }
 
     /// Notes a new code before it is sent. False if another request was faster: then this one sends nothing. The code

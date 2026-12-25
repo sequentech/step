@@ -78,7 +78,8 @@ impl Step for MessageOtp {
                 accept(turn, &settings, &Proven::default()).await?;
                 return Ok(Move::Pass);
             }
-            if !challenge.is_over(&settings) && challenge.wants_message(turn, &settings) {
+            let contact = contact(turn, &settings);
+            if !challenge.is_over(&settings) && challenge.wants_message(turn, &settings, contact.as_deref()) {
                 send_code(turn, &settings, &mut challenge, false).await?;
             }
             Ok(show(turn, &settings, &challenge, None).await?.into())
@@ -218,10 +219,14 @@ async fn is_opened(turn: &mut Turn, settings: &Settings, challenge: &mut Challen
     Ok(true)
 }
 
-/// Whether the contacts of the enrollment are still those that the message went to: somebody may have gone back to its form.
+/// What a code proves here: the contacts of the enrollment. The contacts of an account are known without it.
+fn contact(turn: &Turn, settings: &Settings) -> Option<String> {
+    settings.is_deferred.then(|| fingerprint(&targets(turn, settings)))
+}
+
+/// Whether the last message was for who is here now: somebody may have gone back and typed another name or contact.
 fn is_for_the_same(turn: &Turn, settings: &Settings, challenge: &Challenge) -> bool {
-    let went_to = challenge.sent.as_ref().and_then(|sent| sent.contact.as_deref());
-    !settings.is_deferred || went_to == Some(fingerprint(&targets(turn, settings)).as_str())
+    challenge.is_for(turn, contact(turn, settings).as_deref())
 }
 
 /// Sends a new code or link, if there is a contact. If nobody could, the page says so, unless it is a neutral one.
@@ -232,7 +237,7 @@ async fn send_code(turn: &mut Turn, settings: &Settings, challenge: &mut Challen
     let is_neutral = settings.disclosure == Disclosure::Neutral;
     let known = (!targets.is_empty()).then_some(code.as_str());
     // The code belongs to these contacts, whatever a later form says.
-    let contact = settings.is_deferred.then(|| fingerprint(&targets));
+    let contact = contact(turn, settings);
     if !challenge.renew(turn, settings, contact, known).await? {
         return Ok(());
     }
@@ -471,7 +476,9 @@ fn page(
     }
     let has_failed = challenge.sent.as_ref().is_some_and(|sent| sent.has_failed);
     let is_named = settings.disclosure == Disclosure::Named;
-    let chat = challenge.sent.as_ref().and_then(|sent| sent.chat.as_ref()).filter(|_| is_named && !has_failed);
+    let is_current = is_for_the_same(turn, settings, challenge);
+    let chat = challenge.sent.as_ref().and_then(|sent| sent.chat.as_ref());
+    let chat = chat.filter(|_| is_named && is_current && !has_failed);
     let title = if chat.is_some() { texts.get("messageOtp.messenger.title", &[]).into_owned() } else { title };
     let with_instruction = |text: Option<String>| {
         let parts = text.into_iter().chain(instruction(turn, settings.courier, kind));
@@ -487,6 +494,8 @@ fn page(
         Disclosure::Named if messenger::is_for(&targets(turn, settings)) && messenger::needs_password(turn) => {
             texts.get("messageOtp.messenger.reconnectNeedsPassword", &[]).into_owned()
         }
+        // The time until another message has not passed yet. Then there is one for whoever comes back to this page.
+        Disclosure::Named if !is_current => texts.get("messageOtp.auth.noCode", &[]).into_owned(),
         Disclosure::Named if has_failed => {
             let part = |key: &str| texts.get(key, &[]).into_owned();
             format!("{} {}", part("messageOtp.delivery.failedCode"), part("messageOtp.delivery.retry"))
