@@ -123,6 +123,17 @@ class RunSafety(unittest.TestCase):
             FAKE_DOCKER_ENV_LOG=str(self.environment_log),
         )
 
+    def project(self, name):
+        """A Compose project name of this test alone.
+
+        The launchers lock each project under /tmp, whatever the checkout or
+        TMPDIR, so a fixed name collides with the same test run at the same
+        time from another checkout (the OVCS and 10.1 suites side by side):
+        the second run then fails as "already claimed" before Docker is ever
+        called. The temporary root's random name keeps every run apart.
+        """
+        return f"{name}-{self.root.name.lower()}"
+
     def run_script(self, *args, **environment):
         return subprocess.run(
             [str(self.root / "scripts/e2e/run.sh"), *args],
@@ -182,17 +193,17 @@ class RunSafety(unittest.TestCase):
 
     def test_server_custody_collision_preserves_existing_project(self):
         result = self.run_server_custody_script(
-            STEP_E2E_PROJECT="custody-collision-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("custody-collision-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="collision-container",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("already", result.stderr)
+        self.assertIn("already has", result.stderr)
         self.assertEqual(self.compose_calls("up"), [])
         self.assertEqual(self.compose_calls("down"), [])
 
     def test_server_custody_failed_journey_cleans_owned_controller_and_backend(self):
         result = self.run_server_custody_script(
-            STEP_E2E_PROJECT="custody-failure-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("custody-failure-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="journeys-failure",
         )
         self.assertEqual(result.returncode, 7, result.stderr)
@@ -205,27 +216,28 @@ class RunSafety(unittest.TestCase):
     def test_browser_collision_and_stale_marker_preserve_existing_project(self):
         output = self.root / "prior-browser-output"
         output.mkdir()
-        (output / ".owned-old-run").write_text("other-persons-stack\n")
+        (output / ".owned-old-run").write_text(self.project("other-persons-stack") + "\n")
         for kind in ("container", "network", "volume"):
             with self.subTest(kind=kind):
                 self.log.unlink(missing_ok=True)
                 result = self.run_browser_script(
-                    STEP_E2E_PROJECT="other-persons-stack",
+                    STEP_E2E_PROJECT=self.project("other-persons-stack"),
                     STEP_E2E_OUTPUT_DIR=str(output),
                     STEP_E2E_RUN_TOKEN="old-run",
                     FAKE_DOCKER_MODE="collision-" + kind,
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("already", result.stderr)
+                self.assertIn("already has", result.stderr)
                 self.assertEqual(self.compose_calls("up"), [])
                 self.assertEqual(self.compose_calls("down"), [])
                 self.assertEqual(
-                    (output / ".owned-old-run").read_text(), "other-persons-stack\n"
+                    (output / ".owned-old-run").read_text(),
+                    self.project("other-persons-stack") + "\n",
                 )
 
     def test_browser_partial_backend_start_is_owned_and_cleaned_up(self):
         result = self.run_browser_script(
-            STEP_E2E_PROJECT="partial-browser-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("partial-browser-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="partial-start",
         )
         self.assertEqual(result.returncode, 19, result.stderr)
@@ -243,6 +255,20 @@ class RunSafety(unittest.TestCase):
         for call in self.compose_calls("up") + self.compose_calls("down"):
             files = [call[i + 1] for i, arg in enumerate(call) if arg == "-f"]
             self.assertEqual(files[-1], str(overlay))
+
+    def test_several_overlays_apply_in_order_for_startup_and_cleanup(self):
+        first, second = self.root / "portal overlay.yml", self.root / "issuer.yml"
+        for overlay in (first, second):
+            overlay.write_text("services: {}\n")
+        result = self.run_script("--skip-images", "--skip-build", STEP_E2E_COMPOSE_OVERLAY=f"{first}:{second}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for call in self.compose_calls("up") + self.compose_calls("down"):
+            files = [call[i + 1] for i, arg in enumerate(call) if arg == "-f"]
+            self.assertEqual(files[-2:], [str(first), str(second)])
+        missing = self.run_script("--skip-images", "--skip-build",
+                                  STEP_E2E_COMPOSE_OVERLAY=f"{first}:{self.root / 'missing.yml'}")  # fmt: skip
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn("STEP_E2E_COMPOSE_OVERLAY", missing.stderr)
 
     def test_missing_optional_overlay_fails_before_docker(self):
         result = self.run_script(
@@ -513,6 +539,7 @@ class RunSafety(unittest.TestCase):
             result = self.run_script("--skip-images", "--skip-build")
             self.assertEqual(result.returncode, 0, result.stderr)
         starts, stops = self.compose_calls("up"), self.compose_calls("down")
+        self.assertTrue(self.compose_calls("logs"))
         self.assertEqual(len(starts), 2)
         self.assertEqual(len(stops), 2)
         projects = [args[args.index("--project-name") + 1] for args in starts]
@@ -537,11 +564,11 @@ class RunSafety(unittest.TestCase):
                 result = self.run_script(
                     "--skip-images",
                     "--skip-build",
-                    STEP_E2E_PROJECT="other-persons-stack",
+                    STEP_E2E_PROJECT=self.project("other-persons-stack"),
                     FAKE_DOCKER_MODE="collision-" + kind,
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("already", result.stderr)
+                self.assertIn("already has", result.stderr)
                 self.assertEqual(self.compose_calls("up"), [])
                 self.assertEqual(self.compose_calls("down"), [])
 
@@ -557,7 +584,7 @@ class RunSafety(unittest.TestCase):
         result = self.run_script(
             "--skip-images",
             "--skip-build",
-            STEP_E2E_PROJECT="partial-stack",
+            STEP_E2E_PROJECT=self.project("partial-stack"),
             FAKE_DOCKER_MODE="partial-start",
         )
         self.assertEqual(result.returncode, 19, result.stderr)
@@ -640,13 +667,13 @@ class RunSafety(unittest.TestCase):
                 (output / marker).write_text("left by an earlier run\n")
                 result = self.run_script(
                     *arguments,
-                    STEP_E2E_PROJECT=mode,
+                    STEP_E2E_PROJECT=self.project(mode),
                     STEP_E2E_OUTPUT_DIR=str(output),
                     FAKE_DOCKER_MODE=mode,
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status in (0, 19):
-                    self.assertEqual((output / marker).read_text(), f"{mode}\n")
+                    self.assertEqual((output / marker).read_text(), self.project(mode) + "\n")
                 else:
                     self.assertFalse((output / marker).exists())
 
@@ -667,7 +694,7 @@ class RunSafety(unittest.TestCase):
                     "--skip-images",
                     "--skip-build",
                     STEP_E2E_COVERAGE="1",
-                    STEP_E2E_PROJECT="coverage-" + mode,
+                    STEP_E2E_PROJECT=self.project("coverage-") + mode,
                     STEP_E2E_OUTPUT_DIR=str(output),
                     FAKE_DOCKER_MODE=mode,
                 )
@@ -714,11 +741,11 @@ class RunSafety(unittest.TestCase):
 
     def test_keep_can_be_removed_by_an_explicit_down(self):
         result = self.run_script(
-            "--keep", "--skip-images", "--skip-build", STEP_E2E_PROJECT="kept-stack"
+            "--keep", "--skip-images", "--skip-build", STEP_E2E_PROJECT=self.project("kept-stack")
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.compose_calls("down"), [])
-        result = self.run_script("--down", STEP_E2E_PROJECT="kept-stack")
+        result = self.run_script("--down", STEP_E2E_PROJECT=self.project("kept-stack"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.compose_calls("down")), 1)
 

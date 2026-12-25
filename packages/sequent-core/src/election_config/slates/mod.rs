@@ -49,7 +49,15 @@ const VERSION_FIELD: &str = "version";
 
 /// Whether a phone shows each slate's candidates before the voter asks.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum MobileCandidateLists {

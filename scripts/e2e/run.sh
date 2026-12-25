@@ -4,7 +4,8 @@
 
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
-#   scripts/e2e/run.sh [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh [--suite journeys|robot|all] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh --suite battery ARGS...   runs scripts/e2e/run-battery.sh ARGS
 #
 #   --keep          leave the stack running (tear it down with --down)
 #   --down          remove the explicitly named STEP_E2E_PROJECT and its volumes
@@ -12,16 +13,27 @@
 #   --skip-build    reuse the binaries already in STEP_E2E_BIN_DIR
 #   --build-only    build the images and binaries, then stop without starting a stack
 #   --bootstrap-only prepare services and the administrator for another driver
+#   --no-service-logs leave diagnostics to the calling driver instead of copying raw Compose logs
+#   --suite         run Python journeys (default), the five-ballot .robot election
+#                   (scripts/e2e/robot/plurality.robot, run by step-robot), or both
 #   -k PATTERN      run through the last matching journey, including prerequisites
 #
 # Environment:
+#   STEP_ROBOT_ELECTORATE eligible voters for the five-ballot election (default 5)
+#   STEP_E2E_BATTERY_STEP_ROBOT  set by scripts/e2e/run-battery.sh, which runs no Python: its
+#                          host step-robot holds and checks the project lock (step-robot
+#                          project-lock, the lock project_lock.py takes) and the driver's
+#                          step-robot bootstraps the stack (step-robot bootstrap)
+#   STEP_E2E_BATTERY_LOCK  flock when run-battery.sh --down found no such step-robot and
+#                          claimed the project with flock(1) (scripts/e2e/flock-claim.sh)
 #   DOCKER                 docker command (default "docker", e.g. "sudo docker")
 #   STEP_E2E_PROJECT       compose project name (default unique per invocation)
 #   STEP_E2E_OUTPUT_DIR    logs/results (default .cache/backend-e2e/<project>)
 #   STEP_E2E_BIN_DIR       binaries (default .cache/backend-e2e/bin)
 #   STEP_E2E_IMAGES        space-separated service images to build (default: all the
 #                          stack needs; "harvest" is the image the binaries build in)
-#   STEP_E2E_COMPOSE_OVERLAY optional existing Compose file, applied last
+#   STEP_E2E_COMPOSE_OVERLAY optional existing Compose files, separated by ":",
+#                          applied last, in order
 #   STEP_E2E_BUILD_CACHE   registry repository for image layer caches (needs a
 #                          buildx builder that exports caches, e.g. docker-container);
 #                          tags are <image>-<scope>
@@ -63,7 +75,22 @@ fi
 INSTRUMENTED=(harvest messaging-webhooks windmill beat b4v6 trustee1 trustee2)
 
 original_args=("$@")
+# The configuration battery has its own runner; every other argument goes to it.
+battery_args=() battery_suite=false
+for ((index = 0; index < $#; index++)); do
+    if [[ ${original_args[index]} == --suite && ${original_args[index + 1]:-} == battery ]]; then
+        battery_suite=true
+        index=$((index + 1))
+        continue
+    fi
+    battery_args+=("${original_args[index]}")
+done
+if $battery_suite; then
+    exec "$ROOT/scripts/e2e/run-battery.sh" ${battery_args[@]+"${battery_args[@]}"}
+fi
 keep=false images=true build=true build_only=false down_only=false bootstrap_only=false pattern=()
+suite=journeys
+service_logs=true
 while (($#)); do
     case "$1" in
         --keep) keep=true ;;
@@ -72,22 +99,38 @@ while (($#)); do
         --skip-build) build=false ;;
         --build-only) build_only=true ;;
         --bootstrap-only) bootstrap_only=true ;;
+        --no-service-logs) service_logs=false ;;
+        --suite)
+            case "${2:-}" in
+                journeys|robot|all) suite=$2; shift ;;
+                *) echo '--suite requires journeys, robot, all or battery' >&2; exit 2 ;;
+            esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
             pattern=(-k "$2"); shift ;;
-        -h | --help) sed -n '5,34p' "$0"; exit 0 ;;
+        -h | --help) sed -n '5,/^set -/{ /^#/p; }' "$0"; exit 0 ;;
         *) echo "Unknown option $1" >&2; exit 2 ;;
     esac
     shift
 done
+if [[ "$suite" == robot && ${#pattern[@]} -gt 0 ]]; then
+    echo '-k selects Python journeys; use --suite robot without -k' >&2
+    exit 2
+fi
 
 # Resolve caller-relative overrides before builds, ownership checks or cleanup.
+overlays=()
 if [[ -n "${STEP_E2E_COMPOSE_OVERLAY:-}" ]]; then
-    [[ -f "$STEP_E2E_COMPOSE_OVERLAY" && -r "$STEP_E2E_COMPOSE_OVERLAY" ]] || {
-        echo 'STEP_E2E_COMPOSE_OVERLAY must name an existing readable file' >&2
-        exit 2
-    }
-    export STEP_E2E_COMPOSE_OVERLAY="$(cd -- "$(dirname -- "$STEP_E2E_COMPOSE_OVERLAY")" && pwd)/$(basename -- "$STEP_E2E_COMPOSE_OVERLAY")"
+    IFS=: read -r -a named <<< "$STEP_E2E_COMPOSE_OVERLAY"
+    for overlay in "${named[@]}"; do
+        [[ -f "$overlay" && -r "$overlay" ]] || {
+            echo 'STEP_E2E_COMPOSE_OVERLAY must name existing readable files, separated by ":"' >&2
+            exit 2
+        }
+        overlays+=("$(cd -- "$(dirname -- "$overlay")" && pwd)/$(basename -- "$overlay")")
+    done
+    STEP_E2E_COMPOSE_OVERLAY=$(IFS=:; echo "${overlays[*]}")
+    export STEP_E2E_COMPOSE_OVERLAY
 fi
 
 if $coverage && $keep; then
@@ -103,8 +146,19 @@ PROJECT=${STEP_E2E_PROJECT:-step-e2e-$(id -u)-$$-$RANDOM}
 # The inherited descriptor also lets the UI wrapper retain this claim through
 # browser execution and cleanup. Inspection, builds and explicit --down all lock.
 export STEP_E2E_PROJECT=$PROJECT
-if ! python3 "$ROOT/scripts/e2e/project_lock.py" --check "$PROJECT"; then
-    exec python3 "$ROOT/scripts/e2e/project_lock.py" "$PROJECT" "$ROOT/scripts/e2e/run.sh" ${original_args[@]+"${original_args[@]}"}
+if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then
+    project_lock=("$STEP_E2E_BATTERY_STEP_ROBOT" project-lock)
+elif [[ ${STEP_E2E_BATTERY_LOCK:-} == flock ]]; then
+    # run-battery.sh --down on a host without a step-robot that has project-lock: it claimed
+    # the project with flock(1), and this process must have inherited that claim.
+    . "$ROOT/scripts/e2e/flock-claim.sh"
+    flock_check "$PROJECT" || { echo "run-battery.sh's claim of $PROJECT is not inherited" >&2; exit 1; }
+    project_lock=()
+else
+    project_lock=(python3 "$ROOT/scripts/e2e/project_lock.py")
+fi
+if ((${#project_lock[@]})) && ! "${project_lock[@]}" --check "$PROJECT"; then
+    exec "${project_lock[@]}" "$PROJECT" "$ROOT/scripts/e2e/run.sh" ${original_args[@]+"${original_args[@]}"}
 fi
 OUTPUT=${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$PROJECT}
 # The UI wrapper supplies a fresh token to recognize this invocation's claim,
@@ -149,7 +203,7 @@ EOF
 files=(-f "$DEVCONTAINER/docker-compose.yml" -f "$DEVCONTAINER/docker-compose-ci.yml")
 [[ "${STEP_E2E_PORTS:-}" == 1 ]] && files+=(-f "$DEVCONTAINER/docker-compose-ci-ports.yml")
 $coverage && files+=(-f "$DEVCONTAINER/docker-compose-ci-coverage.yml")
-[[ -n "${STEP_E2E_COMPOSE_OVERLAY:-}" ]] && files+=(-f "$STEP_E2E_COMPOSE_OVERLAY")
+for overlay in ${overlays[@]+"${overlays[@]}"}; do files+=(-f "$overlay"); done
 compose() {
     $DOCKER compose --project-name "$PROJECT" \
         --env-file "$DEVCONTAINER/.env.development" --env-file "$OUTPUT/compose.env" \
@@ -182,6 +236,7 @@ build_cache_overlay() {
 }
 
 collect_logs() {
+    $service_logs || return 0
     compose ps --all > "$OUTPUT/logs/services.txt" 2>&1 || true
     for service in "${SERVICES[@]}"; do
         compose logs --no-color --timestamps "$service" > "$OUTPUT/logs/$service.log" 2>&1 || true
@@ -206,12 +261,18 @@ coverage_report() {
 }
 
 teardown() {
+    # A configuration Compose cannot read (an overlay's required variable unset) makes down
+    # fall back to the project named in .devcontainer/.env and remove that stack's volumes.
+    if ! compose config --quiet > "$OUTPUT/logs/down.log" 2>&1; then
+        echo "Compose cannot read the configuration of $PROJECT (see $OUTPUT/logs/down.log); nothing was removed" >&2
+        return 1
+    fi
     compose down --volumes --remove-orphans --timeout 20 > "$OUTPUT/logs/down.log" 2>&1 || return
     rm -f "$OWNERSHIP_FILE"
 }
 
 if $down_only; then
-    teardown
+    teardown || exit 1
     exit 0
 fi
 
@@ -248,18 +309,66 @@ if $coverage; then
 fi
 phase "Starting project $PROJECT; logs in $OUTPUT"
 printf '%s\n' "$PROJECT" > "$OUTPUT/$STARTED_MARKER"
-compose up --detach --wait --wait-timeout 900 "${SERVICES[@]}"
+# Hasura's start, without its raw log: for each of its warning and error lines, and each
+# migrations step it reports, only the level, the log type, the kind and the error code and
+# message, cut to 160 characters and counted when repeated.
+hasura_startup() {
+    local id
+    id=$(compose ps --all --quiet graphql-engine 2>/dev/null | head -n 1) || id=''
+    [[ $id =~ ^[[:xdigit:]]{12,64}$ ]] || { echo 'hasura-startup unavailable'; return 0; }
+    command -v jq > /dev/null || { echo 'hasura-startup unavailable (no jq)'; return 0; }
+    $DOCKER logs "$id" 2>&1 | jq -Rr '
+        fromjson? | select(type == "object")
+        | select(.level == "warn" or .level == "error"
+            or ((.detail.kind? // "") | tostring | startswith("migrations")))
+        | [ (.level // "-"), (.type // "-"), ((.detail.kind? // "-") | tostring),
+            ((.detail.info.code? // .code? // "-") | tostring),
+            ((.detail.info.error? // .error? // (.detail.info? | strings)
+                // (.detail.message? | objects | .message?)
+                // (.detail.message? | strings | fromjson? | .message?) // "-") | tostring) ]
+        | map(gsub("[^A-Za-z0-9 ._:/()=,-]"; " ") | .[0:160]) | join(" ")' \
+        | uniq -c | tail -n 40 | sed 's/^ */hasura-startup /'
+}
+# Hasura restarts on its own (restart: always), and a start that kept restarting it while the
+# rest of the stack came up healthy made compose give up on it: when it is the only service not
+# ready, it is waited for once more, and its start is said, before the run fails.
+unready_services() {
+    compose ps --all --format '{{.Service}}\t{{.State}}\t{{.Health}}\t{{.ExitCode}}' 2>/dev/null |
+        awk -F '\t' '!(($2 == "running" && ($3 == "" || $3 == "healthy")) || ($2 == "exited" && $4 == 0)) { print $1 }'
+}
+# A failed start keeps compose's own exit status, whether or not Hasura is given a second wait.
+stack_status=0
+compose up --detach --wait --wait-timeout 900 "${SERVICES[@]}" || stack_status=$?
+if ((stack_status != 0)); then
+    [[ $(unready_services) == graphql-engine ]] || exit "$stack_status"
+    echo 'Hasura alone was not ready when the stack started; waiting for it once more.' >&2
+    hasura_startup >&2 || true
+    stack_status=0
+    compose up --detach --wait --wait-timeout 300 graphql-engine || stack_status=$?
+    if ((stack_status != 0)); then
+        hasura_startup >&2 || true
+        exit "$stack_status"
+    fi
+fi
 
 phase "Waiting for the super tenant"
+# Exit status 3: the tenant's keys are published but Hasura still rejects its tokens.
+bootstrap() {
+    if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then
+        compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap
+    else
+        compose run --rm --no-deps driver bootstrap
+    fi
+}
 set +e
-compose run --rm --no-deps driver bootstrap
+bootstrap
 bootstrapped=$?
 set -e
 if ((bootstrapped == 3)); then
     phase "Restarting Hasura to reload the JWKS"
     compose restart graphql-engine
     compose up --detach --wait --wait-timeout 300 graphql-engine
-    compose run --rm --no-deps driver bootstrap
+    bootstrap
 elif ((bootstrapped != 0)); then
     exit "$bootstrapped"
 fi
@@ -269,11 +378,28 @@ if $bootstrap_only; then
     exit 0
 fi
 
-phase "Running the journeys"
-set +e
-compose run --rm --no-deps driver test ${pattern[@]+"${pattern[@]}"}
-status=$?
-set -e
+# step-robot runs the .robot election without Robot Framework or Python. The tally
+# benchmark in the same file needs the battery's benchmark overlay: run-battery.sh runs it.
+run_robot() {
+    [[ -x "$STEP_E2E_BIN_DIR/step-robot" ]] || {
+        echo "Missing $STEP_E2E_BIN_DIR/step-robot; build the binaries (without --skip-build)." >&2
+        return 1
+    }
+    compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver \
+        --outputdir /out/robot --explorer /out/robot/explorer \
+        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" --exclude benchmark \
+        scripts/e2e/robot/plurality.robot
+}
+
+status=0
+if [[ "$suite" != journeys ]]; then
+    phase "Running the .robot election with step-robot"
+    run_robot || status=$?
+fi
+if [[ "$suite" != robot ]]; then
+    phase "Running the journeys"
+    compose run --rm --no-deps driver test ${pattern[@]+"${pattern[@]}"} || status=$?
+fi
 if $coverage; then
     phase "Stopping the services so they write their coverage profiles"
     reported=0

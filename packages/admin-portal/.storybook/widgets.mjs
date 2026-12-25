@@ -10,6 +10,9 @@ const PROVIDER =
 const SESSION =
     "Owns a real service session; AdminStoryProvider supplies the signed-in user, Apollo " +
     "client or settings instead, and the production journeys exercise this provider."
+const EMBED =
+    "Election Test Explorer embed, built apart from the portal: it shows captured test data " +
+    "in the admin screens, which have their own stories, and its unit tests cover the rest."
 const POLLER =
     "Renders nothing: polls a created record and reports it to its parent, whose stories " +
     "cover the outcome."
@@ -37,6 +40,14 @@ export default {
         return humanize(area.replace(/\.tsx?$/, ""))
     },
     excluded: {
+        // The Election Test Explorer's embed (vite.embed.config.ts): a separate entry point that
+        // renders the admin screens, whose own stories cover them, read-only from captured data.
+        "src/embed/index.tsx#Embed": EMBED,
+        "src/embed/index.tsx#Boundary": EMBED,
+        "src/embed/index.tsx#Problem": EMBED,
+        "src/embed/AdminEmbed.tsx#AdminEmbed": EMBED,
+        "src/embed/AdminEmbed.tsx#ResultsDatabase": EMBED,
+        "src/embed/AdminEmbed.tsx#OpenTally": EMBED,
         "src/PortalEntrypoint.tsx#Portal":
             "Application root: wraps the providers and the app in the data router; the " +
             "production journeys render it.",

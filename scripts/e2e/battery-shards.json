@@ -1,0 +1,18 @@
+{
+  "shards": [
+    {"shard": "core", "lanes": "core", "paths": []},
+    {"shard": "plurality", "lanes": "plurality", "paths": [], "electorate": 1000},
+    {"shard": "stack-access", "lanes": "stack", "paths": ["access"]},
+    {"shard": "stack-ballot", "lanes": "stack", "paths": ["ballot"]},
+    {"shard": "stack-election", "lanes": "stack", "paths": ["election"]},
+    {"shard": "stack-event", "lanes": "stack", "paths": ["event"]},
+    {"shard": "stack-tally", "lanes": "stack", "paths": ["tally"], "credential_issuer": "test"},
+    {"shard": "browser-admin", "lanes": "browser", "paths": ["admin"]},
+    {"shard": "browser-event", "lanes": "browser", "paths": ["event"]},
+    {"shard": "browser-portal-layout", "lanes": "browser", "paths": ["portal/ballot-layout.robot"]},
+    {"shard": "browser-portal-voter", "lanes": "browser", "paths": [
+      "portal/ballot-behaviour.robot", "portal/cast-dialogs.robot",
+      "portal/matched-companions.robot", "portal/voter-options.robot"
+    ], "credential_issuer": "test"}
+  ]
+}

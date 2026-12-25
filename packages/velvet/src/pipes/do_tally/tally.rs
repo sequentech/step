@@ -9,6 +9,7 @@ use super::counting_algorithm::{
 };
 use super::do_tally::checked_count_sum;
 use super::error::{Error, Result};
+use super::lot::{Lot, LotSeed};
 use super::{BlankVotes, CandidateResult, ContestResult, ExtendedMetricsContest, InvalidVotes};
 use crate::pipes::error::Error as PipesError;
 use crate::pipes::pipe_name::PipeName;
@@ -37,6 +38,9 @@ pub struct Tally {
     pub auditable_votes: u64,
     pub tally_sheet_results: Vec<ContestResult>,
     pub tally_results: Vec<ContestResult>,
+    /// The stream the count draws its lots from (`lot.rs`). None draws from
+    /// a seed of the operating system's, scope `contest`.
+    pub lot: Option<Lot>,
 }
 
 impl Tally {
@@ -64,7 +68,19 @@ impl Tally {
             auditable_votes,
             tally_sheet_results,
             tally_results,
+            lot: None,
         })
+    }
+
+    /// The stream of this count's lots: the one do-tally gave, or else one
+    /// from a fresh seed of the operating system's.
+    pub fn lot_stream(&self) -> Result<Lot, CntAlgError> {
+        match &self.lot {
+            Some(lot) => Ok(lot.clone()),
+            None => Ok(LotSeed::from_os()
+                .map_err(CntAlgError::UnexpectedError)?
+                .stream(format!("contest__{}", self.contest.id))),
+        }
     }
 
     #[instrument(err, skip_all)]
@@ -277,6 +293,7 @@ impl Tally {
             candidate_result,
             extended_metrics: Some(extended_metrics),
             process_results,
+            tie_break: None,
         };
         Ok(contest_result)
     }
@@ -410,11 +427,15 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             ..Default::default()
         }),
         process_results: None,
+        tie_break: None,
     };
     Ok(contest_result.calculate_percentages())
 }
 
+/// The count of `contest` in `scope_operation`, drawing its lots from `lot`
+/// (`lot.rs`), or from a fresh seed of the operating system's without one.
 #[instrument(err, skip_all)]
+#[allow(clippy::too_many_arguments)]
 pub fn create_tally(
     contest: &Contest,
     scope_operation: ScopeOperation,
@@ -423,6 +444,7 @@ pub fn create_tally(
     auditable_votes: u64,
     tally_sheet_results: Vec<ContestResult>,
     tally_results: Vec<ContestResult>,
+    lot: Option<Lot>,
 ) -> Result<Box<dyn CountingAlgorithm>> {
     // Acclamation is an outcome, not a counting algorithm. Select its
     // synthetic result before checking or opening any ballot path, and ignore
@@ -447,7 +469,7 @@ pub fn create_tally(
         .map(|(p, weight)| (PathBuf::from(p.as_path()), weight.clone()))
         .collect();
 
-    let tally = Tally::new(
+    let mut tally = Tally::new(
         contest,
         scope_operation,
         ballots_files,
@@ -456,6 +478,7 @@ pub fn create_tally(
         tally_sheet_results,
         tally_results,
     )?;
+    tally.lot = lot;
 
     match tally.id {
         CountingAlgType::PluralityAtLarge => Ok(Box::new(PluralityAtLarge::new(tally))),
@@ -649,6 +672,7 @@ mod tests {
                 100,
                 vec![input_result.clone()],
                 vec![input_result.clone()],
+                None,
             )
             .expect("acclaimed tally factory")
             .tally()

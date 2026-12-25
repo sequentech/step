@@ -9,6 +9,7 @@
   "dockerComposeFile": "../docker-compose.yml",
   "service": "devcontainer",
   "forwardPorts": [
+    4178,
     // Available when the admin portal is started alongside backend mode
     3002,
     "minio-proxy:9002",
@@ -25,6 +26,7 @@
     "b4v6:3005"
   ],
   "portsAttributes": {
+    "4178": { "label": "Election Test Explorer", "onAutoForward": "notify" },
     "3002": {"label": "Admin portal / browser trustees", "requireLocalPort": true},
     "3005": {"label": "Wbraid board", "requireLocalPort": true},
     "4566": {"label": "Wbraid storage", "requireLocalPort": true},

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![allow(non_camel_case_types)]
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use strum_macros::{AsRefStr, Display, EnumString};
     Clone,
     EnumString,
     Hash,
+    JsonSchema,
 )]
 pub enum VotingChannel {
     PAPER,
@@ -37,6 +39,7 @@ pub enum VotingChannel {
     PartialEq,
     Display,
     EnumString,
+    JsonSchema,
 )]
 pub enum TallySheetStatus {
     #[default]

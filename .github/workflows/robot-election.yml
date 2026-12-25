@@ -1,0 +1,1031 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The election configuration battery (scripts/e2e/run-battery.sh) on OVCS's
+# backend E2E stack: one build job, one shard per battery family and lane plus
+# the plurality story with 1,000 registered voters, and an aggregate job that
+# requires every planned shard and, for a full run, strict coverage. The shards
+# come from one committed plan, scripts/e2e/battery-shards.json: the plan job
+# selects from it and the matrix and the aggregate derive from that selection.
+# backend-e2e.yml keeps its five-voter plurality case unchanged. The harness
+# tools (selection, checks, coverage, the publication scan) are step-robot
+# subcommands: the tools job builds it once for the plan, build and coverage
+# jobs; the shards use the step-robot of the binaries artifact.
+
+name: Robot election configuration battery
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/robot-election.yml
+      - .devcontainer/**
+      - hasura/**
+      - packages/**
+      - scripts/e2e/**
+      - rust-toolchain.toml
+      # The coverage gate's denominator and the documents its evidence cites.
+      - docs/docusaurus/docs/07-developers/**
+  # A push to the base branch runs only the plurality shard, to record the
+  # benchmarks' values for the pull requests that follow.
+  push:
+    branches: [ovcs]
+    paths:
+      - .github/workflows/robot-election.yml
+      - .devcontainer/**
+      - hasura/**
+      - packages/**
+      - scripts/e2e/**
+      - rust-toolchain.toml
+  # Nightly: the whole battery with a seed taken from the run id, so the seeded suites
+  # meet new backgrounds and generated elections. GitHub fires a schedule only on the
+  # default branch, main: on ovcs it never fires. The trigger stays for when this workflow
+  # reaches main.
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      lanes:
+        description: Lanes to run (core,plurality,stack,browser; blank = all)
+        type: string
+        required: false
+      paths:
+        description: Battery families or suites, e.g. tally or portal/cast-dialogs.robot (blank = all)
+        type: string
+        required: false
+      include:
+        description: Run only cases with this tag (blank = no tag filter)
+        type: string
+        required: false
+      exclude:
+        description: Skip cases with this tag
+        type: string
+        required: false
+      test:
+        description: Run only the case with this name
+        type: string
+        required: false
+      browser_set:
+        description: Browser-lane cases (all = every combination, pr = those tagged pr)
+        type: choice
+        options: [all, pr]
+        default: all
+      background_seed:
+        description: Seed of the seeded background suites (blank = this run's id)
+        type: string
+        required: false
+      # Usable once the workflow is on the default branch (a dispatch needs it there); until
+      # then delete the benchmarks' caches instead (the run guide's "Benchmarks").
+      reset_benchmark_history:
+        description: >-
+          On the base branch: run the plurality benchmarks without the recorded runs and record
+          this run as the new history (replaces a corrupt or outdated one)
+        type: boolean
+        default: false
+      # A deliberate change of some benchmarks' level (a new runner image, an accepted
+      # trade-off): their recorded runs alone are dropped, so they record a first value and
+      # every other benchmark is judged as usual. Only a dispatch on the base branch can.
+      accept_benchmark_keys:
+        description: >-
+          On the base branch: benchmark keys (product/shape/metric, comma-separated) whose
+          recorded runs this run drops and records anew, accepting their new level
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # The runs that record the benchmarks' history (a push, or a dispatch on the base branch that
+  # resets the history or accepts some keys' new level) share one group of their branch and
+  # run one at a time: each restores the history the one before it saved, so a push in flight
+  # never saves over an accepting dispatch's record, nor the dispatch over the push's.
+  # cancel-in-progress is read from the incoming run: no other run joins the group, where it
+  # would cancel a running record.
+  group: robot-election-${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'record' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer recording run never cancels a running one, which finishes and records its
+  # benchmarks. GitHub keeps at most one more run of the group pending, though: a newer one
+  # replaces (cancels) the pending one, so of several quick pushes only the running one and the
+  # last record, and a dispatch cancelled so must be dispatched again.
+  cancel-in-progress: ${{ !(github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) }}
+
+env:
+  # Pull requests run every browser case; developers' local default is the pr subset.
+  BROWSER_SET: ${{ inputs.browser_set || 'all' }}
+  # Pull requests replay the same backgrounds; a dispatch takes its seed or the run id, and
+  # the nightly schedule the run id.
+  STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  # The nightly schedule adds random elections derived from that seed: 100 more counted by
+  # velvet on the core lane, and two more run end to end by the stack case.
+  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ github.event_name == 'schedule' && '100' || '0' }}
+  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
+  STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
+  STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
+  STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
+  STEP_E2E_CARGO_TARGET: ${{ github.workspace }}/.cache/robot-election/target
+  STEP_E2E_CARGO_HOME: ${{ github.workspace }}/.cache/robot-election/cargo-home
+  # The build job and the shards share the portal images through the artifacts, under one tag.
+  STEP_E2E_IMAGE_TAG: local
+  CARGO_BUILD_JOBS: "4"
+
+jobs:
+  # step-robot on the runner: the harness tools of the plan, build and coverage jobs.
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build step-robot
+        working-directory: packages
+        run: cargo build --locked -p step-robot
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-step-robot
+          path: packages/target/debug/step-robot
+          if-no-files-found: error
+          retention-days: 1
+
+  plan:
+    needs: [tools]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      shards: ${{ steps.plan.outputs.shards }}
+      lanes: ${{ steps.plan.outputs.lanes }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
+
+      # A dispatch's accepted keys must be keys the plurality lane can record (step-robot
+      # benchmark-keys, from plurality.robot's benchmark cases and the benchmark overlay): a
+      # mistyped key fails the dispatch here, before any shard runs, rather than accept nothing.
+      # A dispatch that also resets the history ignores them: the reset drops every key.
+      - name: Check the benchmark keys a dispatch accepts
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys != ''
+        env:
+          ACCEPT: ${{ inputs.accept_benchmark_keys }}
+        run: |
+          robot="$RUNNER_TEMP/step-robot/step-robot"
+          chmod +x "$robot"
+          "$robot" benchmark-keys --check "$ACCEPT"
+
+      # Only a dispatch on the base branch records the benchmarks' history: anywhere else its
+      # accept_benchmark_keys (and reset_benchmark_history) are ignored, which is said.
+      - name: Say that a dispatch off the base branch accepts and resets nothing
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/ovcs' && (inputs.accept_benchmark_keys != '' || inputs.reset_benchmark_history)
+        run: |
+          echo "::notice title=Benchmarks::accept_benchmark_keys and reset_benchmark_history are ignored on $GITHUB_REF_NAME: only a dispatch on ovcs records the benchmarks' history, so this run accepts no key and resets nothing."
+
+      # Each shard gets the request's intersection with it, read with Robot's own filters; a
+      # shard that would select no case is left out. A request no shard can run fails here, as
+      # does an unknown lane or family.
+      - name: Select the shards from the plan
+        id: plan
+        env:
+          LANES: ${{ github.event_name == 'push' && 'plurality' || inputs.lanes }}
+          PATHS: ${{ inputs.paths }}
+          INCLUDE: ${{ inputs.include }}
+          EXCLUDE: ${{ inputs.exclude }}
+          TEST: ${{ inputs.test }}
+        run: |
+          robot="$RUNNER_TEMP/step-robot/step-robot"
+          chmod +x "$robot"
+          args=(--lanes "$LANES" --paths "$PATHS" --browser-set "$BROWSER_SET")
+          if [[ -n $INCLUDE ]]; then args+=(--include "$INCLUDE"); fi
+          if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
+          if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
+          "$robot" select --plan scripts/e2e/battery-shards.json \
+            "${args[@]}" --github-output "$GITHUB_OUTPUT"
+          # Strict coverage only for the whole battery with every browser combination.
+          FILTERED=$INCLUDE$EXCLUDE$TEST
+          if [[ -z $LANES$PATHS$FILTERED && $BROWSER_SET == all ]]; then echo full=true; else echo full=false; fi >> "$GITHUB_OUTPUT"
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # step-robot's tests include the harness tools' (the battery examples' format check needs
+      # rustfmt) and those of run-battery.sh, its project lock and the memory sampler, with a
+      # shell fake for Docker. With STEP_E2E_REQUIRE_TOOLS=1 a host tool they need (bash, flock,
+      # zstd...) fails them instead of skipping them.
+      - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
+        working-directory: packages
+        env:
+          STEP_E2E_REQUIRE_RUSTFMT: "1"
+          STEP_E2E_REQUIRE_TOOLS: "1"
+        run: |
+          rustup component add rustfmt
+          cargo test --locked -p step-robot
+          cargo test --locked -p e2e --example step-record-pc08
+
+      - name: Check every keyword the step-robot lanes use is ported to Rust
+        run: |
+          (cd packages && cargo build --locked -p step-robot)
+          robot=packages/target/debug/step-robot
+          # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
+          exclusion=$("$robot" product --exclude)
+          for lane in core stack browser; do
+            "$robot" --dryrun --require-ported --console dotted --output NONE --name "$lane" \
+              --include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery
+          done
+          "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
+            --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
+
+      # After the build: the replay and pattern tests run the step-robot just built, and the
+      # Actions reader's tests zip and unzip artifacts. With STEP_E2E_REQUIRE_TOOLS=1 a missing tool fails
+      # them instead of skipping them, so the step installs zip and unzip when the runner lacks them.
+      - name: Test the Election Test Explorer
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+          STEP_E2E_REQUIRE_TOOLS: "1"
+        run: |
+          if ! command -v zip > /dev/null || ! command -v unzip > /dev/null; then
+            sudo apt-get update && sudo apt-get install --yes zip unzip
+          fi
+          node --test packages/election-test-explorer/*.test.mjs
+
+      - name: Dry-run every lane, check the harness and the shard partition, and report coverage
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: scripts/e2e/run-battery.sh --dry-run-only
+
+  build:
+    needs: [tools, plan, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      # The backend E2E image layer cache, read only.
+      packages: read
+    env:
+      STEP_E2E_PROJECT: step-e2e-battery-${{ github.run_id }}-${{ github.run_attempt }}-build
+      STEP_E2E_BUILD_CACHE: ghcr.io/${{ github.repository }}/backend-e2e-cache
+      STEP_E2E_BUILD_CACHE_READ: ${{ github.head_ref || github.ref_name }} ${{ github.base_ref || github.event.repository.default_branch }}
+      # cargo and Docker report running out of space themselves.
+      STEP_E2E_MIN_FREE_GB: "0"
+      STEP_E2E_WARN_FREE_GB: "20"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Make room for the build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h .
+
+      - name: Restore Cargo cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .cache/robot-election/target
+            .cache/robot-election/cargo-home
+          key: robot-election-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/Cargo.lock', 'packages/wbraid/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'scripts/e2e/build.sh', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
+          restore-keys: robot-election-${{ runner.os }}-
+
+      - name: Set up the image builder
+        run: docker buildx create --use --name robot-election --driver docker-container
+
+      # Fork PRs may get no registry access: they build without the layer cache.
+      - name: Log in to the image layer cache
+        continue-on-error: true
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
+
+      - name: Build the images, the binaries and the battery tools once for every shard
+        env:
+          LANES: ${{ needs.plan.outputs.lanes }}
+          STEP_E2E_STEP_ROBOT: ${{ runner.temp }}/step-robot/step-robot
+        run: |
+          chmod +x "$STEP_E2E_STEP_ROBOT"
+          scripts/e2e/run-battery.sh --lanes "$LANES" --build-only --save-images "$STEP_E2E_IMAGES_DIR"
+
+      - name: Restore ownership for cache upload
+        if: always()
+        run: |
+          if [[ -d .cache/robot-election ]]; then
+            sudo chown -R "$(id -u):$(id -g)" .cache/robot-election
+          fi
+
+      - name: Hand the binaries to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Hand the images to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  battery:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The benchmarks' history from the newest push's report when its cache is gone.
+      actions: read
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        # The plan job's selection from scripts/e2e/battery-shards.json.
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      STEP_E2E_PROJECT: step-e2e-battery-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+      # A full run's shards partition the battery: each records its name and the plan, and
+      # the Explorer's diff reads a lane as whole only when a report holds every shard the
+      # plan gave it (a shard's report that is missing leaves its paths not run).
+      STEP_E2E_SCOPE: ${{ needs.plan.outputs.full == 'true' && 'full' || '' }}
+      STEP_E2E_SHARD: ${{ matrix.shard }}
+      STEP_E2E_PLAN: ${{ needs.plan.outputs.full == 'true' && needs.plan.outputs.shards || '' }}
+      # Past a lane's budget Robot is interrupted, fails the cases left and writes its output.
+      STEP_E2E_LANE_MINUTES: "200"
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+      # Only image pulls are retried, after a transient registry error; test cases never are.
+      STEP_E2E_PULL_ATTEMPTS: "5"
+      STEP_E2E_PULL_DELAYS: "30,90,180,300"
+      STEP_E2E_PULL_JITTER: "60"
+      STEP_E2E_PULL_JITTER_SEED: ${{ matrix.shard }}
+      # 1,000 registered voters for the plurality shard, five of whom cast.
+      STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}
+      # Whether this shard's stack has the test voter credential issuer (none or test).
+      STEP_E2E_CREDENTIAL_ISSUER: ${{ matrix.credential_issuer }}
+      # The harness tools run the step-robot of the binaries artifact, built for this runner's
+      # glibc like the step-record-pc08 below.
+      STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/.cache/robot-election/bin/step-robot
+      # Whether this run records the benchmarks' history: a push to the base branch, or a
+      # dispatch on it that resets the history or accepts some keys' new level. Every run fails on a value it could not judge
+      # (the runner too noisy), so a history never stops silently.
+      STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'true' || 'false' }}
+      # A calibration that finds the stack busy fails the case where runs are recorded and
+      # warns elsewhere: the idle stack's top level on these runners sits near the bound.
+      STEP_ROBOT_BENCHMARK_BUSY: ${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'fail' || 'warn' }}
+      # The history's generation: the repository variable BENCHMARK_HISTORY_GENERATION (0
+      # unset). Raising it resets the history: the caches and reports of an older generation
+      # are never restored, and the next push records a first run.
+      BENCHMARK_GENERATION: ${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}
+      # The keys whose recorded runs a dispatch on the base branch drops (its
+      # accept_benchmark_keys, which the plan job checked); never on any other run, nor on a
+      # dispatch that also resets the history, which drops every key.
+      STEP_ROBOT_BENCHMARK_ACCEPT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Make room for the stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Make the binaries runnable
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      # The benchmarks compare their values with the runs pushes to the base branch
+      # recorded (the newest cache of this product and history format, v1 being
+      # step-robot's benchmark::VERSION); without one they record a first run. A corrupt
+      # history fails the benchmarks (it is never judged against nor overwritten by a run's
+      # own values); deleting the caches resets it (a dispatch with reset_benchmark_history
+      # does once the workflow is on the default branch).
+      - name: Restore the benchmarks' recorded runs
+        if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/benchmarks/history.json
+          key: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-
+
+      # A cache nobody read for seven days expires, and GitHub evicts the oldest caches past
+      # the repository's limit. Without it the history comes from the newest report of a run
+      # on the base branch that recorded one (a push, or a dispatch that reset the history:
+      # its report carries benchmarks/recorded.json, with the history's generation) within the
+      # 30 days reports are kept, so an evicted cache does not leave pull requests unjudged
+      # until three pushes record again, and never brings back a history a reset replaced. Re-running the plurality
+      # shard of that run saves it as the cache again. A gh call that fails is tried three
+      # times; one that keeps failing is a warning, and the run goes on without a history.
+      - name: Restore the benchmarks' recorded runs from the newest recording run's report
+        if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ovcs
+          ARTIFACT: robot-election-shard-plurality
+        run: |
+          [[ ! -f .cache/benchmarks/history.json ]] || exit 0
+          since=$(date -u -d '30 days ago' +%F)
+          runs=''
+          for attempt in 1 2 3; do
+            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
+                --created ">=$since" --limit 300 --json databaseId,event \
+                --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
+              break
+            fi
+            runs=failed
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+          done
+          if [[ $runs == failed ]]; then
+            echo "::warning title=Benchmarks::Listing the base branch's runs failed three times: the history could not be restored from a report."
+            exit 0
+          fi
+          while read -r run event; do
+            [[ -n $run ]] || continue
+            report="$RUNNER_TEMP/base-report-$run"
+            downloaded='' absent=''
+            for attempt in 1 2 3; do
+              if out=$(gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" 2>&1); then
+                downloaded=1
+                break
+              fi
+              # A run without the report (cancelled, or its report expired) is no failure.
+              if [[ $out == *'no valid artifacts'* || $out == *'no artifact matches'* || $out == *'expired'* ]]; then
+                absent=1
+                break
+              fi
+              if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+            done
+            if [[ -z $downloaded ]]; then
+              if [[ -z $absent ]]; then
+                echo "::warning title=Benchmarks::Downloading the report of run $run failed three times: ${out//$'\n'/ }"
+              fi
+              continue
+            fi
+            [[ -f $report/benchmarks/history.json ]] || continue
+            # Only a report of this generation: its recorded.json says so. A push's report from
+            # before the mark existed counts for generation 0 (a push always recorded; a
+            # dispatch only when it reset the history, which it marks).
+            marker=$report/benchmarks/recorded.json
+            if [[ -f $marker ]]; then
+              [[ $(jq -r '.generation // "0"' "$marker") == "$BENCHMARK_GENERATION" ]] || continue
+            else
+              [[ $event == push && $BENCHMARK_GENERATION == 0 ]] || continue
+            fi
+            mkdir -p .cache/benchmarks
+            cp "$report/benchmarks/history.json" .cache/benchmarks/history.json
+            echo "::notice title=Benchmarks::The benchmarks' cache was not found: the history comes from the report of run $run ($event)."
+            exit 0
+          done <<< "$runs"
+
+      # GitHub documents repository variables for neither a pull request from a fork nor one
+      # Dependabot opens, and a variable a run is not given reads as empty, as an unset one
+      # does: such a pull request restores generation 0's cache, which a raised
+      # BENCHMARK_HISTORY_GENERATION may have replaced. It judges against the history of the
+      # generation the newest recording run on the base branch marked (its report's
+      # benchmarks/recorded.json): the restored cache when that is 0, otherwise that run's own
+      # history. When no recording run's report can be read it keeps the restored history but
+      # judges nothing, and says so. A pull request from the repository itself reads the
+      # variable and never looks (set it, to 0 too: see the run guide).
+      - name: Check the benchmarks' generation on a pull request from a fork or Dependabot
+        if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && vars.BENCHMARK_HISTORY_GENERATION == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ovcs
+          ARTIFACT: robot-election-shard-plurality
+        run: |
+          since=$(date -u -d '30 days ago' +%F)
+          generation='' history='' found='' failed='' listed=''
+          for attempt in 1 2 3; do
+            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
+                --created ">=$since" --limit 300 --json databaseId,event \
+                --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
+              listed=1
+              break
+            fi
+            runs=''
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+          done
+          [[ -n $listed ]] || failed="listing the runs on $BASE failed three times"
+          while read -r run event; do
+            [[ -n $run ]] || continue
+            report="$RUNNER_TEMP/generation-report-$run"
+            downloaded='' absent=''
+            for attempt in 1 2 3; do
+              if out=$(gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" 2>&1); then
+                downloaded=1
+                break
+              fi
+              if [[ $out == *'no valid artifacts'* || $out == *'no artifact matches'* || $out == *'expired'* ]]; then
+                absent=1
+                break
+              fi
+              if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+            done
+            # A run without the report (cancelled, or its report expired) is passed over, as the
+            # restore above does; a download that failed ends the lookup: the next run may be of
+            # an older generation than this one.
+            [[ -n $absent ]] && continue
+            if [[ -z $downloaded ]]; then
+              failed="the download of run $run's report failed three times (${out//$'\n'/ })"
+              break
+            fi
+            [[ -f $report/benchmarks/history.json ]] || continue
+            marker=$report/benchmarks/recorded.json
+            if [[ -f $marker ]]; then
+              if ! generation=$(jq -er '.generation // "0" | tostring' "$marker" 2>/dev/null); then
+                failed="the benchmarks/recorded.json of run $run is malformed"
+                generation=''
+                break
+              fi
+            elif [[ $event == push ]]; then
+              generation=0
+            else
+              continue
+            fi
+            history=$report/benchmarks/history.json found=$run
+            break
+          done <<< "$runs"
+          mkdir -p .cache/benchmarks
+          if [[ -n $found && $generation == 0 && -f .cache/benchmarks/history.json ]]; then
+            exit 0
+          elif [[ -n $found ]]; then
+            cp "$history" .cache/benchmarks/history.json
+            echo "::notice title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be): it judges against the history of run $found, the newest recording run on $BASE (generation $generation)."
+            exit 0
+          fi
+          # The lookup failed: the restored history may well be current, so it is kept (never
+          # deleted on a failed lookup), but nothing is judged against a generation unknown.
+          [[ -f .cache/benchmarks/history.json ]] || exit 0
+          touch .cache/benchmarks/generation-unknown
+          [[ -n $failed ]] || failed="no recording run's report on $BASE could be read"
+          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and the history's generation is unknown ($failed): nothing is judged and every benchmark is no-baseline."
+          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and the generation of the history is unknown (%s).\n\n' "$failed" >> "$GITHUB_STEP_SUMMARY"
+
+      # A dispatch accepting keys drops only their values recorded before it was created (the
+      # same time for every attempt of the run): a re-run of it, days later, keeps the values
+      # pushes recorded at the new level since. A time that cannot be read fails the shard
+      # rather than drop those too.
+      - name: Say when the run accepting benchmark keys was created
+        if: contains(matrix.lanes, 'plurality') && env.STEP_ROBOT_BENCHMARK_ACCEPT != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at) && [[ -n $created ]]; then
+              echo "STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE=$created" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
+          done
+          echo "::error title=Benchmarks::Reading when this run was created failed three times: which recorded values of the accepted keys to drop is unknown, so none is dropped and the shard fails. Re-run it."
+          exit 1
+
+      - name: Run the ${{ matrix.shard }} shard
+        env:
+          LANES: ${{ matrix.lanes }}
+          PATHS: ${{ matrix.paths }}
+          INCLUDE: ${{ inputs.include }}
+          EXCLUDE: ${{ inputs.exclude }}
+          TEST: ${{ inputs.test }}
+          # The Explorer records the commit under test: a pull request's head, as the history
+          # does, not the merge commit the checkout holds.
+          STEP_E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          RESET_HISTORY: ${{ inputs.reset_benchmark_history && 'true' || 'false' }}
+          # The workflow provides every tool: a benchmark case whose stack has no CPU samples to
+          # say whether it went idle fails instead of calibrating anyway.
+          STEP_E2E_REQUIRE_TOOLS: "1"
+        run: |
+          args=(--lanes "$LANES" --skip-build --load-images "$STEP_E2E_IMAGES_DIR")
+          if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
+          if [[ -n $INCLUDE ]]; then args+=(--include "$INCLUDE"); fi
+          if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
+          if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
+          if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
+          if [[ -f .cache/benchmarks/generation-unknown ]]; then
+            : # Said by the generation check above: nothing is judged.
+          elif [[ -f .cache/benchmarks/history.json ]]; then
+            export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
+          elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
+            echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
+          elif [[ ,$LANES, == *,plurality,* ]]; then
+            # An expired or evicted cache would otherwise judge nothing without a word. On a
+            # pull request it is an error annotation on the shard's check (the check itself
+            # still passes: its author cannot restore the history), and the job summary says so.
+            level=warning
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then level=error; fi
+            echo "::$level title=Benchmarks::No history: nothing judged. Neither the benchmarks' cache nor a recent push's report held recorded runs, so every benchmark is no-baseline. To restore it, push to the base branch or re-run its newest push (see \"Benchmarks\" in the battery's run guide)."
+            printf '### Benchmarks: no history, nothing judged\n\nNeither the cache nor a recent push report held recorded runs.\n\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          scripts/e2e/run-battery.sh "${args[@]}"
+
+      # Every push to the base branch that reached a benchmark adds the values that passed
+      # to the recorded runs. A value judged slower or worse never joins them: the baseline
+      # does not move towards a regression, which fails every later push and pull request
+      # until a dispatch accepts it (accept_benchmark_keys for its keys, reset_benchmark_history
+      # for every one). Values the runner's noise
+      # left unjudged, those of a case that failed (a refused cast, an OOM kill, a missing
+      # value, a busy calibration), and a commit the history already holds (a re-run
+      # attempt) are never recorded. benchmarks/recorded.json marks the report of a run
+      # that recorded, for the restore from a report above.
+      - name: Keep this run among the benchmarks' recorded runs
+        id: benchmark-history
+        if: ${{ !cancelled() && env.STEP_ROBOT_BENCHMARK_RECORD == 'true' && contains(matrix.lanes, 'plurality') }}
+        run: |
+          history="$STEP_E2E_OUTPUT_DIR/benchmarks/history.json"
+          if [[ -f $history ]]; then
+            mkdir -p .cache/benchmarks
+            cp "$history" .cache/benchmarks/history.json
+            jq -n --argjson run "$GITHUB_RUN_ID" --arg event "$GITHUB_EVENT_NAME" \
+              --arg generation "$BENCHMARK_GENERATION" --arg accepted "$STEP_ROBOT_BENCHMARK_ACCEPT" \
+              '{recorded: true, run: $run, event: $event, generation: $generation, accepted: $accepted}' \
+              > "$STEP_E2E_OUTPUT_DIR/benchmarks/recorded.json"
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # One key per attempt: a re-run's save would otherwise collide with the first
+      # attempt's cache and fail.
+      - name: Save the benchmarks' recorded runs
+        if: ${{ !cancelled() && steps.benchmark-history.outputs.kept == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/benchmarks/history.json
+          key: benchmarks-v1-ovcs-g${{ vars.BENCHMARK_HISTORY_GENERATION || '0' }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Record the background seed and its replay commands in the summary
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          seed_file="$STEP_E2E_OUTPUT_DIR/background-seed.json"
+          if [[ -f $seed_file ]]; then
+            {
+              echo "### $SHARD: background seed"
+              echo '```json'
+              cat "$seed_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect reports without credentials
+        id: collect
+        if: always()
+        run: |
+          results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
+          mkdir -p "$upload"
+          # Only these files are published: Robot outputs, Explorer data, evidence and
+          # screenshots, the coverage report, the benchmarks, the background seed and the
+          # service status.
+          # Each find runs only on a directory that exists: a shard that failed before its
+          # lanes ran has no robot/, and its diagnostics (services, teardown, bootstrap and
+          # benchmarks) must still be uploaded.
+          (
+            cd "$results"
+            for directory in robot coverage; do
+              if [[ -d $directory ]]; then
+                find "$directory" -type f \( -name output.xml -o -name '*.png' -o -name 'coverage.md' \
+                  -o -name 'coverage.json' -o -name explorer.json \)
+              fi
+            done
+            # Evidence of failed tests and of one test per story: the Explorer's downloads and
+            # portal views. The scanner below also reads inside its archives and databases.
+            if [[ -d robot ]]; then find robot -type f -path 'robot/*/evidence/s*/*'; fi
+            # The benchmarks (run.json, history.json, summary.md, the memory samples)
+            # and the generated elections tests failed on, which the Explorer shows.
+            if [[ -d benchmarks ]]; then find benchmarks -type f \( -name '*.json' -o -name '*.md' -o -name '*.tsv' \); fi
+            if [[ -d random-election ]]; then find random-election -maxdepth 1 -type f -name '*.json'; fi
+            for file in bootstrap.json background-seed.json services.txt battery-down.log; do
+              if [[ -f $file ]]; then echo "$file"; fi
+            done
+          ) | while IFS= read -r file; do
+            mkdir -p "$upload/$(dirname "$file")"
+            cp "$results/$file" "$upload/$file"
+          done
+          "$STEP_E2E_STEP_ROBOT" scan-artifacts --redact-diagnostics "$upload"
+
+      # The driver writes the run's benchmarks as a Markdown table beside run.json; the step
+      # summary shows the copy the scan above passed, never the unscanned original.
+      - name: Report the benchmarks
+        if: always() && contains(matrix.lanes, 'plurality') && steps.collect.outcome == 'success'
+        run: |
+          summary="$RUNNER_TEMP/robot-upload/benchmarks/summary.md"
+          if [[ -f $summary ]]; then
+            {
+              echo "### Benchmarks"
+              cat "$summary"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Benchmarks: no summary was written" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # A pull request's busy calibrations only warn (STEP_ROBOT_BENCHMARK_BUSY=warn): the
+          # summary above lists them, and each is a warning annotation on the shard's check. A
+          # case such a calibration left nothing to judge fails, and is an error annotation.
+          run="$RUNNER_TEMP/robot-upload/benchmarks/run.json"
+          if [[ -f $run ]]; then
+            jq -r '.cases[]? | .case as $case | (.warnings // [])[] | "\($case): \(.)"' "$run" |
+              while IFS= read -r warning; do
+                warning=${warning//'%'/'%25'}
+                echo "::warning title=Benchmarks (warned, not failed)::$warning"
+              done
+            jq -r '.cases[]? | .case as $case | (.errors // [])[] | "\($case): \(.)"' "$run" |
+              while IFS= read -r error; do
+                error=${error//'%'/'%25'}
+                echo "::error title=Benchmarks (nothing judged)::$error"
+              done
+          fi
+
+      # A refused report is never uploaded; a scrubbed summary takes its place so the
+      # aggregate job can name the withheld shard.
+      - name: Summarize a withheld report
+        id: withheld
+        if: always() && steps.collect.outcome == 'failure'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          "$STEP_E2E_STEP_ROBOT" withheld-summary --shard "$SHARD" --results "$STEP_E2E_OUTPUT_DIR" \
+            --scanned "$RUNNER_TEMP/robot-upload" --out "$RUNNER_TEMP/robot-withheld"
+
+      - name: Upload the summary of a withheld report
+        if: always() && steps.withheld.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/robot-withheld/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Robot logs, screenshots and service status
+        if: always() && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/robot-upload/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build the actual Voting Portal ballot preview
+        id: explorer-ballot
+        if: ${{ !cancelled() && matrix.shard == 'browser-portal-voter' && steps.collect.outcome == 'success' }}
+        run: |
+          input="$RUNNER_TEMP/explorer-ballot-case"
+          output="$RUNNER_TEMP/explorer-ballot-report"
+          "$STEP_E2E_BIN_DIR/step-record-pc08" \
+            "$RUNNER_TEMP/robot-upload/robot/browser" "$input" "$(git rev-parse HEAD)"
+          if [[ ! -f "$input/run.json" ]]; then
+            printf '### Voting Portal ballot preview\n\nNo verified PC-08 capture was available.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node packages/election-test-explorer/index.mjs export "$input" "$output"
+          node packages/election-test-explorer/summary.mjs "$input" > "$output/summary.md"
+          "$STEP_E2E_STEP_ROBOT" scan-artifacts "$output"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload actual ballot preview
+        id: upload-explorer-ballot
+        if: ${{ !cancelled() && steps.explorer-ballot.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-ballot-ovcs
+          path: ${{ runner.temp }}/explorer-ballot-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Link the actual ballot preview
+        if: ${{ !cancelled() && steps.upload-explorer-ballot.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload-explorer-ballot.outputs.artifact-url }}
+        run: |
+          printf '[Download the Voting Portal ballot preview](%s). Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  # The portal screens the Explorer frames to show a test's ballot, event and tally,
+  # built with the portals' own code. The coverage job requires them.
+  embeds:
+    # A push runs only the plurality shard, and builds no Explorer.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-frontend
+      - name: Build the Explorer's voter and admin embeds
+        run: scripts/e2e/build-explorer-embeds.sh "$RUNNER_TEMP/embeds"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-embeds
+          path: ${{ runner.temp }}/embeds/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    needs: [tools, plan, checks, build, battery, embeds]
+    # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
+    # fail this required check instead of skipping it (a skipped check passes). A push
+    # runs only the plurality shard and is no pull request's check, so it skips it.
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Every shard the plan job selected, with its lanes (name=lanes): the matrix above.
+      ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}
+      FULL: ${{ needs.plan.outputs.full }}
+    steps:
+      # Check out the reporting scripts before a failed shard turns the job red.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Require the tools, the plan, the checks, the build, every shard and the embeds to have succeeded
+        if: always()
+        env:
+          RESULTS: tools=${{ needs.tools.result }} plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }} embeds=${{ needs.embeds.result }}
+        run: |
+          status=0
+          for entry in $RESULTS; do
+            if [[ ${entry#*=} != success ]]; then echo "::error::${entry%%=*} ended with: ${entry#*=}"; status=1; fi
+          done
+          exit "$status"
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        if: always()
+        with:
+          # Shard reports only, never the binaries or the image archives.
+          pattern: robot-election-shard-*
+          path: ${{ runner.temp }}/shards
+
+      # step-robot runs the selection, coverage and publication checks below.
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        if: always()
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
+
+      - name: Make step-robot runnable
+        if: always()
+        run: chmod +x "$RUNNER_TEMP/step-robot/step-robot"
+
+      - name: Require a report from every planned shard, at least one case, and the 1,000 voters
+        if: always()
+        run: |
+          shards="$RUNNER_TEMP/shards" missing=() outputs=() plurality=()
+          for entry in $ROBOT_SHARDS; do
+            name=${entry%%=*}
+            directory="$shards/robot-election-shard-$name"
+            if [[ ! -d $directory ]]; then missing+=("$name"); continue; fi
+            while IFS= read -r output; do
+              outputs+=("$output")
+              if [[ $output == */robot/plurality/output.xml ]]; then plurality+=("$output"); fi
+            done <<< "$(find "$directory/robot" -name output.xml 2> /dev/null)"
+          done
+          if ((${#missing[@]})); then
+            echo "::error::No report from planned shard(s): ${missing[*]}"
+            exit 1
+          fi
+          withheld=$(find "$shards" -name withheld.json)
+          if [[ -z $withheld ]]; then
+            "$RUNNER_TEMP/step-robot/step-robot" select --require --lanes "planned shards" ${outputs[@]+"${outputs[@]}"}
+          fi
+          if [[ " $ROBOT_SHARDS " == *" plurality=plurality "* && $withheld != *plurality* ]]; then
+            "$RUNNER_TEMP/step-robot/step-robot" select --require --lanes plurality --electorate 1000 \
+              ${plurality[@]+"${plurality[@]}"}
+          fi
+
+      - name: Require every reviewed configuration row to be accounted for
+        if: always()
+        run: |
+          shards=()
+          for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
+          # A focused dispatch reports coverage; a full run (every pull request) is strict.
+          mode=(--report-only)
+          if [[ $FULL == true ]]; then mode=(--strict --require-integration --require-lanes core,stack,browser); fi
+          "$RUNNER_TEMP/step-robot/step-robot" coverage "${mode[@]}" \
+            --browser-set "$BROWSER_SET" --shards-dir "$RUNNER_TEMP/shards" \
+            --shard-prefix robot-election-shard- "${shards[@]}" --report-dir "$RUNNER_TEMP/coverage/coverage"
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        if: always() && needs.embeds.result == 'success'
+        with:
+          name: election-test-explorer-embeds
+          path: ${{ runner.temp }}/embeds
+
+      # The Explorer's history of full runs, for each test's pass rate, duration trend and
+      # flakiness: every run reads the newest; a full schedule or dispatch run of the base branch
+      # saves it (GitHub schedules only the default branch's copy, so on this branch a dispatch).
+      # Each attempt of a run is recorded and saved under its own key, so a re-run that passes
+      # where the first attempt failed shows the test flaky.
+      - name: Restore the Explorer's history of full runs
+        if: always()
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: explorer-history-ovcs-
+
+      - name: Build the Election Test Explorer for every shard
+        id: explorer
+        if: always()
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          report="$RUNNER_TEMP/election-test-explorer" embeds=()
+          if [[ -f $RUNNER_TEMP/embeds/admin/embed.html && -f $RUNNER_TEMP/embeds/voter/embed.html ]]; then
+            embeds=(--embeds "$RUNNER_TEMP/embeds")
+          else
+            echo "::warning::No portal embeds: the Explorer shows portal views as tables"
+          fi
+          if ! find "$RUNNER_TEMP/shards" -name explorer.json -print -quit 2> /dev/null | grep -q .; then
+            printf '### Election Test Explorer\n\nNo shard recorded Explorer data.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The run's combined coverage, and this full run added to the recorded ones.
+          extra=()
+          if [[ -f $RUNNER_TEMP/coverage/coverage/row-states.json ]]; then extra+=(--coverage "$RUNNER_TEMP/coverage/coverage"); fi
+          history=.cache/explorer-history/history.json
+          if [[ $FULL == true ]]; then
+            # A restored history that cannot be read is left as it is and not saved over.
+            if node packages/election-test-explorer/index.mjs history "$RUNNER_TEMP/shards" "$history" \
+              --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --commit "$COMMIT"; then
+              echo "history=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::This run could not be added to the Explorer's history"
+              printf '### Election Test Explorer history\n\nThis run was not added to the recorded runs, and the history is not saved: see the warning above.\n\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [[ -f $history ]]; then extra+=(--history "$history"); fi
+          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"} \
+            ${extra[@]+"${extra[@]}"}
+          node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
+          # The embeds are the portals' own code, built from this commit by the embeds job, not
+          # results: their bundled libraries hold strings the scanner takes for secrets (a PEM
+          # header check, the electoral log's database name). Every other file is scanned.
+          if [[ -d $report/embeds ]]; then mv "$report/embeds" "$RUNNER_TEMP/explorer-embeds"; fi
+          "$RUNNER_TEMP/step-robot/step-robot" scan-artifacts "$report"
+          if [[ -d $RUNNER_TEMP/explorer-embeds ]]; then mv "$RUNNER_TEMP/explorer-embeds" "$report/embeds"; fi
+          cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the Explorer's history of full runs
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/ovcs' && steps.explorer.outputs.history == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload the Election Test Explorer
+        id: explorer-upload
+        if: always() && steps.explorer.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-battery-ovcs
+          path: ${{ runner.temp }}/election-test-explorer/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Link the Election Test Explorer
+        if: always() && steps.explorer-upload.outcome == 'success'
+        env:
+          ARTIFACT_URL: ${{ steps.explorer-upload.outputs.artifact-url }}
+        run: |
+          printf '### [Download the Election Test Explorer](%s)\n\nExtract it and open index.html, or from this checkout with a signed-in GitHub CLI:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n\nCompare it with another run (status changes, new and removed tests, durations over 20%%):\n\n```sh\nnode packages/election-test-explorer/index.mjs diff OTHER_RUN_ID %s\n```\n' \
+            "$ARTIFACT_URL" "$GITHUB_RUN_ID" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the coverage report holds no credentials
+        id: coverage-scan
+        if: always()
+        run: |
+          "$RUNNER_TEMP/step-robot/step-robot" scan-artifacts "$RUNNER_TEMP/coverage"
+
+      - name: Upload the coverage report
+        if: always() && steps.coverage-scan.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-coverage
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: error
+          retention-days: 30

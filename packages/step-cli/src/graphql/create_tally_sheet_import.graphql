@@ -1,5 +1,5 @@
 mutation CreateTallySheetImport(
-    $election_event_id: String!
+    $election_event_id: uuid!
     $document_id: String!
     $sha256: String
     $source_format: String!

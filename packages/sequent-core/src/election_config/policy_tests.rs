@@ -33,6 +33,7 @@ const INVALID_VOTE: &[&str] = &[
     "warn",
     "warn-invalid-implicit-and-explicit",
     "not-allowed",
+    "allowed-with-exclusive-explicit",
 ];
 const DUPLICATED_RANK: &[&str] =
     &["allowed-warn-and-dialog", "not-allowed-warn-and-dialog"];

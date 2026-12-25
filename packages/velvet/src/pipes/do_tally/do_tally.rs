@@ -2,14 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::lot::{Lot, LotBook, LotSeed, LotSeedRecord, LotTie, LOT_ALGORITHM, OUTPUT_LOT_FILE};
 use super::tally;
+use super::tie_break::{self, TieBreak};
 use crate::pipes::{
     decode_ballots::OUTPUT_DECODED_BALLOTS_FILE,
     do_tally::counting_algorithm::utils::{
         get_area_tally_operation, get_area_weight, get_contest_tally_operation,
     },
     error::{Error, Result},
-    pipe_inputs::{PipeInputs, PREFIX_TALLY_SHEET},
+    pipe_inputs::{PipeInputs, PREFIX_CONTEST, PREFIX_ELECTION, PREFIX_TALLY_SHEET},
+    pipe_name::PipeName,
     pipe_name::PipeNameOutputDir,
     Pipe,
 };
@@ -58,11 +61,98 @@ pub struct DoTally {
     pub pipe_inputs: PipeInputs,
 }
 
+/// The do-tally pipe's configuration.
+#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+pub struct PipeConfigDoTally {
+    /// The seed every lot of the tally is drawn from, 64 hexadecimal digits
+    /// (`lot.rs`). Give the seed a tally recorded (`velvet-do-tally/lot.json`)
+    /// to redo its draws. Without it velvet takes a seed from the operating
+    /// system's CSPRNG when the tally runs.
+    #[serde(default)]
+    pub lot_seed: Option<LotSeed>,
+    /// Ties earlier tallies of the election settled by lot (the `ties` of
+    /// their `lot.json`, `lot.rs`): the same tie keeps the candidates drawn
+    /// then, and every other tie is drawn from this tally's seed. Give a
+    /// tally's recorded `carried_ties` with its seed to replay it.
+    #[serde(default)]
+    pub carried_ties: Vec<LotTie>,
+}
+
 impl DoTally {
     #[instrument(skip_all, name = "DoTally::new")]
     pub fn new(pipe_inputs: PipeInputs) -> Self {
         Self { pipe_inputs }
     }
+
+    /// The pipe's configuration; none (or null) is the default.
+    pub fn get_config(&self) -> Result<PipeConfigDoTally> {
+        let value = self
+            .pipe_inputs
+            .stage
+            .pipe_config(Some(PipeName::DoTally))
+            .and_then(|pipe_config| pipe_config.config)
+            .filter(|value| !value.is_null());
+        Ok(value
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    /// The tally's lots: its seed and where it came from (the configuration,
+    /// or else the operating system now) and the ties it carries, checked.
+    pub fn lot_book(&self) -> Result<(LotSeedRecord, Arc<LotBook>)> {
+        let config = self.get_config()?;
+        let (seed, source) = match config.lot_seed {
+            Some(seed) => (seed, "config"),
+            None => (LotSeed::from_os().map_err(Error::UnexpectedError)?, "os"),
+        };
+        let book = LotBook::new(seed, config.carried_ties).map_err(Error::UnexpectedError)?;
+        let record = LotSeedRecord {
+            algorithm: LOT_ALGORITHM.to_string(),
+            seed,
+            source: source.to_string(),
+            carried_ties: book.carried().to_vec(),
+            ties: Vec::new(),
+        };
+        Ok((record, Arc::new(book)))
+    }
+}
+
+/// The lot scope of a contest's results: the path of the contest's folder
+/// under the do-tally output, from the election on.
+fn lot_scope(election_id: &Uuid, contest_id: &Uuid) -> String {
+    format!("{PREFIX_ELECTION}{election_id}/{PREFIX_CONTEST}{contest_id}")
+}
+
+/// The result the folder `folder` of the do-tally output `output_dir` holds,
+/// as lots record it (`LotRecord::result`): the folder's path in the output.
+fn result_name(output_dir: &Path, folder: &Path) -> String {
+    folder
+        .strip_prefix(output_dir)
+        .unwrap_or(folder)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The lots of the result in `folder` of the do-tally output `output_dir`,
+/// in the contest's `scope`.
+fn result_lot(book: &Arc<LotBook>, scope: &str, output_dir: &Path, folder: &Path) -> Lot {
+    book.stream(scope, result_name(output_dir, folder))
+}
+
+/// Settles a tie for the last seats of `result`, written to `folder` of the
+/// do-tally output `output_dir`, by the contest's policy, drawing any lot
+/// from `book` (`tie_break::decide`).
+fn decide_seats(
+    result: &mut ContestResult,
+    book: &Arc<LotBook>,
+    scope: &str,
+    output_dir: &Path,
+    folder: &Path,
+) {
+    tie_break::decide(result, &mut result_lot(book, scope, output_dir, folder));
 }
 
 #[instrument]
@@ -117,6 +207,9 @@ impl DoTally {
         &self,
         tally_sheet_results: &Vec<(ContestResult, TallySheet)>,
         base_file_path: &PathBuf,
+        book: &Arc<LotBook>,
+        scope: &str,
+        output_dir: &Path,
     ) -> Result<()> {
         let base_breakdown_path = base_file_path.join(OUTPUT_BREAKDOWNS_FOLDER);
         let mut breakdown_map: HashMap<VotingChannel, ContestResult> = HashMap::new();
@@ -133,8 +226,15 @@ impl DoTally {
             }
         }
 
-        for (channel, contest_result) in breakdown_map {
+        for (channel, mut contest_result) in breakdown_map {
             let breakdown_folder_path = base_breakdown_path.join(&channel.to_string());
+            decide_seats(
+                &mut contest_result,
+                book,
+                scope,
+                output_dir,
+                &breakdown_folder_path,
+            );
             fs::create_dir_all(&breakdown_folder_path)?;
             let breakdown_file_path = breakdown_folder_path.join(OUTPUT_CONTEST_RESULT_FILE);
             debug!("breakdown_file_path: {}", breakdown_file_path.display());
@@ -289,6 +389,13 @@ impl Pipe for DoTally {
             .join(PipeNameOutputDir::DoTally.as_ref());
         let tally_sheets_dir_base = self.pipe_inputs.root_path_tally_sheets.clone();
 
+        // Every lot of the tally is drawn from this seed, recorded before
+        // anything is counted.
+        let (mut lot_record, book) = self.lot_book()?;
+        fs::create_dir_all(&output_dir_base)?;
+        let lot_file = fs::File::create(output_dir_base.join(OUTPUT_LOT_FILE))?;
+        serde_json::to_writer_pretty(lot_file, &lot_record)?;
+
         for election_input in &self.pipe_inputs.election_list {
             // Parallelize the processing of each contest
             election_input
@@ -304,6 +411,9 @@ impl Pipe for DoTally {
                     let contest_id_for_contest = contest_input.id.clone();
                     let contest_object = contest_input.contest.clone();
                     let contest_op = get_contest_tally_operation(&contest_object);
+                    // Every lot of the contest's results is drawn in its scope.
+                    let contest_scope =
+                        lot_scope(&election_id_for_contest, &contest_id_for_contest);
 
                     // --- Start of logic for a single contest ---
                     let _areas_info: Vec<TreeNodeArea> = contest_input // Renamed, original `areas` was unused after info
@@ -453,6 +563,12 @@ impl Pipe for DoTally {
                                     auditable_votes_size,
                                     vec![],
                                     vec![],
+                                    Some(result_lot(
+                                        &book,
+                                        &contest_scope,
+                                        &output_dir,
+                                        &base_aggregate_path,
+                                    )),
                                 )
                                 .map_err(|e| Error::UnexpectedError(e.to_string()))?;
                                 let mut aggregate_result: ContestResult = counting_algorithm
@@ -515,6 +631,13 @@ impl Pipe for DoTally {
                                     );
                                 }
                                 validate_votes_by_channel(&aggregate_result)?;
+                                decide_seats(
+                                    &mut aggregate_result,
+                                    &book,
+                                    &contest_scope,
+                                    &output_dir,
+                                    &base_aggregate_path,
+                                );
 
                                 let file_path =
                                     base_aggregate_path.join(OUTPUT_CONTEST_RESULT_FILE);
@@ -535,6 +658,12 @@ impl Pipe for DoTally {
                                 area_input.auditable_votes,
                                 vec![],
                                 vec![],
+                                Some(result_lot(
+                                    &book,
+                                    &contest_scope,
+                                    &output_dir,
+                                    &base_output_path,
+                                )),
                             )
                             .map_err(|e| Error::UnexpectedError(e.to_string()))?;
                             let mut area_tally_results = counting_algorithm_area
@@ -583,9 +712,17 @@ impl Pipe for DoTally {
                                     .join(OUTPUT_CONTEST_RESULT_FILE);
                                 let contest_result_file_sheet =
                                     fs::File::create(&output_tally_sheets_file_path)?;
+                                let mut contest_result_sheet = contest_result_sheet.clone();
+                                decide_seats(
+                                    &mut contest_result_sheet,
+                                    &book,
+                                    &contest_scope,
+                                    &output_dir,
+                                    &output_tally_sheets_folder_path,
+                                );
                                 serde_json::to_writer_pretty(
                                     contest_result_file_sheet,
-                                    contest_result_sheet,
+                                    &contest_result_sheet,
                                 )?;
                             }
 
@@ -609,6 +746,13 @@ impl Pipe for DoTally {
                                 );
                             }
                             validate_votes_by_channel(&area_result_with_tally_sheets)?;
+                            decide_seats(
+                                &mut area_result_with_tally_sheets,
+                                &book,
+                                &contest_scope,
+                                &output_dir,
+                                &base_output_path,
+                            );
 
                             fs::create_dir_all(&base_output_path)?;
                             let file_path_area = base_output_path.join(OUTPUT_CONTEST_RESULT_FILE);
@@ -669,6 +813,9 @@ impl Pipe for DoTally {
                     self.save_tally_sheets_breakdown(
                         &tally_sheet_results_for_contest,
                         &contest_output_dir_path,
+                        &book,
+                        &contest_scope,
+                        &output_dir,
                     )?;
 
                     let final_only_sheet_results: Vec<ContestResult> =
@@ -702,6 +849,12 @@ impl Pipe for DoTally {
                         sum_auditable_votes,
                         final_only_sheet_results,
                         area_tally_results_for_contest,
+                        Some(result_lot(
+                            &book,
+                            &contest_scope,
+                            &output_dir,
+                            &contest_output_dir_path,
+                        )),
                     )
                     .map_err(|e| Error::UnexpectedError(e.to_string()))?;
                     let mut final_res = final_counting_algorithm
@@ -709,6 +862,13 @@ impl Pipe for DoTally {
                         .map_err(|e| Error::UnexpectedError(e.to_string()))?;
                     set_votes_by_channel(&mut final_res, final_channel_counts);
                     validate_votes_by_channel(&final_res)?;
+                    decide_seats(
+                        &mut final_res,
+                        &book,
+                        &contest_scope,
+                        &output_dir,
+                        &contest_output_dir_path,
+                    );
 
                     let final_contest_result_file_path =
                         contest_output_dir_path.join(OUTPUT_CONTEST_RESULT_FILE);
@@ -719,6 +879,10 @@ impl Pipe for DoTally {
                 })
                 .collect::<Result<Vec<()>, Error>>()?; // Collect results from parallel contest processing
         }
+        // Every tie settled by lot, for a later tally to carry.
+        lot_record.ties = book.settled();
+        let lot_file = fs::File::create(output_dir_base.join(OUTPUT_LOT_FILE))?;
+        serde_json::to_writer_pretty(lot_file, &lot_record)?;
         Ok(())
     }
 }
@@ -917,6 +1081,12 @@ pub struct ContestResult {
     pub candidate_result: Vec<CandidateResult>,
     pub extended_metrics: Option<ExtendedMetricsContest>,
     pub process_results: Option<Value>, // The results from the counting algorithm process
+    /// How a tie for the last seats of a count was settled, or that it
+    /// waits for an external procedure (`tie_break.rs`). None without such a
+    /// tie, and for results with instant-runoff rounds, whose
+    /// `process_results` record their own ties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie_break: Option<TieBreak>,
 }
 
 impl ContestResult {
@@ -1028,6 +1198,8 @@ impl ContestResult {
     #[instrument(skip_all)]
     pub fn aggregate(&self, other: &ContestResult, add_census: bool) -> Result<ContestResult> {
         let mut aggregate = self.clone();
+        // A tie break settles the counts it was decided on, not their sum.
+        aggregate.tie_break = None;
         if add_census {
             aggregate.census = checked_count_sum([aggregate.census, other.census], "census")?;
         }
