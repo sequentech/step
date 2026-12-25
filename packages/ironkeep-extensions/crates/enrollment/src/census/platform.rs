@@ -8,9 +8,9 @@ use ik_core::{App, Realm};
 use ik_model::Map;
 use ironkeep::{ik_core, ik_model};
 use sequent_common::{
+    realm_name::{EventRealm, tenant_of},
     remote::{Answer, Failure, exchange},
     service::{Account, NoToken, ServiceTokens},
-    tenant,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -128,10 +128,10 @@ pub(super) static PLATFORM: LazyLock<Platform> = LazyLock::new(|| {
 impl Platform {
     /// Hands an application in. The answer is the decision.
     pub async fn verify(&self, app: &App, realm: &Realm, application: Application<'_>) -> Result<Decision, Trouble> {
-        let tenant = tenant::tenant_id(&realm.name).ok_or(Trouble::NoTenant)?;
+        let (tenant, event) = ids(&realm.name).ok_or(Trouble::NoTenant)?;
         let body = json!({
             "tenant_id": tenant,
-            "election_event_id": tenant::election_event_id(&realm.name),
+            "election_event_id": event,
             "area_id": NOTHING,
             "applicant_id": NOTHING,
             "applicant_data": application.applicant,
@@ -149,12 +149,12 @@ impl Platform {
     /// Says that an application that was accepted is rejected after all, since somebody else has the address.
     pub async fn reject_email_in_use(&self, app: &App, realm: &Realm, session: &str, late: &LateRejection) -> Recorded {
         let application = late.application.as_deref().filter(|id| !id.trim().is_empty());
-        let Some((application, tenant)) = application.zip(tenant::tenant_id(&realm.name)) else {
+        let Some((application, (tenant, event))) = application.zip(ids(&realm.name)) else {
             return Recorded::Failed;
         };
         let body = json!({
             "tenant_id": tenant,
-            "election_event_id": tenant::election_event_id(&realm.name),
+            "election_event_id": event,
             "application_id": application,
             "session_id": session,
             "user_id": late.user,
@@ -170,7 +170,7 @@ impl Platform {
 
     async fn post(&self, app: &App, tenant: &str, path: &str, body: &Value) -> Result<Answer, Trouble> {
         let address = self.address.as_deref().ok_or(Trouble::NoAddress)?;
-        let token = self.tokens.token(app, &tenant::tenant_realm(tenant)).await?;
+        let token = self.tokens.token(app, &format!("tenant-{tenant}")).await?;
         let request = app
             .http
             .post(format!("http://{address}{path}"))
@@ -179,6 +179,14 @@ impl Platform {
             .header("content-type", "application/json")
             .body(body.to_string());
         Ok(exchange(request, LARGEST).await?)
+    }
+}
+
+/// The tenant of a realm, and its election event if it is the realm of one.
+fn ids(realm: &str) -> Option<(&str, Option<&str>)> {
+    match EventRealm::parse(realm) {
+        Some(EventRealm { tenant, event }) => Some((tenant, Some(event))),
+        None => Some((tenant_of(realm)?, None)),
     }
 }
 

@@ -10,7 +10,7 @@ use super::{
     typed,
 };
 use ironkeep::{ik_core::event::EventKind, ik_login::Turn, ik_model::Map, ik_store::UserRow};
-use sequent_common::tenant::{PortalPage, portal_url};
+use sequent_common::portal::{PortalPage, portal_url};
 use sequent_messaging::{
     Courier, Notice, NoticeTo, Ours, Post, mail::Confirmation, notice::MOBILE, post::record, voter::first,
 };
