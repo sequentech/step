@@ -4,6 +4,8 @@
 
 //! People log in with codes that they get in messages.
 
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
+
 mod actions;
 mod step;
 mod support;
