@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -552,22 +553,42 @@ def certificate(issuer, subject):
     """A certificate for the voter, signed by an authority of that name."""
     with tempfile.TemporaryDirectory() as box:
         run = lambda *line: subprocess.run(["openssl", *line], cwd=box, check=True, capture_output=True)
+        with open(f"{box}/v.ext", "w") as told:
+            told.write("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n")
         run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", f"/CN={issuer}")
         run("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "v.key", "-out", "v.csr", "-subj", subject)
-        run("x509", "-req", "-in", "v.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-out", "v.pem")
+        run("x509", "-req", "-in", "v.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", "v.ext", "-out", "v.pem")
         return tuple(open(f"{box}/{name}").read() for name in ("ca.pem", "v.pem"))
 
 
 def flow_certificate_login(site, see):
-    user = voter(site, email=f"{site.unique()}@example.org")
     app = ("voting-portal-certs", "http://127.0.0.1:8090/")
-    see.page("no certificate", site.begin(site.browser(), EVENT_REALM, *app))
-    see.page("something else", site.begin(site.browser(ssl_client_cert="nonsense"), EVENT_REALM, *app))
-    for issuer in ("Nobody Known", "Sequent Dev CA"):
-        authority, own = certificate(issuer, f"/CN={user['username']}/emailAddress={user['email']}")
-        site.answer(f"/election-event/{EVENT}/certificate-authorities/pem", 200, authority, type="application/x-pem-file")
-        page = see.page(f"of {issuer}", site.begin(site.browser(ssl_client_cert=quote(own)), EVENT_REALM, *app))
-        see.add(f"text for {issuer}", bool(page.text), page.text[:200])
+    _, own = certificate("Nobody Known", "/CN=somebody")
+    for step, header in (("no certificate", {}), ("something else", {"ssl_client_cert": "nonsense"}), ("of Nobody Known", {"ssl_client_cert": quote(own)})):
+        page = see.page(step, site.begin(site.browser(**header), EVENT_REALM, *app))
+    see.add("text", bool(page.text), page.text[:200])
+
+    # Authorities are asked for once for each realm, so an event of its own has the new one
+    event = str(uuid.uuid4())
+    realm = f"{TENANT_REALM}-event-{event}"
+    site.admin.call("POST", "/admin/realms", {"realm": realm, "enabled": True})
+    try:
+        user = site.user(realm, email=f"{site.unique()}@example.org")
+        flow = site.flow(realm, "certificates", [("x509-cert-classifier", {}), ("x509-user-resolution", {
+            "x509-cert-auth.mapping-source-selection": "Match SubjectDN using regular expression",
+            "x509-cert-auth.regular-expression": "(?:CN=)([^,]*)", "x509-cert-auth.mapper-selection": "Username or Email",
+            "x509-cert-auth.timestamp-validation-enabled": "true", "x509-cert-auth.revalidate-certificate-enabled": "true",
+            "x509-cert-auth.confirmation-page-disallowed": "true"})])
+        app = site.client(realm, "e2e-certificates", flow)
+        authority, own = certificate("An Authority", f"/CN={user['username']}")
+        site.answer(f"/election-event/{event}/certificate-authorities/pem", 200, authority, type="application/x-pem-file")
+        _, foreign = certificate("An Authority", f"/CN={user['username']}")
+        for step, shown in (("of the authority", own), ("of another one with its name", foreign)):
+            page = see.page(step, site.begin(site.browser(ssl_client_cert=quote(shown)), realm, *app))
+            if page.gone:
+                see.add("token", sorted(site.tokens(realm, *app, page.query.get("code", ""))))
+    finally:
+        site.admin.call("DELETE", f"/admin/realms/{realm}")
 
 
 def flow_security_question(site, see):
