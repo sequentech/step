@@ -50,6 +50,18 @@ Authenticator	x509-user-resolution	x509-cert-auth.certificate-policy	String
 Authenticator	x509-user-resolution	x509-cert-auth.certificate-policy-mode	List	All		All|Any
 Authenticator	x509-user-resolution	cert-header-trust-policy	List	ANY_REQUEST		ANY_REQUEST|REQUIRE_PROXY_SECRET
 Authenticator	x509-user-resolution	cert-proxy-secret	Password		secret	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper				Authorized Election User Attribute	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	user.attribute	UserProfileAttributeList			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	claim.name	String		required	
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	jsonType.label	List			String|long|int|boolean|JSON
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	id.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	access.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	lightweight.claim	boolean	false		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	userinfo.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	introspection.token.claim	boolean	true		
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	multivalued	boolean			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	aggregate.attrs	boolean			
+ProtocolMapper openid-connect	authorized-elections-oidc-usermodel-attribute-mapper	use.array.attrs	boolean			
 ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper				Hasura Multivalue User Attribute	
 ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	user.attribute	UserProfileAttributeList			
 ProtocolMapper openid-connect	hasura-multivalued-oidc-usermodel-attribute-mapper	claim.name	String		required	

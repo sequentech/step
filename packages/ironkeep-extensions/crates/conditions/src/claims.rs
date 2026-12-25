@@ -4,6 +4,12 @@
 
 //! Claims in the form that Hasura reads: a list is the text of an array of Postgres, `{"a", "b"}`.
 
+mod elections;
+mod kept;
+mod platform;
+
+pub(crate) use elections::AuthorizedElections;
+
 use crate::settings::is_on;
 use ironkeep::{
     ik_core::{

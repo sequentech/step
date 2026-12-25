@@ -176,8 +176,13 @@ impl Shown {
 
 impl Browser<'_> {
     pub async fn start(&mut self, client: &str) -> Shown {
+        self.start_in("r", client).await
+    }
+
+    /// The same in a realm with another name.
+    pub async fn start_in(&mut self, realm: &str, client: &str) -> Shown {
         let query = format!("client_id={client}&response_type=code&scope=openid&redirect_uri={APP}");
-        let address = self.site.at(&format!("/realms/r/protocol/openid-connect/auth?{query}"));
+        let address = self.site.at(&format!("/realms/{realm}/protocol/openid-connect/auth?{query}"));
         self.follow(self.site.http.get(&address), &address).await
     }
 

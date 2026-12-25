@@ -132,7 +132,7 @@ Left out, and why:
 | `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | Not finished yet. |
 | `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | Not finished yet. |
 | `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | Not finished yet. |
-| `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | Not finished yet. |
+| `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/src/claims/platform.rs` | `crates/conditions/src/claims/elections.rs`, `crates/conditions/tests/api/claims.rs` |
 | `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
 | `url-truststore-provider` | Truststore | `url` | `UrlTruststoreProviderFactory` | `crates/operations/src/trust.rs` | `crates/operations/src/trust.rs` |
 | `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | Not finished yet. |

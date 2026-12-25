@@ -20,6 +20,8 @@ http.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
 # Ironkeep reads certificates with it too, but tells nothing of their policies, addresses and types of text.
@@ -32,4 +34,3 @@ ik-testkit.workspace = true
 # Makes the certificates of an authority and of those that it vouches for.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 reqwest.workspace = true
-tokio.workspace = true

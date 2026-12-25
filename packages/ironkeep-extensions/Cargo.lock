@@ -2734,6 +2734,7 @@ dependencies = [
  "sequent-common",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
  "unicode-normalization",
