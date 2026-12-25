@@ -113,7 +113,7 @@ fn phone() -> Value {
 #[tokio::test]
 async fn the_question_is_a_step() {
     let question = json!(["R", "security-question-authenticator", {"user-attribute": "phone"}]);
-    let limits = json!({"bruteForceProtected": true, "failureFactor": 30});
+    let limits = json!({"bruteForceProtected": true, "failureFactor": 30, "quickLoginCheckMilliSeconds": 0});
     let site = Site::new(&json!([password(), question]), phone(), limits).await;
     let mut browser = site.browser();
     let mut shown = browser.start("app").await;
@@ -127,7 +127,8 @@ async fn the_question_is_a_step() {
     let (realm, conn) = (site.realm().await, site.store.get().await.unwrap());
     // Whoever guesses is locked out some time.
     assert!(site.failures(&conn, &realm, &site.ada().await.id).await.unwrap().last_ip.is_some());
-    assert!(browser.answer(&shown, &[("security-answer", "3456")]).await.is_in());
+    shown = browser.answer(&shown, &[("security-answer", "3456")]).await;
+    assert!(shown.is_in(), "{shown:?}");
 }
 
 #[tokio::test]
