@@ -215,5 +215,9 @@ effect yet; the server names them when it starts:
 - `x509-user-resolution` asks nobody whether a certificate was revoked. If `crl-checking-enabled`, `crldp-checking-enabled` or
   `ocsp-checking-enabled` is on, nobody gets past the step, and the log names the setting. The dates of certificates always
   count, whatever `timestamp-validation-enabled` says.
+- Whoever wants to change how they get their codes (`message-channel-ra`, `email-otp-ra`, `mobile-otp-ra`) in an application that
+  they have logged in to before first proves again who they are, as far as the levels of the login flow go.
+- After a login with a temporary password from the page for forgotten passwords, people choose a password of their own.
+- A one-time link that is opened in another browser than the one that asked for it shows a page with the button "Continue" first.
 - [Logins with OpenID for Verifiable Presentations](../../docs/docusaurus/docs/07-developers/06-keycloak/oid4vp_testing_guide.md)
   come from somebody else's module for Keycloak, and are not here.
