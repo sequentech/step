@@ -763,3 +763,6 @@ save=Gardar
 accountInfoMessage=Administra as configuracións da túa conta e as opcións de seguridade.
 edit=Editar
 accountFooter=Desenvolvido por Sequent Tech Inc
+
+## Pages that came with Keycloak
+secretQuestionInvalid=Esta non é a resposta correcta.

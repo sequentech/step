@@ -319,3 +319,9 @@ messageOtp.pending.referenceCopied=Gekopieerd
 messageOtp.messenger.ifMessenger=Als u uw codes via Messenger ontvangt
 messageOtp.messenger.reconnect=Codes komen nu van een andere Facebook-pagina. Tik in de chat van die pagina op Aan de slag om Messenger opnieuw te koppelen. De nieuwe koppeling wordt opgeslagen zodra u de code invoert.
 messageOtp.messenger.reconnectNeedsPassword=Codes komen nu van een andere Facebook-pagina. Meld u aan met uw wachtwoord om Messenger opnieuw te koppelen.
+
+## Pages that came with Keycloak
+clientCertificate=Log in met uw certificaat
+doIgnore=Doorgaan zonder certificaat
+secretQuestionInvalid=Dit is niet het juiste antwoord.
+recaptchaFailed=We konden niet nagaan of een persoon dit heeft verstuurd. Probeer het opnieuw.

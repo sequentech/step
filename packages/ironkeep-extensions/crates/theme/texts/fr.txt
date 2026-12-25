@@ -319,3 +319,9 @@ messageOtp.pending.referenceCopied=Copié
 messageOtp.messenger.ifMessenger=Si vous recevez vos codes dans Messenger
 messageOtp.messenger.reconnect=Les codes arrivent désormais d''une autre Page Facebook. Appuyez sur Démarrer dans sa discussion pour reconnecter Messenger. La nouvelle connexion est enregistrée lorsque vous saisissez le code.
 messageOtp.messenger.reconnectNeedsPassword=Les codes arrivent désormais d''une autre Page Facebook. Connectez-vous avec votre mot de passe pour reconnecter Messenger.
+
+## Pages that came with Keycloak
+clientCertificate=Connectez-vous avec votre certificat
+doIgnore=Continuer sans l’utiliser
+secretQuestionInvalid=Ce n’est pas la bonne réponse.
+recaptchaFailed=Nous n’avons pas pu vérifier que ceci est envoyé par une personne. Réessayez.

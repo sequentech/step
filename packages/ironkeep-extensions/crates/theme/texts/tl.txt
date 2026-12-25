@@ -285,7 +285,7 @@ invalidPasswordMinDigitsMessage=Hindi wastong password: dapat naglalaman ng kahi
 invalidPasswordMinLowerCaseCharsMessage=Hindi wastong password: dapat naglalaman kahit man lang {0} maliit na titik.
 invalidPasswordMinUpperCaseCharsMessage=Hindi wastong password: dapat naglalaman kahit man lang {0} malaking titik.
 invalidPasswordMinSpecialCharsMessage=Hindi wastong password: dapat naglalaman kahit man lang {0} espesyal na karakter.
-nvalidPasswordNotUsernameMessage=Hindi wastong password: hindi dapat kapareho ng usernamee.
+invalidPasswordNotUsernameMessage=Hindi wastong password: hindi dapat kapareho ng usernamee.
 invalidPasswordNotContainsUsernameMessage=Hindi wastong password: Hindi maaaring nilalaman ang username.
 invalidPasswordNotEmailMessage=Hindi wastong password: hindi dapat kapareho ng email.
 invalidPasswordRegexPatternMessage=Hindi wastong password: hindi tumugma sa regex pattern(s).
@@ -955,7 +955,6 @@ linkExpirationFormatter.timePeriodUnit.hours={0,choice,0#hours|1#hour|1<hours}
 linkExpirationFormatter.timePeriodUnit.days={0,choice,0#days|1#day|1<days}
 emailVerificationBodyCode=Ilagay ang sumusunod na code upang patotohanan ang iyong email address.\n\n{0}\n\n.
 emailVerificationBodyCodeHtml=<p>Ilagay ang sumusunod na code upang patotohanan ang iyong email address.</p><p><b>{0}</b></p>
-Collapse=
 
 ## Account
 accountPageTitle=I-edit ang account
@@ -968,3 +967,6 @@ save=I-save
 accountInfoMessage=Pangasiwaan ang mga setting at seguridad ng iyong account.
 edit=I-edit
 accountFooter=Pinapagana ng Sequent Tech Inc
+
+## Pages that came with Keycloak
+secretQuestionInvalid=Hindi ito ang tamang sagot.

@@ -752,8 +752,6 @@ applicationsHtmlTitle=Aplikazioak
 linkedAccountsHtmlTitle=Estekatutako kontuak
 accountManagementWelcomeMessage=Ongi etorri Keycloak kontuaren kudeaketara
 accountManagementBaseThemeCannotBeUsedDirectly=Oinarrizko kontuaren gaiak kontuaren kontsolarako itzulpenak baino ez ditu. 
-Kontuaren=kontsola erakusteko, zure gaiaren gurasoa beste kontu-gai batean ezarri behar duzu, edo zure index.ftl fitxategia hornitu. 
-Mesedez,=ikusi dokumentazioa informazio gehiagorako.
 personalInfoIntroMessage=Kudeatu zure oinarrizko informazioa
 accountSecurityTitle=Kontuaren segurtasuna
 accountSecurityIntroMessage=Kontrolatu zure pasahitza eta konturako sarbidea
@@ -932,3 +930,6 @@ addTeam=Gehitu taldea zure baliabidea partekatzeko
 myPermissions=Nire baimenak
 waitingforApproval=Onarpenaren zain
 anyPermission=Edozein baimen
+
+## Pages that came with Keycloak
+secretQuestionInvalid=Hau ez da erantzun zuzena.

@@ -532,3 +532,10 @@ save=Save
 accountInfoMessage=Manage your account settings and security options.
 edit=Edit
 accountFooter=Powered by Sequent Tech Inc
+
+## Pages that came with Keycloak
+clientCertificate=Sign in with your certificate
+doIgnore=Continue without it
+secretQuestionInvalid=This is not the right answer.
+recaptchaFailed=We could not check that a person sent this. Try again.
+loginTitleHtml=@loginTitle

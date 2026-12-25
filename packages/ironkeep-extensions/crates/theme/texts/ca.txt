@@ -319,3 +319,9 @@ messageOtp.pending.referenceCopied=Copiat
 messageOtp.messenger.ifMessenger=Si rebeu els codis per Messenger
 messageOtp.messenger.reconnect=Ara els codis arriben des d''una altra pàgina de Facebook. Toqueu Comença al seu xat per tornar a connectar Messenger. La nova connexió es desa quan introduïu el codi.
 messageOtp.messenger.reconnectNeedsPassword=Ara els codis arriben des d''una altra pàgina de Facebook. Inicieu la sessió amb la vostra contrasenya per tornar a connectar Messenger.
+
+## Pages that came with Keycloak
+clientCertificate=Accedeix amb el teu certificat
+doIgnore=Continua sense fer-lo servir
+secretQuestionInvalid=Aquesta no és la resposta correcta.
+recaptchaFailed=No hem pogut comprovar que això ho envia una persona. Torna-ho a provar.

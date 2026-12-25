@@ -40,8 +40,8 @@ mod tests {
             if key.trim() != key || key.is_empty() || texts.insert(key, text).is_some() {
                 problems.push(format!("{language}: {key} is there twice, or has spaces around it"));
             }
-            // Ironkeep would take it for the name of another text.
-            if text.starts_with('@') || text.contains(['\t', '\r']) {
+            // In English, `@` names another text. Elsewhere nothing of it would be seen.
+            if (text.starts_with('@') && language != "en") || text.contains(['\t', '\r']) {
                 problems.push(format!("{language}: {key} has something in it that does not belong there"));
             }
         }
@@ -79,7 +79,12 @@ mod tests {
     }
 
     /// Left out: for this, Ironkeep says in all languages the same as for a wrong password.
-    const LEFT_OUT: [&str; 2] = ["eu: accountTemporarilyDisabledMessage", "gl: accountTemporarilyDisabledMessage"];
+    /// And a key that was written wrong, which has the right name here.
+    const LEFT_OUT: [&str; 3] = [
+        "eu: accountTemporarilyDisabledMessage",
+        "gl: accountTemporarilyDisabledMessage",
+        "tl: nvalidPasswordNotUsernameMessage",
+    ];
 
     /// As long as the modules for Keycloak are there: each of their keys is here.
     #[test]
