@@ -70,7 +70,8 @@ impl Step for Classifier {
                 }
                 return Ok(Move::Skip);
             };
-            let issuer = common_name(&certificate.issuer).unwrap_or(NONE);
+            let issuer = common_name(&certificate.issuer);
+            let issuer = issuer.as_deref().unwrap_or(NONE);
             turn.set_note(CERT_TYPE, issuer);
             turn.detail(SUBJECT, certificate.subject.as_str());
             turn.detail(ISSUER, issuer);
@@ -81,8 +82,13 @@ impl Step for Classifier {
 
 /// The first `CN` of a name. It ends at the first comma, also at one that is a part of it: the flows of realms have the
 /// names in this form.
-fn common_name(name: &str) -> Option<&str> {
-    name.split(',').find_map(|part| part.trim().strip_prefix("CN="))
+fn common_name(name: &str) -> Option<String> {
+    name.split(',').find_map(|part| match part.trim().split_once('=')? {
+        ("CN", value) => Some(value.to_owned()),
+        // What RFC 4514 would write, if it had the text.
+        ("2.5.4.3", value) => identity::text_in(value)?.replace(',', "\\,").split(',').next().map(str::to_owned),
+        _ => None,
+    })
 }
 
 /// What the check of a certificate came to.
@@ -302,10 +308,13 @@ mod tests {
             ("O=Org, CN=Some CA, C=ES", Some("Some CA")),
             ("CN=One,CN=Two", Some("One")),
             ("CN=Some\\, CA,C=ES", Some("Some\\")),
+            ("2.5.4.3=#1e08004a006f007300e9,O=Org", Some("Jos\u{e9}")),
+            ("O=Org,2.5.4.3=#140641412c204341", Some("AA\\")),
+            ("2.5.4.3=#0201ff,O=Org", None),
             ("O=Org,C=ES", None),
             ("", None),
         ] {
-            assert_eq!(common_name(name), expected, "{name}");
+            assert_eq!(common_name(name).as_deref(), expected, "{name}");
         }
     }
 

@@ -122,9 +122,18 @@ fn split(name: &str, separator: char) -> Vec<&str> {
     parts
 }
 
-/// What Java calls the attributes that names have. RFC 4514 has no words for some of them, and then our names have the id
-/// and the value in DER.
-const WORDS: [(&str, &str); 8] = [
+/// What Java calls the attributes that names have. Our names have the id and the value in DER if RFC 4514 has no word for
+/// the attribute, and also if the value is a T61String or a BMPString.
+const WORDS: [(&str, &str); 17] = [
+    ("2.5.4.3", "CN"),
+    ("2.5.4.6", "C"),
+    ("2.5.4.7", "L"),
+    ("2.5.4.8", "ST"),
+    ("2.5.4.9", "STREET"),
+    ("2.5.4.10", "O"),
+    ("2.5.4.11", "OU"),
+    ("0.9.2342.19200300.100.1.1", "UID"),
+    ("0.9.2342.19200300.100.1.25", "DC"),
     ("1.2.840.113549.1.9.1", "EMAILADDRESS"),
     ("2.5.4.4", "SURNAME"),
     ("2.5.4.5", "SERIALNUMBER"),
@@ -143,16 +152,22 @@ fn written(name: &str) -> String {
 
 fn attribute(text: &str) -> String {
     let Some((kind, value)) = text.split_once('=') else { return text.to_owned() };
-    let word = match WORDS.iter().find(|(id, _)| *id == kind) {
-        Some((_, word)) => (*word).to_owned(),
-        None if kind.starts_with(|letter: char| letter.is_ascii_digit()) => format!("OID.{kind}"),
-        None => kind.to_owned(),
-    };
-    let text = match value.strip_prefix('#') {
+    let word = word(kind);
+    let prefix = if word.starts_with(|letter: char| letter.is_ascii_digit()) { "OID." } else { "" };
+    format!("{prefix}{word}={}", text_in(value).map_or_else(|| value.to_owned(), |text| quoted(&text)))
+}
+
+/// The word for an attribute, or its id if there is none.
+fn word(kind: &str) -> &str {
+    WORDS.iter().find(|(id, _)| *id == kind).map_or(kind, |(_, word)| word)
+}
+
+/// What the value of an attribute says, unless it is no text.
+pub(super) fn text_in(value: &str) -> Option<String> {
+    match value.strip_prefix('#') {
         Some(digits) => from_hex(digits).as_deref().and_then(text_of),
         None => Some(unescaped(value)),
-    };
-    format!("{word}={}", text.map_or_else(|| value.to_owned(), |text| quoted(&text)))
+    }
 }
 
 /// The text in a value in DER, unless it is something else.
@@ -197,9 +212,10 @@ fn unescaped(value: &str) -> String {
     text
 }
 
-fn part(name: &str, attribute: &str) -> Option<String> {
-    let mut all = split(name, ',').into_iter().flat_map(|part| split(part, '+'));
-    all.find_map(|part| part.strip_prefix(attribute)?.strip_prefix('=')).map(unescaped)
+fn part(name: &str, wanted: &str) -> Option<String> {
+    let mut all =
+        split(name, ',').into_iter().flat_map(|part| split(part, '+')).filter_map(|part| part.split_once('='));
+    all.find(|(kind, _)| word(kind) == wanted).and_then(|(_, value)| text_in(value))
 }
 
 /// The first group of a pattern where it fits first in the text. A pattern without a group, or with several, is a mistake,
@@ -247,6 +263,8 @@ mod tests {
             ("Subject's Common Name", "", "O=Org,CN=Lovelace\\, Ada", Some("Lovelace, Ada")),
             ("Subject's Common Name", "", "UID=7+CN=ada,O=Org", Some("ada")),
             ("Subject's Common Name", "", "CN=ada+UID=7", Some("ada")),
+            ("Subject's Common Name", "", "UID=7+2.5.4.3=#1e08004a006f007300e9,O=Org", Some("Jos\u{e9}")),
+            (subject, usual, "2.5.4.3=#14044a6f73e9,O=Org", Some("Jos\u{e9}")),
             (subject, "SERIALNUMBER=(?:IDCES-)?([^,]*)", "CN=ada,2.5.4.5=#130a49444345532d31323334", Some("1234")),
             (subject, "GIVENNAME=([^,]*)", "2.5.4.42=#0c03416461,CN=x", Some("Ada")),
             ("Issuer's Common Name", "", "CN=ada", Some("Some CA")),
@@ -289,6 +307,7 @@ mod tests {
             ("2.5.4.46=#130131,2.5.4.43=#130141,2.5.4.44=#13024a72", "DNQ=1, INITIALS=A, GENERATION=Jr"),
             ("1.2.840.113549.1.9.1=#16056140622e63", "EMAILADDRESS=a@b.c"),
             ("2.5.4.97=#0c0378787a", "OID.2.5.4.97=xxz"),
+            ("2.5.4.3=#1e08004a006f007300e9,2.5.4.10=#14044f2c2042", r#"CN=José, O="O, B""#),
             // Neither is a text.
             ("2.5.4.5=#0201ff,2.5.4.4=#zz", "SERIALNUMBER=#0201ff, SURNAME=#zz"),
             ("", ""),

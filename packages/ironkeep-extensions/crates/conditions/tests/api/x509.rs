@@ -7,7 +7,10 @@
 use crate::support::{Browser, Site};
 use ik_testkit::set_options;
 use ironkeep::ik_crypto::{SigAlg, SigningKey, cert};
-use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, IsCa, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, DnValue, IsCa, KeyPair,
+    string::BmpString,
+};
 use serde_json::{Value, json};
 
 /// A certificate that nobody vouches for.
@@ -48,6 +51,14 @@ fn of(name: &str, number: Option<&str>) -> CertificateParams {
     if let Some(number) = number {
         params.distinguished_name.push(DnType::CustomDnType(vec![2, 5, 4, 5]), number);
     }
+    params
+}
+
+/// The same, with the name in the encoding of older authorities.
+fn in_two_bytes(name: &str) -> CertificateParams {
+    let mut params = of(name, None);
+    let name = BmpString::try_from(name).unwrap();
+    params.distinguished_name.push(DnType::CommonName, DnValue::BmpString(name));
     params
 }
 
@@ -136,6 +147,7 @@ async fn whom_an_authority_of_the_server_vouches_for_gets_in() {
         (ours.issue(of("ada", None)), by_name, true),
         (ours.issue(of("Ada Lovelace", Some("IDCES-1234"))), by_number, true),
         (ours.issue(of("Ada Lovelace", Some("IDCES-9999"))), by_number, false),
+        (ours.issue(in_two_bytes("ada")), by_name, true),
         (ours.issue(of("eve", None)), by_name, false),
         // Everybody can give an authority any name.
         (other.issue(of("ada", None)), by_name, false),
