@@ -126,7 +126,7 @@ struct Frame {
 
 impl Frame {
     fn of(shown: &Shown, name: &str) -> Self {
-        let url = shown.page["data"]["widget"]["data"][name]["url"].as_str().unwrap_or_else(|| panic!("{shown:?}"));
+        let url = shown.page["widget"]["data"][name]["url"].as_str().unwrap_or_else(|| panic!("{shown:?}"));
         let url = Url::parse(url).unwrap();
         let get = |name: &str| url.query_pairs().find(|(key, _)| key == name).unwrap().1.into_owned();
         assert_eq!(url.host_str(), Some("scanner.test"));
@@ -154,7 +154,7 @@ fn person() -> Value {
 }
 
 fn page_of(shown: &Shown) -> &str {
-    shown.page["data"]["page"].as_str().unwrap_or_else(|| panic!("{shown:?}"))
+    shown.page["kind"].as_str().unwrap_or_else(|| panic!("{shown:?}"))
 }
 
 const CAPTURE: &[(&str, &str)] = &[("action", "capture")];
@@ -289,7 +289,7 @@ async fn only_the_scanner_brings_results() {
 async fn photos_of_people_have_a_limit() {
     let scene = Scene::new(json!({"holding-photo": "REQUIRED"})).await;
     let (_, shown) = scene.begin().await;
-    let holding = &shown.page["data"]["widget"]["data"]["holding"];
+    let holding = &shown.page["widget"]["data"]["holding"];
     let url = Url::parse(&scene.site.url).unwrap().join(holding["url"].as_str().unwrap()).unwrap();
     let token = holding["token"].as_str().unwrap();
     let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[0; 64]].concat();

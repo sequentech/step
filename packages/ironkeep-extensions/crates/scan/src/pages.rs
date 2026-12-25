@@ -73,24 +73,15 @@ pub fn capture(turn: &Turn, document: Option<&str>, services: &Services, capture
         "texts": texts.patterns(|key| key.starts_with("scanovate")),
     });
     let retry = Button::new(Weight::Secondary, texts.get("scanovateStartOver", &[])).named(ACTION, RETRY);
-    let widget = json!({"element": ELEMENT, "src": SCRIPT, "data": without_none(data)});
-    own("sequent-scan-capture", texts.get("scanovateDocumentStepTitle", &[]), json!({"widget": widget}))
+    Page::new(Kind::Own("sequent-scan-capture"), texts.get("scanovateDocumentStepTitle", &[]))
         .text(texts.get("scanovateDocumentStepLead", &[&name]))
         .form(Vec::new(), with_back(turn, vec![retry]))
+        .widget(ELEMENT, SCRIPT, without_none(data))
 }
 
 /// The camera, and the file that has it: see `WIDGET.md`.
 const ELEMENT: &str = "sequent-document-capture";
 const SCRIPT: &str = "scan/web/document-capture.js";
-
-/// A page of ours. The server is about to get `Kind::Own` and `Page::widget` for the name and the element, which are in the
-/// data until then. This is the only place to change.
-fn own(kind: &str, title: impl Into<String>, mut data: Value) -> Page {
-    if let Some(data) = data.as_object_mut() {
-        data.insert("page".to_owned(), kind.into());
-    }
-    Page::new(Kind::Info, title).data(data)
-}
 
 /// Where the page sends something itself: below the host that it is from, whichever that is.
 fn address(turn: &Turn, path: &str) -> String {
@@ -148,9 +139,10 @@ pub fn confirmation(texts: &Texts, document: Option<&str>, rows: &[Kept], none: 
         button(Weight::Secondary, "scanovateConfirmRetry", RETRY),
     ];
     let dates: Vec<_> = rows.iter().filter(|row| is_date(row)).map(|row| &row.name).collect();
-    own("sequent-scan-confirmation", texts.get("scanovateConfirmTitle", &[]), json!({"dates": dates}))
+    Page::new(Kind::Own("sequent-scan-confirmation"), texts.get("scanovateConfirmTitle", &[]))
         .text(texts.get("scanovateConfirmLead", &[&name]))
         .form(fields, buttons)
+        .data(json!({"dates": dates}))
 }
 
 /// Interfaces can write these in the way of the reader.
@@ -164,7 +156,7 @@ pub fn failure(turn: &Turn, key: &str, can_retry: bool, tries: Tries, reference:
     let say = |key: &str| texts.get(key, &[]).into_owned();
     let title = if can_retry { "scanovateErrorHeading" } else { "scanovateErrorFinalHeading" };
     let data = json!({"error": key, "canRetry": can_retry, "attemptsLeft": tries.left, "reference": reference});
-    let mut page = own("sequent-scan-error", say(title), data).message(Level::Error, say(key));
+    let mut page = Page::new(Kind::Own("sequent-scan-error"), say(title)).data(data).message(Level::Error, say(key));
     if can_retry {
         let tips: Vec<String> = tips(key).iter().map(|tip| format!("- {}", say(tip))).collect();
         page = page.text(format!("{}\n{}", say("scanovateErrorTipsTitle"), tips.join("\n")));
