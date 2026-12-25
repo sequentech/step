@@ -128,6 +128,8 @@ impl Site {
     /// How many failures count for somebody.
     pub async fn failures(&self, name: &str) -> i64 {
         let user = self.user(name).await;
+        // They count after the answer.
+        self.settle_failures(&user.id).await.unwrap();
         self.database
             .number(&format!(
                 "select coalesce(sum(failures), 0)::int8 from login_failures where user_id = '{}'",

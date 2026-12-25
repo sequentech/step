@@ -101,8 +101,6 @@ async fn many_requests_at_once_get_no_more_tries() {
     let site = form_in(json!({"tupleMaxFailures": "3"}), json!({"failureFactor": 1000})).await;
     assert_eq!(all_at_once(&site, TWINS, &["wrong"; 12]).await, 0);
     for name in ["ada", "bea", "cat"] {
-        let user = site.user(name).await;
-        site.settle_failures(&user.id).await.unwrap();
         // Each comparison is a failure of everybody in question, so these are all that there were.
         assert_eq!(site.failures(name).await, 3, "{name}");
     }
@@ -114,7 +112,6 @@ async fn many_requests_at_once_get_no_more_tries() {
     let step = json!(["R", "multi-attribute-password-form", {"matchAttributes": "born", "tupleMaxFailures": "1"}]);
     let site = Site::with_step_and("browserFlow", step, &people, json!({"failureFactor": 4})).await;
     assert_eq!(all_at_once(&site, alone, &["wrong"; 12]).await, 0);
-    site.settle_failures(&site.user("dan").await.id).await.unwrap();
     assert_eq!(site.failures("dan").await, 4);
     assert_eq!(all_at_once(&site, alone, &["right"]).await, 0);
 }
