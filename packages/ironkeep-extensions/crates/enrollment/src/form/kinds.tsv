@@ -1,0 +1,17 @@
+Authenticator	redirect-to-register				Redirect to Registration	REQUIRED|DISABLED
+Authenticator	show-finish-and-restart-flow				Show Finish and Cancel Login	REQUIRED|DISABLED
+FormAction	enrollment-window-check				Sequent: Enrollment window per Post	REQUIRED|DISABLED
+FormAction	login-hint-registration-prefill				Sequent: Login hint registration prefill	REQUIRED|DISABLED
+FormAction	deferred-registration-user-creation				Deferred Registration User Profile Creation	REQUIRED|DISABLED
+FormAction	deferred-registration-user-creation	user-status	String	sequent.read-only.id-card-number-validated
+FormAction	deferred-registration-user-creation	search-attributes	String
+FormAction	deferred-registration-user-creation	unset-attributes	String
+FormAction	deferred-registration-user-creation	unique-attributes	String
+FormAction	deferred-registration-user-creation	password-required	boolean	true
+FormAction	deferred-registration-user-creation	password-expiration-user-attribute	String	sequent.read-only.expirationDate
+FormAction	deferred-registration-user-creation	hidden-profile-attributes	String	locale
+FormAction	deferred-registration-user-creation	channel-choice-policy	List	NONE		NONE|OTP_CHANNELS|OTP_CHANNELS_AND_AUTHENTICATOR_APP
+FormAction	deferred-registration-user-creation	post-election-attribute	String
+FormAction	deferred-registration-user-creation	messaging-consent-placement	List	INLINE		INLINE|BEFORE_SUBMIT
+FormAction	deferred-registration-user-creation	prefill-parameters-policy	List	IGNORE		IGNORE|ACCEPT
+FormAction	deferred-registration-user-creation	form-mode	List	REGISTRATION		REGISTRATION|LOGIN

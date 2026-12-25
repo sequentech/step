@@ -1,0 +1,129 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+sequent-accessibility {
+    display: block;
+}
+/* It stands in a line of the footer, next to the choice of the language. */
+.sequent-accessibility-button {
+    display: flex;
+    align-items: center;
+    gap: var(--ik-space-1, 0.25rem);
+    min-height: 0;
+    padding: 0;
+    border: 0;
+}
+.sequent-accessibility-button .sequent-icon {
+    width: 1.25em;
+    height: 1.25em;
+}
+.sequent-accessibility {
+    box-sizing: border-box;
+    width: min(26rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    margin: auto;
+    padding: var(--ik-space-6, 1.5rem);
+    border: 1px solid var(--ik-line, #d5d0c8);
+    border-radius: var(--ik-radius-large, 10px);
+    background: var(--ik-surface, Canvas);
+    color: var(--ik-text, CanvasText);
+}
+.sequent-accessibility::backdrop {
+    background: rgb(0 0 0 / 40%);
+}
+.sequent-accessibility h2,
+.sequent-accessibility p {
+    margin: 0;
+}
+.sequent-accessibility h2 {
+    font-size: var(--ik-text-large, 1.25rem);
+}
+.sequent-accessibility-setting {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.sequent-accessibility-setting legend {
+    padding: 0;
+    font-weight: var(--ik-weight-medium, 500);
+}
+.sequent-accessibility-setting label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    cursor: pointer;
+}
+.sequent-accessibility-setting input {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    accent-color: var(--ik-accent, #0d796a);
+}
+
+/* What the settings do. They win over the look of a realm, because people need them to read. */
+html[data-a11y-text-size="large"] {
+    font-size: 125% !important;
+}
+html[data-a11y-text-size="larger"] {
+    font-size: 150% !important;
+}
+html[data-a11y-text-size] body * {
+    overflow-wrap: anywhere !important;
+}
+
+html[data-a11y-text-spacing="wide"] body *:not(svg, svg *) {
+    line-height: 1.5 !important;
+    letter-spacing: 0.12em !important;
+    word-spacing: 0.16em !important;
+}
+html[data-a11y-text-spacing="wide"] body p {
+    margin-bottom: 2em !important;
+}
+
+html[data-a11y-motion="reduced"] *,
+html[data-a11y-motion="reduced"] *::before,
+html[data-a11y-motion="reduced"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+}
+
+/* Black on white, for the page and for what it is made of */
+html[data-a11y-contrast="high"] .ik-root {
+    color-scheme: light !important;
+    --ik-canvas: #fff !important;
+    --ik-sunken: #fff !important;
+    --ik-surface: #fff !important;
+    --ik-raised: #fff !important;
+    --ik-text: #000 !important;
+    --ik-text-muted: #000 !important;
+    --ik-text-faint: #000 !important;
+    --ik-line: #000 !important;
+    --ik-line-control: #000 !important;
+    --ik-accent: #000 !important;
+    --ik-accent-hover: #333 !important;
+    --ik-accent-pressed: #333 !important;
+    --ik-accent-text: #000 !important;
+    --ik-on-accent: #fff !important;
+    --ik-focus: #000 !important;
+    --ik-danger-text: #000 !important;
+    --ik-warning-text: #000 !important;
+    --ik-success-text: #000 !important;
+    --ik-info-text: #000 !important;
+}
+html[data-a11y-contrast="high"] body a {
+    text-decoration: underline !important;
+}
+html[data-a11y-contrast="high"] body :focus-visible {
+    outline: 3px solid #000 !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 6px #fff !important;
+}

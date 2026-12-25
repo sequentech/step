@@ -1,0 +1,41 @@
+Authenticator	message-otp-authenticator				OTP - Message via Email/SMS	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	message-otp-authenticator	code-progress-policy	List	NONE		NONE|SHOW
+Authenticator	message-otp-authenticator	neutral-response-ms	String	3000		
+Authenticator	message-otp-authenticator	one-time-link	boolean	false		
+Authenticator	message-otp-authenticator	length	String	6		
+Authenticator	message-otp-authenticator	ttl	String	300		
+Authenticator	message-otp-authenticator	senderId	String	Keycloak		
+Authenticator	message-otp-authenticator	telUserAttribute	String	sequent.read-only.mobile-number		
+Authenticator	message-otp-authenticator	deferredUserAttribute	boolean	false		
+Authenticator	message-otp-authenticator	autoCreateCredentialAttribute	boolean	false		
+Authenticator	message-otp-authenticator	otlRestoredAuthNotesAttribute	String			
+Authenticator	message-otp-authenticator	resendCoudActivationTimer	String	60		
+Authenticator	message-otp-authenticator	max-code-attempts	String	5		
+Authenticator	message-otp-authenticator	code-page-disclosure	List	NEUTRAL		NAMED|NEUTRAL
+Authenticator	message-otp-authenticator	test-mode	boolean	false		
+Authenticator	message-otp-authenticator	test-mode-code	String	123456		
+Authenticator	message-otp-authenticator	max-receiver-reuse	String	1		
+Authenticator	message-otp-authenticator	valid-country-codes	String			
+Authenticator	message-otp-authenticator	messageCourierAttribute	List	BOTH		BOTH|SMS|EMAIL|CHOSEN
+Authenticator	reset-message-otp				Reset Message OTP	REQUIRED|ALTERNATIVE|DISABLED
+Authenticator	reset-otp-sequent				Reset OTP - Sequent	REQUIRED|ALTERNATIVE|DISABLED
+RequiredAction	message-otp-ra	max_auth_age	String	300		
+RequiredAction	mobile-otp-ra	max_auth_age	String	300		
+RequiredAction	email-otp-ra	max_auth_age	String	300		
+RequiredAction	verify-email-otp-ra	max_auth_age	String	300		
+RequiredAction	message-channel-ra	max_auth_age	String	300		
+RequiredAction	message-channel-ra	length	String	6		
+RequiredAction	message-channel-ra	ttl	String	300		
+RequiredAction	message-channel-ra	resendCoudActivationTimer	String	60		
+RequiredAction	message-channel-ra	max-code-attempts	String	5		
+RequiredAction	message-channel-ra	max-receiver-reuse	String	1		
+RequiredAction	message-channel-ra	valid-country-codes	String			
+RequiredAction	messaging-app-otp-ra	max_auth_age	String	300		
+RequiredAction	messaging-app-otp-ra	length	String	6		
+RequiredAction	messaging-app-otp-ra	ttl	String	300		
+RequiredAction	messaging-app-otp-ra	resendCoudActivationTimer	String	60		
+RequiredAction	messaging-app-otp-ra	max-code-attempts	String	5		
+RequiredAction	messaging-app-otp-ra	max-receiver-reuse	String	1		
+RequiredAction	messaging-app-otp-ra	valid-country-codes	String			
+RequiredAction	mfa-method-selector	max_auth_age	String	300		
+Authenticator	sequent-trustee-runner-password				Sequent Trustee Runner Password	REQUIRED

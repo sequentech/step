@@ -1,0 +1,116 @@
+# syntax=docker/dockerfile:1.7
+
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Ironkeep with the modules of the platform (packages/ironkeep-extensions), in place of the image of Keycloak that
+# Dockerfile.keycloak makes: the same user, ports, paths and KC_ variables, so that charts keep working. What a deployment
+# has to add is a master key, see packages/ironkeep-extensions/README.md.
+#
+#   packages/ironkeep-extensions/fetch-ironkeep.sh
+#   docker build -f packages/Dockerfile.ironkeep --build-context ironkeep=packages/ironkeep-extensions/ironkeep packages
+#
+# The source of the server is the build context `ironkeep`. While its repository is private, somebody who can read it
+# fetches it outside of the build, as above: no token gets near an image. Without that context the stage below clones it.
+
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS ironkeep-clone
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git
+ARG IRONKEEP_REPO=https://github.com/edulix/ironkeep
+COPY ironkeep-extensions/ironkeep.rev /tmp/
+RUN set -eu; \
+    git init --quiet /source; \
+    cd /source; \
+    GIT_TERMINAL_PROMPT=0 git fetch --quiet --depth 1 "$IRONKEEP_REPO" "$(cat /tmp/ironkeep.rev)" || { \
+        echo "The source of Ironkeep cannot be read: give it as a build context, see the start of this file" >&2; exit 1; \
+    }; \
+    git checkout --quiet FETCH_HEAD; \
+    rm -rf .git
+
+# A build context with this name takes the place of this stage.
+FROM scratch AS ironkeep
+COPY --from=ironkeep-clone /source /
+
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+WORKDIR /src/web
+COPY --from=ironkeep web .
+RUN --mount=type=cache,id=ironkeep-pnpm,target=/store \
+    pnpm install --frozen-lockfile --store-dir /store --filter hosted... && pnpm --filter hosted build
+
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS build
+ARG TARGETARCH
+RUN dpkg --add-architecture $TARGETARCH \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends crossbuild-essential-$TARGETARCH \
+ && cd /tmp \
+ && apt-get download bash-static:$TARGETARCH busybox-static:$TARGETARCH \
+ && for package in *.deb; do dpkg-deb --extract $package /tools; done
+WORKDIR /src
+COPY ironkeep-extensions .
+COPY --from=ironkeep Cargo.toml Cargo.lock LICENSE ironkeep/
+COPY --from=ironkeep crates ironkeep/crates
+COPY --from=web /src/web/apps/hosted/dist ironkeep/web/apps/hosted/dist
+ARG CARGO_BUILD_JOBS=default
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=sequent-ironkeep-target,target=/src/target <<'EOR'
+  set -eu
+  case $TARGETARCH in amd64) cpu=x86_64 ;; arm64) cpu=aarch64 ;; esac
+  target=$cpu-unknown-linux-gnu gcc=$cpu-linux-gnu-gcc
+  rustup target add $target
+  # The cache would take a file for old that was changed while the last build ran.
+  find crates server ironkeep/crates -type f -exec touch {} +
+  cargo build --locked --release -p sequent-ironkeep --target $target --config target.$target.linker=\"$gcc\"
+
+  home=/server/opt/keycloak
+  mkdir -p $home/bin $home/conf/truststores $home/data/import $home/providers $home/themes
+  ln -s /usr/bin/ironkeep $home/bin/kc.sh
+  cp ironkeep/LICENSE $home/
+  # Platforms that choose a user of their own choose this group.
+  chown -R 1000:0 $home
+  chmod -R g=u $home
+  install -D target/$target/release/sequent-ironkeep /server/usr/bin/ironkeep
+  install -D -m 644 -t /server/usr/lib/$cpu-linux-gnu "$($gcc -print-file-name=libgcc_s.so.1)"
+
+  mkdir -p /shell/usr/bin
+  cp /tools/usr/bin/bash-static /shell/usr/bin/bash
+  cp /tools/usr/bin/busybox /shell/usr/bin/
+  ln -s bash /shell/usr/bin/sh
+  for tool in cat cut date env find grep head id ls printf sed sleep tail test timeout tr xargs; do
+    ln -s busybox /shell/usr/bin/$tool
+  done
+EOR
+COPY <<EOF_PASSWD /server/etc/passwd
+root:x:0:0:root:/root:/bin/sh
+keycloak:x:1000:0:Ironkeep:/opt/keycloak:/bin/sh
+nobody:x:65534:65534:nobody:/nonexistent:/bin/false
+EOF_PASSWD
+# Whether requests may come: that is what the port for health says, if it is open and speaks HTTP, and else whether anybody
+# answers at all.
+COPY --chmod=755 <<'EOF_HEALTHY' /shell/usr/bin/healthy
+#!/bin/bash
+if [ "$KC_HEALTH_ENABLED" = true ] && [ "${KC_HTTP_MANAGEMENT_SCHEME:-http}" = http ] && [ -z "$KC_HTTPS_CERTIFICATE_FILE" ]; then
+  exec 3<>"/dev/tcp/127.0.0.1/${KC_HTTP_MANAGEMENT_PORT:-9000}" || exit 1
+  printf 'GET %s/health/ready HTTP/1.0\r\n\r\n' "${KC_HTTP_MANAGEMENT_RELATIVE_PATH%/}" >&3
+  read -r -t 5 status <&3 || exit 1
+  [[ $status == *' 200 '* ]]
+else
+  exec 3<>"/dev/tcp/127.0.0.1/${KC_HTTP_PORT:-8080}"
+fi
+EOF_HEALTHY
+
+FROM gcr.io/distroless/base-nossl-debian13@sha256:aab9cf53da97798026be648b5437aedac7ea65ef03cdc43b2a5f362e07f4f603
+COPY --from=build /server /
+COPY --from=build /shell /
+# What Dockerfile.keycloak builds into its server. Without the last one the C library keeps the memory of password hashes after
+# a flood of logins: 7 MiB for each core.
+ENV IK_HOME=/opt/keycloak \
+    KC_DB=postgres \
+    KC_HEALTH_ENABLED=true \
+    KC_METRICS_ENABLED=true \
+    GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576
+USER 1000
+EXPOSE 8080 8443 9000
+HEALTHCHECK --interval=5s --timeout=10s --start-period=60s --retries=5 CMD ["/usr/bin/healthy"]
+ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
