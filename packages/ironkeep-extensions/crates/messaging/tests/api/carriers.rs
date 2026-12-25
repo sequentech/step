@@ -12,12 +12,16 @@ use axum::{
 };
 use ik_testkit::{TestApp, TestMail, set_options};
 use ironkeep::{
-    ik_core::{Realm, mail::MailError},
+    ik_core::{
+        App, Realm,
+        extend::{Carrier, Envelope},
+        mail::MailError,
+    },
     ik_crypto::{Secret, encoding::from_b64},
 };
 use sequent_messaging::{
     Code, CodeTo, Courier, NotSent, Post, State,
-    aws::{credentials::Credentials, sign},
+    aws::{credentials::Credentials, ses::Ses, sign},
 };
 use serde_json::{Value, json};
 use std::{
@@ -76,7 +80,7 @@ const KEYS: [(&str, &str); 3] =
 fn mails_go_through_ses() {
     let place = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let test = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "carriers::ses_gets_signed_requests_with_whole_mails", "--ignored", "--nocapture"])
+        .args(["--exact", "carriers::ses_gets_signed_requests_with_the_parts_of_mails", "--ignored", "--nocapture"])
         .env(PLACE, &place)
         .env("AWS_ENDPOINT_URL_SES", format!("http://{place}"))
         .env_remove("AWS_SESSION_TOKEN")
@@ -103,21 +107,8 @@ async fn ses(status: Arc<Mutex<StatusCode>>) -> Requests {
     requests
 }
 
-#[tokio::test]
-#[ignore = "mails_go_through_ses starts it"]
-async fn ses_gets_signed_requests_with_whole_mails() {
-    ironkeep::install(vec![sequent_messaging::EXTENSION]);
-    set_options(&[(PROVIDER, "aws-ses")]);
-    let status = Arc::new(Mutex::new(StatusCode::OK));
-    let requests = ses(status.clone()).await;
-    let app = TestApp::new().await;
-    let settings = json!({
-        "from": "office@example.org", "fromDisplayName": "The Office", "replyTo": "help@example.org",
-        "replyToDisplayName": "Help",
-    });
-    let realm = realm(&app, "acme", settings).await;
-    assert_eq!(send(&app, &realm).await.unwrap(), State::Accepted);
-
+/// What the oldest request asks for. What was signed is what arrived.
+fn asked(app: &App, requests: &Requests) -> BTreeMap<String, String> {
     let (headers, body) = requests.lock().unwrap().remove(0);
     let header = |name: &str| headers[name].to_str().unwrap();
     let [(_, region), (_, access_key), (_, secret_key)] = KEYS;
@@ -127,7 +118,6 @@ async fn ses_gets_signed_requests_with_whole_mails() {
         session: None,
         until: None,
     };
-    // What was signed is what arrives.
     let url = Url::parse(&format!("http://{}/", header("host"))).unwrap();
     let scope = sign::Scope { region, service: "ses", seconds: app.clock.now() };
     let signed = sign::sign(&credentials, &scope, "POST", &url, &[("content-type", header("content-type"))], &body);
@@ -135,25 +125,76 @@ async fn ses_gets_signed_requests_with_whole_mails() {
     for (name, value) in signed {
         assert_eq!(header(name), value, "{name}");
     }
-    let form: BTreeMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
-    let envelope = ["Action", "Source", "Destinations.member.1"].map(|name| form[name].as_str());
-    assert_eq!(envelope, ["SendRawEmail", "office@example.org", "voter@example.org"]);
-    let mail = String::from_utf8(from_b64(&form["RawMessage.Data"]).unwrap()).unwrap();
-    for part in [
-        "From: \"The Office\" <office@example.org>\r\n",
-        "Reply-To: Help <help@example.org>\r\n",
-        "To: voter@example.org\r\n",
-        "Subject: Your code\r\n",
-        "Yours is 123456",
-        "<strong>123456</strong>",
+    url::form_urlencoded::parse(&body).into_owned().collect()
+}
+
+#[tokio::test]
+#[ignore = "mails_go_through_ses starts it"]
+async fn ses_gets_signed_requests_with_the_parts_of_mails() {
+    ironkeep::install(vec![sequent_messaging::EXTENSION]);
+    set_options(&[(PROVIDER, "aws-ses")]);
+    let status = Arc::new(Mutex::new(StatusCode::OK));
+    let requests = ses(status.clone()).await;
+    let app = TestApp::new().await;
+    let office = json!({
+        "from": "office@example.org", "fromDisplayName": "The Office", "replyTo": "help@example.org",
+        "replyToDisplayName": "Hélp",
+    });
+    let bare = json!({"from": "office@example.org"});
+    let (acme, plain) = (realm(&app, "acme", office).await, realm(&app, "plain", bare).await);
+    for (realm, source, answers) in [
+        (&acme, "\"The Office\" <office@example.org>", Some("=?utf-8?b?SMOpbHA=?= <help@example.org>")),
+        (&plain, "office@example.org", None),
     ] {
-        assert!(mail.contains(part), "{part}\n{mail}");
+        assert_eq!(send(&app, realm).await.unwrap(), State::Accepted);
+        let mut form = asked(&app, &requests);
+        let text = form.remove("Message.Body.Text.Data").unwrap();
+        let html = form.remove("Message.Body.Html.Data").unwrap();
+        assert!(text.contains("Yours is 123456") && html.contains("<strong>123456</strong>"), "{text}\n{html}");
+        let mut wanted = vec![
+            ("Action", "SendEmail"),
+            ("Version", "2010-12-01"),
+            ("Source", source),
+            ("Destination.ToAddresses.member.1", "voter@example.org"),
+            ("Message.Subject.Data", "Your code"),
+            ("Message.Subject.Charset", "UTF-8"),
+            ("Message.Body.Text.Charset", "UTF-8"),
+            ("Message.Body.Html.Charset", "UTF-8"),
+        ];
+        wanted.extend(answers.map(|address| ("ReplyToAddresses.member.1", address)));
+        assert_eq!(form, wanted.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect());
+    }
+
+    // What does not fit into the parts goes as it is.
+    let usual = "From: office@example.org\r\nTo: voter@example.org\r\nSubject: Yours\r\nMIME-Version: 1.0\r\n";
+    let texts = "Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nyes\r\n\
+                 --b\r\nContent-Type: text/html\r\n\r\n<p>yes</p>\r\n--b--\r\n";
+    let file =
+        "--a\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=x.pdf\r\n\r\nx\r\n--a--\r\n";
+    for (message, action) in [
+        (format!("{usual}{texts}"), "SendEmail"),
+        (format!("{usual}List-Unsubscribe: <https://example.org/>\r\n{texts}"), "SendRawEmail"),
+        (format!("{usual}Content-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\n{texts}{file}"), "SendRawEmail"),
+    ] {
+        let mail = Envelope {
+            from: "office@example.org".to_owned(),
+            to: "voter@example.org".to_owned(),
+            subject: "Yours".to_owned(),
+            message: message.clone().into_bytes(),
+        };
+        Ses.send(&app, &acme, &BTreeMap::default(), &mail).await.unwrap();
+        let form = asked(&app, &requests);
+        assert_eq!(form["Action"], action, "{message}");
+        if action == "SendRawEmail" {
+            assert_eq!(from_b64(&form["RawMessage.Data"]).unwrap(), message.as_bytes());
+            assert_eq!([&form["Source"], &form["Destinations.member.1"]], ["office@example.org", "voter@example.org"]);
+        }
     }
 
     // Nobody may believe that a code is on its way if it is not, and errors name nobody.
     for (code, is_temporary) in [(StatusCode::BAD_REQUEST, false), (StatusCode::SERVICE_UNAVAILABLE, true)] {
         *status.lock().unwrap() = code;
-        let Err(NotSent::Mail(error)) = send(&app, &realm).await else { panic!("{code}: it was sent") };
+        let Err(NotSent::Mail(error)) = send(&app, &acme).await else { panic!("{code}: it was sent") };
         assert!(error.is_temporary() == is_temporary && !error.to_string().contains("example.org"), "{error}");
     }
 }

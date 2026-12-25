@@ -2820,6 +2820,7 @@ dependencies = [
  "http",
  "ik-testkit",
  "ironkeep",
+ "mail-parser",
  "regex",
  "reqwest",
  "sequent-common",

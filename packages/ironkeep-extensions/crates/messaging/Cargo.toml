@@ -20,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 axum.workspace = true
 http.workspace = true
+mail-parser.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true
