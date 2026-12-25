@@ -221,7 +221,7 @@ impl Browser<'_> {
     pub async fn arrive(&mut self, query: &str) -> Shown {
         let page = self.start().await;
         let provider = page.page["providers"][0]["href"].as_str().unwrap_or_else(|| panic!("no provider: {page:?}"));
-        let away = self.get(&provider.to_owned()).await;
+        let away = self.get(provider).await;
         let (_, state) = away.address.split_once("state=").unwrap_or_else(|| panic!("not away: {away:?}"));
         let address = self.site.at(&format!("/realms/r/broker/far/endpoint?state={state}&{query}"));
         self.get(&address).await

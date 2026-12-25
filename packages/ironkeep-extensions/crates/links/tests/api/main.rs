@@ -4,6 +4,8 @@
 
 //! Browsers follow links, in realms whose flows have the steps of this crate.
 
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
+
 mod idp_linking;
 mod redirect;
 mod support;

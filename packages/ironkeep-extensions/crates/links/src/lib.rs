@@ -5,6 +5,7 @@
 //! Logins by link: smart links, one-time links, the login bridge, and accounts of other providers.
 
 mod idp_linking;
+pub mod one_time;
 mod redirect;
 
 use ironkeep::{Extension, ik_core, ik_login};
@@ -12,7 +13,11 @@ use ironkeep::{Extension, ik_core, ik_login};
 pub const EXTENSION: Extension = Extension {
     name: "links",
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
-    login: ik_login::extend::Extension { steps: &[&idp_linking::IdpLinking], ..ik_login::extend::Extension::NONE },
+    login: ik_login::extend::Extension {
+        steps: &[&idp_linking::IdpLinking],
+        links: &[&one_time::OneTimeLink],
+        ..ik_login::extend::Extension::NONE
+    },
     routes: Some(redirect::router),
     ..Extension::NONE
 };

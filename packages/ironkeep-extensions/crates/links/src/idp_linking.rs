@@ -68,8 +68,11 @@ async fn find(turn: &mut Turn) -> Result<Move> {
 
 /// At most two: more do not matter.
 async fn users_with(turn: &Turn, attribute: &str, value: &str) -> Result<Vec<UserRow>> {
-    let filter =
-        UserFilter { attributes: vec![(attribute.to_owned(), value.to_owned())], people: true, ..UserFilter::default() };
+    let filter = UserFilter {
+        attributes: vec![(attribute.to_owned(), value.to_owned())],
+        people: true,
+        ..UserFilter::default()
+    };
     let conn = turn.web.store.get().await?;
     let mut users = conn.users(&turn.realm.id, &filter, Page::ALL).await?;
     // The search does not tell upper from lower case, but ids of a provider can differ in nothing else.
@@ -87,7 +90,10 @@ fn claimed<'a>(identity: &'a Identity, claim: &str) -> Option<&'a str> {
         // Many providers let people type any address. Then it says nothing about who they are.
         "email" => field("email").filter(|_| {
             if !identity.owns_email {
-                tracing::warn!(provider = identity.provider, "the address of an account is not verified: nobody is linked");
+                tracing::warn!(
+                    provider = identity.provider,
+                    "the address of an account is not verified: nobody is linked"
+                );
             }
             identity.owns_email
         }),
