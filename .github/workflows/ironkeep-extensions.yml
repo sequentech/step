@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The platform's modules for Ironkeep (packages/ironkeep-extensions). They compile together with the source of the server at
+# the commit in ironkeep.rev. As long as that repository is private and this one has no key to it, the first job says so and
+# the second one is skipped: whoever can read it runs the same commands, see the README.md there.
+name: Ironkeep extensions
+on:
+  pull_request:
+    paths: ['packages/ironkeep-extensions/**', 'packages/keycloak-extensions/**', '.github/workflows/ironkeep-extensions.yml']
+  push:
+    branches: [main, ovcs]
+    paths: ['packages/ironkeep-extensions/**', 'packages/keycloak-extensions/**', '.github/workflows/ironkeep-extensions.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: Source of Ironkeep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      readable: ${{ steps.read.outputs.readable }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Try to read it
+        id: read
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          if packages/ironkeep-extensions/fetch-ironkeep.sh; then
+            echo "readable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "readable=false" >> "$GITHUB_OUTPUT"
+            message="The source of Ironkeep at $(cat packages/ironkeep-extensions/ironkeep.rev) cannot be read from here: packages/ironkeep-extensions was NOT compiled or tested."
+            echo "::warning file=packages/ironkeep-extensions/ironkeep.rev::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    needs: source
+    if: needs.source.outputs.readable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/ironkeep-extensions
+    env:
+      # The tests make a database of their own for each run.
+      DATABASE_URL: postgres://ironkeep:ironkeep@localhost:5432/postgres
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    services:
+      database:
+        image: postgres:18-bookworm@sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650
+        env:
+          POSTGRES_USER: ironkeep
+          POSTGRES_PASSWORD: ironkeep
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ironkeep" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: ./fetch-ironkeep.sh
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: packages/ironkeep-extensions
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- --deny warnings
+      - run: cargo nextest run --locked --workspace --no-fail-fast
+      # The rows of README.md are compared with the Java modules as well, see server/tests/providers.rs.

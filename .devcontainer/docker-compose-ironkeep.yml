@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Opt in: Ironkeep with the platform's modules (packages/ironkeep-extensions) in place of Keycloak. It takes over the
+# service `keycloak`, so its name, port, environment and options stay the same for everything else. Its tables are its own,
+# in the database `ironkeep` beside Keycloak's, which is left as it is: without this file Keycloak comes back.
+#
+#   packages/ironkeep-extensions/fetch-ironkeep.sh
+#   cd .devcontainer
+#   docker compose -f docker-compose.yml -f docker-compose-ironkeep.yml up -d --build keycloak
+#   docker compose up -d keycloak    # back to Keycloak
+#
+# `start-dev` encrypts the secrets in the database with a key that everybody knows: only for development.
+services:
+  # The scripts of the database's image run only for a new volume, so this also works with one that is there already.
+  ironkeep-database:
+    profiles: ["full", "base"]
+    image: sequentech.local/postgresql
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}ironkeep-database
+    environment:
+      PGHOST: ${KC_DB_URL_HOST}
+      PGPORT: ${KC_DB_URL_PORT}
+      PGUSER: ${KC_DB_USERNAME}
+      PGPASSWORD: ${KC_DB_PASSWORD}
+      PGDATABASE: postgres
+    entrypoint:
+      - sh
+      - -c
+      - psql -tAc "select 1 from pg_database where datname = 'ironkeep'" | grep -q 1 || createdb ironkeep
+    depends_on:
+      postgres-keycloak:
+        condition: service_healthy
+
+  keycloak:
+    image: sequentech.local/ironkeep
+    build: !override
+      context: ../packages
+      dockerfile: Dockerfile.ironkeep
+      additional_contexts:
+        ironkeep: ../packages/ironkeep-extensions/ironkeep
+    environment:
+      KC_DB_URL_DATABASE: ironkeep
+    # The themes are compiled in, so the folders of the FreeMarker themes would have no effect. A realm in these files is
+    # created unless it exists.
+    volumes: !override
+      - "${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/keycloak/import:/opt/keycloak/data/import:ro,z"
+    depends_on:
+      ironkeep-database:
+        condition: service_completed_successfully

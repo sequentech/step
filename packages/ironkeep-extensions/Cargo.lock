@@ -2751,6 +2751,7 @@ name = "sequent-ironkeep"
 version = "0.1.0"
 dependencies = [
  "ironkeep",
+ "regex",
  "sequent-conditions",
  "sequent-enrollment",
  "sequent-links",

@@ -23,3 +23,6 @@ sequent-scan.workspace = true
 sequent-conditions.workspace = true
 sequent-operations.workspace = true
 sequent-theme.workspace = true
+
+[dev-dependencies]
+regex.workspace = true
