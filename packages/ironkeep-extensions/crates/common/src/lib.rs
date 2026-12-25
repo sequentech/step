@@ -3,3 +3,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What more than one of the modules needs.
+
+pub mod realm_name;
