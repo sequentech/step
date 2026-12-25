@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `smart-link`: asks for a name or a mail address, and sends a link that logs the user in. In the browser that waits, the
-//! login goes on. Everywhere else the link begins one of its own.
+//! login goes on. Everywhere else the link begins one of its own, in which there are no other steps: those that everybody
+//! has to pass go before this one.
 //!
 //! Nobody learns here who exists: whatever somebody types, the page says that a mail is on its way if there is an account.
 //! Only the events tell what was wrong.
@@ -40,7 +41,8 @@ const CONFIRM_EMAIL: &str = "smart-mark-email-verified";
 
 /// Seconds that a link counts.
 const LIFESPAN: i64 = 24 * 60 * 60;
-/// The note with the id of the user who was sent a link: to load the page again must not send another one.
+/// The note with the id of the user who was sent a link, which is empty for nobody: to load the page again must not send
+/// another one.
 const SENT: &str = "smart-link.sent";
 /// The name of these mails for the limit on what strangers can cause.
 const LIMIT: &str = "smart link";
@@ -57,19 +59,19 @@ impl Step for SmartLink {
 
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
-            let Some(user) = turn.user().cloned() else {
-                let is_sent = turn.is_for_nobody();
-                return Ok(if is_sent { sent(turn) } else { turn.login_page(Kind::Username, None) }.into());
-            };
-            if bridge::is_opened(turn, &user) {
+            let user = turn.user().cloned();
+            if user.is_none() && !turn.is_for_nobody() {
+                return Ok(turn.login_page(Kind::Username, None).into());
+            }
+            if let Some(user) = user.clone().filter(|user| bridge::is_opened(turn, user)) {
                 turn.set_proven_user(user);
                 return Ok(Move::Pass);
             }
-            if turn.note::<String>(SENT).is_none_or(|sent| sent != user.id) {
+            if turn.note::<String>(SENT).is_none_or(|sent| sent != id_of(user.as_ref())) {
                 if let Some(end) = turn.without_mails(EventKind::Login).await {
                     return Ok(end);
                 }
-                send(turn, &user, false).await?;
+                send(turn, user.as_ref(), false).await?;
             }
             Ok(sent(turn).into())
         })
@@ -94,16 +96,18 @@ impl Step for SmartLink {
             turn.read_remember(form);
             turn.remove_note(SENT);
             turn.forget_user();
-            match find(turn, &name).await? {
+            let user = match find(turn, &name).await? {
                 Ok(user) => {
                     turn.set_user(user.clone());
-                    send(turn, &user, is_remembered(turn, form)).await?;
+                    Some(user)
                 }
                 Err(error) => {
                     turn.wrong(error).await;
                     turn.be_nobody();
+                    None
                 }
-            }
+            };
+            send(turn, user.as_ref(), is_remembered(turn, form)).await?;
             Ok(sent(turn).into())
         })
     }
@@ -179,23 +183,30 @@ fn refusal(user: &UserRow) -> Option<Reason> {
     user.email.as_deref().is_none_or(str::is_empty).then_some(Reason::NoContactChannel)
 }
 
-/// Sends the link, soon. The page says the same whatever comes of that.
-async fn send(turn: &mut Turn, user: &UserRow, remember_me: bool) -> Result<()> {
-    turn.set_note(SENT, &user.id);
-    if let Some(reason) = refusal(user) {
-        tracing::warn!(realm = turn.realm.name, user = user.id, %reason, "a smart link was not sent");
-        return Ok(());
-    }
+/// For the note about who was sent a link.
+fn id_of(user: Option<&UserRow>) -> &str {
+    user.map(|user| user.id.as_str()).unwrap_or_default()
+}
+
+/// Sends the link, soon. The page says the same whatever comes of that. The login waits for a link even if nobody gets it:
+/// the addresses of the page tell whether it does.
+async fn send(turn: &mut Turn, user: Option<&UserRow>, remember_me: bool) -> Result<()> {
+    turn.set_note(SENT, id_of(user));
     let claims = Claims {
         redirect_uri: turn.wish().redirect_uri.clone(),
         scopes: turn.wish().scope.clone(),
         remember_me,
         mark_email_verified: is_on(turn, CONFIRM_EMAIL, true),
-        mailed_to: user.email.clone(),
+        mailed_to: user.and_then(|user| user.email.clone()),
         waits: Some(turn.id().to_owned()),
     };
     let kind = if is_on(turn, REUSABLE, true) { bridge::REUSABLE } else { bridge::ONCE };
     let link = turn.make_link(kind, claims.into_map()?, LIFESPAN).await?;
+    let Some(user) = user else { return Ok(()) };
+    if let Some(reason) = refusal(user) {
+        tracing::warn!(realm = turn.realm.name, user = user.id, %reason, "a smart link was not sent");
+        return Ok(());
+    }
     let mail = Mail::link(&turn.texts, turn.realm.display_name(), &link, &(LIFESPAN / 60).to_string());
     let written = Written {
         plain: Some(mail.plain),

@@ -157,7 +157,7 @@ async fn nobody_learns_who_exists() {
             }})
         ),
     ]);
-    let (site, mut mail) = site(json!({}), users).await;
+    let (site, mut mail) = site(json!({}), users.clone()).await;
     let good = ask(&mut site.browser(), "ada").await;
     mail.next().await;
     for name in ["off", "bare", "phone", "nobody", "nobody@x.test"] {
@@ -165,9 +165,28 @@ async fn nobody_learns_who_exists() {
         assert_eq!(page.message(), good.message(), "{name}");
         assert_eq!(page.page["title"], good.page["title"], "{name}");
         assert_eq!(page.status, good.status, "{name}");
+        // The addresses do not tell either.
+        assert_eq!(page.key(), good.key(), "{name}");
     }
     site.flush_mails().await;
     assert!(mail.take().is_none());
+
+    // The same if an earlier step has asked who it is, and if somebody loads the page again.
+    let steps = flow(&json!([["R", "auth-username-form"], ["R", "smart-link"]]));
+    let site = Site::new(all([json!({"smtpServer": mail.settings(), "users": users}), steps])).await;
+    let mut keys = Vec::new();
+    for name in ["ada", "phone", "nobody"] {
+        let mut browser = site.browser();
+        let page = ask(&mut browser, name).await;
+        assert_eq!(page.kind(), "info", "{name}: {page:?}");
+        site.clock.advance(5);
+        let again = browser.get(page.page["resumeHref"].as_str().unwrap()).await;
+        keys.push((page.key(), again.key()));
+    }
+    assert!(keys.windows(2).all(|pair| pair[0] == pair[1]), "{keys:?}");
+    mail.next().await;
+    site.flush_mails().await;
+    assert!(mail.take().is_none(), "one mail is enough");
 }
 
 #[tokio::test]

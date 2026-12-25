@@ -200,6 +200,14 @@ impl Shown {
         self.page["messages"][0]["text"].as_str().unwrap_or_default()
     }
 
+    /// What everybody can see of the key in the address of the page: its length and what comes after it.
+    pub fn key(&self) -> (usize, Option<String>) {
+        let url = reqwest::Url::parse(self.page["resumeHref"].as_str().unwrap()).unwrap();
+        let (_, key) = url.query_pairs().find(|(name, _)| name == ik_login::KEY).unwrap();
+        let (name, number) = key.split_once('.').map_or((&*key, None), |(name, number)| (name, Some(number)));
+        (name.len(), number.map(str::to_owned))
+    }
+
     /// Whether the browser is back at the application, with a code.
     pub fn is_in(&self) -> bool {
         self.address.starts_with(APP) && self.address.contains("code=")
