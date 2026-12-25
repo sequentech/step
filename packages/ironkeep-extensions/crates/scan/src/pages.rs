@@ -77,6 +77,8 @@ pub fn capture(turn: &Turn, document: Option<&str>, services: &Services, capture
         .text(texts.get("scanovateDocumentStepLead", &[&name]))
         .form(Vec::new(), with_back(turn, vec![retry]))
         .widget(ELEMENT, SCRIPT, without_none(data))
+        .frame(&capture.ocr)
+        .frame(&capture.liveness)
 }
 
 /// The camera, and the file that has it: see `WIDGET.md`.
