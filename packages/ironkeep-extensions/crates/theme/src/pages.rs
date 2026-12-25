@@ -32,7 +32,7 @@ impl Surround for Pages {
             let data = settings::accessibility_data(view.texts);
             page.element("sequent-accessibility", "theme/web/accessibility.js", data);
         }
-        let language = is_decided(view.realm).then(|| view.texts.locale());
+        let language = is_decided(view.realm).then(|| language_for_portals(view)).flatten();
         let data = json!({"cookie": LANGUAGE_COOKIE, "language": language});
         page.element("sequent-language", "theme/web/language.js", data);
         page.footer = footer(view.texts, &VERSION);
@@ -49,12 +49,11 @@ impl Surround for Pages {
         if !is_decided(realm) {
             return;
         }
-        let chosen = ik_web::cookie(&call.headers, LANGUAGE_COOKIE).map(of_portal);
         // What the browser, the application or the account say does not count, only what somebody has chosen here or in a portal.
         *wishes = Wishes {
             kc_locale: wishes.kc_locale,
-            cookie: chosen.or(wishes.cookie),
-            accept_language: realm.attribute("forced_language_code").map(of_portal),
+            cookie: chosen(call).or(wishes.cookie),
+            accept_language: forced(realm),
             ..Wishes::default()
         };
     }
@@ -63,6 +62,33 @@ impl Surround for Pages {
 /// `language_detection_policy`: whether the realm decides about the language, until somebody chooses another one.
 fn is_decided(realm: &Realm) -> bool {
     realm.attribute("language_detection_policy") == Some("force-default")
+}
+
+/// With which language the portals go on: that of the page, or the one that the realm wants if it is not among those of the
+/// realm. If somebody has chosen such a language, there is nothing to say: the choice stays as it is.
+fn language_for_portals<'a>(view: &View<'a>) -> Option<&'a str> {
+    let is_here = |tag: &str| {
+        let shown = view.realm.choose_locale(&Wishes { cookie: Some(tag), ..Wishes::default() });
+        primary(shown).eq_ignore_ascii_case(primary(tag))
+    };
+    match chosen(view.call) {
+        Some(tag) => is_here(tag).then(|| view.texts.locale()),
+        None => forced(view.realm).filter(|tag| !is_here(tag)).or_else(|| Some(view.texts.locale())),
+    }
+}
+
+/// What somebody has chosen in a portal.
+fn chosen(call: &Call) -> Option<&str> {
+    ik_web::cookie(&call.headers, LANGUAGE_COOKIE).map(of_portal)
+}
+
+fn forced(realm: &Realm) -> Option<&str> {
+    realm.attribute("forced_language_code").map(of_portal)
+}
+
+/// A tag without its region.
+fn primary(tag: &str) -> &str {
+    tag.split(['-', '_']).next().unwrap_or(tag)
 }
 
 /// The tag of a language that the portals know by a name of their own.

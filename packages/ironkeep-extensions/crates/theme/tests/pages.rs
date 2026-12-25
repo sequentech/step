@@ -117,6 +117,15 @@ async fn a_realm_can_decide_about_the_language() {
     assert_eq!(language(&server, "", "USER_LANGUAGE=xx").await, "es");
     let data = &open(&server, "auth", "", &[JSON]).await.page["elements"][0]["data"];
     assert_eq!(data, &json!({"cookie": "USER_LANGUAGE", "language": "es"}));
+    let told = async |server: &TestServer, cookie: &str| {
+        let shown = open(server, "auth", "", &[JSON, ("cookie", cookie)]).await;
+        shown.page["elements"][0]["data"]["language"].clone()
+    };
+    assert_eq!(told(&server, "USER_LANGUAGE=cat").await, "ca");
+    assert_eq!(told(&server, "USER_LANGUAGE=fr").await, Value::Null, "the realm has no French, the portals may");
+    let server = site(json!({"language_detection_policy": "force-default", "forced_language_code": "fr"})).await;
+    assert_eq!(language(&server, "", "").await, "en");
+    assert_eq!(told(&server, "").await, "fr", "the portals go on with what the realm wants");
 
     let server = site(json!({"forced_language_code": "es"})).await;
     assert_eq!(language(&server, "", "USER_LANGUAGE=cat").await, "en", "the browser decides");
