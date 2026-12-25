@@ -192,12 +192,12 @@ fn request(photo: &Picture, reading: &Reading, document: Option<&str>) -> Value 
 
 /// A date the way the machine-readable part has it: `1990-02-28` is `900228`.
 fn short_date(date: &str) -> Option<String> {
-    let is_digits = |text: &str| text.bytes().all(|digit| digit.is_ascii_digit());
+    let has = |digits: usize, text: &str| text.len() == digits && text.bytes().all(|digit| digit.is_ascii_digit());
     match date.split('-').collect::<Vec<_>>()[..] {
-        [year, month, day] if date.len() == 10 && is_digits(year) && is_digits(month) && is_digits(day) => {
-            Some(format!("{}{month}{day}", year.get(2..)?)).filter(|date| date.len() == 6)
+        [year, month, day] if has(4, year) && has(2, month) && has(2, day) => {
+            Some(format!("{}{month}{day}", year.get(2..)?))
         }
-        [short] if short.len() == 6 && is_digits(short) => Some(short.to_owned()),
+        [short] if has(6, short) => Some(short.to_owned()),
         _ => None,
     }
 }

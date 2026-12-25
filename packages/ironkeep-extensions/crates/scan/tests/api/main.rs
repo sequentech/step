@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! People show their document in a login. The scanner and the services behind it are ours.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
 
 mod support;
 
@@ -63,9 +64,22 @@ impl Scene {
     async fn new(more: Value) -> Self {
         let verdicts = Shared::new(Mutex::new(GOOD));
         let url = services(verdicts.clone()).await;
+        // As the forms for administrators have them at first.
+        let expiry = json!({"default": [{
+            "type": "isBeforeDateValue", "isBeforeDateValue": "now", "process": "ocr", "attributePath": "/date_of_expiry",
+            "sourceDateFormat": "yyyy-MM-dd", "errorMsg": "scanovateAttributesError",
+        }]});
+        let kept = json!({"default": [
+            {"UserAttribute": "firstName", "process": "ocr", "attributePath": "/first_name_english", "type": "text"},
+            {
+                "UserAttribute": "dateOfBirth", "process": "ocr", "attributePath": "/date_of_birth", "type": "date",
+                "sourceDateFormat": "yyyy-MM-dd", "storeDateFormat": "yyyy-MM-dd",
+            },
+        ]});
         let mut settings = json!({
+            "attributes-to-validate": expiry.to_string(), "attributes-to-store": kept.to_string(),
             "liveness-url": "https://scanner.test/biometric", "liveness-secret": SECRET, "face-match-url": url,
-            "document-liveness-url": url, "holding-photo": "NONE", "liveness-result-wait-seconds": "0",
+            "document-liveness-url": url, "holding-photo": "NONE", "liveness-result-wait-seconds": "1",
         });
         settings.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let rows = json!([password(), ["R", "scanovate-authenticator", settings]]);
@@ -116,7 +130,7 @@ impl Frame {
         let url = Url::parse(url).unwrap();
         let get = |name: &str| url.query_pairs().find(|(key, _)| key == name).unwrap().1.into_owned();
         assert_eq!(url.host_str(), Some("scanner.test"));
-        let service = url.path_segments().unwrap().next_back().unwrap().to_owned();
+        let service = url.path().trim_end_matches('/').rsplit('/').next().unwrap().to_owned();
         Self { service, token: get("token"), case: get("case_id") }
     }
 }
@@ -175,11 +189,11 @@ async fn failures_are_counted() {
     scene.verdicts.lock().unwrap().similarity = 0.6;
     let (mut browser, mut shown) = scene.begin().await;
     let first = shown.page.clone();
-    for left in [1, 0] {
+    for (left, error) in [(1, "scanovateFaceMismatchError"), (0, "scanovateMaxRetriesError")] {
         scene.show_all(&shown).await;
         shown = browser.answer(&shown, CAPTURE).await;
         let data = &shown.page["data"];
-        assert_eq!((page_of(&shown), &data["error"]), ("sequent-scan-error", &json!("scanovateFaceMismatchError")));
+        assert_eq!((page_of(&shown), &data["error"]), ("sequent-scan-error", &json!(error)));
         assert_eq!((&data["attemptsLeft"], &data["canRetry"]), (&json!(left), &json!(left > 0)));
         let events = json!(scene.site.events().await).to_string();
         assert!(events.contains("LOGIN_ERROR scanovate_verification_failed"), "{events}");
@@ -204,6 +218,33 @@ async fn copies_of_documents_are_refused() {
     scene.show_all(&shown).await;
     let shown = browser.answer(&shown, CAPTURE).await;
     assert_eq!(shown.page["data"]["error"], "scanovateDocumentAuthenticationError", "{shown:?}");
+}
+
+#[tokio::test]
+async fn documents_expire() {
+    let scene = Scene::new(json!({})).await;
+    let (mut browser, shown) = scene.begin().await;
+    let mut old = document();
+    old["scan"]["processing_result"]["fields"]["date_of_expiry"] = json!("2020-01-01");
+    for (name, message) in [("ocr", old), ("liveness", person())] {
+        scene.scan(&Frame::of(&shown, name), &message).await;
+    }
+    let shown = browser.answer(&shown, CAPTURE).await;
+    assert_eq!(shown.page["data"]["error"], "scanovateAttributesError", "{shown:?}");
+}
+
+#[tokio::test]
+async fn results_count_once() {
+    let scene = Scene::new(json!({})).await;
+    let (mut browser, shown) = scene.begin().await;
+    let frame = Frame::of(&shown, "ocr");
+    scene.show_all(&shown).await;
+    // Whoever loads the page again has to begin again, and what was sent for the old page counts no more.
+    let again = browser.answer(&shown, &[]).await;
+    assert_eq!(page_of(&again), "sequent-scan-capture");
+    assert_eq!(scene.scan(&frame, &document()).await, (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
+    let shown = browser.answer(&again, CAPTURE).await;
+    assert_eq!(shown.page["data"]["error"], "scanovateInternalError", "{shown:?}");
 }
 
 #[tokio::test]

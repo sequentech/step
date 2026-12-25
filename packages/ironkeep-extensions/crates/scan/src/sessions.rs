@@ -177,7 +177,7 @@ struct Session {
 #[derive(Debug)]
 pub enum Recorded {
     /// With the outcome, if this was the end of a session.
-    Done(Option<(Order, Outcome)>),
+    Done(Option<Box<(Order, Outcome)>>),
     /// It is about something that we do not need to know.
     Ignored,
     Unauthorized,
@@ -288,7 +288,7 @@ impl Session {
         let Some(outcome) = outcome else { return Recorded::Invalid };
         self.log(service, message, &outcome);
         self.outcome = Some(outcome.clone());
-        Recorded::Done(Some((self.order.clone(), outcome)))
+        Recorded::Done(Some(Box::new((self.order.clone(), outcome))))
     }
 
     /// Fixed words and scores, and nothing of the person.
@@ -601,7 +601,7 @@ mod tests {
 
     fn outcome_of(message: &Value, policy: InjectionPolicy) -> Outcome {
         match session(policy).take(Service::Liveness, "s3cret", message, TODAY) {
-            Recorded::Done(Some((_, outcome))) => outcome,
+            Recorded::Done(Some(end)) => end.1,
             other => panic!("{other:?}"),
         }
     }

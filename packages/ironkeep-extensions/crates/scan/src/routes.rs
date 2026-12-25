@@ -118,8 +118,8 @@ async fn record(
     let recorded = sessions::record(&web, service, &token, secret, message.as_ref().unwrap_or(&Value::Null)).await?;
     match recorded {
         Recorded::Done(end) => {
-            if let Some((order, outcome)) = end {
-                read_name(&web, &token, &order, &outcome);
+            if let Some((order, outcome)) = end.as_deref() {
+                read_name(&web, &token, order, outcome);
             }
             Ok(Status(StatusCode::OK))
         }
