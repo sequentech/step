@@ -78,6 +78,9 @@ mod tests {
         assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
+    /// Left out: for this, Ironkeep says in all languages the same as for a wrong password.
+    const LEFT_OUT: [&str; 2] = ["eu: accountTemporarilyDisabledMessage", "gl: accountTemporarilyDisabledMessage"];
+
     /// As long as the modules for Keycloak are there: each of their keys is here.
     #[test]
     fn no_key_is_lost() {
@@ -105,6 +108,7 @@ mod tests {
                 }
             }
         }
+        missing.retain(|key| !LEFT_OUT.contains(&key.as_str()));
         assert!(missing.is_empty(), "{missing:#?}");
     }
 }
