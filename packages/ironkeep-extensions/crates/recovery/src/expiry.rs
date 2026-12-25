@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `expiry-username-password-form`: a login with a name and a password that may have an end. The name can be any attribute
-//! that people know, and a realm can leave the password out, where another step asks for something else.
+//! that people know, and a realm can leave the password out, where another step asks for something else. If an earlier step
+//! has found out who it is, this one asks for the password of that person only.
 //!
 //! Whoever fails learns nothing, as with our usual page: neither that a name does not exist, nor that a password was right
 //! but is over.
@@ -16,9 +17,14 @@ use crate::{
 use futures_util::future::BoxFuture;
 use http::StatusCode;
 use ironkeep::{
-    ik_core::{Result, credential::PASSWORD, event::EventKind, lockout::Factor},
+    ik_core::{
+        Result,
+        credential::PASSWORD,
+        event::EventKind,
+        lockout::{Factor, Verdict},
+    },
     ik_crypto::Secret,
-    ik_login::{Kind, Level, Move, Page, Turn, extend::Step},
+    ik_login::{Kind, Level, Move, Page, Turn, extend::Step, rel},
     ik_store::{Page as Rows, UserFilter, UserRow},
     ik_web::Params,
 };
@@ -82,6 +88,7 @@ impl Step for Expiry {
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             Ok(match Rules::read(turn) {
+                Ok(rules) if is_known(turn) && !rules.has_password && rules.recaptcha.is_none() => Move::Pass,
                 Ok(rules) => page(turn, &rules, None).into(),
                 Err(why) => broken(turn, why),
             })
@@ -94,9 +101,12 @@ impl Step for Expiry {
                 Ok(rules) => rules,
                 Err(why) => return Ok(broken(turn, why)),
             };
-            let name: String = form.given("username").unwrap_or_default().trim().chars().take(255).collect();
-            let name = name.to_lowercase();
-            turn.set_name(Some(name.clone()));
+            let is_known = is_known(turn);
+            if !is_known {
+                let name: String = form.given("username").unwrap_or_default().trim().chars().take(255).collect();
+                turn.set_name(Some(name.to_lowercase()));
+            }
+            let name = turn.name().unwrap_or_default().to_owned();
             turn.read_remember(form);
             if let Some(recaptcha) = &rules.recaptcha
                 && !recaptcha.accepts(&turn.web, turn.call.ip, form).await
@@ -105,11 +115,14 @@ impl Step for Expiry {
                 let page = page(turn, &rules, None).status(StatusCode::BAD_REQUEST);
                 return Ok(page.message(Level::Error, turn.texts.get("recaptchaFailed", &[])).into());
             }
-            if name.is_empty() {
+            if !is_known && name.is_empty() {
                 turn.wrong("user_not_found").await;
                 return Ok(page(turn, &rules, Some("missingUsernameMessage")).into());
             }
-            let user = find(turn, &rules.names, &name).await?;
+            if is_known && !rules.has_password {
+                return Ok(Move::Pass);
+            }
+            let user = if is_known { turn.user().cloned() } else { find(turn, &rules.names, &name).await? };
             if !rules.has_password {
                 match user.filter(|user| user.enabled) {
                     Some(user) => turn.set_user(user),
@@ -121,26 +134,46 @@ impl Step for Expiry {
                 return Ok(Move::Pass);
             }
             let password = Secret::new(form.given("password").unwrap_or_default());
+            let wrong = if is_known { "invalidPasswordMessage" } else { "invalidUserMessage" };
             // What people have typed may be an attribute, and the directory of a user knows only the name.
             let known = user.as_ref().map_or(name, |user| user.username.clone());
-            if let Some(error) = turn.compare_password(user.clone(), &known, &password).await? {
+            let now = turn.web.clock.now();
+            let error = match user.as_ref().filter(|user| !password.is_empty() && is_over(user, &rules.end, now)) {
+                Some(user) => Some(fail(turn, user, &password).await?),
+                None => turn.compare_password(user.clone(), &known, &password).await?,
+            };
+            if let Some(error) = error {
                 let event = turn.event(EventKind::Login).error(error);
                 let event = if let Some(user) = &user { event.user(&user.id) } else { event };
                 turn.web.record(&turn.realm, event).await;
-                return Ok(page(turn, &rules, Some("invalidUserMessage")).into());
-            }
-            let Some(user) = turn.user().cloned() else { return Ok(broken(turn, Unreadable("user"))) };
-            if is_over(&user, &rules.end, turn.web.clock.now()) {
-                turn.detail("reason", "expired_password");
-                turn.wrong(WRONG).await;
-                // As any other wrong password: the failures would tell the difference.
-                turn.web.attempt(&turn.realm, &user, Factor::First, turn.call.ip, async { Ok(false) }).await?;
-                turn.forget_user();
-                return Ok(page(turn, &rules, Some("invalidUserMessage")).into());
+                return Ok(page(turn, &rules, Some(wrong)).into());
             }
             Ok(Move::Pass)
         })
     }
+}
+
+/// Whether an earlier step has asked who it is, even if there is no such user.
+fn is_known(turn: &Turn) -> bool {
+    turn.user().is_some() || turn.is_for_nobody()
+}
+
+/// Counts a failure of somebody whose password is over, and says for the event what it was. It counts like any other wrong
+/// password, and takes the same time, or people could tell the difference.
+async fn fail(turn: &mut Turn, user: &UserRow, password: &Secret) -> Result<&'static str> {
+    let mut is_right = false;
+    let compare = async {
+        is_right = turn.web.compare_password_uncounted(&turn.realm, user, password).await?;
+        Ok(false)
+    };
+    let verdict = turn.web.attempt(&turn.realm, user, Factor::First, turn.call.ip, compare).await?;
+    if matches!(verdict, Verdict::Locked | Verdict::Out) {
+        turn.web.compare_with_nobody(&turn.realm, password).await?;
+    }
+    if is_right {
+        turn.detail("reason", "expired_password");
+    }
+    Ok(verdict.event_error(WRONG).unwrap_or(WRONG))
 }
 
 /// The user with this name, or with this value in one of the attributes, in their order. A value that several have is
@@ -180,11 +213,29 @@ async fn find(turn: &Turn, attributes: &[String], name: &str) -> Result<Option<U
 
 fn page(turn: &Turn, rules: &Rules, wrong: Option<&str>) -> Page {
     let kind = if rules.has_password { Kind::UsernamePassword } else { Kind::Username };
-    let page = turn.login_page(kind, wrong.map(|key| turn.texts.get(key, &[]).into_owned()));
+    let wrong = wrong.map(|key| turn.texts.get(key, &[]).into_owned());
+    let page =
+        if is_known(turn) { without_name(turn.login_page(kind, None), wrong) } else { turn.login_page(kind, wrong) };
     match &rules.recaptcha {
         Some(recaptcha) => recaptcha.dress(page, turn),
         None => page,
     }
+}
+
+/// The page for somebody whose name is known: nothing on it leads to another account.
+fn without_name(mut page: Page, wrong: Option<String>) -> Page {
+    if page.kind == Kind::UsernamePassword {
+        page.kind = Kind::Password;
+    }
+    page.providers.clear();
+    page.links.retain(|link| link.rel != rel::REGISTER);
+    if let Some(form) = &mut page.form {
+        form.fields.retain(|field| field.name != "username");
+        if let Some(password) = form.fields.iter_mut().find(|field| field.name == "password") {
+            (password.autofocus, password.error) = (true, wrong);
+        }
+    }
+    page
 }
 
 fn broken(turn: &Turn, why: Unreadable) -> Move {

@@ -60,3 +60,42 @@ async fn a_name_alone_tells_nobody_whether_it_exists() {
     assert_eq!(page.fields()[0], "username");
     assert!(!page.fields().contains(&"password"));
 }
+
+#[tokio::test]
+async fn whoever_is_known_is_asked_for_their_own_password_only() {
+    let cat = json!({"credentials": [{"type": "password", "value": "cats"}]});
+    let bea = json!({"attributes": {"sequent.read-only.expirationDate": ["1000"]}});
+    let people = [person("ada", json!({})), person("bea", bea), person("cat", cat)];
+    let steps = json!(["R", ["R", "auth-username-form"], ["R", STEP, {}]]);
+    let site = Site::with_step("browserFlow", steps, &people).await;
+    let mut looks = Vec::new();
+    for (name, other, password, wanted) in [
+        ("ada", "ada", "pw", true),
+        ("ada", "cat", "pw", true),
+        ("ada", "cat", "cats", false),
+        ("bea", "ada", "pw", false),
+        ("nobody", "ada", "pw", false),
+    ] {
+        let mut browser = site.browser();
+        let page = browser.start().await;
+        let page = browser.answer(&page, &[("username", name)]).await;
+        assert_eq!((page.kind(), page.fields()), ("password", vec!["password"]), "{name}");
+        // Nobody changes who it is by sending a name that the page does not ask for.
+        let answer = browser.answer(&page, &[("username", other), ("password", password)]).await;
+        assert_eq!(answer.is_in(), wanted, "{name} {other} {password}");
+        if !wanted {
+            let mut look = answer.look();
+            look["user"] = Value::Null;
+            looks.push((answer.status, look));
+        }
+    }
+    assert!(looks.windows(2).all(|pair| pair[0] == pair[1]), "{looks:#?}");
+    // The page of the first step asks for nothing more if this one needs no password.
+    let steps = json!(["R", ["R", "auth-username-form"], ["R", STEP, {"disablePassword": "true"}], ["R", "auth-password-form"]]);
+    let site = Site::with_step("browserFlow", steps, &people).await;
+    let mut browser = site.browser();
+    let page = browser.start().await;
+    let page = browser.answer(&page, &[("username", "ada")]).await;
+    assert_eq!(page.fields(), ["password"]);
+    assert!(browser.answer(&page, &[("password", "pw")]).await.is_in());
+}
