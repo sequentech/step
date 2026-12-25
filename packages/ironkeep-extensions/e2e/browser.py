@@ -44,6 +44,7 @@ class Reader(HTMLParser):
     """Forms, and what a page says about mistakes."""
 
     ERRORS = re.compile(r"alert|feedback|input-error|error-text|invalid|message", re.I)
+    HINTS = re.compile(r"help-message|instructions|(alert|pf-m)-(info|warning|success)", re.I)
     VOID = {"input", "br", "img", "meta", "link", "hr", "path", "source"}
 
     def __init__(self):
@@ -83,7 +84,8 @@ class Reader(HTMLParser):
             elif name == "script" and isinstance(self.data, int):
                 self.data = json.loads("".join(self.text[start:]))
             elif name in ("div", "span", "p", "small") and self.ERRORS.search(marks) and said:
-                self.errors.append(said)
+                if not any(self.HINTS.search(around) for around in (marks, *(m for _, _, m in self.stack))):
+                    self.errors.append(said)
             if name in ("script", "style"):
                 del self.text[start:]
             if name == tag:
@@ -108,7 +110,7 @@ class Page:
         self.data = reader.data if isinstance(reader.data, dict) else None
         self.errors, self.kind = [], None
         if self.data:
-            said = [m.get("text") for m in self.data.get("messages", [])]
+            said = [m.get("text") for m in self.data.get("messages", []) if m.get("level") not in ("info", "success", "warning")]
             form = self.data.get("form") or {}
             said += [f.get("error") for f in form.get("fields", [])]
             self.errors = [html.unescape(re.sub(r"<[^>]*>", "", str(e))) for e in said if e]

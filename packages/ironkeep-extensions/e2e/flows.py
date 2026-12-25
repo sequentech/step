@@ -7,6 +7,7 @@ import base64
 import html
 import json
 import re
+import secrets
 import subprocess
 import tempfile
 import time
@@ -56,8 +57,21 @@ def code_field(page):
     return next((f for f in ("code", "otp", "message-otp") if f in page.fields()), "code")
 
 
+def new_number():
+    """A number that no account has yet: so many can have the same one, and the databases stay."""
+    return f"+346{secrets.randbelow(10**8):08}"
+
+
+def goes_on(see, step, browser, page):
+    """Presses the button of a page that only asks whether to continue here."""
+    asks = not page.gone and bool(page.forms) and not page.forms[0]["fields"] and page.status == 200
+    see.add(f"{step}: asks whether to continue", asks)
+    return see.page(step, browser.submit(page, {}) if asks else page)
+
+
 def flow_admin_login_email_and_mobile(site, see):
-    user = admin_user(site, email=f"{site.unique()}@example.org", attributes={PHONE: ["+34600000001"]})
+    number = new_number()
+    user = admin_user(site, email=f"{site.unique()}@example.org", attributes={PHONE: [number]})
     browser = site.browser()
     page = see.page("login page", site.begin(browser, TENANT_REALM, *ADMIN_APP))
     page = see.page("right password", sign_in(site, browser, page, user))
@@ -68,7 +82,8 @@ def flow_admin_login_email_and_mobile(site, see):
     site.forget()
     page = see.page("right code", browser.submit(page, {code_field(page): code}))
     text = site.text()
-    see.add("text to the phone", {k: v for k, v in (text or {}).items() if k != "Message"}, re.sub(r"\d{6}", "CODE", (text or {}).get("Message", "")))
+    told = {k: "THE NUMBER" if v == number else v for k, v in (text or {}).items() if k != "Message"}
+    see.add("text to the phone", told, re.sub(r"\d{6}", "CODE", (text or {}).get("Message", "")))
     page = see.page("wrong code of the phone", browser.submit(page, {code_field(page): "12"}))
     page = see.page("right code of the phone", browser.submit(page, {code_field(page): code_in(text["Message"])}))
     see.add("claims", hasura(site.claims(TENANT_REALM, *ADMIN_APP, page)))
@@ -108,7 +123,7 @@ def flow_voter_login_code_by_mail(site, see):
 
 
 def flow_voter_login_code_by_text(site, see):
-    user = voter(site, attributes={CHANNEL: ["SMS"], NUMBER: ["+34600000002"]})
+    user = voter(site, attributes={CHANNEL: ["SMS"], NUMBER: [new_number()]})
     browser = site.browser()
     page = see.page("asks for the code", sign_in(site, browser, site.begin(browser, EVENT_REALM, *VOTER_APP), user))
     text = site.text()
@@ -313,6 +328,7 @@ def shape(value, known):
             return "ID"
         if re.fullmatch(r"(?=.*[0-9])(?=.*[A-Z])[\w+/=-]{20,}", value):
             return "RANDOM"
+        return re.sub(r"(?<=^users/)[0-9a-f-]{36}", "ID", value)
     if isinstance(value, int) and value > 10**9:
         return "TIME"
     return value
@@ -345,7 +361,7 @@ def flow_required_actions(site, see):
     user = admin_user(site)
     browser = site.browser()
     page = see.page("signs in without a second factor", sign_in(site, browser, site.begin(browser, TENANT_REALM, *ADMIN_APP), user))
-    for action, contact in (("email-otp-ra", f"{site.unique()}@example.org"), ("mobile-otp-ra", "+34600000003")):
+    for action, contact in (("email-otp-ra", f"{site.unique()}@example.org"), ("mobile-otp-ra", new_number())):
         site.forget()
         if "requiredActionName" in page.fields():
             page = see.page("chooses mail", browser.submit(page, {"requiredActionName": action}))
@@ -360,7 +376,7 @@ def flow_required_actions(site, see):
         page = see.page(f"{action}: wrong code", browser.submit(page, {code_field(page): other_code(code)}))
         page = see.page(f"{action}: right code", browser.submit(page, {code_field(page): code}))
     now = site.look(TENANT_REALM, user)
-    see.add("the user afterwards", {"email": bool(now.get("email")), "verified": now.get("emailVerified"), "attributes": now.get("attributes")})
+    see.add("the user afterwards", {"email": bool(now.get("email")), "verified": now.get("emailVerified"), "attributes": sorted(now.get("attributes", {}))})
     kinds = site.admin.call("GET", f"/admin/realms/{TENANT_REALM}/users/{user['id']}/credentials").json()
     see.add("credentials", sorted(c["type"] for c in kinds))
 
@@ -373,12 +389,48 @@ def flow_required_action_mfa_selector(site, see):
 
 
 def flow_message_channel_change(site, see):
-    site.realm(EVENT_REALM, attributes={"sequent.messaging": json.dumps({"channels": ["EMAIL", "SMS"]})})
-    user = voter(site, email=f"{site.unique()}@example.org")
-    browser = site.browser()
-    page = see.page("signs in", sign_in(site, browser, site.begin(browser, EVENT_REALM, *VOTER_APP), user))
-    page = see.page("page of the action", site.begin(browser, EVENT_REALM, *VOTER_APP, kc_action="message-channel-ra"))
-    see.add("text", bool(page.text), page.text[:400])
+    """A voter moves to codes by text. It is offered while every code step of the realm sends to the voter's own channel."""
+    channels = [{"channel": "EMAIL", "purposes": ["OTP", "NOTICE"]}, {"channel": "SMS", "purposes": ["OTP"]}]
+    others = fixed_code_steps(site, EVENT_REALM)
+    for path, step in others:
+        site.admin.call("PUT", path, {**step, "requirement": "DISABLED"}, expect=(200, 202, 204))
+    site.realm(EVENT_REALM, attributes={"sequent.messaging": json.dumps({"version": 1, "channels": channels})})
+    try:
+        got = request("GET", f"{site.url}/realms/{EVENT_REALM}/messaging-channels")
+        see.add("offered to all", {"status": got.status, "body": got.json()})
+        user = voter(site, email=f"{site.unique()}@example.org")
+        browser = site.browser()
+        page = see.page("signs in", sign_in(site, browser, site.begin(browser, EVENT_REALM, *VOTER_APP), user))
+        page = site.begin(browser, EVENT_REALM, *VOTER_APP, kc_action="message-channel-ra")
+        again = "password" in page.fields()
+        see.add("asks for the password once more", again)
+        if again:
+            page = browser.submit(page, {"password": PASSWORD})
+        see.page("where to", page)
+        if page.gone:
+            return
+        form = {"channel": "SMS", "contact": new_number()}
+        page = see.page("without consent", browser.submit(page, form))
+        page = see.page("with consent", browser.submit(page, {**form, "sequent.message-consent": "1:SMS"}))
+        text = site.text()
+        see.add("a code by text", bool(text), says(text and text["Message"]))
+        code = code_in(text and text["Message"])
+        page = see.page("wrong code", browser.submit(page, {code_field(page): other_code(code)}))
+        see.page("right code", browser.submit(page, {code_field(page): code}))
+        now = site.look(EVENT_REALM, user).get("attributes", {})
+        see.add("noted on the voter", {"names": sorted(now), "channel": now.get(CHANNEL), "number": now.get(NUMBER) == [form["contact"]]})
+    finally:
+        site.realm(EVENT_REALM, attributes={"sequent.messaging": ""})
+        for path, step in others:
+            site.admin.call("PUT", path, step, expect=(200, 202, 204))
+
+
+def fixed_code_steps(site, realm):
+    """The code steps in flows of these tests, whose settings say how to send."""
+    root = f"/admin/realms/{realm}/authentication/flows"
+    paths = [f"{root}/{quote(f['alias'])}/executions" for f in site.admin.call("GET", root).json() if f["alias"].startswith("e2e ")]
+    return [(path, step) for path in paths for step in site.admin.call("GET", path).json()
+            if step.get("providerId") == "message-otp-authenticator" and step["requirement"] != "DISABLED"]
 
 
 def flow_messaging_channels(site, see):
@@ -393,16 +445,19 @@ def flow_smart_link(site, see):
     user = admin_user(site, email=f"{site.unique()}@example.org")
     browser = site.browser()
     page = see.page("who are you", site.begin(browser, TENANT_REALM, *app))
-    page = see.page("nobody", browser.submit(page, {"username": "nobody@example.org"}))
+    see.page("nobody", browser.submit(page, {"username": "nobody@example.org"}))
     see.add("mails to nobody", len(site.got("mail", wait=1)))
+    browser = site.browser()
+    page = site.begin(browser, TENANT_REALM, *app)
     page = see.page("sent", browser.submit(page, {"username": user["email"]}))
     mail = site.mail()
     see.add("mail", bool(mail), f"{mail and mail['subject']}: {says(mail and mail['text'])}")
     link = re.search(r"https?://\S+action-token\S+", mail["text"])[0]
     other = site.browser()
-    page = see.page("link in another browser", other.go(link))
+    page = goes_on(see, "link in another browser", other, other.go(link))
     see.add("claims", {k: v for k, v in hasura(site.claims(TENANT_REALM, *app, page)).items() if k in ("acr", "azp", "scope", "error")})
-    see.page("link a second time", site.browser().go(link))
+    another = site.browser()
+    goes_on(see, "link a second time", another, another.go(link))
     see.page("link that was changed", site.browser().go(link.replace("key=ey", "key=ex")))
     see.add("mail is verified", site.look(TENANT_REALM, user).get("emailVerified"))
 
@@ -424,7 +479,8 @@ def flow_one_time_link(site, see):
     site.forget()
     sign_in(site, browser, site.begin(browser, EVENT_REALM, *app), user)
     link = re.search(r"https?://\S+action-token\S+", site.mail()["text"])[0]
-    see.page("link in another browser", site.browser().go(link))
+    other = site.browser()
+    goes_on(see, "link in another browser", other, other.go(link))
 
 
 def service(site, realm, *roles, client=None):

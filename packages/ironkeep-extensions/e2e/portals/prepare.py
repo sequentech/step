@@ -21,6 +21,7 @@ SERVER = sys.argv[1]
 TENANT = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5"
 EVENT = "33f18502-a67c-4853-8333-a58630663559"
 AREA = "bbbbbbbb-0000-4000-8000-000000000001"
+ELECTION = "eeeeeeee-0000-4000-8000-000000000001"
 ADMINS, VOTERS = f"tenant-{TENANT}", f"tenant-{TENANT}-event-{EVENT}"
 
 
@@ -85,7 +86,7 @@ for number in range(1, 4):
     channel = {"sequent.read-only.message-channel": ["EMAIL"]} if number == 2 else {}
     voter = user(
         VOTERS, f"voter{number}", "correct horse", firstName=f"Vera{number}", lastName="Voter", email=f"voter{number}@example.org", emailVerified=True,
-        attributes={"tenant-id": [TENANT], "area-id": [AREA], **channel},
+        attributes={"tenant-id": [TENANT], "area-id": [AREA], "authorized-election-ids": [ELECTION], **channel},
     )
     group = next(g for g in ask("GET", f"{VOTERS}/groups") if g["name"] == "voter")
     ask("PUT", f"{VOTERS}/users/{voter}/groups/{group['id']}")

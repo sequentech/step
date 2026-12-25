@@ -162,6 +162,26 @@ const FLOWS = {
         await person.shot("home")
         return `role ${hasura["x-hasura-default-role"]}, claims ${Object.keys(hasura).join(" ")}`
     },
+    async "voter-ballot"(person) {
+        await openVoting(person)
+        const hasura = claims((await person.token()).access_token)["https://hasura.io/jwt/claims"]
+        must(hasura["x-hasura-election-event-id"] === EVENT, "the token names no election event")
+        must(hasura["authorized-election-ids"]?.length, "the token names no elections")
+        const vote = person.page.getByRole("button", {name: /vote/i}).first()
+        await vote.waitFor({timeout: 15000}).catch(() => {})
+        await person.shot("elections")
+        await vote.click({timeout: 2000})
+        const start = person.page.getByRole("link", {name: /start voting/i}).or(person.page.getByRole("button", {name: /start voting/i})).first()
+        await start.waitFor({timeout: 10000}).catch(() => {})
+        await person.shot("start")
+        // A key for demonstrations: the portal says so first
+        await person.page.getByRole("button", {name: /will not be cast/i}).click({timeout: 5000})
+        await start.click({timeout: 2000})
+        await person.page.getByText("Anna Example").first().waitFor({timeout: 15000}).catch(() => {})
+        await person.shot("ballot")
+        must(await person.page.getByText("Anna Example").count(), `no candidates: ${(await person.page.locator("body").innerText()).slice(0, 200).replaceAll("\n", " ")}`)
+        return "from the login to the candidates; no vote was cast"
+    },
     async "voter-code"(person) {
         await person.page.goto(`${VOTING}/tenant/${TENANT}/event/${EVENT}/login`)
         await person.loginWithCode("voter2", "correct horse", "voter2@example.org")

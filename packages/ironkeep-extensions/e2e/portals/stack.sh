@@ -30,6 +30,7 @@ export BACKEND=$PORTALS/backend
 export PROGRAMS=${E2E_PROGRAMS:-}
 export HARVEST_DOMAIN=portals-harvest:8400
 [ -n "$PROGRAMS" ] || HARVEST_DOMAIN=$BOX:18210
+EVENT_LOG=electoral_log_33f18502a67c48538333a58630663559
 STANDINS=${E2E_STANDINS:-$PWD/../standins.py}
 # Set E2E_WITHOUT_CODES for a program that cannot send codes: people then log in with the password only
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/target/m-portals}
@@ -114,8 +115,25 @@ ironkeep() {
 forward() {
   answers http://127.0.0.1:18222/calls && return
   [ ! -e "$STATE/forward.pid" ] || kill "$(cat "$STATE/forward.pid")" 2> /dev/null || true
-  setsid python3 "$STANDINS" forward "$(address)" 18220 18221 18222 18230 > "$STATE/forward.log" 2>&1 < /dev/null &
+  setsid python3 "$STANDINS" forward "$(address)" 18220 18221 18222 18230 18241 > "$STATE/forward.log" 2>&1 < /dev/null &
   echo $! > "$STATE/forward.pid"
+}
+
+# A published ballot: its rows, and its files as Windmill writes them
+ballot() {
+  local folder file; folder=$(mktemp -d)
+  python3 -I ballot.py "$folder" > "$folder/rows.sql"
+  sql < "$folder/rows.sql"
+  # Votes are in a database of the event, which Windmill makes together with the event
+  if [ -z "$(sql -c "select 1 from pg_database where datname = '$EVENT_LOG'")" ]; then
+    sql -c "create database $EVENT_LOG owner electoral_log"
+    sql -U electoral_log -d "$EVENT_LOG" < "$BACKEND/packages/electoral-log/schema.sql"
+  fi
+  while read -r file; do
+    compose exec -T portals-minio curl -sf --aws-sigv4 aws:amz:us-east-1:s3 --user minio_user:minio_pass -H 'Content-Type: application/json' -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' \
+      -X PUT --data-binary @- "http://127.0.0.1:18241/election-event-documents/$file" < "$folder/$file"
+  done < <(cd "$folder" && find tenant-* -type f)
+  rm -r "$folder"
 }
 
 up() {
@@ -129,23 +147,26 @@ up() {
   if [ -n "$PROGRAMS" ]; then # Harvest does not start without its buckets
     compose up -d portals-minio --wait
     for bucket in public election-event-documents; do
-      compose exec -T portals-minio curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user minio_user:minio_pass -X PUT "http://127.0.0.1:9000/$bucket"
+      compose exec -T portals-minio curl -s -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user minio_user:minio_pass -X PUT "http://127.0.0.1:18241/$bucket"
     done
+    background files 18241 python3 "$STANDINS" forward portals-minio 18241
   fi
   compose up -d --wait
   sql < event.sql
+  [ -z "$PROGRAMS" ] || ballot
   say "The admin portal: http://localhost:18220 (admin / admin). The voting portal: http://localhost:18221"
 }
 
 case ${1:-} in
   up) up ;;
   fresh) "$0" down; up ;;
+  ballot) ballot ;;
   restart) stop ironkeep sequent-ironkeep; ironkeep ;;
   build) $RUN cargo build -q -p sequent-ironkeep --manifest-path "$PWD/../../Cargo.toml" ;;
   test) shift; $RUN env E2E_WITHOUT_CODES="${E2E_WITHOUT_CODES:-}" PORTALS="$PORTALS" PLAYWRIGHT_FROM="${E2E_PLAYWRIGHT:?a folder whose node_modules have playwright}" node "$PWD/flows.mjs" "$@" ;;
   log) case ${2:-} in ironkeep | serve | standins) $RUN cat "/tmp/portals-$2.log" ;; *) compose logs --no-log-prefix "portals-${2:?of what?}" ;; esac ;;
   down)
-    stop ironkeep sequent-ironkeep; stop serve serve.py; stop hasura standins.py; stop standins standins.py
+    stop ironkeep sequent-ironkeep; stop serve serve.py; stop hasura standins.py; stop files standins.py; stop standins standins.py
     [ ! -e "$STATE/forward.pid" ] || kill "$(cat "$STATE/forward.pid")" 2> /dev/null || true
     docker compose --profile harvest down -v --timeout 5 ;;
   *) sed -n '7,22s/^# \{0,1\}//p' "$0"; exit 2 ;;
