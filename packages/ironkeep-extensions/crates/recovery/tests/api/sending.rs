@@ -60,7 +60,10 @@ async fn site(sender: &str, browser: &[Value]) -> (Site, TestMail, Outbox) {
     let bea = json!({"attributes": {
         "sequent.read-only.message-channel": ["SMS"], "sequent.read-only.mobile-number": ["+34600111222"],
     }});
-    (Site::new(&[person("ada", json!({})), person("bea", bea)], more).await, mails, outbox)
+    let mut gone = person("gone", json!({}));
+    gone["enabled"] = json!(false);
+    let ada = person("ada", json!({"emailVerified": true}));
+    (Site::new(&[ada, person("bea", bea), gone], more).await, mails, outbox)
 }
 
 async fn ask(browser: &mut Browser<'_>, name: &str) -> Shown {
@@ -93,6 +96,25 @@ async fn a_temporary_password_has_to_be_changed() {
     assert!(change(&mut browser, &page).await.is_in());
     assert!(!site.is_password("ada", password).await);
     assert!(site.is_password("ada", NEW).await);
+}
+
+/// The answer is the same for everybody, and so are the addresses in it.
+#[tokio::test]
+async fn nobody_learns_who_gets_a_link() {
+    let (site, mut mails, _) = site("reset-credential-notification", &[]).await;
+    let mut pages = Vec::new();
+    // Nobody gets more than five.
+    for name in ["ada", "nobody", "gone", "bea", "ada", "ada", "ada", "ada", "ada"] {
+        let page = ask(&mut site.browser(), name).await;
+        let mut look = page.look();
+        look["form"]["fields"][0]["value"] = Value::Null;
+        pages.push((page.status, page.key(), look));
+    }
+    assert!(pages.windows(2).all(|pair| pair[0] == pair[1]), "{pages:#?}");
+    for _ in 0..5 {
+        assert_eq!(mails.next().await.to, "ada@x.test");
+    }
+    assert!(mails.take().is_none());
 }
 
 #[tokio::test]

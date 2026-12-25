@@ -43,6 +43,9 @@ impl Step for ResetLink {
 }
 
 async fn send(turn: &mut Turn) -> Result<()> {
+    // The login waits for a link in all cases, whether one is sent or not: the addresses of the next page tell whether it
+    // does.
+    let link = turn.link_without_mail(Purpose::ResetCredentials).await?;
     let Some(user) = turn.user().filter(|user| user.enabled).cloned() else { return Ok(()) };
     if !notice::has_room(turn, &user).await? {
         notice::note(turn, &user, Some((NOT_SENT, "Too many messages"))).await;
@@ -55,7 +58,7 @@ async fn send(turn: &mut Turn) -> Result<()> {
         }
         return Ok(());
     }
-    let Some((address, seconds)) = turn.link_without_mail(Purpose::ResetCredentials).await? else { return Ok(()) };
+    let Some((address, seconds)) = link else { return Ok(()) };
     let minutes = (seconds / 60).to_string();
     let args = [minutes.as_str(), address.as_str()];
     let key = "forgotPassword.sms.text";
