@@ -13,6 +13,11 @@ async fn a_code_lets_people_in_once() {
     let site = Site::new(all([with_code(&settings), json!({"users": [person("ada", json!({}))]})])).await;
     let (mut browser, page) = site.with_password("ada").await;
     assert_eq!((page.kind(), page.names()), ("code", vec!["code", "resend"]), "{page:?}");
+    // The page counts, and the button has its name at the end.
+    let buttons = page.page["form"]["buttons"].as_array().unwrap();
+    let resend = buttons.iter().find(|button| button["name"] == "resend").unwrap();
+    let seconds = resend["wait"]["seconds"].as_u64().unwrap();
+    assert!((1..=60).contains(&seconds) && resend["label"] == "messageOtp.auth.resend.button", "{resend}");
     let code = codes("ada@x.test", 1).await.remove(0);
     // Asking again at once sends nothing, nor does loading the page.
     let page = browser.answer(&page, &[("resend", "true")]).await;

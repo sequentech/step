@@ -28,7 +28,7 @@ pub(crate) struct Look {
 }
 
 /// The page works without scripts: the buttons send the form, and whoever asks too early for another code sees the time
-/// that is left. For the widget `sequent-otp-input` its `data` has:
+/// that is left. For interfaces with a page of their own, such as the widget `sequent-otp-input`, its `data` has:
 ///
 /// - `digits`: how many digits the code has,
 /// - `method`: always `message`,
@@ -53,15 +53,13 @@ pub(crate) fn code_page(turn: &Turn, settings: &Settings, challenge: &Challenge,
     Page::new(Kind::Code, look.title).text(look.text).data(data).form(vec![code], buttons)
 }
 
-/// Sends another message, or says how long that has to wait. `kind` is `auth` for codes and `otl` for links.
+/// Sends another message, and counts down until that works. `kind` is `auth` for codes and `otl` for links.
 fn resend_button(turn: &Turn, settings: &Settings, challenge: &Challenge, kind: &str) -> Button {
     let text =
         |part: &str, args: &[&str]| turn.texts.get(&format!("messageOtp.{kind}.resend.{part}"), args).into_owned();
-    let label = match challenge.wait(turn, settings) {
-        0 => text("button", &[]),
-        wait => text("timer", &[&wait.to_string()]),
-    };
-    Button::new(Weight::Link, label).named(RESEND, "true")
+    let seconds = challenge.wait(turn, settings).unsigned_abs();
+    // The page puts what is left into the place.
+    Button::new(Weight::Link, text("button", &[])).named(RESEND, "true").wait(seconds, text("timer", &["{0}"]))
 }
 
 /// The page that waits for a link: there is nothing to type, and the login goes on where somebody opens the link.
