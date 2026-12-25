@@ -4,7 +4,10 @@
 
 //! The page that asks for a code, for the step and for the required actions.
 
-use crate::{challenge::Challenge, settings::Settings};
+use crate::{
+    challenge::Challenge,
+    settings::{Courier, Settings},
+};
 use ironkeep::ik_login::{Button, Field, FieldKind, Href, Kind, Level, Page, Turn, Weight, rel};
 use serde_json::json;
 
@@ -34,24 +37,58 @@ pub(crate) struct Look {
 /// - `minutes`: how long the code counts.
 pub(crate) fn code_page(turn: &Turn, settings: &Settings, challenge: &Challenge, look: Look) -> Page {
     let texts = &turn.texts;
-    let (minutes, wait) = (settings.ttl.as_secs() / 60, challenge.wait(turn, settings));
+    let minutes = settings.ttl.as_secs() / 60;
     let code = Field::new(CODE, FieldKind::Code, texts.get("messageOtp.auth.label", &[]))
         .autocomplete("one-time-code")
         .autofocus()
         .help(Some(texts.get("messageOtp.auth.ttlTime", &[&minutes.to_string()])))
         .error(look.wrong);
-    let label = match wait {
-        0 => texts.get("messageOtp.auth.resend.button", &[]).into_owned(),
-        _ => texts.get("messageOtp.auth.resend.timer", &[&wait.to_string()]).into_owned(),
-    };
     let mut buttons =
-        vec![Button::primary(texts.get("doSubmit", &[])), Button::new(Weight::Link, label).named(RESEND, "true")];
+        vec![Button::primary(texts.get("doSubmit", &[])), resend_button(turn, settings, challenge, "auth")];
     buttons.extend(look.back.map(|(name, label)| Button::new(Weight::Link, label).named(name, "true")));
     let data = json!({
         "digits": settings.length, "method": "message", "minutes": minutes,
-        "resend": {"seconds": wait, "every": settings.resend_after.as_secs()},
+        "resend": {"seconds": challenge.wait(turn, settings), "every": settings.resend_after.as_secs()},
     });
     Page::new(Kind::Code, look.title).text(look.text).data(data).form(vec![code], buttons)
+}
+
+/// Sends another message, or says how long that has to wait. `kind` is `auth` for codes and `otl` for links.
+fn resend_button(turn: &Turn, settings: &Settings, challenge: &Challenge, kind: &str) -> Button {
+    let text =
+        |part: &str, args: &[&str]| turn.texts.get(&format!("messageOtp.{kind}.resend.{part}"), args).into_owned();
+    let label = match challenge.wait(turn, settings) {
+        0 => text("button", &[]),
+        wait => text("timer", &[&wait.to_string()]),
+    };
+    Button::new(Weight::Link, label).named(RESEND, "true")
+}
+
+/// The page that waits for a link: there is nothing to type, and the login goes on where somebody opens the link.
+pub(crate) fn link_page(turn: &Turn, settings: &Settings, challenge: &Challenge, look: Look) -> Page {
+    let minutes = settings.ttl.as_secs() / 60;
+    let text = format!("{} {}", look.text, turn.texts.get("messageOtp.otl.ttlTime", &[&minutes.to_string()]));
+    let mut buttons = vec![resend_button(turn, settings, challenge, "otl")];
+    buttons.extend(look.back.map(|(name, label)| Button::new(Weight::Link, label).named(name, "true")));
+    let page = Page::new(Kind::Info, look.title).text(text).form(Vec::new(), buttons);
+    match look.wrong {
+        Some(wrong) => page.message(Level::Error, wrong),
+        None => page,
+    }
+}
+
+/// Where the messages of a step go, in general: this tells nothing about the account. `kind` is as for the button. Nothing
+/// if the user has chosen a channel, because that would tell which one.
+pub(crate) fn instruction(turn: &Turn, courier: Courier, kind: &str) -> Option<String> {
+    let way = match courier {
+        Courier::Both => "Both",
+        Courier::Sms => "Sms",
+        Courier::Email => "Email",
+        // The page has nothing else that speaks of a link.
+        Courier::Chosen if kind == "otl" => "Both",
+        Courier::Chosen | Courier::None => return None,
+    };
+    Some(turn.texts.get(&format!("messageOtp.{kind}.instruction{way}"), &[]).into_owned())
 }
 
 /// There were too many wrong codes. The only way on is to begin again.

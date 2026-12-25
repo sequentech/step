@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 ironkeep.workspace = true
 sequent-common.workspace = true
+sequent-links.workspace = true
 sequent-messaging.workspace = true
 futures-util.workspace = true
 http.workspace = true

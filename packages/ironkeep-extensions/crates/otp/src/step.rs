@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `message-otp-authenticator`: sends a code to a contact of the user, and asks for it.
+//! `message-otp-authenticator`: sends a code to a contact of the user, and asks for it. It can send a link instead, and
+//! then it waits until somebody opens that.
 //!
 //! A neutral page, which is what a step has unless its settings say otherwise, looks the same whether or not there is such
 //! an account and whether or not it has a contact. The message is sent after the answer, so the time does not tell it
@@ -11,8 +12,8 @@
 use crate::{
     challenge::{Challenge, Guess, digits},
     credential,
-    page::{BACK, CODE, Look, RESEND, code_page, over_page, with_code_id},
-    send::{self, Channel, Message, Target},
+    page::{BACK, CODE, Look, RESEND, code_page, instruction, link_page, over_page, with_code_id},
+    send::{self, Channel, Message, Proof, Target},
     settings::{Courier, Disclosure, STEP, Settings},
 };
 use futures_util::future::BoxFuture;
@@ -22,10 +23,14 @@ use ironkeep::{
         event::{Event, EventKind},
         lockout::Verdict,
     },
+    ik_crypto::{Secret, random},
     ik_login::{Move, Page, Turn, extend::Step},
-    ik_store::{UserFilter, UserRow},
+    ik_store::UserRow,
     ik_web::Params,
 };
+use sequent_common::names::note;
+use sequent_links::one_time::{self, Standing};
+use sequent_messaging::contacts::holders;
 
 /// Errors of events.
 pub(crate) const INVALID: &str = "invalid otp Code";
@@ -34,8 +39,7 @@ pub(crate) const TOO_MANY: &str = "Too many code attempts";
 const IN_USE: &str = "Contact used by another voter";
 const NOT_SENT: &str = "Code not sent";
 
-/// Notes that the form for enrollments writes and reads.
-const EMAIL: &str = "email";
+/// A note that the form for enrollments reads.
 const EMAIL_VERIFIED: &str = "Email verified";
 
 pub(crate) struct MessageOtp;
@@ -63,16 +67,15 @@ impl Step for MessageOtp {
     fn start<'a>(&'a self, turn: &'a mut Turn) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             let settings = Settings::of(turn);
-            if settings.is_link {
-                // Nobody may get in because a way to log in is missing here.
-                tracing::error!(realm = turn.realm.name, "a step wants to send a link, which this step cannot do");
-                return Ok(Move::Skip);
-            }
             // An alternative is only one for those who can use it.
             if !turn.is_required() && !is_set_up(turn, &settings).await? || !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
             let mut challenge = Challenge::find(turn, STEP).await?;
+            if settings.is_link && is_opened(turn, &settings, &mut challenge).await? {
+                accept(turn, &settings, false).await?;
+                return Ok(Move::Pass);
+            }
             if !challenge.is_over(&settings) && challenge.wants_message(turn, &settings) {
                 send_code(turn, &settings, &mut challenge, false).await?;
             }
@@ -83,7 +86,7 @@ impl Step for MessageOtp {
     fn answer<'a>(&'a self, turn: &'a mut Turn, form: &'a Params) -> BoxFuture<'a, Result<Move>> {
         Box::pin(async {
             let settings = Settings::of(turn);
-            if settings.is_link || !has_turn(turn, &settings) {
+            if !has_turn(turn, &settings) {
                 return Ok(Move::Skip);
             }
             let mut challenge = Challenge::find(turn, STEP).await?;
@@ -92,6 +95,7 @@ impl Step for MessageOtp {
             }
             let is_pressed = |name: &str| form.get(name) == Some("true");
             if is_pressed(BACK) && can_go_back(turn, &settings) {
+                one_time::forget(turn);
                 return Ok(Move::Back);
             }
             if is_pressed(RESEND) {
@@ -99,6 +103,15 @@ impl Step for MessageOtp {
                     send_code(turn, &settings, &mut challenge, true).await?;
                 }
                 return Ok(show(turn, &settings, &challenge, None).into());
+            }
+            if settings.is_link {
+                if is_opened(turn, &settings, &mut challenge).await? {
+                    accept(turn, &settings, false).await?;
+                    return Ok(Move::Pass);
+                }
+                // No code was sent, so none can be right.
+                let wrong = turn.texts.get("messageOtp.auth.codeWithOtl", &[]).into_owned();
+                return Ok(show(turn, &settings, &challenge, Some(wrong)).into());
             }
             let typed = form.get(CODE).unwrap_or_default();
             match judge(turn, &settings, &mut challenge, typed).await? {
@@ -134,8 +147,7 @@ async fn is_set_up(turn: &mut Turn, settings: &Settings) -> Result<bool> {
 
 fn targets(turn: &Turn, settings: &Settings) -> Vec<Target> {
     if settings.is_deferred {
-        let (phone, email) = (turn.note::<String>(&settings.phone), turn.note::<String>(EMAIL));
-        return send::contacts(settings.courier, phone.as_deref(), email.as_deref());
+        return send::targets_of_form(turn, settings);
     }
     receiver(turn).map(|user| send::targets(turn, settings, user)).unwrap_or_default()
 }
@@ -145,9 +157,45 @@ fn can_go_back(turn: &Turn, settings: &Settings) -> bool {
     settings.disclosure == Disclosure::Named && turn.has_step_before()
 }
 
-/// Sends a new code, if there is a contact. If nobody could, the page says so, unless it is a neutral one.
-async fn send_code(turn: &Turn, settings: &Settings, challenge: &mut Challenge, is_again: bool) -> Result<()> {
-    let (targets, code) = (targets(turn, settings), digits(settings.length));
+/// Whether the link of the last message was opened. The database knows which message that is and whom it went to: whoever
+/// has gone back and typed another name or address since needs another link.
+async fn is_opened(turn: &mut Turn, settings: &Settings, challenge: &mut Challenge) -> Result<bool> {
+    if one_time::standing(turn) != Standing::Opened || challenge.is_over(settings) {
+        return Ok(false);
+    }
+    let message = turn.note::<String>(note::CODE_ID).unwrap_or_default();
+    // Links say themselves how long they count, and this one was opened in time.
+    let is_current = matches!(challenge.check(turn, &message, None), Guess::Right { .. } | Guess::Expired);
+    if !is_current || !is_for_the_same(turn, settings, challenge) || !challenge.close(turn, false).await? {
+        one_time::forget(turn);
+        return Ok(false);
+    }
+    if let Some(user) = turn.user() {
+        let check = async { Ok(true) };
+        let verdict = turn.web.attempt(&turn.realm, user, turn.factor(), turn.call.ip, check).await?;
+        if verdict != Verdict::Right {
+            turn.wrong(verdict.event_error(INVALID).unwrap_or(INVALID)).await;
+            return Ok(false);
+        }
+    }
+    if settings.is_deferred && is_in_use(turn, settings).await? {
+        turn.wrong(IN_USE).await;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Whether the contacts of the enrollment are still those that the message went to: somebody may have gone back to its form.
+fn is_for_the_same(turn: &Turn, settings: &Settings, challenge: &Challenge) -> bool {
+    let went_to = challenge.sent.as_ref().and_then(|sent| sent.contact.as_deref());
+    !settings.is_deferred || went_to == Some(fingerprint(&targets(turn, settings)).as_str())
+}
+
+/// Sends a new code or link, if there is a contact. If nobody could, the page says so, unless it is a neutral one.
+async fn send_code(turn: &mut Turn, settings: &Settings, challenge: &mut Challenge, is_again: bool) -> Result<()> {
+    let targets = targets(turn, settings);
+    // Of a link this is the name of its message, which nobody is asked for.
+    let code = if settings.is_link { random::token(24) } else { digits(settings.length) };
     let is_neutral = settings.disclosure == Disclosure::Neutral;
     let known = (!targets.is_empty()).then_some(code.as_str());
     // The code belongs to these contacts, whatever a later form says.
@@ -155,7 +203,14 @@ async fn send_code(turn: &Turn, settings: &Settings, challenge: &mut Challenge, 
     if !challenge.renew(turn, settings, contact, known).await? {
         return Ok(());
     }
-    let messages = send::messages(turn, settings, targets, &code);
+    let messages = if settings.is_link {
+        let claims = one_time::expect(turn, &code);
+        let seconds = i64::try_from(settings.ttl.as_secs()).unwrap_or(i64::MAX);
+        let link = turn.make_link(one_time::KIND, claims, seconds).await?;
+        send::messages(turn, settings, targets, &Proof { id: code, secret: Secret::new(link), is_link: true })
+    } else {
+        send::messages(turn, settings, targets, &Proof::code(&code))
+    };
     let event = turn.event(EventKind::Login).detail("is_resend", is_again.to_string());
     if is_neutral {
         let (web, realm) = (turn.web.clone(), turn.realm.clone());
@@ -177,7 +232,17 @@ pub(crate) async fn deliver(
     messages: &[Message],
     event: Event,
 ) -> bool {
-    let Err(why) = send::send(web, realm, messages).await else { return true };
+    let why = match send::send(web, realm, messages).await {
+        Ok(sent) => {
+            // The logs of the platform look for one event for each message.
+            for one in sent {
+                let event = event.clone().detail("type", "communications").detail("msgBody", one.to_json());
+                web.record(realm, event).await;
+            }
+            return true;
+        }
+        Err(why) => why,
+    };
     tracing::warn!(realm = realm.name, why = why.0, "a code was not sent");
     web.record(realm, event.error(NOT_SENT).detail("reason", "Code send failed")).await;
     false
@@ -202,8 +267,7 @@ async fn judge(
     }
     let mut guess = challenge.check(turn, typed, settings.test_code.as_deref());
     // The enrollment may have gone back to its form, and other contacts may be there now.
-    let went_to = challenge.sent.as_ref().and_then(|sent| sent.contact.clone());
-    if settings.is_deferred && went_to != Some(fingerprint(&targets(turn, settings))) {
+    if !is_for_the_same(turn, settings, challenge) {
         guess = Guess::Missing;
     }
     let is_code = matches!(guess, Guess::Right { .. } | Guess::Expired);
@@ -262,16 +326,11 @@ pub(crate) async fn count_users(
     target: &Target,
     besides: Option<&UserRow>,
 ) -> Result<i64> {
-    let conn = turn.web.store.get().await?;
-    if target.channel == Channel::Email {
-        let users = conn.users_by_emails(&turn.realm.id, &[&target.to.to_lowercase()]).await?;
-        let others = users.iter().filter(|user| besides.is_none_or(|own| own.id != user.id)).count();
-        return Ok(i64::try_from(others).unwrap_or(i64::MAX));
+    let mut holders = holders(&turn.web, &turn.realm, target.name(), &target.to, &settings.phone).await?;
+    if let Some(own) = besides {
+        holders.remove(&own.id);
     }
-    let attributes = vec![(settings.phone.clone(), target.to.clone())];
-    let count = conn.count_users(&turn.realm.id, &UserFilter { attributes, ..UserFilter::default() }).await?;
-    let has_it = |user: &UserRow| user.attributes.0.get(&settings.phone).is_some_and(|own| own.contains(&target.to));
-    Ok(count.saturating_sub(i64::from(besides.is_some_and(has_it))))
+    Ok(i64::try_from(holders.len()).unwrap_or(i64::MAX))
 }
 
 /// The code was right.
@@ -279,8 +338,15 @@ async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<(
     if settings.is_deferred {
         let targets = targets(turn, settings);
         // A code that went to a telephone too does not prove who reads the mails.
-        if !targets.is_empty() && targets.iter().all(|target| target.channel == Channel::Email) {
+        if !targets.is_empty() && targets.iter().all(Target::is_mail) {
             turn.set_note(EMAIL_VERIFIED, "true");
+        }
+        // The account that comes out of the enrollment gets this channel. The code of the test mode proves nothing.
+        if let [Target { channel: Channel::Chosen(channel), to }] = targets.as_slice()
+            && !is_test
+        {
+            turn.set_note(note::VERIFIED_CHANNEL, channel.channel.name());
+            turn.set_note(note::VERIFIED_DESTINATION, to);
         }
     } else {
         credential::ensure(turn).await?;
@@ -298,22 +364,44 @@ async fn accept(turn: &mut Turn, settings: &Settings, is_test: bool) -> Result<(
 
 fn show(turn: &Turn, settings: &Settings, challenge: &Challenge, wrong: Option<String>) -> Page {
     let texts = &turn.texts;
-    let title = texts.get("messageOtp.auth.title", &[]).into_owned();
+    let kind = if settings.is_link { "otl" } else { "auth" };
+    let title = texts.get(&format!("messageOtp.{kind}.title"), &[]).into_owned();
     if challenge.is_over(settings) {
         return over_page(turn, title);
     }
     let has_failed = challenge.sent.as_ref().is_some_and(|sent| sent.has_failed);
+    let with_instruction = |text: Option<String>| {
+        let parts = text.into_iter().chain(instruction(turn, settings.courier, kind));
+        parts.collect::<Vec<_>>().join(" ")
+    };
     let text = match settings.disclosure {
-        Disclosure::Neutral => texts.get("messageOtp.auth.neutralSent", &[]).into_owned(),
+        // It speaks of a code.
+        Disclosure::Neutral if settings.is_link => with_instruction(None),
+        Disclosure::Neutral => with_instruction(Some(texts.get("messageOtp.auth.neutralSent", &[]).into_owned())),
         Disclosure::Named if settings.courier == Courier::None => {
             texts.get("messageOtp.auth.noChannel", &[]).into_owned()
         }
-        Disclosure::Named if has_failed => texts.get("messageOtp.delivery.failedCode", &[]).into_owned(),
+        Disclosure::Named if has_failed => {
+            let part = |key: &str| texts.get(key, &[]).into_owned();
+            format!("{} {}", part("messageOtp.delivery.failedCode"), part("messageOtp.delivery.retry"))
+        }
         Disclosure::Named => {
-            let contacts: Vec<_> = targets(turn, settings).iter().map(send::mask).collect();
-            texts.get("messageOtp.auth.address", &[&contacts.join(", ")]).into_owned()
+            let targets = targets(turn, settings);
+            let contacts = targets.iter().map(send::mask).collect::<Vec<_>>().join(", ");
+            let address = match targets.first() {
+                Some(target @ Target { channel: Channel::Chosen(_), .. }) if !settings.is_link => {
+                    let channel = texts.get(target.name().label_key(), &[]);
+                    texts.get("messageOtp.auth.sentTo", &[&channel, &contacts]).into_owned()
+                }
+                _ => texts.get(&format!("messageOtp.{kind}.address"), &[&contacts]).into_owned(),
+            };
+            with_instruction(Some(address))
         }
     };
     let back = can_go_back(turn, settings).then(|| (BACK, texts.get("doBack", &[]).into_owned()));
-    code_page(turn, settings, challenge, Look { title, text, back, wrong })
+    let look = Look { title, text, back, wrong };
+    if settings.is_link {
+        return link_page(turn, settings, challenge, look);
+    }
+    code_page(turn, settings, challenge, look)
 }

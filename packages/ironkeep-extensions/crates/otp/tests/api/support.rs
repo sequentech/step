@@ -10,10 +10,11 @@ use ironkeep::{
     ik_core::Realm,
     ik_login::{self, Protocols},
     ik_oidc,
-    ik_store::UserRow,
+    ik_store::{EventFilter, Page, UserRow},
     ik_web::Web,
 };
-use sequent_otp::send::{Message, NotSent, Sender, Target, install_sender};
+use sequent_messaging::{Post, codes::Refusal};
+use sequent_otp::send::{Message, NotSent, Sender, Sent, Target, install_sender};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -32,18 +33,18 @@ struct Outbox(Mutex<Vec<(String, String)>>);
 static OUTBOX: Outbox = Outbox(Mutex::new(Vec::new()));
 
 impl Sender for Outbox {
-    fn chosen(&self, _: &Realm, _: &UserRow) -> Option<Target> {
-        None
+    fn chosen(&self, _: Post<'_>, _: &UserRow) -> Result<Target, Refusal> {
+        Err(Refusal::NoContact)
     }
 
-    fn send<'a>(&'a self, _: &'a Web, _: &'a Realm, message: &'a Message) -> BoxFuture<'a, Result<(), NotSent>> {
+    fn send<'a>(&'a self, _: &'a Web, _: &'a Realm, message: &'a Message) -> BoxFuture<'a, Result<Vec<Sent>, NotSent>> {
         Box::pin(async {
             if message.target.to.starts_with("lost") {
                 return Err(NotSent("lost".to_owned()));
             }
-            let code = message.code.expose().to_owned();
+            let code = message.proof.secret.expose().to_owned();
             self.0.lock().unwrap().push((message.target.to.clone(), code));
-            Ok(())
+            Ok(Vec::new())
         })
     }
 }
@@ -62,6 +63,12 @@ pub async fn codes(contact: &str, count: usize) -> Vec<String> {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     panic!("{contact} has not got {count} messages");
+}
+
+/// The code in a mail.
+pub fn code_in(text: &str) -> &str {
+    let mut words = text.split(|c: char| !c.is_ascii_digit());
+    words.find(|word| word.len() == 6).unwrap_or_else(|| panic!("no code: {text}"))
 }
 
 /// A code that is not this one.
@@ -117,16 +124,29 @@ pub fn with_actions(list: &[&str]) -> Value {
 impl Site {
     /// With changes of the realm.
     pub async fn new(changes: Value) -> Self {
+        install_sender(&OUTBOX);
+        Self::with_senders(changes).await
+    }
+
+    /// The same, where messages leave as they do on a server.
+    pub async fn with_senders(changes: Value) -> Self {
         // Whichever test comes first does it for all.
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            ironkeep::install(vec![sequent_otp::EXTENSION]);
-            install_sender(&OUTBOX);
+            ironkeep::install(vec![sequent_messaging::EXTENSION, sequent_links::EXTENSION, sequent_otp::EXTENSION]);
         });
         let server =
             TestServer::new(ik_oidc::router().merge(ik_login::router(Protocols::new(&[ik_oidc::protocol()])))).await;
+        // Only what somebody has to find something in. All others are the names of the texts.
+        let texts = json!({"en": {
+            "messageOtp.auth.sentTo": "To your {0}, {1}",
+            "messageOtp.sendCode.email.subject": "Code",
+            "messageOtp.sendCode.email.textBody": "{1} counts for {2} minutes",
+            "messageOtp.sendLink.email.subject": "Link",
+            "messageOtp.sendLink.email.textBody": "{1} counts for {2} minutes",
+        }});
         let realm = json!({
-            "realm": "r", "enabled": true, "sslRequired": "none", "eventsEnabled": true,
+            "realm": "r", "enabled": true, "sslRequired": "none", "eventsEnabled": true, "localizationTexts": texts,
             "clients": [{"clientId": "app", "publicClient": true, "redirectUris": [APP]}],
         });
         server.create(all([realm, changes])).await;
@@ -143,6 +163,15 @@ impl Site {
         let user = self.user(name).await;
         let rows = self.store.get().await.unwrap().credentials(&user.id).await.unwrap();
         rows.into_iter().map(|row| row.kind).collect()
+    }
+
+    /// The details of the events so far that have a detail with this name.
+    pub async fn events_with(&self, name: &str) -> Vec<Value> {
+        self.flush_events().await;
+        let (realm, conn) = (self.load("r").await, self.store.get().await.unwrap());
+        let events = conn.events(&realm.id, &EventFilter::default(), Page::ALL).await.unwrap();
+        let details = events.into_iter().filter_map(|event| Some(json!(event.details?.0)));
+        details.filter(|details| !details[name].is_null()).collect()
     }
 
     pub fn browser(&self) -> Browser<'_> {
@@ -199,6 +228,11 @@ impl Browser<'_> {
         let query = format!("client_id=app&response_type=code&scope=openid&state=s&redirect_uri={APP}");
         let address = self.site.at(&format!("/realms/r/protocol/openid-connect/auth?{query}"));
         self.follow(self.site.http.get(&address), &address).await
+    }
+
+    /// Opens an address, such as that of a link.
+    pub async fn open(&mut self, address: &str) -> Shown {
+        self.follow(self.site.http.get(address), address).await
     }
 
     pub async fn answer(&mut self, shown: &Shown, fields: &[(&str, &str)]) -> Shown {

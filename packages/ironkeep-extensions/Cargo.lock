@@ -1482,6 +1482,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -2839,6 +2840,7 @@ dependencies = [
  "ironkeep",
  "reqwest",
  "sequent-common",
+ "sequent-links",
  "sequent-messaging",
  "serde",
  "serde_json",

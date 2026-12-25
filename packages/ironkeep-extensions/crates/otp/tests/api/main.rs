@@ -7,5 +7,9 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
 
 mod actions;
+mod contact;
+mod link;
+mod mail;
 mod step;
 mod support;
+mod trustee;

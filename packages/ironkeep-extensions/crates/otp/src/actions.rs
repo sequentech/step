@@ -9,7 +9,7 @@ use crate::{
     challenge::{Challenge, Guess, digits},
     credential,
     page::{CODE, Look, RESEND, code_page, over_page},
-    send::{self, Channel, Target},
+    send::{self, Channel, Proof, Target},
     settings::{Courier, Settings},
     step::{EXPIRED, INVALID, TOO_MANY, count_users, deliver},
 };
@@ -50,7 +50,7 @@ pub(crate) const MESSAGE: OwnContact = OwnContact { alias: "message-otp-ra", cou
 pub(crate) const VERIFY_EMAIL: OwnContact = OwnContact { alias: "verify-email-otp-ra", courier: Courier::Email };
 
 /// Judges what somebody typed: the keys of the event and of the text, if it is not the code.
-async fn judge(
+pub(crate) async fn judge(
     turn: &Turn,
     settings: &Settings,
     challenge: &mut Challenge,
@@ -75,7 +75,7 @@ async fn failed(turn: &Turn, error: &str) {
 }
 
 /// Sends a code. False if nobody could.
-async fn send_to(
+pub(crate) async fn send_to(
     turn: &Turn,
     settings: &Settings,
     challenge: &mut Challenge,
@@ -87,7 +87,7 @@ async fn send_to(
     if !challenge.renew(turn, settings, contact, known).await? {
         return Ok(true);
     }
-    let messages = send::messages(turn, settings, targets, &code);
+    let messages = send::messages(turn, settings, targets, &Proof::code(&code));
     let is_sent = deliver(&turn.web, &turn.realm, &messages, turn.event(EventKind::CustomRequiredAction)).await;
     if !is_sent {
         challenge.close(turn, true).await?;
@@ -218,7 +218,7 @@ fn pending(challenge: &Challenge) -> Option<&String> {
 }
 
 /// Notes that the action was done.
-async fn done(turn: &mut Turn, alias: &'static str) -> Result<Move> {
+pub(crate) async fn done(turn: &mut Turn, alias: &'static str) -> Result<Move> {
     credential::ensure(turn).await?;
     let event = turn.event(EventKind::CustomRequiredAction).detail("custom_required_action", alias);
     turn.web.record(&turn.realm, event).await;
@@ -230,8 +230,8 @@ impl Action for NewContact {
         self.alias
     }
 
-    fn changes_proofs(&self) -> bool {
-        true
+    fn changes_proofs<'a>(&'a self, _: &'a Turn) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(true) })
     }
 
     fn start<'a>(&'a self, turn: &'a mut Turn, _: Option<&'a str>) -> BoxFuture<'a, Result<Move>> {

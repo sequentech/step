@@ -10,6 +10,8 @@ use ironkeep::{
 };
 use std::time::Duration;
 
+pub use sequent_messaging::Courier;
+
 /// As flows name the step.
 pub const STEP: &str = "message-otp-authenticator";
 /// The attribute with the number for SMS, if the setting names no other.
@@ -32,33 +34,6 @@ pub mod key {
     pub const TEST_CODE: &str = "test-mode-code";
     pub const REUSE: &str = "max-receiver-reuse";
     pub const COUNTRIES: &str = "valid-country-codes";
-}
-
-/// Where codes go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Courier {
-    /// By SMS and by mail, to whatever of both the user has.
-    Both,
-    Sms,
-    Email,
-    /// To the channel that the user has chosen.
-    Chosen,
-    /// Nowhere.
-    None,
-}
-
-impl Courier {
-    /// None if nobody knows what it means: then nothing is sent, and nobody gets in.
-    fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "BOTH" => Self::Both,
-            "SMS" => Self::Sms,
-            "EMAIL" => Self::Email,
-            "CHOSEN" => Self::Chosen,
-            "NONE" => Self::None,
-            _ => return None,
-        })
-    }
 }
 
 /// What the page for the code tells about the account.
@@ -121,7 +96,7 @@ impl Settings {
         let is_named = get(key::DISCLOSURE).is_some_and(|value| value.eq_ignore_ascii_case("NAMED"));
         let tries = number(key::TRIES, 5, 1000);
         Self {
-            courier: get(key::COURIER).map_or(Some(Courier::Both), Courier::parse).unwrap_or_else(|| {
+            courier: Courier::parse(get(key::COURIER)).unwrap_or_else(|| {
                 tracing::error!(setting = key::COURIER, "a step sends no codes: nobody knows this way");
                 Courier::None
             }),

@@ -21,8 +21,9 @@ pub(crate) struct Selector;
 const CHOICE: &str = "requiredActionName";
 /// The credentials that count as a second factor, and the actions that set them up, in the order of the page.
 const FACTORS: [&str; 3] = [OTP, credential::TYPE, PASSKEY];
+/// What nobody can pass on by mistake comes first.
 const SETUPS: [&str; 5] =
-    ["CONFIGURE_TOTP", "message-otp-ra", "email-otp-ra", "mobile-otp-ra", "webauthn-register-passwordless"];
+    ["webauthn-register-passwordless", "CONFIGURE_TOTP", "message-otp-ra", "email-otp-ra", "mobile-otp-ra"];
 
 async fn has_factor(turn: &mut Turn) -> Result<bool> {
     Ok(turn.credentials().await?.iter().any(|row| FACTORS.contains(&row.kind.as_str())))
@@ -34,13 +35,20 @@ fn offered(turn: &Turn) -> Vec<&'static str> {
     SETUPS.into_iter().filter(|alias| turn.can_do(alias)).collect()
 }
 
+/// The name of a way and what it is, as `Passkey. Setup a Passkey on this device.`: whoever has never heard of it has to
+/// choose too.
+fn label(turn: &Turn, alias: &str) -> String {
+    let text = |part: &str| turn.texts.optional(&format!("requiredAction.{alias}{part}"), &[]);
+    let name = text(".label").or_else(|| text("")).unwrap_or(alias.into());
+    match text(".description") {
+        Some(help) => format!("{name}. {help}"),
+        None => name.into_owned(),
+    }
+}
+
 fn page(turn: &Turn, wrong: Option<&str>) -> Page {
     let texts = &turn.texts;
-    let button = |alias: &'static str| {
-        let label = texts.optional(&format!("requiredAction.{alias}.label"), &[]);
-        let label = label.or_else(|| texts.optional(&format!("requiredAction.{alias}"), &[]));
-        Button::new(Weight::Secondary, label.unwrap_or(alias.into())).named(CHOICE, alias)
-    };
+    let button = |alias: &'static str| Button::new(Weight::Secondary, label(turn, alias)).named(CHOICE, alias);
     let buttons = offered(turn).into_iter().map(button).collect();
     let page = Page::new(Kind::Info, texts.get("selector2FATitle", &[])).text(texts.get("selector2FAText", &[]));
     let page = page.form(Vec::new(), buttons);
@@ -67,8 +75,8 @@ impl Action for Selector {
         })
     }
 
-    fn changes_proofs(&self) -> bool {
-        true
+    fn changes_proofs<'a>(&'a self, _: &'a Turn) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(true) })
     }
 
     fn start<'a>(&'a self, turn: &'a mut Turn, _: Option<&'a str>) -> BoxFuture<'a, Result<Move>> {

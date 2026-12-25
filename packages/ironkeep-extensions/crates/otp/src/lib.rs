@@ -6,12 +6,13 @@
 //!
 //! The rules for codes are in [`challenge`]: they are random, only a hash of the last one is stored, and wrong codes and
 //! messages are counted for each login in the database, so all servers count together. [`send`] is where the messages
-//! leave: something else has to say how, with [`send::install_sender`].
+//! leave, through the senders of the platform.
 
 use ironkeep::{Extension, ik_core, ik_login};
 
 mod actions;
 mod challenge;
+mod contact;
 pub mod credential;
 mod page;
 mod reset;
@@ -27,7 +28,15 @@ pub const EXTENSION: Extension = Extension {
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
     login: ik_login::extend::Extension {
         steps: &[&step::MessageOtp, &reset::MESSAGE_OTP, &reset::ALL_OTP, &trustee::RunnerPassword],
-        actions: &[&actions::MESSAGE, &actions::MOBILE, &actions::EMAIL, &actions::VERIFY_EMAIL, &selector::Selector],
+        actions: &[
+            &actions::MESSAGE,
+            &actions::MOBILE,
+            &actions::EMAIL,
+            &actions::VERIFY_EMAIL,
+            &contact::CONTACT_CHANGE,
+            &contact::OLD_CONTACT_CHANGE,
+            &selector::Selector,
+        ],
         ..ik_login::extend::Extension::NONE
     },
     ..Extension::NONE
