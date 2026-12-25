@@ -188,3 +188,116 @@ impl Twilio {
         if answer.is_good() { Ok(answer) } else { Err(SmsError::Refused(answer.status)) }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Messaging, Post, State,
+        channel::Courier,
+        post::{Code, CodeTo, NotSent},
+        sender::Policy,
+    };
+    use axum::{
+        Form, Json, Router,
+        http::{HeaderMap, StatusCode, Uri},
+        response::IntoResponse,
+        routing::post,
+    };
+    use ik_testkit::TestApp;
+    use ironkeep::ik_crypto::encoding::b64;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    const NUMBER: &str = "+34600111222";
+
+    fn provider(name: &str, environment: &[(&str, &str)]) -> Sms {
+        let find = |name: &str| environment.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned());
+        Sms::read(&|option: &str| (option == "spi-sms-sender--provider").then(|| name.to_owned()), &find)
+    }
+
+    /// Sends the code 123456, or a link, in the realm `acme`.
+    async fn send(app: &App, sms: &Sms, is_link: bool) -> Result<crate::CodeOutcome, NotSent> {
+        let messaging = Messaging { harvest: None, policy: Policy::KeycloakOnly, sms: sms.clone() };
+        let realm = app.realm("acme").await.unwrap().unwrap();
+        let post = Post { app, realm: &realm, texts: &realm.texts_for("en"), messaging: &messaging };
+        let to = CodeTo::Courier { courier: Courier::Sms, email: None, number: Some(NUMBER) };
+        post.send_code(None, None, to, Code { id: "1", secret: "123456", is_link, seconds: 300, until: 0 }).await
+    }
+
+    async fn app() -> TestApp {
+        let app = TestApp::new().await;
+        app.create(json!({"realm": "acme", "enabled": true})).await;
+        app
+    }
+
+    #[tokio::test]
+    async fn the_provider_of_developers_takes_every_code() {
+        let app = app().await;
+        for is_link in [false, true] {
+            let outcome = send(&app, &provider("dummy", &[]), is_link).await.unwrap();
+            assert_eq!((outcome.state, &*outcome.sent[0].to), (State::Accepted, "+34 ••• ••• 222"));
+        }
+        // Whoever has forgotten the option hears of it.
+        for name in ["", "pigeon"] {
+            assert!(matches!(send(&app, &provider(name, &[]), false).await, Err(NotSent::Sms(SmsError::NoProvider))));
+        }
+    }
+
+    /// What it was asked: the address, who asks, and the form.
+    type Asked = Arc<Mutex<Vec<(String, String, BTreeMap<String, String>)>>>;
+
+    /// Answers like the service of Twilio.
+    async fn twilio(status: Arc<Mutex<StatusCode>>) -> (String, Asked) {
+        let asked = Asked::default();
+        let kept = asked.clone();
+        let answer = async move |uri: Uri, headers: HeaderMap, Form(form): Form<BTreeMap<String, String>>| {
+            let who = headers["authorization"].to_str().unwrap().to_owned();
+            kept.lock().unwrap().push((uri.path().to_owned(), who, form));
+            (*status.lock().unwrap(), Json(json!({"sid": "VE1", "status": "pending"}))).into_response()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(post(answer))).await });
+        (base, asked)
+    }
+
+    #[tokio::test]
+    async fn twilio_sends_codes_and_hears_what_became_of_them() {
+        let account = [("TWILIO_ACCOUNT_SID", "AC1"), ("TWILIO_SERVICE_SID", "VA1"), ("TWILIO_AUTH_TOKEN", "s3cret")];
+        let status = Arc::new(Mutex::new(StatusCode::CREATED));
+        let (base, asked) = twilio(status.clone()).await;
+        let Sms::Twilio(twilio) = provider("twilio-verify", &account) else { panic!("there is no such provider") };
+        assert_eq!(twilio.base, "https://verify.twilio.com");
+        let sms = Sms::Twilio(Twilio { base, ..twilio });
+        let app = app().await;
+
+        let outcome = send(&app, &sms, false).await.unwrap();
+        assert_eq!((outcome.state, outcome.sms_reference.as_deref()), (State::Accepted, Some("VE1")));
+        sms.feedback(&app, "VE1", true).await.unwrap();
+        sms.feedback(&app, "VE1", false).await.unwrap();
+        // This is no id of theirs, so it does not become part of an address.
+        sms.feedback(&app, "../VE1", true).await.unwrap();
+        // They send nothing but codes, in words of their own.
+        assert!(matches!(send(&app, &sms, true).await, Err(NotSent::Refused(Reason::OnlyCodes))));
+        let texts = app.load("acme").await.texts_for("en");
+        assert_eq!(sms.send(&app, &texts, NUMBER, "some.notice", &["acme", "5"]).await, Err(SmsError::OnlyCodes));
+
+        let form = |fields: &[(&str, &str)]| {
+            fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<BTreeMap<_, _>>()
+        };
+        let who = format!("Basic {}", b64("AC1:s3cret"));
+        let all = "/v2/Services/VA1/Verifications";
+        let expected = [
+            (all.to_owned(), form(&[("To", NUMBER), ("Channel", "sms"), ("CustomCode", "123456")])),
+            (format!("{all}/VE1"), form(&[("Status", "approved")])),
+            (format!("{all}/VE1"), form(&[("Status", "canceled")])),
+        ];
+        assert_eq!(*asked.lock().unwrap(), expected.map(|(path, form)| (path, who.clone(), form)));
+
+        *status.lock().unwrap() = StatusCode::TOO_MANY_REQUESTS;
+        assert!(matches!(send(&app, &sms, false).await, Err(NotSent::Sms(SmsError::Refused(429)))));
+        // Without all of its settings there is none.
+        assert!(matches!(provider("twilio-verify", &account[..2]), Sms::None));
+    }
+}

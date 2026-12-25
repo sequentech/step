@@ -81,7 +81,7 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | Module for Keycloak | What | Provider id | Java class | Here | Tests |
 |---|---|---|---|---|---|
 | `action-token-login-bridge` | ActionTokenHandler | `smart-link` | `LoginBridgeActionTokenHandlerFactory` | `crates/links/src/bridge.rs`, `crates/links/src/smart_link.rs` | `crates/links/tests/api/smart_link.rs` |
-| `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | `crates/messaging/src/aws/ses.rs` | None yet. |
+| `aws-ses-email-sender-provider` | EmailSender | `aws-ses` | `AwsSesEmailSenderProviderFactory` | `crates/messaging/src/aws/ses.rs` | `crates/messaging/tests/api/carriers.rs` |
 | `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs` | `crates/conditions/src/manual/link.rs`, `crates/conditions/src/manual/platform.rs`, `crates/conditions/tests/api/manual.rs` |
 | `conditional-authenticators` | Authenticator | `add-user-attribute` | `AddUserAttribute` | `crates/conditions/src/accounts.rs` | `crates/conditions/tests/api/flows.rs` |
 | `conditional-authenticators` | Authenticator | `conditional-auth-note` | `ConditionalAuthNoteAuthenticatorFactory` | `crates/conditions/src/conditions.rs` | `crates/conditions/src/conditions.rs`, `crates/conditions/tests/api/flows.rs`, `crates/conditions/tests/api/x509.rs` |
@@ -100,7 +100,7 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `custom-event-listener` | EventListener | `custom-event-listener` | `CustomEventListenerProviderFactory` | `crates/operations/src/listener.rs` | `crates/operations/src/listener.rs` |
 | `custom-event-listener` | EventStore | `sequent-privacy` | `PrivacyEventStoreProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
 | `custom-event-listener` | UserSession | `sequent-privacy` | `PrivacyUserSessionProviderFactory` | `crates/operations/src/privacy.rs` | None yet. |
-| `dummy-email-sender-provider` | EmailSender | `dummy` | `DummyEmailSenderProviderFactory` | `crates/messaging/src/carriers.rs` | None yet. |
+| `dummy-email-sender-provider` | EmailSender | `dummy` | `DummyEmailSenderProviderFactory` | `crates/messaging/src/carriers.rs` | `crates/messaging/tests/api/carriers.rs` |
 | `idp-linking-authenticator` | Authenticator | `idp-linking-authenticator` | `CustomAttributeIdpLinkingAuthenticatorFactory` | `crates/links/src/idp_linking.rs` | `crates/links/src/idp_linking.rs`, `crates/links/tests/api/idp_linking.rs` |
 | `ivr-config-provider` | RealmResource | `ivr-config` | `IvrConfigResourceProviderFactory` | `crates/operations/src/ivr.rs` | `crates/operations/src/ivr.rs`, `crates/operations/tests/server.rs` |
 | `message-otp-authenticator` | ActionTokenHandler | `otl-action-token` | `OTLActionTokenHandler` | `crates/links/src/one_time.rs` | `crates/links/src/one_time.rs` |
@@ -118,7 +118,7 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `message-otp-authenticator` | MessageSender | `auto` | `AutoMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` |
 | `message-otp-authenticator` | MessageSender | `default` | `DefaultMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/sender.rs` | `crates/messaging/src/config.rs` |
 | `message-otp-authenticator` | MessageSender | `harvest` | `HarvestMessageSenderProviderFactory` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` | `crates/messaging/src/config.rs`, `crates/messaging/src/harvest.rs` |
-| `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | `crates/messaging/src/routes.rs` | None yet. |
+| `message-otp-authenticator` | RealmResource | `messaging-channels` | `MessagingChannelsResource` | `crates/messaging/src/routes.rs` | `crates/messaging/tests/api/channels.rs` |
 | `message-otp-authenticator` | RealmResource | `redirect-provider` | `SamlRedirectProviderFactory` | `crates/links/src/redirect.rs` | `crates/links/src/redirect.rs`, `crates/links/tests/api/redirect.rs` |
 | `message-otp-authenticator` | RequiredAction | `email-otp-ra` | `ResetEmailOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `message-channel-ra` | `ResetMessagingAppOTPRequiredAction` | `crates/otp/src/contact.rs` | `crates/otp/tests/api/contact.rs` |
@@ -128,8 +128,8 @@ program registers. A provider that is new in `../keycloak-extensions` fails that
 | `message-otp-authenticator` | RequiredAction | `mobile-otp-ra` | `ResetMobileOTPRequiredAction` | `crates/otp/src/actions.rs` | `crates/otp/tests/api/actions.rs` |
 | `message-otp-authenticator` | RequiredAction | `verify-email-otp-ra` | `VerifyOTPEmailRequiredAction` | `crates/otp/src/actions.rs` | None yet. |
 | `message-otp-authenticator` | SmsSender | `aws` | `AwsSmsSenderProviderFactory` | `crates/messaging/src/sms.rs`, `crates/messaging/src/aws/sns.rs` | `crates/messaging/src/aws/sns.rs` |
-| `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | `crates/messaging/src/sms.rs` | None yet. |
-| `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | `crates/messaging/src/sms.rs` | None yet. |
+| `message-otp-authenticator` | SmsSender | `dummy` | `DummySmsSenderProviderFactory` | `crates/messaging/src/sms.rs` | `crates/messaging/src/sms.rs` |
+| `message-otp-authenticator` | SmsSender | `twilio-verify` | `TwilioVerifySenderProviderFactory` | `crates/messaging/src/sms.rs` | `crates/messaging/src/sms.rs` |
 | `scanovate-authenticator` | Authenticator | `scanovate-authenticator` | `ScanovateAuthenticatorFactory` | `crates/scan/src/step.rs` | `crates/scan/src/step.rs`, `crates/scan/tests/api/main.rs` |
 | `scanovate-authenticator` | RealmResource | `identity-verification` | `IdentityVerificationResourceFactory` | `crates/scan/src/routes.rs` | `crates/scan/tests/api/main.rs` |
 | `security-question-authenticator` | Authenticator | `security-question-authenticator` | `SecurityQuestionAuthenticatorFactory` | `crates/conditions/src/security_question.rs` | `crates/conditions/src/security_question.rs`, `crates/conditions/tests/api/flows.rs` |
