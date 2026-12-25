@@ -131,15 +131,45 @@ impl Listener for ElectoralLog {
     }
 
     fn take<'a>(&'a self, _: &'a App, _: &'a Realm, notes: &'a [Note]) -> BoxFuture<'a, Result<(), Refusal>> {
-        Box::pin(async move {
-            // It waits until somebody starts the server with other settings.
-            let queue = queue().as_ref().map_err(|problem| Refusal::Away(problem.to_string()))?;
-            put(queue, notes).await
-        })
+        Box::pin(take(notes))
+    }
+
+    /// The queue is the same for all realms, and the event names the election.
+    fn take_late<'a>(&'a self, app: &'a App, _: &'a str, notes: &'a [Note]) -> BoxFuture<'a, Result<(), Refusal>> {
+        let _ = app;
+        Box::pin(take(notes))
+    }
+
+    /// The task, but not how to reach somebody.
+    fn loggable(&self, note: &str) -> Option<String> {
+        let mut task = serde_json::from_str(note).ok()?;
+        leave_out_contacts(&mut task);
+        Some(task.to_string())
     }
 
     fn most(&self) -> u32 {
         MOST
+    }
+}
+
+async fn take(notes: &[Note]) -> Result<(), Refusal> {
+    // It waits until somebody starts the server with other settings.
+    let queue = queue().as_ref().map_err(|problem| Refusal::Away(problem.to_string()))?;
+    put(queue, notes).await
+}
+
+fn leave_out_contacts(value: &mut Value) {
+    let is_one = |name: &str, value: &Value| is_contact(name, value.as_str().unwrap_or_default());
+    match value {
+        Value::Object(members) => {
+            members.retain(|name, value| !is_one(name, value));
+            members.values_mut().for_each(leave_out_contacts);
+        }
+        Value::Array(list) => {
+            list.retain(|value| !is_one("", value));
+            list.iter_mut().for_each(leave_out_contacts);
+        }
+        _ => {}
     }
 }
 
@@ -242,7 +272,7 @@ async fn try_to_send(task: Option<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ik_testkit::TestApp;
+    use ik_testkit::{Log as ServerLog, TestApp};
     use ironkeep::{
         ik_core::event::{self, Actor, Operation},
         ik_model::Map,
@@ -362,11 +392,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn events_of_a_deleted_election_arrive_too() {
+        let (tasks, settings) = queue::tests::database("dev").await;
+        QUEUE.set(Queue::new(settings)).ok().unwrap();
+        let app = app(EVENT).await;
+        assert!(request(&app, &*app.load(EVENT).await, login()).await);
+        assert!(app.delete_realm(EVENT).await.unwrap());
+        app.serve_outbox().await.unwrap();
+        assert_eq!(tasks.number("select count(*) from pgmq.sent").await, 1);
+        assert_eq!(app.database.number("select count(*) from outbox").await, 0);
+    }
+
+    #[test]
+    fn the_log_of_the_server_gets_no_contacts() {
+        let task = json!([[], { "input": {
+            "user_id": USER, "username": "ada@example.org", "message_type": "UPDATE_EMAIL",
+            "details": { "client_id": "voting-portal", "details": {
+                "previous_email": "ada@example.org", "updated_email": "bob@example.org", "context": "UPDATE_PROFILE",
+            } },
+            "admin_event": { "representation": { "attributes": {
+                "phones": ["600111222"], "notes": ["call +34600111222", "tall"],
+            } } },
+        } }]);
+        let wanted = json!([[], { "input": {
+            "user_id": USER, "message_type": "UPDATE_EMAIL",
+            "details": { "client_id": "voting-portal", "details": { "context": "UPDATE_PROFILE" } },
+            "admin_event": { "representation": { "attributes": { "notes": ["tall"] } } },
+        } }]);
+        assert_eq!(ElectoralLog.loggable(&task.to_string()), Some(wanted.to_string()));
+        assert_eq!(ElectoralLog.loggable("ada@example.org"), None);
+    }
+
+    #[tokio::test]
     async fn a_request_fails_if_its_event_cannot_be_written_down() {
+        let log = ServerLog::start();
         let app = app(EVENT).await;
         let realm = app.load(EVENT).await;
         app.database.set_read_only(true).await;
-        assert!(!request(&app, &realm, login()).await);
+        let changed = Event::new(EventKind::UpdateEmail, PLACE).user(USER).detail("updated_email", "ada@example.org");
+        assert!(!request(&app, &realm, changed).await);
+        let text = log.text();
+        assert!(text.contains(USER) && text.contains("UPDATE_EMAIL") && !text.contains("example.org"), "{text}");
         app.database.set_read_only(false).await;
         // This has ended the connections of the server, which notices it a moment later.
         let mut tries = 0;
