@@ -174,7 +174,7 @@ The modules read the same variables as those for Keycloak:
 | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and the others that the tools of AWS know | The senders `aws-ses` and `aws`. Roles of web identities, containers and machines work too |
 | `VIZ_OCR_URL`, `VIZ_OCR_TIMEOUT_MS`, `VIZ_OCR_ENABLED` | The service that reads the printed side of passports |
 | `QUEUE_DB__HOST`, `..__PORT`, `..__DBNAME`, `..__USER`, `..__PASSWORD`, `QUEUE_DB_CA_PATH`, `ENV_SLUG`, `ELECTORAL_LOG_TASK` | The queue for the electoral log. The server does not start without it if a realm has the listener `custom-event-listener` |
-| `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request`: events wait in the database of the server until the queue takes them, and a request whose event cannot be written down there fails. `log-and-continue`: what the queue does not take at once goes to the log of the server |
+| `ELECTORAL_LOG_PUBLISH_FAILURE_POLICY` | `fail-request`: events wait in the database of the server until the queue takes them, and a request whose event cannot be written down there fails. `log-and-continue`: what the queue does not take at once goes to the log of the server, and while the queue does not answer it is asked again every ten seconds |
 | `APP_RELEASE`, `APP_VERSION`, `APP_HASH` | The version on the login pages |
 
 And the same options, here as on the command line:
@@ -196,8 +196,9 @@ And the same options, here as on the command line:
 
 - **The database is not Keycloak's.** Ironkeep has tables of its own. Harvest, Windmill, `step-cli` and some reports read the
   tables of Keycloak directly (`KEYCLOAK_DB__*`, such as `user_entity`): lists of voters, imports of voters, reports and
-  counters do not work with Ironkeep until they ask the Admin API or something like it. Logins, the Admin API and tokens do
-  not depend on it.
+  counters do not work with Ironkeep until they ask the Admin API or something like it. The same goes for the document of a
+  manual verification: Windmill needs that database to make it, and looks up the area of the voter there if signatures are
+  required or if the staff is limited to Posts. Logins, the Admin API and tokens do not depend on it.
 - Nothing moves the users of a Keycloak over by itself: export its realms with `kc.sh export`, and import the files.
 - There is no `kcadm.sh` in the image. Scripts that run it inside of the container have to use the Admin API.
 - `--features`, `-D..` and options for the cache or the Java machine have no effect. The server names them in a warning when it
