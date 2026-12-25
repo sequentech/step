@@ -2811,15 +2811,21 @@ name = "sequent-operations"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "http",
  "ik-testkit",
  "ironkeep",
+ "jiff",
+ "regex",
  "reqwest",
+ "sequent-common",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-postgres",
  "tracing",
+ "url",
 ]
 
 [[package]]
