@@ -5,14 +5,50 @@
 //! Logins with certificates that a proxy tells in a header.
 
 use crate::support::{Browser, Site};
+use ik_testkit::set_options;
 use ironkeep::ik_crypto::{SigAlg, SigningKey, cert};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, IsCa, KeyPair};
 use serde_json::{Value, json};
 
-/// A certificate in the form in which proxies send it.
+/// A certificate that nobody vouches for.
 fn certificate(name: &str) -> String {
     let key = SigningKey::generate(SigAlg::ES256, 0).unwrap();
-    let pem = cert::pem(&cert::self_signed(&key, name, 0, 4_000_000_000).unwrap());
+    told(&cert::pem(&cert::self_signed(&key, name, 0, 4_000_000_000).unwrap()))
+}
+
+/// The form in which proxies send it.
+fn told(pem: &str) -> String {
     pem.replace('+', "%2B").replace('\n', "%0A").replace(' ', "%20")
+}
+
+/// Who issues certificates.
+struct Authority(CertifiedIssuer<'static, KeyPair>);
+
+impl Authority {
+    fn new(name: &str) -> Self {
+        let mut params = of(name, None);
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        Self(CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap())
+    }
+
+    fn pem(&self) -> String {
+        cert::pem(self.0.der())
+    }
+
+    fn issue(&self, params: CertificateParams) -> String {
+        told(&cert::pem(params.signed_by(&KeyPair::generate().unwrap(), &self.0).unwrap().der()))
+    }
+}
+
+/// Somebody with this name, and the number of an identity document.
+fn of(name: &str, number: Option<&str>) -> CertificateParams {
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params.distinguished_name.push(DnType::CommonName, name);
+    if let Some(number) = number {
+        params.distinguished_name.push(DnType::CustomDnType(vec![2, 5, 4, 5]), number);
+    }
+    params
 }
 
 /// The way of the flows for certificates: who issued it decides about the check, and what was wrong about the page.
@@ -88,5 +124,93 @@ async fn headers_count_only_from_the_proxy() {
         let events = site.events().await;
         let (_, details) = events.last().unwrap();
         assert_eq!(details["ca_cert_issuer_cn"], issuer, "{events:?}");
+    }
+}
+
+#[tokio::test]
+async fn whom_an_authority_of_the_server_vouches_for_gets_in() {
+    let (ours, other) = (Authority::new("Some CA"), Authority::new("Some CA"));
+    let by_name = ("Username or Email", "(?:CN=)([^,]*)");
+    let by_number = ("Custom Attribute Mapper", "SERIALNUMBER=(?:IDCES-)?([^,]*)");
+    for (certificate, (mapper, pattern), is_in) in [
+        (ours.issue(of("ada", None)), by_name, true),
+        (ours.issue(of("Ada Lovelace", Some("IDCES-1234"))), by_number, true),
+        (ours.issue(of("Ada Lovelace", Some("IDCES-9999"))), by_number, false),
+        (ours.issue(of("eve", None)), by_name, false),
+        // Everybody can give an authority any name.
+        (other.issue(of("ada", None)), by_name, false),
+        (certificate("ada"), by_name, false),
+    ] {
+        let resolution = json!({
+            "x509-cert-auth.revalidate-certificate-enabled": "true",
+            "x509-cert-auth.mapper-selection": mapper,
+            "x509-cert-auth.mapper-selection.user-attribute-name": "document",
+            "x509-cert-auth.mapping-source-selection": "Match SubjectDN using regular expression",
+            "x509-cert-auth.regular-expression": pattern,
+            "x509-cert-auth.confirmation-page-disallowed": "true",
+            "cert-header-trust-policy": "REQUIRE_PROXY_SECRET", "cert-proxy-secret": "s3cret",
+        });
+        let rows = json!([["A", "x509-user-resolution", resolution]]);
+        let site = Site::new(&rows, json!({"attributes": {"document": ["1234"]}}), json!({})).await;
+        site.trust.bring("test", ours.pem().as_bytes()).unwrap();
+        let headers = [("ssl-client-cert", certificate.as_str()), ("x-client-cert-proxy-secret", "s3cret")];
+        let shown = with(&site, &headers).start("app").await;
+        assert_eq!(shown.is_in(), is_in, "{pattern} {shown:?}");
+    }
+}
+
+/// The server is configured for a proxy that tells certificates, so its header counts without a secret.
+#[tokio::test]
+async fn settings_say_what_names_people_and_what_has_to_be_right() {
+    set_options(&[
+        ("spi-x509cert-lookup-provider", "nginx"),
+        ("spi-x509cert-lookup-nginx-ssl-client-cert", "client-cert"),
+    ]);
+    let (ours, other) = (Authority::new("Some CA"), Authority::new("Some CA"));
+    let mut params = of("Ada", None);
+    params.serial_number = Some(vec![0xf1, 0xa2].into());
+    params.subject_alt_names = vec![rcgen::SanType::Rfc822Name("ada@x.test".try_into().unwrap())];
+    // CertificatePolicies with the policy 1.2.3.4.
+    let policies = vec![0x30, 0x07, 0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04];
+    params.custom_extensions = vec![rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 32], policies)];
+    let (ada, of_others) = (ours.issue(params.clone()), other.issue(params));
+    let number_and_issuer = json!({
+        "x509-cert-auth.mapping-source-selection": "Certificate Serial Number and IssuerDN",
+        "x509-cert-auth.mapper-selection": "Custom Attribute Mapper",
+        "x509-cert-auth.mapper-selection.user-attribute-name": "number##issuer",
+        "x509-cert-auth.canonical-dn-enabled": "true", "x509-cert-auth.serialnumber-hex-enabled": "true",
+    });
+    let one_attribute = json!({"x509-cert-auth.mapper-selection.user-attribute-name": "number"});
+    let usual_form = json!({"x509-cert-auth.canonical-dn-enabled": "false"});
+    let email = json!({
+        "x509-cert-auth.mapping-source-selection": "Subject's Alternative Name E-mail",
+        "x509-cert-auth.mapper-selection": "Username or Email",
+    });
+    let setting = |name: &str, value: &str| json!({format!("x509-cert-auth.{name}"): value});
+    for (certificate, settings, is_in) in [
+        (&ada, vec![&number_and_issuer], true),
+        (&of_others, vec![&number_and_issuer], false),
+        (&ada, vec![&number_and_issuer, &one_attribute], false),
+        (&ada, vec![&number_and_issuer, &usual_form], false),
+        (&ada, vec![&email], true),
+        (&ada, vec![&email, &setting("certificate-policy", "1.2.3.4")], true),
+        (&ada, vec![&email, &setting("certificate-policy", "1.2.3.5")], false),
+        // Nobody finds that out here, so nobody gets in.
+        (&ada, vec![&email, &setting("crl-checking-enabled", "true")], false),
+        (&ada, vec![&email, &setting("ocsp-checking-enabled", "true")], false),
+        (&ada, vec![&email, &setting("crldp-checking-enabled", "false")], true),
+    ] {
+        let mut config = json!({"x509-cert-auth.confirmation-page-disallowed": "true"});
+        for more in &settings {
+            config.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        }
+        let rows = json!([["A", "x509-user-resolution", config]]);
+        let attributes = json!({"number": ["00f1a2"], "issuer": ["cn=some ca"]});
+        let site = Site::new(&rows, json!({"attributes": attributes}), json!({})).await;
+        site.trust.bring("test", ours.pem().as_bytes()).unwrap();
+        let shown = with(&site, &[("client-cert", certificate)]).start("app").await;
+        assert_eq!(shown.is_in(), is_in, "{settings:?} {shown:?}");
+        // The usual header is not the one of this proxy.
+        assert!(!with(&site, &[("ssl-client-cert", certificate)]).start("app").await.is_in());
     }
 }

@@ -210,6 +210,8 @@ effect yet; the server names them when it starts:
   `sub` and fill the attribute with the ids of the accounts.
 - `add-user-attribute` writes the value in its settings. The module for Keycloak always writes the name of the attribute, which
   is what this one does without a value: look at realms that have both before they move.
+- In the realm of an election event only the authorities that Harvest names for this event vouch for certificates. In other
+  realms those of the server do. Without `HARVEST_DOMAIN`, realms of events have those of `--spi-truststore--url--url`, or none.
 - `x509-user-resolution` asks nobody whether a certificate was revoked. If `crl-checking-enabled`, `crldp-checking-enabled` or
   `ocsp-checking-enabled` is on, nobody gets past the step, and the log names the setting. The dates of certificates always
   count, whatever `timestamp-validation-enabled` says.

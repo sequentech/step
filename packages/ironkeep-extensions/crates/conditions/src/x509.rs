@@ -9,6 +9,7 @@
 //! header, and a certificate is no secret. So one is only read if the server is configured for such a proxy, or if the
 //! proxy proves itself with the secret of the step.
 
+mod authorities;
 mod contents;
 mod identity;
 mod presented;
@@ -243,7 +244,7 @@ async fn check(turn: &Turn, chain: &Chain, contents: &Contents) -> std::result::
     if chain.is_checked && !is_on(turn.setting("x509-cert-auth.revalidate-certificate-enabled")) {
         return Ok(());
     }
-    let roots = presented::roots(turn).await;
+    let roots = authorities::authorities(&turn.web, &turn.realm.name).await;
     if roots.is_empty() {
         return Err("the realm has no certificates of authorities");
     }

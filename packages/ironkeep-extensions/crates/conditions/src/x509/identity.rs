@@ -5,7 +5,7 @@
 //! Which part of a certificate names the user, and how the user is found with it.
 
 use super::contents::Contents;
-use ironkeep::ik_crypto::encoding::{b64, hex};
+use ironkeep::ik_crypto::encoding::{b64, from_hex, hex};
 use regex::RegexBuilder;
 
 /// The part that names the user.
@@ -70,7 +70,8 @@ impl Source {
 
     fn values(self, contents: &Contents, pattern: &str, forms: Forms) -> Option<Vec<String>> {
         let info = &contents.info;
-        let name = |usual: &str, canonical: &str| if forms.is_canonical { canonical.to_owned() } else { spaced(usual) };
+        let name =
+            |usual: &str, canonical: &str| if forms.is_canonical { canonical.to_owned() } else { written(usual) };
         let issuer = || name(&info.issuer, &contents.issuer);
         let serial = || if forms.is_hex { hex(&contents.serial) } else { info.serial.clone() };
         let text = match self {
@@ -106,11 +107,12 @@ impl Finder {
     }
 }
 
-/// Splits a name (RFC 4514) at the commas that are not a part of a value.
-fn parts(name: &str) -> Vec<&str> {
+/// Splits a name (RFC 4514) where this letter is not a part of a value: `,` between its parts, `+` between the attributes
+/// of a part.
+fn split(name: &str, separator: char) -> Vec<&str> {
     let (mut parts, mut start, mut is_escaped) = (Vec::new(), 0, false);
     for (at, letter) in name.char_indices() {
-        if letter == ',' && !is_escaped {
+        if letter == separator && !is_escaped {
             parts.extend(name.get(start..at));
             start = at + 1;
         }
@@ -120,19 +122,84 @@ fn parts(name: &str) -> Vec<&str> {
     parts
 }
 
-/// The name with a blank after each comma: the patterns of realms are for this form.
-fn spaced(name: &str) -> String {
-    parts(name).join(", ")
+/// What Java calls the attributes that names have. RFC 4514 has no words for some of them, and then our names have the id
+/// and the value in DER.
+const WORDS: [(&str, &str); 8] = [
+    ("1.2.840.113549.1.9.1", "EMAILADDRESS"),
+    ("2.5.4.4", "SURNAME"),
+    ("2.5.4.5", "SERIALNUMBER"),
+    ("2.5.4.12", "T"),
+    ("2.5.4.42", "GIVENNAME"),
+    ("2.5.4.43", "INITIALS"),
+    ("2.5.4.44", "GENERATION"),
+    ("2.5.4.46", "DNQ"),
+];
+
+/// The name in the form of `X500Name.toString` in Java: the patterns of realms are for this one.
+fn written(name: &str) -> String {
+    let part = |part| split(part, '+').into_iter().map(attribute).collect::<Vec<_>>().join(" + ");
+    split(name, ',').into_iter().map(part).collect::<Vec<_>>().join(", ")
 }
 
-fn part(name: &str, attribute: &str) -> Option<String> {
-    let value = parts(name).into_iter().find_map(|part| part.strip_prefix(attribute)?.strip_prefix('='))?;
-    // What had to be escaped in the text is itself again.
+fn attribute(text: &str) -> String {
+    let Some((kind, value)) = text.split_once('=') else { return text.to_owned() };
+    let word = match WORDS.iter().find(|(id, _)| *id == kind) {
+        Some((_, word)) => (*word).to_owned(),
+        None if kind.starts_with(|letter: char| letter.is_ascii_digit()) => format!("OID.{kind}"),
+        None => kind.to_owned(),
+    };
+    let text = match value.strip_prefix('#') {
+        Some(digits) => from_hex(digits).as_deref().and_then(text_of),
+        None => Some(unescaped(value)),
+    };
+    format!("{word}={}", text.map_or_else(|| value.to_owned(), |text| quoted(&text)))
+}
+
+/// The text in a value in DER, unless it is something else.
+fn text_of(der: &[u8]) -> Option<String> {
+    let (&[kind, length], rest) = der.split_first_chunk::<2>()?;
+    // A long value has the length of its length here, and then its length.
+    let text = if length < 0x80 { rest } else { rest.get(usize::from(length & 0x7f)..)? };
+    match kind {
+        // UTF8String, PrintableString and IA5String.
+        0x0c | 0x13 | 0x16 => std::str::from_utf8(text).ok().map(str::to_owned),
+        // T61String, for which everybody writes Latin 1.
+        0x14 => Some(text.iter().map(|byte| char::from(*byte)).collect()),
+        // BMPString.
+        0x1e => {
+            let units = text.chunks(2).map(|pair| pair.iter().fold(0, |unit, byte| unit << 8 | u16::from(*byte)));
+            String::from_utf16(&units.collect::<Vec<_>>()).ok()
+        }
+        _ => None,
+    }
+}
+
+/// A value that has letters with a meaning in names, or blanks that somebody could overlook, stands in quotes.
+fn quoted(value: &str) -> String {
+    let text = value.replace('\\', "\\\\").replace('"', "\\\"");
+    if value.trim().is_empty() {
+        // It says nothing, and quotes would look like something.
+        return value.to_owned();
+    }
+    let needs_quotes = value.contains([',', '+', '=', '<', '>', '#', ';', '\\', '"', '\n'])
+        || value.contains("  ")
+        || value.starts_with(' ')
+        || value.ends_with(' ');
+    if needs_quotes { format!("\"{text}\"") } else { text }
+}
+
+/// What had to be escaped in the text is itself again.
+fn unescaped(value: &str) -> String {
     let (mut text, mut letters) = (String::new(), value.chars());
     while let Some(letter) = letters.next() {
         text.extend(if letter == '\\' { letters.next() } else { Some(letter) });
     }
-    Some(text)
+    text
+}
+
+fn part(name: &str, attribute: &str) -> Option<String> {
+    let mut all = split(name, ',').into_iter().flat_map(|part| split(part, '+'));
+    all.find_map(|part| part.strip_prefix(attribute)?.strip_prefix('=')).map(unescaped)
 }
 
 /// The first group of a pattern where it fits first in the text. A pattern without a group, or with several, is a mistake,
@@ -178,6 +245,10 @@ mod tests {
             (subject, "(", "CN=ada", None),
             ("Match IssuerDN using regular expression", usual, "CN=ada", Some("Some CA")),
             ("Subject's Common Name", "", "O=Org,CN=Lovelace\\, Ada", Some("Lovelace, Ada")),
+            ("Subject's Common Name", "", "UID=7+CN=ada,O=Org", Some("ada")),
+            ("Subject's Common Name", "", "CN=ada+UID=7", Some("ada")),
+            (subject, "SERIALNUMBER=(?:IDCES-)?([^,]*)", "CN=ada,2.5.4.5=#130a49444345532d31323334", Some("1234")),
+            (subject, "GIVENNAME=([^,]*)", "2.5.4.42=#0c03416461,CN=x", Some("Ada")),
             ("Issuer's Common Name", "", "CN=ada", Some("Some CA")),
             ("Certificate Serial Number", "", "CN=ada", Some("17")),
             ("Something new", usual, "CN=ada", None),
@@ -197,7 +268,53 @@ mod tests {
             ("CN=a\\\\,O=b", vec!["CN=a\\\\", "O=b"]),
             ("", vec![""]),
         ] {
-            assert_eq!(parts(name), expected);
+            assert_eq!(split(name, ','), expected);
+        }
+    }
+
+    #[test]
+    fn names_are_written_as_the_patterns_of_realms_expect() {
+        for (name, expected) in [
+            ("CN=ada,O=Org,C=ES", "CN=ada, O=Org, C=ES"),
+            ("UID=7+CN=ada,O=Org", "UID=7 + CN=ada, O=Org"),
+            ("CN=Lovelace\\, Ada,C=UK", r#"CN="Lovelace, Ada", C=UK"#),
+            (r#"CN=The \"Ada\" \\ Co"#, r#"CN="The \"Ada\" \\ Co""#),
+            ("O=A \\+ B,OU=a=b,L=\\#1", r##"O="A + B", OU="a=b", L="#1""##),
+            ("O=a  b,OU=\\ x,L=x\\ ", r#"O="a  b", OU=" x", L="x ""#),
+            ("O=B\u{fc}cher & S\u{f6}hne", "O=B\u{fc}cher & S\u{f6}hne"),
+            ("2.5.4.5=#1303313233", "SERIALNUMBER=123"),
+            ("2.5.4.4=#0c0a4c6f76656c6163652c4a", r#"SURNAME="Lovelace,J""#),
+            ("2.5.4.42=#1e060041006400e1", "GIVENNAME=Ad\u{e1}"),
+            ("2.5.4.12=#1403c16461", "T=\u{c1}da"),
+            ("2.5.4.46=#130131,2.5.4.43=#130141,2.5.4.44=#13024a72", "DNQ=1, INITIALS=A, GENERATION=Jr"),
+            ("1.2.840.113549.1.9.1=#16056140622e63", "EMAILADDRESS=a@b.c"),
+            ("2.5.4.97=#0c0378787a", "OID.2.5.4.97=xxz"),
+            // Neither is a text.
+            ("2.5.4.5=#0201ff,2.5.4.4=#zz", "SERIALNUMBER=#0201ff, SURNAME=#zz"),
+            ("", ""),
+        ] {
+            assert_eq!(written(name), expected, "{name}");
+        }
+        let long = "a".repeat(200);
+        assert_eq!(written(&format!("2.5.4.5=#1381c8{}", "61".repeat(200))), format!("SERIALNUMBER={long}"));
+    }
+
+    /// Certificates with unusual names, and what Java 21 says about each with `getSubjectDN().getName()`.
+    #[test]
+    fn names_are_written_as_java_writes_them() {
+        let wanted = [
+            "CN=ada, OU=Staff, O=Org, C=ES",
+            r#"CN=LOVELACE ADA - 12345678Z, GIVENNAME=ADA, SURNAME=LOVELACE, SERIALNUMBER=12345678Z, O="Acme, Inc.", C=ES"#,
+            r#"EMAILADDRESS=Ada@X.test, CN="Ada  Lovelace", O=Org, DC=x, DC=test"#,
+            r#"CN="José \"Pepe\" Ñu\\b", OID.2.5.4.13=foo bar, OID.2.5.4.97=VATES-1, UID=u1, T=Dr, STREET=Calle 1, L=Madrid, ST=Madrid, C=ES"#,
+            r#"O="y #" + CN=" lead;ing", CN=a + OU=b + UID=9, O=Org"#,
+            r##"OID.2.5.4.15=bc, OID.2.5.4.65=ps, GENERATION=III, INITIALS=AL, DNQ=q, CN="#hash", O=Org"##,
+            r#"CN="a<b>c", O=ﬁsh ＡＢＣ İstanbul"#,
+        ];
+        let all = cert::from_pem(include_str!("../../tests/names.pem"));
+        assert_eq!(all.len(), wanted.len());
+        for (der, wanted) in all.iter().zip(wanted) {
+            assert_eq!(written(&cert::info(der).unwrap().subject), wanted);
         }
     }
 

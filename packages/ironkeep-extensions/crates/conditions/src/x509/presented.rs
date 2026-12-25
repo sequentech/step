@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The certificate that comes with a request, and which authorities the realm trusts.
+//! The certificate that comes with a request.
 
 use ironkeep::{
     ik_crypto::{cert, digest},
@@ -91,11 +91,6 @@ fn decoded(text: &str) -> Option<String> {
         rest = after;
     }
     String::from_utf8(bytes).ok()
-}
-
-/// The certificates of the authorities that vouch for the people of this realm. Without any nobody gets in.
-pub(super) async fn roots(_turn: &Turn) -> Vec<Vec<u8>> {
-    Vec::new()
 }
 
 #[cfg(test)]

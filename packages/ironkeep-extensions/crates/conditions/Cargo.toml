@@ -26,7 +26,10 @@ unicode-normalization.workspace = true
 x509-parser = "0.18"
 
 [dev-dependencies]
+axum.workspace = true
 base64.workspace = true
 ik-testkit.workspace = true
+# Makes the certificates of an authority and of those that it vouches for.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 reqwest.workspace = true
 tokio.workspace = true
