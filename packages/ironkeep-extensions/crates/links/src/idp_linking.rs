@@ -83,11 +83,12 @@ async fn users_with(turn: &Turn, attribute: &str, value: &str) -> Result<Vec<Use
     Ok(users)
 }
 
-/// What the provider says about the account under the name that administrators know it by.
+/// What the provider says about the account under the name that administrators know it by. What somebody has typed on the
+/// page for the profile is not its word.
 fn claimed<'a>(identity: &'a Identity, claim: &str) -> Option<&'a str> {
-    let field = |name: &str| identity.fields.get(name)?.first().map(String::as_str);
+    let field = |name: &str| identity.told(name).first().map(String::as_str);
     let value = match claim.to_ascii_lowercase().as_str() {
-        // Many providers let people type any address. Then it says nothing about who they are.
+        // Many providers let people type any address, and so does our page. Then it says nothing about who they are.
         "email" => field("email").filter(|_| {
             if !identity.owns_email {
                 tracing::warn!(

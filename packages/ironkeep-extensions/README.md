@@ -204,5 +204,8 @@ effect yet; the server names them when it starts:
 - `--features`, `-D..` and options for the cache or the Java machine have no effect. The server names them in a warning when it
   starts.
 - FreeMarker themes and the React themes of `../keycloak-ui` are not read. `crates/theme` has the look and the texts instead.
+- `idp-linking-authenticator` believes an address only if the provider says that it is verified, and never what somebody types
+  on the page for the profile. Before a realm moves, check that its provider sends `email_verified`, or set `idp-claim` to
+  `sub` and fill the attribute with the ids of the accounts.
 - [Logins with OpenID for Verifiable Presentations](../../docs/docusaurus/docs/07-developers/06-keycloak/oid4vp_testing_guide.md)
   come from somebody else's module for Keycloak, and are not here.
