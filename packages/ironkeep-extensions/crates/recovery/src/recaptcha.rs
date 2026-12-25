@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! reCAPTCHA v3 in front of a form: Google says how much somebody looks like a person. Whatever goes wrong there, nobody
+//! gets past it: it stands in front of what programs could try out.
+
+use crate::settings::{Settings, Unreadable};
+use ironkeep::{
+    ik_core::App,
+    ik_crypto::Secret,
+    ik_login::{Field, Page, Turn},
+    ik_web::Params,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::net::IpAddr;
+use url::form_urlencoded::Serializer;
+
+const SERVICE: &str = "https://www.google.com/recaptcha/api/siteverify";
+/// The field of the form.
+const ANSWER: &str = "g-recaptcha-response";
+/// Bytes of an answer, and of what the service says about it.
+const LONGEST: usize = 8 << 10;
+
+/// The settings of a step that has it switched on.
+#[derive(Debug)]
+pub struct Recaptcha {
+    site_key: String,
+    secret: Secret,
+    min_score: f64,
+    action: String,
+}
+
+#[derive(Deserialize)]
+struct Judgement {
+    #[serde(default)]
+    success: bool,
+    #[serde(default)]
+    score: f64,
+}
+
+impl Recaptcha {
+    /// Nothing if it is off.
+    pub fn read(settings: &impl Settings) -> Result<Option<Self>, Unreadable> {
+        if !settings.is_on("recaptchaEnabled") {
+            return Ok(None);
+        }
+        let text = |name: &'static str| {
+            let text = settings.text(name).map(str::trim).filter(|text| !text.is_empty());
+            text.ok_or(Unreadable(name))
+        };
+        let min_score = match text("recaptchaMinScore") {
+            Ok(text) => text.parse().ok().filter(|score: &f64| (0.0..=1.0).contains(score)),
+            Err(_) => Some(0.5),
+        };
+        Ok(Some(Self {
+            site_key: text("recaptchaSiteKey")?.to_owned(),
+            secret: Secret::new(text("siteSecret")?),
+            min_score: min_score.ok_or(Unreadable("recaptchaMinScore"))?,
+            action: text("recaptchaActionName").unwrap_or("login").to_owned(),
+        }))
+    }
+
+    /// Adds what a page needs to ask Google. The answer goes into a field of the form.
+    pub fn dress(&self, mut page: Page, turn: &Turn) -> Page {
+        if let Some(form) = &mut page.form {
+            form.fields.push(Field::hidden(ANSWER, ""));
+        }
+        let own = json!({"siteKey": self.site_key, "action": self.action, "locale": turn.texts.locale()});
+        page.data(json!({"recaptcha": own}))
+    }
+
+    pub async fn accepts(&self, app: &App, ip: IpAddr, form: &Params) -> bool {
+        let answer = form.given(ANSWER).map(str::trim).unwrap_or_default();
+        if answer.is_empty() || answer.len() > LONGEST {
+            return false;
+        }
+        let body = Serializer::new(String::new())
+            .append_pair("secret", self.secret.expose())
+            .append_pair("response", answer)
+            .append_pair("remoteip", &ip.to_string())
+            .finish();
+        let request = app.http.post(SERVICE).header("content-type", "application/x-www-form-urlencoded");
+        match app.fetch(request.body(body), LONGEST).await {
+            Ok((200, body)) => self.is_enough(&body),
+            Ok((status, _)) => {
+                tracing::error!(status, "reCAPTCHA did not judge an answer");
+                false
+            }
+            Err(error) => {
+                tracing::error!(%error, "reCAPTCHA did not answer");
+                false
+            }
+        }
+    }
+
+    fn is_enough(&self, body: &[u8]) -> bool {
+        serde_json::from_slice(body).is_ok_and(|judged: Judgement| judged.success && judged.score > self.min_score)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::settings::tests::table;
+
+    const ON: [(&str, &str); 3] = [("recaptchaEnabled", "true"), ("recaptchaSiteKey", "key"), ("siteSecret", "secret")];
+
+    #[test]
+    fn settings_are_complete_or_nothing_works() {
+        assert!(Recaptcha::read(&table(&ON[1..])).unwrap().is_none());
+        assert!(Recaptcha::read(&table(&ON)).unwrap().is_some());
+        for (settings, name) in [
+            (ON[..2].to_vec(), "siteSecret"),
+            (vec![ON[0], ON[2]], "recaptchaSiteKey"),
+            ([&ON[..], &[("recaptchaMinScore", "high")]].concat(), "recaptchaMinScore"),
+            ([&ON[..], &[("recaptchaMinScore", "2")]].concat(), "recaptchaMinScore"),
+        ] {
+            assert_eq!(Recaptcha::read(&table(&settings)).err(), Some(Unreadable(name)));
+        }
+    }
+
+    #[test]
+    fn only_a_good_score_is_enough() {
+        let own = [&ON[..], &[("recaptchaMinScore", "0.6")]].concat();
+        let recaptcha = Recaptcha::read(&table(&own)).unwrap().unwrap();
+        for (body, wanted) in [
+            (r#"{"success": true, "score": 0.7}"#, true),
+            (r#"{"success": true, "score": 0.6}"#, false),
+            (r#"{"success": true}"#, false),
+            (r#"{"success": false, "score": 0.9}"#, false),
+            (r#"{"score": 0.9}"#, false),
+            ("nonsense", false),
+        ] {
+            assert_eq!(recaptcha.is_enough(body.as_bytes()), wanted, "{body}");
+        }
+    }
+}

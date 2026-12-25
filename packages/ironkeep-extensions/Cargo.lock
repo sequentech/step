@@ -2855,14 +2855,18 @@ name = "sequent-recovery"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "http",
  "ik-testkit",
  "ironkeep",
+ "reqwest",
  "sequent-common",
  "sequent-messaging",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

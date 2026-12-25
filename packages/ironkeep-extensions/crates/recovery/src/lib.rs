@@ -4,12 +4,35 @@
 
 //! Forgotten passwords, passwords with an end, and logins by any attribute.
 
+mod choose_user;
+mod dates;
+mod expiry;
+mod multi_attribute;
+mod notice;
+mod pace;
+mod recaptcha;
+mod reset_link;
+mod resolver;
+mod sealed;
+mod settings;
+mod temporary_password;
+
 use ironkeep::{Extension, ik_core, ik_login};
 
 /// What this crate adds to the server.
 pub const EXTENSION: Extension = Extension {
     name: "recovery",
     core: ik_core::extend::Extension { kinds: include_str!("kinds.tsv"), ..ik_core::extend::Extension::NONE },
-    login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
+    login: ik_login::extend::Extension {
+        steps: &[
+            &choose_user::ChooseUser,
+            &temporary_password::TemporaryPassword,
+            &reset_link::ResetLink,
+            &expiry::Expiry,
+            &multi_attribute::Form,
+            &multi_attribute::Direct,
+        ],
+        ..ik_login::extend::Extension::NONE
+    },
     ..Extension::NONE
 };

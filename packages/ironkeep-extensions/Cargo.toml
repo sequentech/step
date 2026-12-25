@@ -45,6 +45,7 @@ tokio-postgres = "0.7"
 tracing = "0.1"
 unicode-normalization = "0.1"
 url = "2"
+zeroize = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
