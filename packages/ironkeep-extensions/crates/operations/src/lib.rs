@@ -15,6 +15,7 @@ mod privacy;
 mod queue;
 mod representation;
 mod task;
+mod trust;
 
 use ironkeep::{Extension, ik_core, ik_login};
 
@@ -25,6 +26,8 @@ pub const EXTENSION: Extension = Extension {
         kinds: include_str!("kinds.tsv"),
         listeners: &[&listener::ElectoralLog],
         discretion: Some(&privacy::Privacy),
+        options: trust::OPTIONS,
+        roots: &[&trust::Bundle],
         ..ik_core::extend::Extension::NONE
     },
     login: ik_login::extend::Extension { ..ik_login::extend::Extension::NONE },
