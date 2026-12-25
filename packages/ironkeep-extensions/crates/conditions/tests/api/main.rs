@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::large_futures)]
 
+mod claims;
 mod flows;
 mod support;
 mod x509;

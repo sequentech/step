@@ -129,7 +129,7 @@ Left out, and why:
 | `conditional-authenticators` | ActionTokenHandler | `manual-verification-token` | `ManualVerificationTokenHandler` | Not finished yet. |
 | `conditional-authenticators` | Authenticator | `manual-verification-config` | `ManualVerificationConfigAuthenticator` | Not finished yet. |
 | `conditional-authenticators` | ProtocolMapper | `authorized-elections-oidc-usermodel-attribute-mapper` | `AuthorizedElectionsUserAttributeMapper` | Not finished yet. |
-| `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | Not finished yet. |
+| `conditional-authenticators` | ProtocolMapper | `hasura-multivalued-oidc-usermodel-attribute-mapper` | `HasuraMultivaluedUserAttributeMapper` | `crates/conditions/src/claims.rs` | `crates/conditions/src/claims.rs`, `crates/conditions/tests/api/claims.rs` |
 | `conditional-authenticators` | RealmResource | `manual-verification` | `ManualVerificationProviderFactory` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `expiry-username-password-form` | `UsernamePasswordFormWithExpiry` | Not finished yet. |
 | `message-otp-authenticator` | Authenticator | `forgot-password-choose-user` | `ChooseUser` | Not finished yet. |

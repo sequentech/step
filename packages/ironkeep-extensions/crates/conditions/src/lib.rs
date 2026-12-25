@@ -5,6 +5,7 @@
 //! Conditions, certificates, manual verification, security questions and claims for the platform.
 
 mod accounts;
+mod claims;
 mod conditions;
 mod security_question;
 mod settings;
@@ -18,6 +19,7 @@ pub const EXTENSION: Extension = Extension {
     core: ik_core::extend::Extension {
         kinds: include_str!("kinds.tsv"),
         texts: &[("en", include_str!("../texts/en.txt"))],
+        mappers: &[&claims::Attribute],
         ..ik_core::extend::Extension::NONE
     },
     login: ik_login::extend::Extension {
