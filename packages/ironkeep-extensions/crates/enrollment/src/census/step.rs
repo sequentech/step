@@ -19,6 +19,7 @@ use futures_util::future::BoxFuture;
 use ik_core::{
     Error, Result,
     event::{Event, EventKind},
+    profile::By,
     user::{NewCredentials, UPDATE_PASSWORD, set_action},
 };
 use ik_crypto::{PasswordHash, Secret};
@@ -26,7 +27,10 @@ use ik_login::{Move, Turn, extend::Step};
 use ik_store::UserRow;
 use ik_web::Params;
 use ironkeep::{ik_core, ik_crypto, ik_login, ik_store, ik_web};
-use sequent_messaging::contacts::{is_contact, persist};
+use sequent_messaging::{
+    VoterChannel,
+    contacts::{is_contact, persist},
+};
 use serde_json::{Map, Value};
 
 /// The step `lookup-and-update-user`.
@@ -208,11 +212,8 @@ async fn accept(
     let rules = Rules::of(turn);
     let unset = names(Some(&rules.unset));
     if let Some(name) = already_set(&voter, &unset) {
-        // The name is enough: the value may be a contact.
-        let event = event(turn, Some(&voter)).error(format!("{NOT_UNSET}: {name}"));
-        turn.web.record(&turn.realm, event).await;
         outcome.remember(turn);
-        return Ok(failure(turn, "userShouldHaveUnsetAttributes", &session(turn)).into());
+        return Ok(has_values(turn, &voter, not_unset(name)).await);
     }
     let changes = Changes::of(turn, &names(Some(&rules.update)), decision.fields_match.as_ref());
     let late = LateRejection { application: decision.application_id.clone(), user: voter.id.clone() };
@@ -222,9 +223,10 @@ async fn accept(
     if is_taken {
         return reject_email_in_use(turn, late).await;
     }
-    let voter = match change(turn, &voter, &changes, password).await {
-        // Somebody was faster than the look above.
+    let voter = match change(turn, &voter, &changes, &unset, password).await {
+        // Somebody was faster than the looks above.
         Err(Error::Taken("email")) => return reject_email_in_use(turn, late).await,
+        Err(Error::Conflict(found)) if found.starts_with(NOT_UNSET) => return Ok(has_values(turn, &voter, found).await),
         changed => changed?,
     };
     outcome.remember(turn);
@@ -243,8 +245,27 @@ async fn accept(
     Ok(if is_sent { show(turn, &outcome) } else { failure(turn, "messageNotSent", &session(turn)).into() })
 }
 
-/// Gives the voter what the application says, all at once.
-async fn change(turn: &Turn, voter: &UserRow, changes: &Changes, password: Secret) -> Result<UserRow> {
+/// The name is enough: the value may be a contact.
+fn not_unset(name: &str) -> String {
+    format!("{NOT_UNSET}: {name}")
+}
+
+/// The page for somebody whose voter has values that nobody who enrolls may have.
+async fn has_values(turn: &mut Turn, voter: &UserRow, found: String) -> Move {
+    let event = event(turn, Some(voter)).error(found);
+    turn.web.record(&turn.realm, event).await;
+    failure(turn, "userShouldHaveUnsetAttributes", &session(turn)).into()
+}
+
+/// Gives the voter what the application says, all at once. Nobody has compared the census with the profile of the realm, so
+/// what is wrong there already does not matter. None of the attributes in `unset` may have a value by now.
+async fn change(
+    turn: &Turn,
+    voter: &UserRow,
+    changes: &Changes,
+    unset: &[String],
+    password: Secret,
+) -> Result<UserRow> {
     let now = turn.web.clock.now();
     let millis = turn.web.clock.millis();
     let factor = app::credential(turn, millis)?;
@@ -255,27 +276,45 @@ async fn change(turn: &Turn, voter: &UserRow, changes: &Changes, password: Secre
         stored: stored.iter().cloned().collect(),
         ..NewCredentials::default()
     };
-    let update = |user: &mut UserRow| {
+    let apply = |user: &mut UserRow| {
         changes.apply(user, now);
         persist(user, turn, consent(turn));
+    };
+    let update = |old: &UserRow, user: &mut UserRow| {
+        if let Some(name) = already_set(old, unset) {
+            return Err(Error::Conflict(not_unset(name)));
+        }
+        apply(user);
         Ok(())
     };
-    let password = Some(password).filter(|password| !password.is_empty());
-    let has_password = password.is_some();
-    if has_password {
-        match turn.web.update_user_with(&turn.realm, &voter.id, new(password), update).await {
-            Err(Error::Password(_)) => {}
-            changed => return Ok(changed?.1),
-        }
-    }
-    // The enrollment counts all the same, and the voter chooses a password at the next login.
-    let update = |user: &mut UserRow| {
-        changes.apply(user, now);
-        persist(user, turn, consent(turn));
+    let update_and_ask = |old: &UserRow, user: &mut UserRow| {
+        update(old, user)?;
         set_action(user, UPDATE_PASSWORD, true);
         Ok(())
     };
-    Ok(turn.web.update_user_with(&turn.realm, &voter.id, new(None), update).await?.1)
+    let (web, realm, id) = (&turn.web, &turn.realm, &voter.id);
+    let changed = async {
+        if !password.is_empty() {
+            match web.update_user_by(realm, By::Mapper, id, new(Some(password)), update).await {
+                Err(Error::Password(_)) => {}
+                changed => return changed,
+            }
+        }
+        // The enrollment counts all the same, and the voter chooses a password at the next login.
+        web.update_user_by(realm, By::Mapper, id, new(None), update_and_ask).await
+    };
+    let (old, voter) = changed.await?;
+    // The profile leaves out what breaks its rules. Nobody is told that they can vote if no message would reach them.
+    let contacts = |user: &UserRow| {
+        let channel = VoterChannel::of(user).map(|to| (to.channel, to.destination, to.page));
+        (user.email.clone(), channel)
+    };
+    let mut wanted = old;
+    apply(&mut wanted);
+    if contacts(&voter) != contacts(&wanted) {
+        return Err(Error::internal("the profile of the realm refuses the contact of a voter"));
+    }
+    Ok(voter)
 }
 
 fn has_setting(turn: &Turn, name: &str) -> bool {

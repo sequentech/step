@@ -11,8 +11,8 @@ mod support;
 use ironkeep::ik_crypto::otp::{OtpParams, totp};
 use serde_json::{Value, json};
 use support::{
-    PASSWORD, PHONE, Shown, Site, Steps, VALIDATED, WAYS, asked, asked_to_reject, codes, decide, listed, typed,
-    when_address_is_taken,
+    PASSWORD, PHONE, Shown, Site, Steps, VALIDATED, WAYS, asked, asked_to_reject, codes, decide, decide_together,
+    listed, typed, when_address_is_taken,
 };
 
 const REFUSED: &str = "sequent-registration-rejected-finish";
@@ -69,6 +69,105 @@ async fn an_accepted_voter_can_log_in() {
     let page = browser.answer(&page, &[("username", "v-acosta"), ("password", PASSWORD)]).await;
     assert!(page.is_in(), "{page:?}");
     assert!(site.mail.take().is_some_and(|mail| mail.to == address));
+}
+
+/// The census comes into the realm without a look at the profile.
+#[tokio::test]
+async fn what_the_profile_says_about_the_census_keeps_nobody_out() {
+    let profile = json!({
+        "firstName": {"validations": {"person-name-prohibited-characters": {}}},
+        "embassy": {"validations": {"options": {"options": ["Synthetic Post"]}}},
+    });
+    let mut voter = listed("v-kahn", "Kahn");
+    (voter["firstName"], voter["attributes"]["embassy"]) = ("Eve (Ma.)".into(), json!(["Closed Post"]));
+    let lookup = json!({"update-attributes": "email"});
+    let site = Site::new(json!([voter]), Steps { profile, lookup, ..Steps::default() }).await;
+    let voter = site.user("v-kahn").await;
+    decide("Kahn", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b1"));
+    let address = "kahn@example.org";
+    let (_, page) = site.enroll(&typed("Kahn", address)).await;
+    assert_eq!(page.kind(), "sequent-registration-finish", "{page:?}");
+    let voter = site.user("v-kahn").await;
+    assert_eq!((voter.email.as_deref(), voter.email_verified), (Some(address), true));
+    assert_eq!(voter.first_name.as_deref(), Some("Eve (Ma.)"));
+    assert_eq!(voter.attributes.0["embassy"], ["Closed Post"]);
+    assert_eq!(site.credentials("v-kahn").await, ["message-otp", "password"]);
+}
+
+#[tokio::test]
+async fn nobody_is_done_with_a_channel_that_the_profile_refuses() {
+    for allowed in ["SMS", "EMAIL"] {
+        let rules = json!({"options": {"options": [allowed]}});
+        let profile = json!({"sequent.read-only.message-channel": {"validations": rules}});
+        let form = json!({"form-mode": "REGISTRATION", "channel-choice-policy": "OTP_CHANNELS"});
+        let code = json!({"messageCourierAttribute": "CHOSEN", "max-receiver-reuse": "0"});
+        // So nothing has to be sent at the end.
+        let lookup = json!({"auto-login": "true"});
+        let steps = Steps { profile, form, code, lookup, ..Steps::default() };
+        let site = Site::new(json!([listed("v-prado", "Prado")]), steps).await;
+        let voter = site.user("v-prado").await;
+        decide("Prado", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b5"));
+        let mut fields = typed("Prado", "prado@example.org");
+        let number = "+34600000003";
+        fields.extend([(PHONE, number), ("sequent.otp-channel", "SMS"), ("sequent.message-consent", "1:SMS")]);
+        let mut browser = site.browser();
+        let page = browser.open("registrations").await;
+        let page = browser.answer(&page, &fields).await;
+        assert_eq!(page.kind(), "code", "{page:?}");
+        let page = browser.answer(&page, &[("code", codes(number).last().unwrap())]).await;
+        assert_eq!((page.is_in(), page.kind() == "error"), (allowed == "SMS", allowed == "EMAIL"), "{page:?}");
+    }
+}
+
+#[tokio::test]
+async fn whoever_accepts_the_terms_in_the_form_is_not_asked_again() {
+    let actions = json!([{"alias": "TERMS_AND_CONDITIONS", "enabled": true}]);
+    let mut voter = listed("v-lopez", "Lopez");
+    voter["requiredActions"] = json!(["TERMS_AND_CONDITIONS"]);
+    let site = Site::new(json!([voter]), Steps { actions, ..Steps::default() }).await;
+    let voter = site.user("v-lopez").await;
+    decide("Lopez", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b2"));
+    let mut fields = typed("Lopez", "lopez@example.org");
+    fields.push(("termsAccepted", "on"));
+    let (_, page) = site.enroll(&fields).await;
+    assert_eq!(page.kind(), "sequent-registration-finish", "{page:?}");
+    let voter = site.user("v-lopez").await;
+    assert_eq!(voter.required_actions, Vec::<String>::new());
+    let since: i64 = voter.attributes.0["terms_and_conditions"][0].parse().unwrap();
+    assert!((0..60).contains(&(site.clock.now() - since)), "{since}");
+}
+
+#[tokio::test]
+async fn a_voter_enrolls_once_even_at_the_same_moment() {
+    let lookup = json!({"update-attributes": format!("email,{PHONE}"), "unset-attributes": PHONE});
+    let site = Site::new(json!([listed("v-mora", "Mora")]), Steps { lookup, ..Steps::default() }).await;
+    let voter = site.user("v-mora").await;
+    decide("Mora", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b3"));
+    decide_together("Mora", 2);
+    let fields = |address, number, password| {
+        let mut fields = typed("Mora", address);
+        fields.retain(|(name, _)| !name.starts_with("password"));
+        fields.extend([(PHONE, number), ("password", password), ("password-confirm", password)]);
+        fields
+    };
+    let one = ("mora1@example.org", "+34600000001", "Correct-horse-1");
+    let other = ("mora2@example.org", "+34600000002", "Correct-horse-2");
+    let (first, second) = (fields(one.0, one.1, one.2), fields(other.0, other.1, other.2));
+    let ((_, first), (_, second)) = tokio::join!(site.enroll(&first), site.enroll(&second));
+    let is_done = |page: &Shown| page.kind() == "sequent-registration-finish";
+    assert!(is_done(&first) != is_done(&second), "{first:?} {second:?}");
+    let ((address, number, password), refused) = if is_done(&first) { (one, second) } else { (other, first) };
+    assert_eq!(refused.kind(), "error", "{refused:?}");
+    let events = site.events().await;
+    let error = format!("REGISTER_ERROR User Attributes Not Unset: {PHONE}");
+    assert_eq!(events.iter().filter(|(name, _)| *name == error).count(), 1, "{events:?}");
+
+    let voter = site.user("v-mora").await;
+    assert_eq!((voter.email.as_deref(), &voter.attributes.0[PHONE][..]), (Some(address), &[number.to_owned()][..]));
+    let mut browser = site.browser();
+    let page = browser.open("auth").await;
+    let page = browser.answer(&page, &[("username", "v-mora"), ("password", password)]).await;
+    assert!(page.is_in(), "{page:?}");
 }
 
 #[tokio::test]

@@ -28,8 +28,9 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     ops::Deref,
-    sync::{LazyLock, Mutex, Once},
+    sync::{Arc, LazyLock, Mutex, Once},
 };
+use tokio::sync::Barrier;
 
 /// Where the application is.
 const APP: &str = "http://app.test/cb";
@@ -49,6 +50,8 @@ struct Office {
     decisions: HashMap<String, (u16, Value)>,
     /// The status for rejections because of an address.
     late: HashMap<String, u16>,
+    /// Applications that get their answers at the same moment.
+    together: HashMap<String, Arc<Barrier>>,
     asked: Vec<Value>,
 }
 
@@ -84,12 +87,16 @@ fn token(tenant: &str) -> String {
 }
 
 async fn verify(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let who = body["applicant_data"]["lastName"].as_str().unwrap_or_default().to_owned();
+    let others = OFFICE.lock().unwrap().together.get(&who).cloned();
+    if let Some(others) = others {
+        others.wait().await;
+    }
     let mut office = OFFICE.lock().unwrap();
     let is_known = headers.get("authorization").is_some_and(|given| *given == format!("Bearer {}", token(TENANT)));
     if !is_known {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let who = body["applicant_data"]["lastName"].as_str().unwrap_or_default().to_owned();
     office.asked.push(body);
     let (status, answer) = office.decisions.get(&who).cloned().unwrap_or((500, json!({"message": "no decision"})));
     (StatusCode::from_u16(status).unwrap(), Json(answer)).into_response()
@@ -137,6 +144,11 @@ pub fn decide(last_name: &str, more: Value) {
     });
     join(&mut answer, more);
     OFFICE.lock().unwrap().decisions.insert(last_name.to_owned(), (200, answer));
+}
+
+/// The platform answers to the applicants with this last name only when so many of them have asked.
+pub fn decide_together(last_name: &str, count: usize) {
+    OFFICE.lock().unwrap().together.insert(last_name.to_owned(), Arc::new(Barrier::new(count)));
 }
 
 /// The status with which the platform answers to a rejection of this application.
@@ -195,7 +207,9 @@ pub struct Steps {
     pub after: &'static [&'static str],
     /// Attributes of the realm.
     pub realm: Value,
-    /// What the profile says about attributes, by their names.
+    /// The required actions of the realm.
+    pub actions: Value,
+    /// What the profile says about attributes, by their names. It gets those that it does not have.
     pub profile: Value,
     /// After the form, voters who are enrolled already see that, and nothing else.
     pub knows_enrolled: bool,
@@ -247,7 +261,7 @@ impl Site {
                 "annotations": {"inputType": "multiselect-checkboxes", "default": ["email"]},
             }),
         );
-        let mut attributes = [
+        let mut attributes = vec![
             hidden,
             address,
             attribute("firstName"),
@@ -258,10 +272,12 @@ impl Site {
             status,
             ways,
         ];
-        for one in &mut attributes {
-            if let Some(more) = steps.profile.get(one["name"].as_str().unwrap()).cloned() {
-                join(one, more);
-            }
+        for (name, more) in steps.profile.as_object().into_iter().flatten() {
+            let place = attributes.iter().position(|known| known["name"] == *name).unwrap_or_else(|| {
+                attributes.push(attribute(name));
+                attributes.len() - 1
+            });
+            join(&mut attributes[place], more.clone());
         }
         let profile = json!({ "attributes": attributes });
         let form = with(json!({"user-status": VALIDATED}), steps.form);
@@ -323,7 +339,7 @@ impl Site {
                     config("lookup-and-update-user", lookup),
                     config("conditional-auth-note", enrolled),
                 ],
-                "registrationFlow": "enroll",
+                "registrationFlow": "enroll", "requiredActions": steps.actions,
                 "components": {"org.keycloak.userprofile.UserProfileProvider": [{
                     "providerId": "declarative-user-profile",
                     "config": {"kc.user.profile.config": [profile.to_string()]},
