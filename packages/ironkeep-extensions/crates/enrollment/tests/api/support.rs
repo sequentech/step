@@ -38,6 +38,8 @@ const EVENT: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 /// The attribute that says that a voter is enrolled.
 pub const VALIDATED: &str = "sequent.read-only.id-card-number-validated";
 pub const PHONE: &str = "sequent.read-only.mobile-number";
+/// How somebody wants to register: `email`, a number, or both.
+pub const WAYS: &str = "emailAndOrMobile";
 /// Fits the policy of the realm.
 pub const PASSWORD: &str = "Correct-horse-7";
 
@@ -225,9 +227,17 @@ impl Site {
         join(&mut address, json!({"validations": {"email": {}}, "required": {"roles": ["user"]}}));
         let mut status = attribute(VALIDATED);
         join(&mut status, json!({"permissions": {"view": ["admin"], "edit": ["admin"]}}));
+        let mut ways = attribute(WAYS);
+        join(
+            &mut ways,
+            json!({
+                "multivalued": true, "validations": {"options": {"options": [PHONE, "email"]}},
+                "annotations": {"inputType": "multiselect-checkboxes", "default": ["email"]},
+            }),
+        );
         let profile = json!({"attributes": [
             hidden, address, attribute("firstName"), attribute("lastName"), attribute("dateOfBirth"),
-            attribute("embassy"), attribute(PHONE), status,
+            attribute("embassy"), attribute(PHONE), status, ways,
         ]});
         let form = with(json!({"user-status": VALIDATED}), steps.form);
         let code = with(
@@ -374,6 +384,11 @@ impl Shown {
     pub fn names(&self) -> Vec<&str> {
         let fields = self.page["form"]["fields"].as_array().into_iter().flatten();
         fields.filter_map(|item| item["name"].as_str()).collect()
+    }
+
+    pub fn field(&self, name: &str) -> &Value {
+        let mut fields = self.page["form"]["fields"].as_array().into_iter().flatten();
+        fields.find(|item| item["name"] == name).unwrap_or(&Value::Null)
     }
 
     /// The remarks about the fields.

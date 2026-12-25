@@ -21,7 +21,8 @@ pub const FIELDS: &str = "keyUserdata";
 /// The id of the voter in the census that the form is about, if there is exactly one.
 pub const MATCHED: &str = "userId";
 
-const BETWEEN: &str = ";";
+/// Between the values of a field that has several.
+pub const BETWEEN: &str = ";";
 const PASSWORD: &str = "password";
 const PASSWORD_AGAIN: &str = "password-confirm";
 

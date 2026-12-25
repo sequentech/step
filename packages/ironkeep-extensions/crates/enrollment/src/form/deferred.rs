@@ -171,6 +171,7 @@ impl Part for Deferred {
             sheet.fields.retain(|field| !is_hidden(turn, &settings, &field.name));
             if !sheet.is_again {
                 begin_again(turn, sheet);
+                choose_usual(turn, sheet);
             }
             // The realm may have the part of Ironkeep that asks for a password, too.
             let has_password = sheet.fields.iter().any(|field| field.name == PASSWORD);
@@ -260,8 +261,33 @@ fn is_hidden(turn: &Turn, settings: &Settings, name: &str) -> bool {
 fn begin_again(turn: &Turn, sheet: &mut Sheet) {
     let entered = entered::fields(turn);
     for field in sheet.fields.iter_mut().filter(|field| !field.readonly) {
-        if let Some(value) = entered.get(field.name.as_ref()) {
-            field.value = Some(value.clone());
+        match entered.get(field.name.as_ref()) {
+            Some(value) if field.kind == FieldKind::List => {
+                field.values = value.split(entered::BETWEEN).map(str::to_owned).collect();
+            }
+            Some(value) => field.value = Some(value.clone()),
+            None => {}
+        }
+    }
+}
+
+/// Fields that are still empty begin with what the profile has in their annotation `default`: a text, or several.
+fn choose_usual(turn: &Turn, sheet: &mut Sheet) {
+    let is_empty = |field: &&mut Field| {
+        !field.readonly && field.values.is_empty() && field.value.as_ref().is_none_or(String::is_empty)
+    };
+    for field in sheet.fields.iter_mut().filter(is_empty) {
+        let attribute = turn.realm.profile.attribute(&field.name);
+        let annotations = attribute.and_then(|attribute| attribute.rep.annotations.as_ref());
+        let Some(usual) = annotations.and_then(|all| all.get("default")) else { continue };
+        let mut usual: Vec<String> = match usual {
+            Value::Array(all) => all.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+            one => one.as_str().map(str::to_owned).into_iter().collect(),
+        };
+        if field.kind == FieldKind::List {
+            field.values = usual;
+        } else {
+            field.value = usual.drain(..).next();
         }
     }
 }

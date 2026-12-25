@@ -11,7 +11,7 @@ mod support;
 use ironkeep::ik_crypto::otp::{OtpParams, totp};
 use serde_json::{Value, json};
 use support::{
-    PASSWORD, Shown, Site, Steps, VALIDATED, asked, asked_to_reject, codes, decide, listed, typed,
+    PASSWORD, PHONE, Shown, Site, Steps, VALIDATED, WAYS, asked, asked_to_reject, codes, decide, listed, typed,
     when_address_is_taken,
 };
 
@@ -203,6 +203,19 @@ async fn the_form_wants_everything_to_be_right() {
     }
     let page = browser.answer(&page, &good).await;
     assert_eq!(page.kind(), "code", "{page:?}");
+}
+
+#[tokio::test]
+async fn a_list_begins_with_what_the_profile_ticks() {
+    let site = Site::new(json!([]), Steps { form: json!({"form-mode": "REGISTRATION"}), ..Steps::default() }).await;
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    assert_eq!(page.field(WAYS)["values"], json!(["email"]), "{page:?}");
+    // Whoever has taken it away does not get it back.
+    let page = browser.answer(&page, &[("firstName", "Eve"), (WAYS, PHONE)]).await;
+    assert_eq!(page.field(WAYS)["values"], json!([PHONE]), "{page:?}");
+    let page = browser.answer(&page, &[("firstName", "Eve")]).await;
+    assert_eq!(page.field(WAYS)["values"], Value::Null, "{page:?}");
 }
 
 #[tokio::test]
