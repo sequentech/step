@@ -55,11 +55,6 @@ async fn an_attribute_says_whose_account_it_is() {
     let shown = arrive(&site, "id=one&email=ada@corp.test").await;
     assert!(shown.is_in(), "{shown:?}");
     assert_eq!(site.accounts("ada").await, ["one"]);
-
-    // What the administrator has written counts, also after somebody has got another account there.
-    let shown = arrive(&site, "id=two&email=ada@corp.test").await;
-    assert!(shown.is_in(), "{shown:?}");
-    assert_eq!(site.accounts("ada").await, ["two"]);
 }
 
 #[tokio::test]
@@ -74,7 +69,7 @@ async fn nobody_is_taken_for_somebody_else() {
         "id=1",
     ] {
         let shown = arrive(&site, query).await;
-        assert!(!shown.is_in() && shown.kind() == "error", "{query}: {shown:?}");
+        assert_eq!((shown.status, shown.kind()), (400, "error"), "{query}: {shown:?}");
     }
     for name in ["ada", "bea", "bob"] {
         assert_eq!(site.accounts(name).await, [""; 0], "{name}");

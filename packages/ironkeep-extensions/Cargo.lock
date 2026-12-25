@@ -2769,8 +2769,6 @@ dependencies = [
  "ik-testkit",
  "ironkeep",
  "reqwest",
- "sequent-common",
- "sequent-messaging",
  "serde",
  "serde_json",
  "thiserror",

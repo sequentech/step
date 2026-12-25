@@ -208,11 +208,6 @@ impl Browser<'_> {
         self.follow(self.site.http.get(&address), &address).await
     }
 
-    pub async fn answer(&mut self, shown: &Shown, fields: &[(&str, &str)]) -> Shown {
-        let address = shown.page["form"]["action"].as_str().unwrap_or_else(|| panic!("no form: {shown:?}"));
-        self.follow(self.site.http.post(address).form(fields), address).await
-    }
-
     pub async fn get(&mut self, address: &str) -> Shown {
         self.follow(self.site.http.get(address), address).await
     }
