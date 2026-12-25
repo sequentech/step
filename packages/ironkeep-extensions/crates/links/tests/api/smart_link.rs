@@ -198,7 +198,10 @@ async fn strangers_get_an_account_only_if_the_step_says_so() {
     ask(&mut browser, "new@x.test").await;
     let message = mail.next().await;
     assert_eq!(message.to, "new@x.test");
-    assert_eq!(site.user("new@x.test").await.required_actions, ["UPDATE_PASSWORD"]);
+    let new = site.user("new@x.test").await;
+    assert_eq!(new.required_actions, ["UPDATE_PASSWORD"]);
+    let age = site.clock.millis() - new.created_at.unwrap();
+    assert!((0..60_000).contains(&age), "{age}");
     let page = browser.get(message.link()).await;
     assert_eq!(page.kind(), "update-password", "{page:?}");
 }

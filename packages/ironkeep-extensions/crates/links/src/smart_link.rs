@@ -150,7 +150,7 @@ async fn find(turn: &Turn, name: &str) -> Result<Result<UserRow, &'static str>> 
 /// Creates somebody whose name is their mail address. None if it is no address, or if the realm refuses such a user.
 async fn create(turn: &Turn, name: &str) -> Result<Option<UserRow>> {
     let Some(address) = normalize_mail(name) else { return Ok(None) };
-    let mut new = NewUser::new(&address, turn.web.clock.now());
+    let mut new = NewUser::new(&address, turn.web.clock.millis());
     new.row.email = Some(address);
     for (setting, action) in [(WANT_PASSWORD, UPDATE_PASSWORD), (WANT_PROFILE, UPDATE_PROFILE)] {
         if is_on(turn, setting, false) {
