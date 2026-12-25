@@ -72,6 +72,34 @@ async fn an_accepted_voter_can_log_in() {
 }
 
 #[tokio::test]
+async fn a_form_says_nothing_about_the_voter_of_the_one_before() {
+    let form = json!({"search-attributes": "lastName,dateOfBirth"});
+    let lookup = json!({"update-attributes": format!("email,{VALIDATED}")});
+    let mut verified = listed("v-navarro", "Navarro");
+    verified["attributes"][VALIDATED] = json!(["VERIFIED"]);
+    let voters = json!([verified, listed("v-ortega", "Ortega")]);
+    let site = Site::new(voters, Steps { form, lookup, ..Steps::default() }).await;
+    let voter = site.user("v-ortega").await;
+    decide("Ortega", accepted(&voter.id, "3f0c1c52-0000-4000-8000-0000000000b4"));
+    let mut browser = site.browser();
+    let page = browser.open("registrations").await;
+    let page = browser.answer(&page, &typed("Navarro", "navarro@example.org")).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    let page = browser.answer(&page, &[("back", "true")]).await;
+    assert_eq!(page.kind(), "register", "{page:?}");
+    // Codes go out only after a while again.
+    site.clock.advance(120);
+    let address = "ortega@example.org";
+    let page = browser.answer(&page, &typed("Ortega", address)).await;
+    assert_eq!(page.kind(), "code", "{page:?}");
+    let page = browser.answer(&page, &[("resend", "true")]).await;
+    let page = browser.answer(&page, &[("code", codes(address).last().unwrap())]).await;
+    assert_eq!(page.kind(), "sequent-registration-finish", "{page:?}");
+    let voter = site.user("v-ortega").await;
+    assert_eq!((voter.email.as_deref(), voter.attributes.0.get(VALIDATED)), (Some(address), None));
+}
+
+#[tokio::test]
 async fn whoever_is_not_accepted_gets_nothing() {
     let site = Site::new(json!([listed("v-bravo", "Bravo")]), Steps::default()).await;
     let before = site.user("v-bravo").await;

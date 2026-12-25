@@ -215,6 +215,8 @@ impl Part for Deferred {
     ) -> BoxFuture<'a, Result<Option<Move>>> {
         Box::pin(async {
             let settings = Settings::of(turn);
+            // What an earlier answer has found is about the voter of that one.
+            turn.remove_note(&settings.status);
             new.row.attributes.0.retain(|name, _| !is_hidden(turn, &settings, name));
             wrong.retain(|(name, _)| !is_hidden(turn, &settings, name));
             if let Some(problem) = judge(turn, &settings, typed, new, wrong).await? {
