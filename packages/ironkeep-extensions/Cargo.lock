@@ -2792,12 +2792,14 @@ dependencies = [
 name = "sequent-operations"
 version = "0.1.0"
 dependencies = [
- "futures-util",
+ "axum",
+ "http",
  "ik-testkit",
  "ironkeep",
- "sequent-common",
+ "reqwest",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tracing",
 ]

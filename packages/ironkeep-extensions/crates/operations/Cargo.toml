@@ -13,13 +13,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+axum.workspace = true
 ironkeep.workspace = true
-sequent-common.workspace = true
-futures-util.workspace = true
+http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 ik-testkit.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
