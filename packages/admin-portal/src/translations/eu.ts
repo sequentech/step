@@ -330,9 +330,16 @@ const basqueTranslation: TranslationType = {
             common: {
                 gapiKey: "Google Calendar Zerbitzu Kontu Giltza",
                 gapiEmail: "Google Calendar Autentifikazio Helbide Elektronikoa",
+                gapiKeyHelper:
+                    "Gordetako giltza ez da erakusten. Itsatsi giltza berri bat ordezkatzeko.",
+                gapiKeySaved: "Google Calendar Zerbitzu Kontu Giltza gorde da",
+                gapiEmailSaved: "Google Calendar Autentifikazio Helbide Elektronikoa gorde da",
             },
             errors: {
                 invalidGapiKey: "Google Calendar Zerbitzu Kontu Giltza formatu baliogabea",
+                saveGapiKey: "Ezin izan da Google Calendar Zerbitzu Kontu Giltza gorde",
+                saveGapiEmail:
+                    "Ezin izan da Google Calendar Autentifikazio Helbide Elektronikoa gorde",
             },
         },
         lookAndFeelScreen: {
