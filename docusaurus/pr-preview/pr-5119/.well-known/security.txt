@@ -1,0 +1,23 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+# Sequent Tech - coordinated vulnerability disclosure (RFC 9116)
+
+Canonical: https://docs.sequentech.io/docusaurus/main/.well-known/security.txt
+# Email: for all products, including the uniWAHL Version
+Contact: mailto:security@sequentech.io
+# GitHub private report: for the Sequent Voting Platform only
+Contact: https://github.com/sequentech/step/security/advisories/new
+Encryption: https://keys.openpgp.org/vks/v1/by-fingerprint/DB6B035E872AB5DA90C7194A60D3CBE30BAC91ED
+Policy: https://docs.sequentech.io/docusaurus/main/docs/technology/vulnerability-disclosure-policy
+Acknowledgments: https://docs.sequentech.io/docusaurus/main/docs/technology/vulnerability-disclosure-policy#recognition
+Preferred-Languages: en
+Expires: 2028-07-01T00:00:00.000Z
+-----BEGIN PGP SIGNATURE-----
+
+iJEEARYKADkWIQTbawNehyq12pDHGUpg08vjC6yR7QUCay980xsUgAAAAAAEAA5t
+YW51MiwyLjUrMS4xMiwwLDMACgkQYNPL4wuske1RhQEA6FUJofJdtxVfT10vAV4P
+SG0T2ATvRFjvmkvBaYVEVFcBAL4FKeHf4L2byxn4yewHoeVt/CXJ6NAk4ml2DbPh
+INcJ
+=6rQc
+-----END PGP SIGNATURE-----
