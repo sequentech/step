@@ -36,6 +36,8 @@ jobs:
       matrix:
         branch:
           - main
+          - ovcs
+          - release/10.1
           - release/10.0
           - release/9.0
     steps:
