@@ -114,8 +114,10 @@ This project is licensed under the AGPL-3.0-only license. See [LICENSE](LICENSE)
 Please do not report security vulnerabilities through public GitHub issues.
 Follow our [Security Policy](SECURITY.md) and the
 [Vulnerability Disclosure Policy](https://docs.sequentech.io/docusaurus/main/docs/technology/vulnerability-disclosure-policy)
-instead: email [security@sequentech.io](mailto:security@sequentech.io),
-optionally encrypted to our OpenPGP key.
+instead: [report it privately on GitHub](https://github.com/sequentech/step/security/advisories/new).
+For the `Sequent Voting Platform - uniWAHL Version`, or if you can't use GitHub,
+email [security@sequentech.io](mailto:security@sequentech.io), optionally
+encrypted to our OpenPGP key.
 
 ---
 

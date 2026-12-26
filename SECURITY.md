@@ -18,8 +18,14 @@ summarizes how to reach us.
 **Please do not report security vulnerabilities through public GitHub issues,
 discussions or pull requests.**
 
-Email [security@sequentech.io](mailto:security@sequentech.io) instead. For
-sensitive details, encrypt your report to the Sequent Security Team OpenPGP key:
+- **Sequent Voting Platform** (this repository):
+  [report it privately on GitHub](https://github.com/sequentech/step/security/advisories/new).
+  If you can't use GitHub, email us instead.
+- **`Sequent Voting Platform - uniWAHL Version`**: email
+  [security@sequentech.io](mailto:security@sequentech.io).
+
+For sensitive details in an email, encrypt your report to the Sequent Security
+Team OpenPGP key:
 
 - Fingerprint: `DB6B 035E 872A B5DA 90C7  194A 60D3 CBE3 0BAC 91ED`
 - Download: <https://keys.openpgp.org/vks/v1/by-fingerprint/DB6B035E872AB5DA90C7194A60D3CBE30BAC91ED>
