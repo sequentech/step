@@ -355,7 +355,7 @@ jobs:
       with:
         repo: 'sequentech/beyond'
         ref: ${{ github.ref }}
-        workflow: 'Automated Release Process'
+        workflow: 'release.yml'
         token: ${{ secrets.PAT }}
         inputs: '{"createMajorReleaseBranch":${{ github.event.inputs.createMajorReleaseBranch }}, "createMinorReleaseBranch":${{ github.event.inputs.createMinorReleaseBranch }}, "preRelease":${{ github.event.inputs.preRelease }}, "version":"${{ needs.release.outputs.VERSION }}"}'
         wait-for-completion: true
