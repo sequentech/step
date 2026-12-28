@@ -7,12 +7,15 @@ use crate::postgres::tally_results_publication::{
 };
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
 use crate::services::results_publication::{
-    finalize_results_website_publication, publish_results_website_artifacts,
+    dispatch_results_website_events, finalize_results_website_publication,
+    publish_results_website_artifacts,
 };
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::types::error::Result;
+use anyhow::anyhow;
 use celery::error::TaskError;
 use sequent_core::types::hasura::core::TasksExecution;
+use std::sync::{Arc, Mutex};
 use tracing::{error, instrument};
 
 #[instrument(err)]
@@ -43,8 +46,11 @@ pub async fn publish_results_website_task(
     .await;
 
     let artifacts_published = publish_result.is_ok();
+    // The entries of what finalizing takes offline, published once it commits.
+    let log_events = Arc::new(Mutex::new(Vec::new()));
     let result = match publish_result {
         Ok(()) => {
+            let finalized_events = log_events.clone();
             provide_hasura_transaction(|hasura_transaction| {
                 let tenant_id = tenant_id.clone();
                 let election_event_id = election_event_id.clone();
@@ -52,7 +58,7 @@ pub async fn publish_results_website_task(
                 let user_id = user_id.clone();
                 let username = username.clone();
                 Box::pin(async move {
-                    finalize_results_website_publication(
+                    let events = finalize_results_website_publication(
                         hasura_transaction,
                         &tenant_id,
                         &election_event_id,
@@ -60,7 +66,12 @@ pub async fn publish_results_website_task(
                         &user_id,
                         username,
                     )
-                    .await
+                    .await?;
+                    finalized_events
+                        .lock()
+                        .map_err(|_| anyhow!("Electoral log events lock poisoned"))?
+                        .extend(events);
+                    Ok(())
                 })
             })
             .await
@@ -70,6 +81,9 @@ pub async fn publish_results_website_task(
 
     match result {
         Ok(_) => {
+            if let Ok(mut events) = log_events.lock() {
+                dispatch_results_website_events(std::mem::take(&mut *events));
+            }
             let _res = update_complete(&task_execution, Some(publication_id.clone())).await;
             Ok(())
         }

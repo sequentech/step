@@ -23,8 +23,10 @@ use crate::services::documents::{
 };
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_presentation::change_presentation;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log::{ElectoralLog, ElectoralLogAdminContext};
+use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, PendingLogEvent};
 use crate::services::tasks_execution::post;
+use crate::tasks::electoral_log::{LogEventBody, LogEventInput, LogMessageType};
 use crate::types::results_publication::{
     ConfigureResultsWebsitePolicyInput, ConfigureResultsWebsitePolicyOutput,
     ContestPublicationState, FetchResultsArtifactInput, FetchResultsArtifactOutput,
@@ -57,7 +59,7 @@ use sequent_core::sqlite::election_event::{
 };
 use sequent_core::temp_path::{generate_temp_file, get_file_size};
 use sequent_core::types::permissions::Permissions;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -158,6 +160,112 @@ pub async fn post_results_publication_action(
         )
         .await
         .context("Failed to post results publication action to the electoral log")
+}
+
+const SUPERSEDE_EVENT_TYPE: &str = "RESULTS_PUBLICATION_SUPERSEDE: ADMIN_PORTAL";
+const POLICY_EVENT_TYPE: &str = "RESULTS_WEBSITE_POLICY: ADMIN_PORTAL";
+
+#[derive(Serialize)]
+struct LogInitiator<'a> {
+    user_id: &'a str,
+    username: Option<&'a str>,
+}
+
+/// A change of what the results website shows, as its electoral-log entry
+/// records it.
+#[derive(Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum ResultsWebsiteChange<'a> {
+    ResultsPublicationSuperseded {
+        publication_id: &'a str,
+        route_scope: String,
+        route_election_id: Option<&'a str>,
+        election_ids: &'a [String],
+        contest_ids: &'a [String],
+        access: String,
+        visibility_scope: String,
+    },
+    ResultsWebsitePolicyConfigured {
+        old_policy: Option<ResultsWebsitePolicy>,
+        new_policy: ResultsWebsitePolicy,
+    },
+}
+
+#[derive(Serialize)]
+struct ResultsWebsiteLogBody<'a> {
+    #[serde(flatten)]
+    change: ResultsWebsiteChange<'a>,
+    initiated_by: LogInitiator<'a>,
+}
+
+fn superseded_change(publication: &TallyResultsPublication) -> ResultsWebsiteChange<'_> {
+    ResultsWebsiteChange::ResultsPublicationSuperseded {
+        publication_id: &publication.id,
+        route_scope: publication.route_scope.to_string(),
+        route_election_id: publication.route_election_id.as_deref(),
+        election_ids: &publication.election_ids,
+        contest_ids: &publication.published_contest_ids,
+        access: publication.access.to_string(),
+        visibility_scope: publication.visibility_scope.to_string(),
+    }
+}
+
+/// The queued event of a results-website entry: the log worker builds it and
+/// signs it with the election event's system key, and the admin is named in
+/// its body.
+fn results_website_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    admin: &ElectoralLogAdminContext,
+    change: ResultsWebsiteChange<'_>,
+) -> Result<LogEventInput> {
+    let event_type = match change {
+        ResultsWebsiteChange::ResultsPublicationSuperseded { .. } => SUPERSEDE_EVENT_TYPE,
+        ResultsWebsiteChange::ResultsWebsitePolicyConfigured { .. } => POLICY_EVENT_TYPE,
+    };
+    let body = serde_json::to_string(&ResultsWebsiteLogBody {
+        change,
+        initiated_by: LogInitiator {
+            user_id: &admin.user_id,
+            username: admin.username.as_deref(),
+        },
+    })
+    .context("Failed to serialize results-website electoral-log details")?;
+    Ok(LogEventInput {
+        election_event_id: election_event_id.to_string(),
+        message_type: LogMessageType::KeycloakEvent(event_type.to_string()),
+        user_id: Some(admin.user_id.clone()),
+        username: admin.username.clone(),
+        tenant_id: tenant_id.to_string(),
+        body: LogEventBody::Plain(body),
+    })
+}
+
+/// Stores a results-website entry in the electoral-log outbox, in the
+/// change's transaction.
+async fn store_results_website_event(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    admin: &ElectoralLogAdminContext,
+    change: ResultsWebsiteChange<'_>,
+) -> Result<PendingLogEvent> {
+    let input = results_website_event(tenant_id, election_event_id, admin, change)?;
+    store_log_event(
+        tx,
+        &uuid::Uuid::parse_str(tenant_id).context("Invalid tenant id")?,
+        &uuid::Uuid::parse_str(election_event_id).context("Invalid election event id")?,
+        input,
+    )
+    .await
+}
+
+/// Publishes committed entries in the background; the relay publishes later
+/// any that cannot be published now.
+pub fn dispatch_results_website_events(events: Vec<PendingLogEvent>) {
+    for event in events {
+        dispatch_log_event(event);
+    }
 }
 
 pub fn results_website_policy(
@@ -1393,9 +1501,11 @@ pub async fn refresh_public_results_index(
     tx: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-) -> Result<()> {
+    admin: &ElectoralLogAdminContext,
+) -> Result<Vec<PendingLogEvent>> {
     let election_event = get_election_event_by_id(tx, tenant_id, election_event_id).await?;
     let presentation = election_event.get_presentation()?.unwrap_or_default();
+    let mut log_events = Vec::new();
     let active_publications =
         list_active_public_publications(tx, tenant_id, election_event_id).await?;
     let active_publications = if is_results_website_enabled(&presentation)? {
@@ -1407,6 +1517,16 @@ pub async fn refresh_public_results_index(
             } else {
                 delete_publication_artifacts(tx, &publication).await?;
                 mark_publication_superseded(tx, &publication).await?;
+                log_events.push(
+                    store_results_website_event(
+                        tx,
+                        tenant_id,
+                        election_event_id,
+                        admin,
+                        superseded_change(&publication),
+                    )
+                    .await?,
+                );
             }
         }
 
@@ -1416,6 +1536,16 @@ pub async fn refresh_public_results_index(
         for publication in active_publications {
             delete_publication_artifacts(tx, &publication).await?;
             mark_publication_superseded(tx, &publication).await?;
+            log_events.push(
+                store_results_website_event(
+                    tx,
+                    tenant_id,
+                    election_event_id,
+                    admin,
+                    superseded_change(&publication),
+                )
+                .await?,
+            );
         }
         Vec::new()
     };
@@ -1463,7 +1593,8 @@ pub async fn refresh_public_results_index(
         "publications": publications
     });
     let key = format!("results-index/{election_event_id}.json");
-    upload_public_json_key(&key, &index).await
+    upload_public_json_key(&key, &index).await?;
+    Ok(log_events)
 }
 
 pub async fn publish_results_website_artifacts(
@@ -1638,7 +1769,7 @@ pub async fn finalize_results_website_publication(
     publication_id: &str,
     user_id: &str,
     username: Option<String>,
-) -> Result<()> {
+) -> Result<Vec<PendingLogEvent>> {
     let publication =
         get_publication_by_id(tx, tenant_id, election_event_id, publication_id).await?;
     if publication.publication_status != ResultsPublicationStatus::Published {
@@ -1649,7 +1780,8 @@ pub async fn finalize_results_website_publication(
     if publication.access != ResultsWebsiteAccess::Public {
         delete_public_publication_route_artifacts(&publication).await?;
     }
-    refresh_public_results_index(tx, tenant_id, election_event_id).await?;
+    let admin = admin_context(user_id, username.clone());
+    let log_events = refresh_public_results_index(tx, tenant_id, election_event_id, &admin).await?;
 
     for superseded in list_superseded_publications(tx, tenant_id, election_event_id).await? {
         delete_superseded_publication_artifacts(tx, &superseded).await?;
@@ -1666,7 +1798,7 @@ pub async fn finalize_results_website_publication(
     set_publication_finalization_error(tx, tenant_id, election_event_id, publication_id, None)
         .await?;
 
-    Ok(())
+    Ok(log_events)
 }
 
 fn publication_documents(
@@ -1792,9 +1924,19 @@ fn manifest_for_reader(
     Ok(manifest)
 }
 
+fn admin_context(user_id: &str, username: Option<String>) -> ElectoralLogAdminContext {
+    ElectoralLogAdminContext {
+        user_id: user_id.to_string(),
+        username,
+        authorized_election_ids: None,
+        area_id: None,
+    }
+}
+
 pub async fn configure_results_website_policy_request(
     tenant_id: &str,
     input: &ConfigureResultsWebsitePolicyInput,
+    admin: &ElectoralLogAdminContext,
 ) -> ResultsPublicationServiceResult<ConfigureResultsWebsitePolicyOutput> {
     let mut client = get_hasura_pool()
         .await
@@ -1805,10 +1947,30 @@ pub async fn configure_results_website_policy_request(
         .transaction()
         .await
         .context("Failed to start results website policy transaction")?;
+    // What the event had before, `None` if it had no readable policy.
+    let old_policy = get_election_event_by_id(&tx, tenant_id, &input.election_event_id)
+        .await
+        .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?
+        .get_presentation()
+        .ok()
+        .flatten()
+        .and_then(|presentation| results_website_policy(&presentation).ok().flatten());
     let output = configure_results_website_policy(&tx, tenant_id, input).await?;
+    let log_event = store_results_website_event(
+        &tx,
+        tenant_id,
+        &input.election_event_id,
+        admin,
+        ResultsWebsiteChange::ResultsWebsitePolicyConfigured {
+            old_policy,
+            new_policy: input.policy(),
+        },
+    )
+    .await?;
     tx.commit()
         .await
         .context("Failed to commit results website policy")?;
+    dispatch_results_website_events(vec![log_event]);
 
     let mut client = get_hasura_pool()
         .await
@@ -1819,10 +1981,12 @@ pub async fn configure_results_website_policy_request(
         .transaction()
         .await
         .context("Failed to start results index refresh transaction")?;
-    refresh_public_results_index(&tx, tenant_id, &input.election_event_id).await?;
+    let log_events =
+        refresh_public_results_index(&tx, tenant_id, &input.election_event_id, admin).await?;
     tx.commit()
         .await
         .context("Failed to commit results index refresh")?;
+    dispatch_results_website_events(log_events);
 
     Ok(output)
 }
@@ -2201,7 +2365,7 @@ pub async fn revoke_results_publication_request(
                 &publication,
                 ResultsPublicationAction::Revoke,
                 user_id,
-                username,
+                username.clone(),
             )
             .await?;
         }
@@ -2225,11 +2389,14 @@ pub async fn revoke_results_publication_request(
         .transaction()
         .await
         .context("Failed to start results revocation cleanup transaction")?;
-    refresh_public_results_index(&tx, tenant_id, &input.election_event_id).await?;
+    let admin = admin_context(user_id, username);
+    let log_events =
+        refresh_public_results_index(&tx, tenant_id, &input.election_event_id, &admin).await?;
     delete_publication_artifacts(&tx, &publication).await?;
     tx.commit()
         .await
         .context("Failed to commit results revocation cleanup")?;
+    dispatch_results_website_events(log_events);
 
     Ok(RevokeResultsPublicationOutput {
         publication_id: input.publication_id.clone(),
@@ -2240,6 +2407,7 @@ pub async fn revoke_results_publication_request(
 pub async fn refresh_results_publication_index_request(
     tenant_id: &str,
     input: &RefreshResultsPublicationIndexInput,
+    admin: &ElectoralLogAdminContext,
 ) -> ResultsPublicationServiceResult<RefreshResultsPublicationIndexOutput> {
     let mut client = get_hasura_pool()
         .await
@@ -2259,10 +2427,12 @@ pub async fn refresh_results_publication_index_request(
         .unwrap_or_default();
     let results_enabled = is_results_website_enabled(&presentation)
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
-    refresh_public_results_index(&tx, tenant_id, &input.election_event_id).await?;
+    let log_events =
+        refresh_public_results_index(&tx, tenant_id, &input.election_event_id, admin).await?;
     tx.commit()
         .await
         .context("Failed to commit results index refresh")?;
+    dispatch_results_website_events(log_events);
 
     Ok(RefreshResultsPublicationIndexOutput {
         election_event_id: input.election_event_id.clone(),
@@ -2290,6 +2460,38 @@ mod tests {
             .query_map([], |row| row.get::<_, String>(1))?
             .collect::<rusqlite::Result<HashSet<_>>>()?;
         Ok(columns)
+    }
+
+    #[test]
+    fn a_policy_entry_names_the_admin_and_both_policies() -> Result<()> {
+        let disabled = ResultsWebsitePolicy {
+            status: ResultsWebsiteStatus::Disabled,
+            ..Default::default()
+        };
+        let event = results_website_event(
+            "tenant",
+            "event",
+            &admin_context("admin-id", Some("admin".to_string())),
+            ResultsWebsiteChange::ResultsWebsitePolicyConfigured {
+                old_policy: Some(ResultsWebsitePolicy::default()),
+                new_policy: disabled.clone(),
+            },
+        )?;
+
+        assert_eq!(
+            event.message_type,
+            LogMessageType::KeycloakEvent(POLICY_EVENT_TYPE.to_string())
+        );
+        assert_eq!(event.user_id.as_deref(), Some("admin-id"));
+        let body: Value = serde_json::from_str(&event.body.as_raw())?;
+        assert_eq!(body["action"], "results_website_policy_configured");
+        assert_eq!(body["new_policy"], serde_json::to_value(disabled)?);
+        assert_eq!(
+            body["old_policy"],
+            serde_json::to_value(ResultsWebsitePolicy::default())?
+        );
+        assert_eq!(body["initiated_by"]["username"], "admin");
+        Ok(())
     }
 
     #[test]
