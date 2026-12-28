@@ -2,6 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+//! Builds and writes the entries of the electoral logs.
+//!
+//! Every entry follows the rules in
+//! `docs/docusaurus/docs/07-developers/13-electoral-log/06-electoral-log-writing-entries.md`:
+//! it is written only after its change succeeds, through an outbox (the audit
+//! log's, [`crate::services::audit_log::stage`], or
+//! [`crate::services::electoral_log_outbox`]) in the change's own transaction
+//! or right after a change made elsewhere, and nobody waits for it. The direct
+//! posts here are older code that sequentech/meta#16184 moves to an outbox:
+//! don't add new ones.
+
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::messaging::{latest_attempt_ids, ChannelFilter};
 use crate::services::celery_app::try_get_celery_app;
