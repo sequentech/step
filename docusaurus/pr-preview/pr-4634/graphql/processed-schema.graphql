@@ -500,6 +500,7 @@ type FindApplicationsBySupportReferenceOutput {
 
 type GenerateBallotPublicationOutput {
   ballot_publication_id: uuid!
+  skipped_elections: [SkippedElection!]
   task_execution: tasks_execution_type!
 }
 
@@ -1039,6 +1040,18 @@ type MonitoringGetDashboardOutput {
   widgets: jsonb!
 }
 
+type MonitoringHelpdeskIssue {
+  category: String!
+  external_id: String
+  id: String!
+  post: String
+  post_id: String
+  region: String
+  reported_at: String!
+  resolved_at: String
+  status: String!
+}
+
 type MonitoringHistoryEntry {
   author: MonitoringAuthor!
   change: String!
@@ -1062,6 +1075,11 @@ type MonitoringListDashboardsOutput {
   preset: MonitoringPresetName
   refresh_seconds: Int
   snapshot: MonitoringSnapshot
+}
+
+type MonitoringListHelpdeskIssuesOutput {
+  issues: [MonitoringHelpdeskIssue!]!
+  total: Int!
 }
 
 type MonitoringListPresetsOutput {
@@ -1104,6 +1122,10 @@ type MonitoringQueryTable {
   table: jsonb!
 }
 
+type MonitoringRecordHelpdeskIssuesOutput {
+  issue_ids: [String!]!
+}
+
 type MonitoringRenderWidgetOutput {
   as_of: String
   diagnostics: [MonitoringProblem!]!
@@ -1135,6 +1157,10 @@ type MonitoringScopeOptions {
   countries: [MonitoringScopeOption!]!
   posts: [MonitoringPostOption!]!
   regions: [MonitoringScopeOption!]!
+}
+
+type MonitoringSetHelpdeskIssueStatusOutput {
+  issue: MonitoringHelpdeskIssue!
 }
 
 type MonitoringSetModeOutput {
@@ -1607,6 +1633,7 @@ type UpdateEventMessagingConfigOutput {
 
 type UpdateEventVotingStatusOutput {
   election_event_id: uuid
+  signing_request: SigningRequestSummary
   skipped_elections: [SkippedElection!]
 }
 
@@ -3576,10 +3603,14 @@ type mutation_root {
   messaging_recount_voters(election_event_id: uuid!): MessagingRecountVotersOutput
   """Export a monitoring dashboard's figures as CSV or SQL"""
   monitoringExport(dashboard_id: String!, election_event_id: uuid!, election_id: uuid, format: String!, from: String, scope: jsonb, selector_values: jsonb, snapshot_revision: Int!, to: String, widget_id: String, widget_selector_values: jsonb): MonitoringExportOutput!
+  """Record helpdesk issues, or update those whose reference the event has"""
+  monitoringRecordHelpdeskIssues(election_event_id: uuid!, issues: jsonb!): MonitoringRecordHelpdeskIssuesOutput!
   """Reset an event's monitoring configuration to a preset"""
   monitoringResetToPreset(election_event_id: uuid!, mode: String, preset_id: String!): MonitoringGenerationOutput!
   """Save or remove a monitoring configuration document"""
   monitoringSaveConfig(change: String!, election_event_id: uuid!, expected_revision: Int, key: String!, kind: String!, yaml: String): MonitoringSaveConfigOutput!
+  """Change a helpdesk issue's status"""
+  monitoringSetHelpdeskIssueStatus(election_event_id: uuid!, issue_id: uuid!, status: String!): MonitoringSetHelpdeskIssueStatusOutput!
   """
   Switch the Dashboard tab between the legacy and the configured dashboards
   """
@@ -6644,7 +6675,7 @@ type query_root {
   """
   electoral_log_console_query(election_event_id: String!, sql: String!, tenant_id: String!): jsonb!
   """An electoral-log record with its message decoded"""
-  electoral_log_console_record(election_event_id: String!, position: Int!, tenant_id: String): jsonb!
+  electoral_log_console_record(election_event_id: String!, election_id: String, position: Int!, tenant_id: String): jsonb!
   """
   Every tenant with its election events, for the super-admin tenant's electoral-log console
   """
@@ -6730,6 +6761,8 @@ type query_root {
   monitoringListConfig(election_event_id: uuid!): MonitoringListConfigOutput!
   """List an election event's monitoring dashboards"""
   monitoringListDashboards(election_event_id: uuid!, election_id: uuid): MonitoringListDashboardsOutput!
+  """List an election event's helpdesk issues recorded in Step"""
+  monitoringListHelpdeskIssues(election_event_id: uuid!, election_id: uuid, limit: Int, offset: Int, status: String): MonitoringListHelpdeskIssuesOutput!
   """List the monitoring presets"""
   monitoringListPresets(election_event_id: uuid): MonitoringListPresetsOutput!
   """Draw one monitoring widget"""
