@@ -42,11 +42,11 @@ on:
           recorded runs this run drops and records anew, accepting their new level
         type: string
         required: false
-  # Full batteries are manual or nightly. Pull requests never fetch the private runner.
+  # Only product branches run the battery. PR smoke has a separate workflow.
   # A push to the base branch runs only the plurality shard, to record the
   # benchmarks' values for subsequent runs.
   push:
-    branches: [release/10.1]
+    branches: ['release/**']
     paths:
       - '.github/workflows/robot-election.yml'
       - '.devcontainer/**'
@@ -93,6 +93,11 @@ env:
 jobs:
   # step-robot on the runner: the harness tools of the plan, build and coverage jobs.
   tools:
+    # workflow_dispatch has no branch filter. Gate both independent entry jobs.
+    if: &product-ref >-
+      github.repository == 'sequentech/step' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -102,18 +107,7 @@ jobs:
 
       - &fetch-robot-rust
         name: Fetch locked Rust runner dependencies
-        env:
-          GH_TOKEN: ${{ secrets.ROBOT_RUST_READ_TOKEN }}
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Set ROBOT_RUST_READ_TOKEN with read access to Findeton/robot-rust only."
-            exit 1
-          fi
-          cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml
+        run: cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml
 
       - name: Build step-robot
         run: cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target
@@ -135,6 +129,8 @@ jobs:
       full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -177,6 +173,7 @@ jobs:
           if [[ -z $LANES && $BROWSER_SET == all ]]; then echo full=true; else echo full=false; fi >> "$GITHUB_OUTPUT"
 
   checks:
+    if: *product-ref
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -363,6 +360,8 @@ jobs:
       STEP_ROBOT_BENCHMARK_ACCEPT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/10.1' && !inputs.reset_benchmark_history && inputs.accept_benchmark_keys || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Make room for the 10.1 stack
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -704,7 +703,8 @@ jobs:
   # built with the portals' own code. The coverage job requires them.
   embeds:
     # A push runs only the plurality shard, and builds no Explorer.
-    if: github.event_name != 'push'
+    needs: [tools]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -733,7 +733,7 @@ jobs:
     needs: [tools, plan, battery, embeds]
     # After failed shards, not after a cancelled run.
     # A push runs only the plurality shard, so the coverage of every lane does not apply.
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.tools.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -741,6 +741,8 @@ jobs:
       ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

@@ -195,9 +195,9 @@ step_robot_tools() {
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
         target=${CARGO_TARGET_DIR:-rust-local-target}
         [[ $target == /* ]] || target=$root/packages/$target
-        CARGO_TARGET_DIR="$target" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+        CARGO_TARGET_DIR="$target" \
             cargo build --locked --quiet --manifest-path packages/step-robot/Cargo.toml ||
-            { echo 'Could not build step-robot; check Git access to robot-rust or set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
+            { echo 'Could not build step-robot; check the Cargo error above or set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
         STEP_ROBOT=$target/debug/step-robot
         has_project_lock "$STEP_ROBOT" || { echo "No step-robot with project-lock at $STEP_ROBOT" >&2; exit 2; }
     fi

@@ -33,9 +33,9 @@ fi
 stage=$(mktemp -d "$STEP_E2E_BIN_DIR/.build-XXXXXX")
 trap 'rm -rf -- "$stage" ${lock:+"$lock"}' EXIT
 
-# Resolve the private runner on the host. Docker only sees a read-only,
+# Resolve the pinned runner on the host. Docker only sees a read-only,
 # separate Cargo home with the locked sources, outside the shared CI cache.
-(cd "$root" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+(cd "$root" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" \
     cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml)
 
 # Cargo must run from packages/ so it finds packages/.cargo/config.toml and the

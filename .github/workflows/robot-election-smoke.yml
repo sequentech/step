@@ -24,6 +24,14 @@ concurrency:
 
 jobs:
   smoke:
+    # GitHub's branches filter checks only the base. Restrict the source and PR too.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'sequentech/step' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.number == 4999 &&
+      github.head_ref == 'feat/meta-11877-robot-election/release/10.1' &&
+      github.base_ref == 'release/10.1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -31,25 +39,40 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the harness and the locked adapter without downloading the private engine
+      - name: Check the harness and locked adapter
+        id: pin
         run: |
           for file in scripts/e2e/run*.sh scripts/e2e/build.sh; do bash -n "$file"; done
           manifest=packages/step-robot/Cargo.toml
           cargo metadata --frozen --no-deps --format-version 1 --manifest-path "$manifest" > "$RUNNER_TEMP/runner.json"
           node --input-type=module - "$RUNNER_TEMP/runner.json" <<'NODE'
           import assert from "node:assert/strict"
-          import {readFileSync as read} from "node:fs"
+          import {readFileSync as read, appendFileSync} from "node:fs"
           const adapter = JSON.parse(read(process.argv[2], "utf8")).packages.find(p => p.name === "step-robot")
           const engine = adapter.dependencies.find(d => d.name === "robot-rust")
           assert.match(engine.req, /^=\d+\.\d+\.\d+$/)
           const revision = new URL(engine.source).searchParams.get("rev")
           assert.match(revision, /^[a-f0-9]{40}$/)
+          assert.equal(engine.source, "git+https://github.com/Findeton/robot-rust.git?rev=" + revision)
+          appendFileSync(process.env.GITHUB_OUTPUT, "revision=" + revision + "\n")
           const locked = read("packages/step-robot/Cargo.lock", "utf8")
           assert.ok(locked.includes(`name = "robot-rust"\nversion = "${engine.req.slice(1)}"\nsource = "${engine.source}#${revision}"`))
           assert.doesNotMatch(read("packages/Cargo.lock", "utf8"), /name = "(?:robot-rust|step-robot)"/)
           NODE
           rustup component add rustfmt
           cargo fmt --manifest-path "$manifest" --all -- --check
+
+      - name: Verify anonymous access to the public runner pin
+        env:
+          REVISION: ${{ steps.pin.outputs.revision }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          repo=$(mktemp -d "$RUNNER_TEMP/robot-rust.XXXXXX")
+          git init --quiet "$repo"
+          git -C "$repo" -c credential.helper= fetch --quiet --no-tags --depth=1 https://github.com/Findeton/robot-rust.git "$REVISION"
+          test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$REVISION"
 
       - name: Test Explorer report processing
         run: node --test packages/election-test-explorer/{diff,history,insights,search,summary}.test.mjs
