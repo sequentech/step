@@ -81,10 +81,10 @@ function _useCachedDatabase(
                 if (!active) return
                 if (data) setLoadedDatabase({electionEventId, documentId, data})
                 else setMissing({electionEventId, documentId})
-            } catch (err: any) {
+            } catch (err: unknown) {
                 if (active) {
                     console.error("[_useCachedDatabase] CRITICAL ERROR:", err)
-                    setError(err.message)
+                    setError(err instanceof Error ? err.message : String(err))
                 }
             }
         }
@@ -134,10 +134,10 @@ function _useCachedDatabase(
                 const db = await initIdb()
                 await db.put(IDB_STORE_NAME, data, documentId)
                 if (active) setLoadedDatabase({electionEventId, documentId, data})
-            } catch (err: any) {
+            } catch (err: unknown) {
                 if (active) {
                     console.error("[_useCachedDatabase] CRITICAL ERROR:", err)
-                    setError(err.message)
+                    setError(err instanceof Error ? err.message : String(err))
                 }
             }
         }
