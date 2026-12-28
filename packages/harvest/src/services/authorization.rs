@@ -192,13 +192,16 @@ pub(crate) fn warn_label_refusal(
     reason: &str,
 ) {
     let held_labels = decode_permission_labels(claims);
+    // Computed outside warn!: tracing evaluates a field only when a subscriber
+    // listens, so inside it this line ran or not depending on the tests' timing.
+    let roles = claims.hasura_claims.allowed_roles.len();
     warn!(
         tenant_id = %claims.hasura_claims.tenant_id,
         user_id = %claims.hasura_claims.user_id,
         election_event_id,
         requested_election_ids = ?requested_election_ids,
         held_labels = ?held_labels,
-        roles = claims.hasura_claims.allowed_roles.len(),
+        roles,
         "Permission labels refused the request: {reason}"
     );
 }

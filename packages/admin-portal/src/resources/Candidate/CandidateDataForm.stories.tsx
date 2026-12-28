@@ -62,19 +62,12 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
-const otherSection = {
-    expectedFailure: {
-        reason: "The form's accordion regions have no name that tells them apart.",
-        a11y: ["landmark-unique"],
-    },
-}
-
 const pictureSection = {
     expectedFailure: {
         reason:
-            "The accordion regions have no distinguishing name, and the picture's delete " +
-            "button has no name and sits inside the section's summary button.",
-        a11y: ["button-name", "landmark-unique", "nested-interactive"],
+            "The picture's delete button has no name and sits inside the section's " +
+            "summary button.",
+        a11y: ["button-name", "nested-interactive"],
     },
 }
 
@@ -138,7 +131,6 @@ export const SaveTheSpanishName: Story = {
 }
 
 export const MarkAsWriteIn: Story = {
-    parameters: otherSection,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await englishName(canvasElement)
@@ -194,7 +186,6 @@ export const UploadAPicture: Story = {
 }
 
 export const UploadUnavailable: Story = {
-    parameters: otherSection,
     args: {uploadAvailable: false},
     play: async ({canvasElement}) => {
         await englishName(canvasElement)
@@ -210,7 +201,6 @@ export const UploadUnavailable: Story = {
 }
 
 export const RemoveThePicture: Story = {
-    parameters: otherSection,
     args: {withImage: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
