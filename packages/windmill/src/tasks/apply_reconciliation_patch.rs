@@ -549,17 +549,19 @@ async fn process_voter_group<W: Write>(
     {
         Ok(VoterApplyOutcome::Applied) => {
             *applied_voters_count += 1;
-            audit_writer
-                .write_batch(voter_items.iter())
-                .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
-            // A failed entry is a row failure, as a failed edit is: the run
-            // goes on with the next voters and reports it with the others.
+            // Recorded first, before the audit artifact write that can still
+            // end the run. A failed entry is a row failure, as a failed edit
+            // is: the run goes on with the next voters and reports it with
+            // the others.
             if let Err(err) = record_voter_edit_entry(body, &voter_username, &voter_items).await {
                 row_failures.record(
                     voter_username,
                     format!("Edited, but its electoral-log entry failed: {err:#}"),
                 );
             }
+            audit_writer
+                .write_batch(voter_items.iter())
+                .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
         }
         Ok(VoterApplyOutcome::Failed { reason }) => {
             row_failures.record(voter_username, reason);
