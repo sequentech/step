@@ -114,8 +114,8 @@ the box withholds it, so VO-2 checks voter, election and status, and the on-scre
 Core lane (needs only the `battery_audit_ballot` example binary, found through
 `STEP_BALLOT_AUDIT_BIN`, `$STEP_E2E_BIN_DIR` or `.cache/battery-target/debug/examples`):
 
-    packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
-    (cd packages && cargo test -p step-robot)
+    packages/rust-local-target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
+    cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target
 
 Browser lane: `scripts/e2e/run-battery.sh --lanes browser`, which adds
 `.devcontainer/docker-compose-robot-portal.yml`. The overlay builds the OVCS voting and admin
@@ -213,10 +213,8 @@ exactly those stored candidate ids. The DOM carries no candidate id (React `useI
 seats for Dan and Eve) for the same voter. The voter opens City council by its title, and the
 challenged ballot is verified against that election's own published ballot style.
 
-Browser case count (dry run of this tree): `ballot-layout.robot` 50, `ballot-behaviour.robot` 21,
-`cast-dialogs.robot` 8, `matched-companions.robot` 4 and `voter-options.robot` 4, so 87 portal
-cases. Six of them carry `pr` (PC-03, PC-04c, PC-07c, PC-08, PC-08a, PC-08b); the rest run in the
-nightly `lane-browser` set.
+The full OVCS browser lane selects 195 cases with `--nightly`. Local runs without `--nightly`
+select the 22 cases tagged `pr`. The workflow defaults to `browser_set=all`.
 
 | Pair | Field | Screen element compared |
 |---|---|---|

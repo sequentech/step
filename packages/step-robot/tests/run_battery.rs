@@ -540,6 +540,8 @@ impl Battery {
         }
         let bin_dir = root.join("fakebin");
         support::executable(&bin_dir.join("python3"), FAKE_PYTHON);
+        // The Docker build resolves the runner on the host before compiling offline.
+        support::executable(&bin_dir.join("cargo"), "#!/bin/sh\n[ \"$*\" = \"fetch --locked --manifest-path packages/step-robot/Cargo.toml\" ]\n");
         let docker = bin_dir.join("docker");
         support::executable(&docker, BATTERY_DOCKER);
         let log = root.join("docker.log");
@@ -2055,13 +2057,13 @@ fn the_harness_tools_run_the_named_step_robot_else_the_reused_one_else_a_cargo_b
     let logged = run(&["--dry-run-only", "--skip-build", "--lanes", "core"], &[]);
     assert!(logged.contains("reused product"), "{logged}");
     assert!(!logged.contains("cargo "), "{logged}");
-    // Otherwise this checkout's, built with cargo in packages/.
+    // Otherwise build the private adapter from the checkout root.
     let logged = run(&["--dry-run-only", "--lanes", "core"], &[]);
     let packages = t.root.join("packages");
     assert!(
         logged.contains(&format!(
-            "cargo build --locked --quiet -p step-robot in {} into target",
-            packages.display()
+            "cargo build --locked --quiet --manifest-path packages/step-robot/Cargo.toml in {} into {}/packages/rust-local-target",
+            t.root.display(), t.root.display()
         )),
         "{logged}"
     );
@@ -2078,7 +2080,10 @@ fn the_harness_tools_run_the_named_step_robot_else_the_reused_one_else_a_cargo_b
             &["--dry-run-only", "--lanes", "core"],
             &[("CARGO_TARGET_DIR", &target)],
         );
-        assert!(logged.contains(&format!("into {target}")), "{logged}");
+        assert!(
+            logged.contains(&format!("into {}", built.display())),
+            "{logged}"
+        );
         assert!(
             built.join("debug/step-robot").is_file(),
             "{}",

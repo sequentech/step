@@ -47,13 +47,39 @@ admin-only, storage-only or missing), and
 `coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
 The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
 
+## Rust runner
+
+[robot-rust v0.1.0](https://github.com/Findeton/robot-rust/tree/v0.1.0) provides the parser,
+execution engine, native keyword API, XML output and Playwright client. Step supplies the
+keyword implementations, signature catalogue, portal sessions, lane guard, harness tools
+and Election Test Explorer integration in `packages/step-robot`. Both products use the
+same exact version and Git revision in the adapter's own Cargo manifest and lockfile.
+Normal product builds do not need to fetch the runner.
+
+While the repository is private, configure Git for HTTPS read access to it. Run from the
+checkout root with the pinned Rust toolchain. The suite script builds the adapter automatically.
+
+```bash
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
+cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target
+scripts/e2e/run.sh --suite battery --dry-run-only --nightly
+```
+
+The Docker build fetches the locked sources on the host into
+`.cache/robot-election/runner-cargo`. The container compiles with `--frozen` and a read-only
+checkout. CI needs `ROBOT_RUST_READ_TOKEN`, a fine-grained token limited to read-only Contents
+access for `Findeton/robot-rust`. Only the locked fetch step receives it. Never put credentials
+in a Git URL, Cargo cache or image. The default Step token cannot read the private repo. To upgrade, use the
+same reviewed version and full commit ID on both products, regenerate the adapter lockfile,
+then repeat the tests and dry runs.
+
 ## Lanes
 
 Every case carries exactly one lane tag and one `layer:` tag. Every lane runs with **step-robot**
 (`packages/step-robot`): it reads the `.robot` and `.resource` files and implements Robot
 Framework's execution rules and the battery's keyword libraries in Rust. No lane needs Robot
-Framework or Python. The browser lane's keywords drive headless Chromium through step-robot's
-own Playwright client. The `portal-browser` service runs the Playwright server in Microsoft's
+Framework or Python. The browser lane's keywords drive headless Chromium through the shared
+Playwright client. The `portal-browser` service runs the Playwright server in Microsoft's
 pinned Playwright image; it fetches `playwright-core` of the image's version from npm when it
 starts.
 
@@ -74,21 +100,21 @@ other), and the driver's `step-robot bootstrap` waits for the super tenant, enro
 administrator and registers and enrols the trustees.
 
 The runner's own tests are step-robot's Rust tests, with shell fakes for Docker:
-`cargo test -p step-robot --test run_battery --test project_lock --test sample_memory` from
-`packages` (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
+`cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test run_battery --test project_lock --test sample_memory` from
+the checkout root (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
 skipping them). The project lock is inherited by every process the run starts, the memory sampler
 and the lane watchdog included, so a project stays claimed until the last of them ends.
 
 ## First start
 
 1. Build step-robot and the native tools of the core lane once:
-   `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`. It builds only the examples and binaries in
+   `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`. It builds the runner, the PC-08 importer and the tools in
    `core-tools.txt` into `.cache/backend-e2e/bin`.
 2. Check the suites without Docker: `scripts/e2e/run-battery.sh --dry-run-only`. It runs
    step-robot's dry run per lane, `step-robot check-harness` and a coverage report, and fails when
    the selection picks no case. The harness tools are step-robot subcommands: the runner uses
    `STEP_E2E_STEP_ROBOT`, else (with `--skip-build`) the step-robot in `STEP_E2E_BIN_DIR` when it
-   runs on the host, else it builds `packages/target/debug/step-robot` with cargo.
+   runs on the host, else it builds `packages/rust-local-target/debug/step-robot` with cargo.
 3. Run the core lane: `scripts/e2e/run-battery.sh --lanes core --skip-build`.
 4. Read `coverage/coverage.md` under the output directory the runner prints at the start
    (`.cache/backend-e2e/<project>` by default), and open every lane's stories, steps and failures
@@ -225,7 +251,7 @@ Two suites draw a background of settings from a seed: `ballot/ballot-backgrounds
 the seed from `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1, and writes it with the replay
 commands to `background-seed.json` in the output directory.
 
-The public checks require only STEP. Two CI shards (`stack-tally` and `browser-portal-voter`)
+The default battery needs the pinned runner and Step. Two CI shards (`stack-tally` and `browser-portal-voter`)
 enable a test credential issuer using mutual TLS. The stack generates test keys for this run.
 An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
 `ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
@@ -255,8 +281,8 @@ the same election, on any machine.
   on its first 30 ballots: import, one voter per ballot, key ceremony, publication, encrypted votes,
   every paper count of the election entered through harvest (approved, disapproved or left
   pending), and the tally. It compares the stored contest results, every area's results (parent
-  areas included) and the instant-runoff rounds with the reference. It runs one election on pull
-  requests and three nightly (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
+  areas included) and the instant-runoff rounds with the reference. A manual run uses one election
+  and a nightly run uses three (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
   `stack` elections of `tally/random-seeds.json` on every run. A third case, the tie-break case,
   pauses on a tie, resolves it as an administrator would and checks the rerun (see "Ties and lots"
   below).
@@ -562,13 +588,13 @@ finds the stack idle gives the later ones their full 180 seconds again (a level 
 still falling when the wait ends is idle). The sampler also measures the stack while the rates are
 measured (the driver, which signs, is not one of the containers it watches): a stack that used more
 than the idle bound then made a busy calibration too. A busy calibration (not idle, or busy while
-it measured) does not measure the runner, and a stack that stays busy (a pull request that leaves
+it measured) does not measure the runner, and a stack that stays busy (a change that leaves
 a task spinning) is a regression of its own. A calibration without any CPU samples when
 `STEP_E2E_REQUIRE_TOOLS=1`, which CI sets, or one where any listed container had no CPU sample over
 the window (its cgroup was not resolved, it was recreated, or it was not running when the sampler
 started), whether the wait ended idle or busy, or one without samples of the time its rates were
 measured or of each all-core round, cannot say whether the stack was idle: under `STEP_E2E_REQUIRE_TOOLS=1` it fails its
-case, on a pull request too. Locally it calibrates and says so. Each wait (how long, whether the
+case. Locally it calibrates and says so. Each wait (how long, whether the
 stack went idle, its cores, the bound, the busiest containers of a busy stack and the containers
 without a sample) is recorded in `run.json`'s `cases`, in the summary and in the Explorer, beside
 each calibration's rates and the stack's cores.
@@ -583,16 +609,15 @@ a level that does not come back within the wait makes it a busy calibration. A l
 no reason: the calibration after the work saw more of the runner, not less, and the all-core rate
 is corrected for the stack's level in both calibrations (below).
 
-What a busy calibration does is `STEP_ROBOT_BENCHMARK_BUSY`'s: `fail` (the default) or `warn`. The
-top of the idle level on CI's runners (0.97 of a core) sits near the bound (1.2), so a runner's
-neighbour could make the stack look busy: CI sets `fail` on pushes to the base branch and on a
-dispatch that resets the history, where runs are recorded, and `warn` on pull requests. So:
+`STEP_ROBOT_BENCHMARK_BUSY` controls how CI handles a busy calibration. It defaults to
+`fail` for runs that record benchmark history. Other runs use `warn` because shared CPU
+load on a hosted runner can make an idle stack look busy.
 
-- A pull request fails on a value judged slower or worse than its recorded runs, a missing value,
+- Every run fails on a value judged slower or worse than its recorded runs, a missing value,
   a runner too noisy to judge, an OOM kill, a stopped sampler, a refused cast, and a calibration
   without the CPU samples to say whether the stack was idle.
-- A busy calibration only warns on a pull request: the case is judged on its values as measured,
-  it records nothing, and the warning is in the step's log, the job summary, a `::warning`
+- In `warn` mode, a busy calibration produces a warning. The case uses its measured values
+  without updating the history. The warning appears in the step's log, the job summary, a `::warning`
   annotation on the shard's check, `run.json`'s case `warnings` and the Explorer. A 10,000-ballot
   case that only warned is still the reference of the 100,000-ballot case's marginal cost, which is
   judged, and that case records nothing either. A drift past 10% (of either rate) when only the
@@ -605,15 +630,11 @@ dispatch that resets the history, where runs are recorded, and `warn` on pull re
   next case: a 10,000-ballot case whose tally was left unjudged excuses the 100,000-ballot case's
   marginal cost, with a warning, instead of failing it as missing. Round 11 let the case pass
   judged on nothing. Any drift when the stack was still busy after the
-  work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy on a
-  pull request too: round 9 excused any drift beside any busy calibration, so a pull request that
-  left 1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
+  work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy. Only the
   calibrations a case is judged with give busy reasons or must have CPU samples: a first
   calibration after the work that was taken again for its drift is neither.
-- A push fails on all of these, busy calibrations included. A regression a pull request's own busy
-  stack hid (a task it left spinning, which slows its values and keeps them unjudged as busy) fails
-  the next push, and stays red on every later push and pull request until the history is reset
-  (Results, below): a value that failed is never recorded.
+- Runs that record benchmark history fail on busy calibrations. Failed values never enter
+  the history.
 
 A normalised value is scaled once, by the mean of its own calibration's two rates (one core for a
 one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
@@ -691,7 +712,7 @@ one-core rate is not corrected.
 
 Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
-fails on every run, pull request or push (but a pull request's busy calibration, above), with "the
+fails on every run, subject to the busy calibration rules above, with "the
 runner is too noisy to judge this case", which gives the all-core rates as corrected for the stack,
 with the rates measured and the stack's cores beside each: its
 judged normalised values are `unjudged`, and nothing of the case is recorded. Only the rates the
@@ -765,17 +786,15 @@ from is not recorded again, so a re-run of a push counts its commit once. A hist
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
 variable unset: nothing can then fail against a baseline, so the summary and the Explorer say **No
 history: nothing judged** in bold, `run.json` has `"history": false`, and in CI the shard's run step
-emits a `::warning`, an `::error` annotation on a pull request's shard check (the check itself
-passes, since the pull request's author cannot restore the history) and a line in the job summary
-(a `::notice` on a dispatch that resets the history).
+emits a warning and adds a line to the job summary. A dispatch that explicitly resets
+the history emits a notice.
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
-jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-<run
-id>-<attempt>` (`v1` is the history's format, step-robot's `benchmark::VERSION`, so a history of
-another format is never restored; one key per attempt, so a re-run saves too), and pull requests
+jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-g<generation>-<run-id>-<attempt>` (`v1` is the history's format, step-robot's `benchmark::VERSION`, so a history of
+another format is never restored; one key per attempt, so a re-run saves too), and later runs
 restore the newest one. A push that was slower is not recorded, so a merged slowdown fails every
-later push and pull request until someone accepts it: to accept an intended change, or to replace a
-corrupt history, reset the history. Raise the repository variable `BENCHMARK_HISTORY_GENERATION`
+later run until someone accepts it. To accept an intended change or replace a corrupt history,
+reset the history. Raise the repository variable `BENCHMARK_HISTORY_GENERATION`
 (unset is 0); the cache keys and the reports carry the generation, so the caches and reports of an
 older generation are never restored, and the next push records a first run, whose values have no
 baseline until three pushes recorded theirs:
@@ -783,10 +802,6 @@ baseline until three pushes recorded theirs:
 ```bash
 gh variable set BENCHMARK_HISTORY_GENERATION --body 1   # one more than the current value
 ```
-
-Set it explicitly, to 0 too (`--body 0`) before any reset: runs of the repository read it either
-way, but a pull request from a fork or Dependabot that reads it as empty, unset or not given, looks
-up the generation the newest recording run marked (below) before it judges.
 
 A manual run on the base branch with the workflow's `reset_benchmark_history` input resets it too,
 and records at once, but GitHub offers a manual run only for a workflow the default branch has.
@@ -798,9 +813,8 @@ the workflow's `accept_benchmark_keys` input (keys as `product/shape/metric`, co
 (`STEP_ROBOT_BENCHMARK_ACCEPT`): they are `no-baseline` and record a first value, and every other key
 is judged as usual. The run records like a push, in the current generation, and its
 `benchmarks/recorded.json` names the keys it accepted, so neither the cache (it saves the newest)
-nor the restore from a report (the newest recording run's) brings the dropped runs back. A pull
-request cannot: the input exists only on a manual run, and the workflow passes it only on the base
-branch. Before any shard runs, the plan job checks the keys against those the plurality lane can
+nor the restore from a report (the newest recording run's) brings the dropped runs back. Only a
+manual run on the base branch accepts this input. Before any shard runs, the plan job checks the keys against those the plurality lane can
 record (`step-robot benchmark-keys`, from the benchmark cases of `plurality.robot` and the services
 the benchmark overlay limits): a mistyped key fails the dispatch there, and a key whose case never
 recorded a run is still accepted. A list naming no key (blank, or commas alone) fails the check too. A
@@ -826,21 +840,6 @@ gh workflow run robot-election.yml --ref ovcs -f lanes=plurality \
   -f accept_benchmark_keys=ovcs/10000x10/tally_seconds,ovcs/100000x10/tally_seconds
 ```
 
-GitHub documents repository variables for neither a pull request from a fork nor one Dependabot
-opens, and a variable a run is not given reads as empty, like an unset one. So a pull request
-from a fork, or one Dependabot opens, that sees no `BENCHMARK_HISTORY_GENERATION` looks up the
-generation the newest recording run on the base branch marked (`benchmarks/recorded.json`, or a
-push from before the marker: generation 0): when it is 0 it judges against generation 0's restored
-history, and otherwise against that run's own history (its report's `benchmarks/history.json`), so
-a fork's pull request is judged after a reset too. A run whose report is absent (cancelled, or
-expired) is passed over; a download is tried three times, and one that still fails ends the
-lookup rather than fall back to an older run's report, of an older generation maybe. When the
-lookup fails (no run listed, a download that failed, or a malformed `recorded.json`) it keeps the
-restored history but judges nothing, with a `::warning` and a line in the job summary that say
-which (the listing failed, the download of which run's report failed, or which marker is
-malformed), rather
-than judge against a history a reset may have replaced. A pull request from the repository
-itself reads the variable and never looks it up.
 Deleting the caches alone no longer resets the history: the shards would restore it from the
 newest recording run's report (below).
 
@@ -852,7 +851,7 @@ repository's limit. A shard that finds no cache takes the history from the newes
 that recorded one, within the 30 days reports are kept (`robot-election-shard-plurality`, whose
 `benchmarks/history.json` and `benchmarks/recorded.json` say what it recorded and in which
 generation; the job needs `actions: read`): a push, or a manual run that reset the history, of the
-current generation. It says so in a `::notice`, so an evicted cache does not leave pull requests
+current generation. It says so in a `::notice`, so an evicted cache does not leave later runs
 unjudged until three pushes record again, and a reset is never undone. Each `gh` call is tried
 three times; one that keeps failing is a `::warning`, and the shard runs without a history. To
 restore the cache itself, re-run the plurality shard of that run: it restores the history from the
@@ -1010,25 +1009,26 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 
 ## Continuous integration
 
-`.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
-the harness. Its nightly schedule (02:17 UTC, with the run id as the background seed and the random
-elections' seed; see "Random elections" above) and its manual
-dispatch work only on the repository's default branch, `main`: GitHub fires a schedule only on the
-default branch and offers a dispatch only for a workflow the default branch has. On `ovcs` the
-schedule never fires. Both triggers stay in the workflow for when it reaches `main`; until then, run
-the whole battery with a new seed locally with `--seed`. **The pull request run is the complete run**: every core,
-plurality and stack case and every browser combination, with strict coverage. A push to `ovcs` that
-touches the same paths runs only the plurality shard, to record the benchmarks' values (see
-"Benchmarks" above); it takes effect once the workflow is on `ovcs`. Pushes have a
-concurrency group of their own, so no other run on `ovcs` cancels one.
+Pull requests that change the harness or runner run `robot-election-smoke.yml`. The smoke
+job checks shell syntax, the locked runner revision, Rust formatting and Explorer reports
+without fetching the private repository. Matching pushes to `ovcs` run only the
+plurality shard to record benchmark history.
+
+The nightly scheduler belongs in `.github/workflows/robot-election.yml` on `main`.
+At 03:17 UTC it dispatches the workflow of the same name on `ovcs` with
+`nightly=true` and `browser_set=all`. The product workflow uses its own run ID as the
+seed and adds 100 core elections and two more stack elections. A manual run can also
+request those settings. Install the product workflows and provide read access to the
+pinned runner before enabling the scheduler. No schedule runs from a product branch.
+
+Until the scheduler exists on `main`, check the full selection locally with
+`scripts/e2e/run.sh --suite battery --dry-run-only --nightly`.
 
 The coverage job adds every full run (no lane, path or tag filter, every browser combination) to the
 Explorer's history of full runs, one entry per attempt, so a test that fails and then passes on a
-re-run shows as flaky. Pull requests only read the history; a full dispatch (or, once the workflow is
-on `main`, the schedule) on `ovcs` saves it, under a cache key of its run and attempt. A history that
+re-run shows as flaky. A full dispatch on `ovcs` saves it, under a cache key of its run and attempt. A history that
 cannot be read is never replaced: the job warns, says in its summary that the run was not added,
-and does not save. Each lane records the commit under test, a pull request's head rather than its
-merge commit (`STEP_E2E_COMMIT`), as the history does.
+and does not save. Each lane and the history record the commit under test (`STEP_E2E_COMMIT`).
 
 | Job | What it does |
 | --- | --- |

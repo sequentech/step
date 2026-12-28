@@ -1017,8 +1017,8 @@ units = ["scripts-e2e"]
 kind = "test"
 runner = "cargo"
 cost = "fast"
-cwd = "packages"
-command = "cargo test --locked -p step-robot --test run_battery --test project_lock --test sample_memory"
+cwd = "."
+command = "cargo test --config net.git-fetch-with-cli=true --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test run_battery --test project_lock --test sample_memory"
 paths = ["packages/step-robot/tests/run_battery.rs", "packages/step-robot/tests/project_lock.rs", "packages/step-robot/tests/sample_memory.rs", "packages/step-robot/tests/support/**", "packages/step-robot/src/tools/project_lock.rs"]
 workflows = ["robot-election.yml"]
 

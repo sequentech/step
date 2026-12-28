@@ -51,7 +51,7 @@ Only approved, reviewed sheets are handed to velvet by windmill
 approved sheets only; the review status itself is observed on the stack.
 
 ```bash
-packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/tally
+packages/rust-local-target/debug/step-robot --include lane-core scripts/e2e/robot/battery/tally
 ```
 
 F17 to F20 ("Recorded behaviour: ...") are not counted as coverage; they wait for a product decision:
@@ -157,7 +157,7 @@ run with the stack environment that `scripts/e2e/run.sh` exports, or
   skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161). F17 to
   F20, an instant-runoff tally with an approved paper count, stay open rules.
 - The seeded background is a non-interference check, not an effect test: it reads the five settings
-  back from the stored areas and shows they do not change a plurality count. A pull request runs seed 1,
+  back from the stored areas and shows they do not change a plurality count. A local run defaults to seed 1,
   one level of each setting. Its evidence entries are read-back.
 - Area weight on the stack has its single-setting control: S8 against S2 (weight 3 against 1, same
   approved PAPER count). The areas-weighted policy is read back only; the tally reads the weight.

@@ -7,7 +7,7 @@
 //! 127.0.0.1 (host network), then:
 //!
 //! ```text
-//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test -p step-robot --test browser_driver -- --ignored
+//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test browser_driver -- --ignored
 //! ```
 //!
 //! The test serves its own pages from a thread on 127.0.0.1.
@@ -457,7 +457,7 @@ fn actions(page: &Page) {
     name.press_with("Shift+KeyY", Press::default().delay(10.0))
         .unwrap();
     assert_eq!(name.input_value().unwrap(), "BobY");
-    name.press("Control+A").unwrap();
+    name.press("ControlOrMeta+A").unwrap();
     name.press("Backspace").unwrap();
     page.keyboard().type_text("typed").unwrap();
     page.keyboard().press("Enter").unwrap();

@@ -7,7 +7,7 @@
 # requires every planned shard and, for a full run, strict coverage. The shards
 # come from one committed plan, scripts/e2e/battery-shards.json: the plan job
 # selects from it and the matrix and the aggregate derive from that selection.
-# backend-e2e.yml keeps its five-voter plurality case unchanged. The harness
+# backend-e2e.yml runs the independent backend journeys. The harness
 # tools (selection, checks, coverage, the publication scan) are step-robot
 # subcommands: the tools job builds it once for the plan, build and coverage
 # jobs; the shards use the step-robot of the binaries artifact.
@@ -15,18 +15,9 @@
 name: Robot election configuration battery
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/robot-election.yml
-      - .devcontainer/**
-      - hasura/**
-      - packages/**
-      - scripts/e2e/**
-      - rust-toolchain.toml
-      # The coverage gate's denominator and the documents its evidence cites.
-      - docs/docusaurus/docs/07-developers/**
+  # Full batteries are manual or nightly. Pull requests never fetch the private runner.
   # A push to the base branch runs only the plurality shard, to record the
-  # benchmarks' values for the pull requests that follow.
+  # benchmarks' values for subsequent runs.
   push:
     branches: [ovcs]
     paths:
@@ -36,14 +27,13 @@ on:
       - packages/**
       - scripts/e2e/**
       - rust-toolchain.toml
-  # Nightly: the whole battery with a seed taken from the run id, so the seeded suites
-  # meet new backgrounds and generated elections. GitHub fires a schedule only on the
-  # default branch, main: on ovcs it never fires. The trigger stays for when this workflow
-  # reaches main.
-  schedule:
-    - cron: '17 2 * * *'
+  # The scheduler on main dispatches this file on the product branch.
   workflow_dispatch:
     inputs:
+      nightly:
+        description: Include the extra nightly random elections
+        type: boolean
+        default: false
       lanes:
         description: Lanes to run (core,plurality,stack,browser; blank = all)
         type: string
@@ -101,7 +91,7 @@ concurrency:
   # never saves over an accepting dispatch's record, nor the dispatch over the push's.
   # cancel-in-progress is read from the incoming run: no other run joins the group, where it
   # would cancel a running record.
-  group: robot-election-${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'record' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
+  group: robot-election-${{ (github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) && 'record' || 'other' }}-${{ github.ref }}
   # A newer recording run never cancels a running one, which finishes and records its
   # benchmarks. GitHub keeps at most one more run of the group pending, though: a newer one
   # replaces (cancels) the pending one, so of several quick pushes only the running one and the
@@ -109,15 +99,14 @@ concurrency:
   cancel-in-progress: ${{ !(github.event_name == 'push' || (github.ref == 'refs/heads/ovcs' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys))) }}
 
 env:
-  # Pull requests run every browser case; developers' local default is the pr subset.
+  # A default dispatch runs every browser case. Local runs default to the pr subset.
   BROWSER_SET: ${{ inputs.browser_set || 'all' }}
-  # Pull requests replay the same backgrounds; a dispatch takes its seed or the run id, and
-  # the nightly schedule the run id.
-  STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  # A dispatch may specify a seed. Other runs use the run id.
+  STEP_ROBOT_BACKGROUND_SEED: ${{ inputs.background_seed || github.run_id }}
   # The nightly schedule adds random elections derived from that seed: 100 more counted by
   # velvet on the core lane, and two more run end to end by the stack case.
-  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ github.event_name == 'schedule' && '100' || '0' }}
-  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
+  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ inputs.nightly && '100' || '0' }}
+  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ inputs.nightly && '3' || '1' }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
   STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
@@ -137,9 +126,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - &fetch-robot-rust
+        name: Fetch locked Rust runner dependencies
+        env:
+          GH_TOKEN: ${{ secrets.ROBOT_RUST_READ_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set ROBOT_RUST_READ_TOKEN with read access to Findeton/robot-rust only."
+            exit 1
+          fi
+          cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml
+
       - name: Build step-robot
-        working-directory: packages
-        run: cargo build --locked -p step-robot
+        run: cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -219,23 +222,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - *fetch-robot-rust
+
       # step-robot's tests include the harness tools' (the battery examples' format check needs
       # rustfmt) and those of run-battery.sh, its project lock and the memory sampler, with a
       # shell fake for Docker. With STEP_E2E_REQUIRE_TOOLS=1 a host tool they need (bash, flock,
       # zstd...) fails them instead of skipping them.
       - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
-        working-directory: packages
         env:
           STEP_E2E_REQUIRE_RUSTFMT: "1"
           STEP_E2E_REQUIRE_TOOLS: "1"
         run: |
           rustup component add rustfmt
-          cargo test --locked -p step-robot
-          cargo test --locked -p e2e --example step-record-pc08
+          cargo test --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target
+          (cd packages && cargo test --locked -p e2e --example step-record-pc08)
 
       - name: Check every keyword the step-robot lanes use is ported to Rust
         run: |
-          (cd packages && cargo build --locked -p step-robot)
+          cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target
           robot=packages/target/debug/step-robot
           # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
           exclusion=$("$robot" product --exclude)
@@ -273,6 +277,8 @@ jobs:
       # The backend E2E image layer cache, read only.
       packages: read
     env:
+      # Mounted read-only with the checkout. Never put this in actions/cache.
+      CARGO_HOME: ${{ github.workspace }}/.cache/robot-election/runner-cargo
       STEP_E2E_PROJECT: step-e2e-battery-${{ github.run_id }}-${{ github.run_attempt }}-build
       STEP_E2E_BUILD_CACHE: ghcr.io/${{ github.repository }}/backend-e2e-cache
       STEP_E2E_BUILD_CACHE_READ: ${{ github.head_ref || github.ref_name }} ${{ github.base_ref || github.event.repository.default_branch }}
@@ -283,6 +289,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - *fetch-robot-rust
 
       - name: Make room for the build
         run: |
@@ -295,7 +303,7 @@ jobs:
           path: |
             .cache/robot-election/target
             .cache/robot-election/cargo-home
-          key: robot-election-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/Cargo.lock', 'packages/wbraid/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'scripts/e2e/build.sh', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
+          key: robot-election-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'packages/Cargo.lock', 'packages/step-robot/Cargo.lock', 'packages/wbraid/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'scripts/e2e/build.sh', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
           restore-keys: robot-election-${{ runner.os }}-
 
       - name: Set up the image builder
@@ -437,7 +445,7 @@ jobs:
       # the repository's limit. Without it the history comes from the newest report of a run
       # on the base branch that recorded one (a push, or a dispatch that reset the history:
       # its report carries benchmarks/recorded.json, with the history's generation) within the
-      # 30 days reports are kept, so an evicted cache does not leave pull requests unjudged
+      # 30 days reports are kept, so an evicted cache does not leave later runs unjudged
       # until three pushes record again, and never brings back a history a reset replaced. Re-running the plurality
       # shard of that run saves it as the cache again. A gh call that fails is tried three
       # times; one that keeps failing is a warning, and the run goes on without a history.
@@ -502,90 +510,6 @@ jobs:
             exit 0
           done <<< "$runs"
 
-      # GitHub documents repository variables for neither a pull request from a fork nor one
-      # Dependabot opens, and a variable a run is not given reads as empty, as an unset one
-      # does: such a pull request restores generation 0's cache, which a raised
-      # BENCHMARK_HISTORY_GENERATION may have replaced. It judges against the history of the
-      # generation the newest recording run on the base branch marked (its report's
-      # benchmarks/recorded.json): the restored cache when that is 0, otherwise that run's own
-      # history. When no recording run's report can be read it keeps the restored history but
-      # judges nothing, and says so. A pull request from the repository itself reads the
-      # variable and never looks (set it, to 0 too: see the run guide).
-      - name: Check the benchmarks' generation on a pull request from a fork or Dependabot
-        if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && vars.BENCHMARK_HISTORY_GENERATION == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE: ovcs
-          ARTIFACT: robot-election-shard-plurality
-        run: |
-          since=$(date -u -d '30 days ago' +%F)
-          generation='' history='' found='' failed='' listed=''
-          for attempt in 1 2 3; do
-            if runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow robot-election.yml --branch "$BASE" \
-                --created ">=$since" --limit 300 --json databaseId,event \
-                --jq '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId) \(.event)"'); then
-              listed=1
-              break
-            fi
-            runs=''
-            if (( attempt < 3 )); then sleep $((attempt * 5)); fi
-          done
-          [[ -n $listed ]] || failed="listing the runs on $BASE failed three times"
-          while read -r run event; do
-            [[ -n $run ]] || continue
-            report="$RUNNER_TEMP/generation-report-$run"
-            downloaded='' absent=''
-            for attempt in 1 2 3; do
-              if out=$(gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir "$report" 2>&1); then
-                downloaded=1
-                break
-              fi
-              if [[ $out == *'no valid artifacts'* || $out == *'no artifact matches'* || $out == *'expired'* ]]; then
-                absent=1
-                break
-              fi
-              if (( attempt < 3 )); then sleep $((attempt * 5)); fi
-            done
-            # A run without the report (cancelled, or its report expired) is passed over, as the
-            # restore above does; a download that failed ends the lookup: the next run may be of
-            # an older generation than this one.
-            [[ -n $absent ]] && continue
-            if [[ -z $downloaded ]]; then
-              failed="the download of run $run's report failed three times (${out//$'\n'/ })"
-              break
-            fi
-            [[ -f $report/benchmarks/history.json ]] || continue
-            marker=$report/benchmarks/recorded.json
-            if [[ -f $marker ]]; then
-              if ! generation=$(jq -er '.generation // "0" | tostring' "$marker" 2>/dev/null); then
-                failed="the benchmarks/recorded.json of run $run is malformed"
-                generation=''
-                break
-              fi
-            elif [[ $event == push ]]; then
-              generation=0
-            else
-              continue
-            fi
-            history=$report/benchmarks/history.json found=$run
-            break
-          done <<< "$runs"
-          mkdir -p .cache/benchmarks
-          if [[ -n $found && $generation == 0 && -f .cache/benchmarks/history.json ]]; then
-            exit 0
-          elif [[ -n $found ]]; then
-            cp "$history" .cache/benchmarks/history.json
-            echo "::notice title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be): it judges against the history of run $found, the newest recording run on $BASE (generation $generation)."
-            exit 0
-          fi
-          # The lookup failed: the restored history may well be current, so it is kept (never
-          # deleted on a failed lookup), but nothing is judged against a generation unknown.
-          [[ -f .cache/benchmarks/history.json ]] || exit 0
-          touch .cache/benchmarks/generation-unknown
-          [[ -n $failed ]] || failed="no recording run's report on $BASE could be read"
-          echo "::warning title=Benchmarks::This pull request was not given the repository variable BENCHMARK_HISTORY_GENERATION (as a fork's or Dependabot's may not be), and the history's generation is unknown ($failed): nothing is judged and every benchmark is no-baseline."
-          printf '### Benchmarks: generation unknown, nothing judged\n\nThis pull request was not given BENCHMARK_HISTORY_GENERATION, and the generation of the history is unknown (%s).\n\n' "$failed" >> "$GITHUB_STEP_SUMMARY"
-
       # A dispatch accepting keys drops only their values recorded before it was created (the
       # same time for every attempt of the run): a re-run of it, days later, keeps the values
       # pushes recorded at the new level since. A time that cannot be read fails the shard
@@ -612,9 +536,7 @@ jobs:
           INCLUDE: ${{ inputs.include }}
           EXCLUDE: ${{ inputs.exclude }}
           TEST: ${{ inputs.test }}
-          # The Explorer records the commit under test: a pull request's head, as the history
-          # does, not the merge commit the checkout holds.
-          STEP_E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          STEP_E2E_COMMIT: ${{ github.sha }}
           RESET_HISTORY: ${{ inputs.reset_benchmark_history && 'true' || 'false' }}
           # The workflow provides every tool: a benchmark case whose stack has no CPU samples to
           # say whether it went idle fails instead of calibrating anyway.
@@ -626,26 +548,19 @@ jobs:
           if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
           if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
-          if [[ -f .cache/benchmarks/generation-unknown ]]; then
-            : # Said by the generation check above: nothing is judged.
-          elif [[ -f .cache/benchmarks/history.json ]]; then
+          if [[ -f .cache/benchmarks/history.json ]]; then
             export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
           elif [[ ,$LANES, == *,plurality,* && $RESET_HISTORY == true ]]; then
             echo "::notice title=Benchmarks::The recorded history is being reset: this run records a first run and judges nothing."
           elif [[ ,$LANES, == *,plurality,* ]]; then
-            # An expired or evicted cache would otherwise judge nothing without a word. On a
-            # pull request it is an error annotation on the shard's check (the check itself
-            # still passes: its author cannot restore the history), and the job summary says so.
-            level=warning
-            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then level=error; fi
-            echo "::$level title=Benchmarks::No history: nothing judged. Neither the benchmarks' cache nor a recent push's report held recorded runs, so every benchmark is no-baseline. To restore it, push to the base branch or re-run its newest push (see \"Benchmarks\" in the battery's run guide)."
+            echo "::warning title=Benchmarks::No history: nothing judged. Neither the benchmarks' cache nor a recent push's report held recorded runs, so every benchmark is no-baseline. To restore it, push to the base branch or re-run its newest push (see \"Benchmarks\" in the battery's run guide)."
             printf '### Benchmarks: no history, nothing judged\n\nNeither the cache nor a recent push report held recorded runs.\n\n' >> "$GITHUB_STEP_SUMMARY"
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 
       # Every push to the base branch that reached a benchmark adds the values that passed
       # to the recorded runs. A value judged slower or worse never joins them: the baseline
-      # does not move towards a regression, which fails every later push and pull request
+      # does not move towards a regression, which fails every later run
       # until a dispatch accepts it (accept_benchmark_keys for its keys, reset_benchmark_history
       # for every one). Values the runner's noise
       # left unjudged, those of a case that failed (a refused cast, an OOM kill, a missing
@@ -741,7 +656,7 @@ jobs:
           else
             echo "### Benchmarks: no summary was written" >> "$GITHUB_STEP_SUMMARY"
           fi
-          # A pull request's busy calibrations only warn (STEP_ROBOT_BENCHMARK_BUSY=warn): the
+          # Busy calibrations on runs that record no history only warn (STEP_ROBOT_BENCHMARK_BUSY=warn): the
           # summary above lists them, and each is a warning annotation on the shard's check. A
           # case such a calibration left nothing to judge fails, and is an error annotation.
           run="$RUNNER_TEMP/robot-upload/benchmarks/run.json"
@@ -847,7 +762,7 @@ jobs:
     needs: [tools, plan, checks, build, battery, embeds]
     # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
     # fail this required check instead of skipping it (a skipped check passes). A push
-    # runs only the plurality shard and is no pull request's check, so it skips it.
+    # runs only the plurality shard, so it skips this job.
     if: ${{ always() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -921,7 +836,7 @@ jobs:
         run: |
           shards=()
           for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
-          # A focused dispatch reports coverage; a full run (every pull request) is strict.
+          # A focused dispatch reports coverage. A full run requires strict coverage.
           mode=(--report-only)
           if [[ $FULL == true ]]; then mode=(--strict --require-integration --require-lanes core,stack,browser); fi
           "$RUNNER_TEMP/step-robot/step-robot" coverage "${mode[@]}" \
@@ -935,8 +850,7 @@ jobs:
           path: ${{ runner.temp }}/embeds
 
       # The Explorer's history of full runs, for each test's pass rate, duration trend and
-      # flakiness: every run reads the newest; a full schedule or dispatch run of the base branch
-      # saves it (GitHub schedules only the default branch's copy, so on this branch a dispatch).
+      # flakiness: every run reads the newest; a full dispatch on the base branch saves it.
       # Each attempt of a run is recorded and saved under its own key, so a re-run that passes
       # where the first attempt failed shows the test flaky.
       - name: Restore the Explorer's history of full runs
@@ -951,7 +865,7 @@ jobs:
         id: explorer
         if: always()
         env:
-          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT: ${{ github.sha }}
         run: |
           report="$RUNNER_TEMP/election-test-explorer" embeds=()
           if [[ -f $RUNNER_TEMP/embeds/admin/embed.html && -f $RUNNER_TEMP/embeds/voter/embed.html ]]; then
@@ -991,7 +905,7 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Save the Explorer's history of full runs
-        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/ovcs' && steps.explorer.outputs.history == 'true' }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ovcs' && steps.explorer.outputs.history == 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/explorer-history/history.json

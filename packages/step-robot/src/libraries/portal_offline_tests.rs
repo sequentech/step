@@ -402,7 +402,7 @@ mod shared_fixtures {
     use crate::libraries::election_rules;
     use crate::library::{no_state, Args, Failure, KeywordDef, KwResult, LibraryDef, Scope};
     use crate::output::Status;
-    use crate::registry::Registry;
+    use crate::registry;
     use crate::value::Value;
 
     const EVENTS: [(&str, [&str; 3]); 2] = [
@@ -483,7 +483,7 @@ mod shared_fixtures {
             .unwrap();
             let mut native = crate::libraries::all();
             native.push(saver());
-            let registry = Rc::new(Registry::standard(native));
+            let registry = Rc::new(registry::standard(native));
             let mut errors = crate::suite::BuildErrors::default();
             let mut root = crate::suite::build(std::slice::from_ref(&robot), None, &mut errors)
                 .expect("the suite builds");

@@ -167,7 +167,7 @@ has_project_lock() {
 # and the file lies in one of this checkout's step-robot directories: STEP_E2E_BIN_DIR, the
 # default bin directory or the cargo target's debug directory.
 recorded_step_robot() {
-    local record=$1 path directory output allowed target=${CARGO_TARGET_DIR:-target}
+    local record=$1 path directory output allowed target=${CARGO_TARGET_DIR:-rust-local-target}
     [[ -f $record ]] || return 0
     [[ $target == /* ]] || target=$ROOT/packages/$target
     path=$(< "$record")
@@ -230,10 +230,11 @@ step_robot_tools() {
     fi
     if [[ -z $STEP_ROBOT ]]; then
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
-        (cd packages && cargo build --locked --quiet -p step-robot) ||
-            { echo 'Could not build step-robot; set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
-        target=${CARGO_TARGET_DIR:-target}
+        target=${CARGO_TARGET_DIR:-rust-local-target}
         [[ $target == /* ]] || target=$ROOT/packages/$target
+        CARGO_TARGET_DIR="$target" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+            cargo build --locked --quiet --manifest-path packages/step-robot/Cargo.toml ||
+            { echo 'Could not build step-robot; check Git access to robot-rust or set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
         STEP_ROBOT=$target/debug/step-robot
         has_project_lock "$STEP_ROBOT" || { echo "No step-robot with project-lock at $STEP_ROBOT" >&2; exit 2; }
     fi
@@ -301,7 +302,7 @@ dry_lanes() {
         selected "$lane" || continue
         args=()
         while IFS= read -r arg; do args+=("$arg"); done <<< "$(lane_args "$lane")"
-        "$STEP_ROBOT" --dryrun --output "$dry/$lane.xml" --log NONE --report NONE --runemptysuite \
+        "$STEP_ROBOT" --dryrun --require-ported --output "$dry/$lane.xml" --log NONE --report NONE --runemptysuite \
             "${args[@]}" || status=1
     done
     "$STEP_ROBOT" check-harness || status=1
@@ -534,11 +535,8 @@ if selected core; then
         [[ -x $STEP_E2E_BIN_DIR/$tool ]] || missing+=("$STEP_E2E_BIN_DIR/$tool")
     done
 fi
-# step-robot runs every lane (and is built with the core tools), and serves the test voter
-# credential issuer of any stack.
-if selected plurality || selected stack || selected browser || { $stack_lanes && [[ $credential_issuer == test ]]; }; then
-    [[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
-fi
+# The private runner is built separately and is required by every lane.
+[[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
 if ((${#missing[@]})); then
     echo "Missing battery tool(s): ${missing[*]}. Build them (without --skip-build)." >&2
     exit 1

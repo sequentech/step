@@ -133,7 +133,7 @@ ballot style" case. A later change removed the example's copy of the wasm single
 Run the core lane (no stack), after building the example:
 
 ```bash
-packages/target/debug/step-robot --include lane-core \
+packages/rust-local-target/debug/step-robot --include lane-core \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot
 ```
 
@@ -141,7 +141,7 @@ Replay the background suite with another seed (default 1; the seed is in the sui
 names and tags):
 
 ```bash
-packages/target/debug/step-robot --variable BACKGROUND_SEED:4711 \
+packages/rust-local-target/debug/step-robot --variable BACKGROUND_SEED:4711 \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
 ```
 

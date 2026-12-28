@@ -14,7 +14,12 @@ publish = false
 name = "step-robot"
 path = "src/main.rs"
 
+# Keep the private test runner outside the product workspace and lockfile.
+[workspace]
+resolver = "2"
+
 [dependencies]
+robot-rust = { version = "=0.1.0", git = "https://github.com/Findeton/robot-rust.git", rev = "5c4eaec9af7140b4089bbe83682ed55d9bbc79b7" }
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
@@ -27,7 +32,6 @@ csv = "1.1"
 uuid = { version = "1.5", features = ["v4"] }
 tempfile = "3"
 ureq = "2.12"
-tungstenite = { version = "0.21", default-features = false, features = ["handshake"] }
 url = "2.5"
 sha2 = "0.10"
 base64 = "0.22"

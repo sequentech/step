@@ -172,12 +172,12 @@ To reproduce an export locally, supply a new destination and scan it before shar
 
 ```sh
 node packages/election-test-explorer/index.mjs export OUTPUT_DIR/robot NEW_REPORT_DIR
-packages/target/debug/step-robot scan-artifacts NEW_REPORT_DIR
-STEP_E2E_STEP_ROBOT=$PWD/packages/target/debug/step-robot node --test packages/election-test-explorer/*.test.mjs
+packages/rust-local-target/debug/step-robot scan-artifacts NEW_REPORT_DIR
+STEP_E2E_STEP_ROBOT=$PWD/packages/rust-local-target/debug/step-robot node --test packages/election-test-explorer/*.test.mjs
 ```
 
 The replay and pattern tests run a built step-robot (`STEP_E2E_STEP_ROBOT`, else this
-checkout's `packages/target/debug/step-robot`). Without one they skip; with
+checkout's `packages/rust-local-target/debug/step-robot`). Without one they skip; with
 `STEP_E2E_REQUIRE_TOOLS=1`, which the robot-election workflow sets in the steps after its build,
 they fail, so a skip there cannot hide that they never ran.
 

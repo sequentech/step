@@ -287,7 +287,7 @@ if $images; then
 fi
 if $build; then
     phase "Building backend binaries"
-    STEP_E2E_RUNTIME_IMAGE=$RUNTIME_IMAGE DOCKER=$DOCKER "$ROOT/scripts/e2e/build.sh"
+    STEP_E2E_SUITE=$suite STEP_E2E_RUNTIME_IMAGE=$RUNTIME_IMAGE DOCKER=$DOCKER "$ROOT/scripts/e2e/build.sh"
 fi
 if $build_only; then
     phase "Build complete"

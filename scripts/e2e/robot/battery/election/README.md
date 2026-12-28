@@ -45,7 +45,7 @@ cd packages && cargo build --locked -p sequent-core --features default_features 
 root:
 
 ```bash
-packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/election
+packages/rust-local-target/debug/step-robot --include lane-core scripts/e2e/robot/battery/election
 ```
 
 `lane-stack` suites use `BatteryElection` and run on the stack

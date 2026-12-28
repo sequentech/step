@@ -8,5 +8,3 @@
 # bin:<name> is a binary of the package instead.
 sequent-core default_features,areas battery_rules,battery_audit_ballot,battery_enum_schema
 velvet - bin:velvet
-# The Rust runner of the .robot suites in the core, plurality and stack lanes.
-step-robot - bin:step-robot

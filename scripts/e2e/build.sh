@@ -18,7 +18,7 @@
 # STEP_E2E_CARGO_HOME     registry/git cache: a volume name or an absolute host
 #                         path (default volume step-e2e-cargo-home)
 # STEP_E2E_BINARIES       all (default), debug (windmill, beat, harvest,
-#                         messaging-webhooks, step-cli, step-robot), release (trustee, b4v6)
+#                         messaging-webhooks, step-cli), release (trustee, b4v6)
 #                         or battery (step-robot and the configuration battery's
 #                         native tools listed in
 #                         scripts/e2e/robot/battery/common/core-tools.txt, dev
@@ -71,6 +71,16 @@ else
 fi
 [[ "$TARGET" == /* ]] && mkdir -p "$TARGET"
 
+# Backend-only and UI journeys do not depend on the private runner.
+robot=false
+if [[ $BINARIES == battery || ( $BINARIES != release && ${STEP_E2E_SUITE:-journeys} != journeys ) ]]; then
+    robot=true
+    # Resolve the private runner on the host. Docker only sees a read-only,
+    # separate Cargo home with the locked sources, outside the shared CI cache.
+    (cd "$ROOT" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+        cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml)
+fi
+
 # The dev profile matches the devcontainer's cargo-watch builds. The trustees
 # and B4 run release builds there too, and so they do here.
 $DOCKER run --rm \
@@ -82,6 +92,7 @@ $DOCKER run --rm \
     --workdir /workspaces/step/packages \
     --env STEP_E2E_COVERAGE="$COVERAGE" \
     --env STEP_E2E_BINARIES="$BINARIES" \
+    --env BUILD_ROBOT="$robot" \
     --env CARGO_INCREMENTAL=0 \
     --env CARGO_PROFILE_DEV_DEBUG=line-tables-only \
     --env CARGO_TERM_COLOR=never \
@@ -103,6 +114,11 @@ $DOCKER run --rm \
             printf "%s\n" "$stamp" > "$CARGO_TARGET_DIR/.wrapper"
         fi
         build() { echo "::group::cargo build $*"; cargo build --locked "$@"; echo "::endgroup::"; }
+        if "$BUILD_ROBOT"; then
+            (cd /workspaces/step && CARGO_HOME=/workspaces/step/.cache/robot-election/runner-cargo \
+                cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --bin step-robot)
+            install -m 0755 "$CARGO_TARGET_DIR/debug/step-robot" /out/step-robot
+        fi
         if [[ "$STEP_E2E_BINARIES" == battery ]]; then
             # One line per package: <package> <features or -> <name>[,<name>...];
             # bin:<name> is a binary of the package, any other name an example.
@@ -139,9 +155,6 @@ $DOCKER run --rm \
             install -m 0755 "$CARGO_TARGET_DIR/debug/harvest" /out/harvest
             install -m 0755 "$CARGO_TARGET_DIR/debug/messaging-webhooks" /out/messaging-webhooks
             install -m 0755 "$CARGO_TARGET_DIR/debug/step-cli" /out/step-cli
-            # Its own Cargo call, so its dependencies do not change the services'"'"' features.
-            build -p step-robot --bin step-robot
-            install -m 0755 "$CARGO_TARGET_DIR/debug/step-robot" /out/step-robot
         fi
         if [[ "$STEP_E2E_BINARIES" != debug ]]; then
             build --release -p trustee --bin trustee
