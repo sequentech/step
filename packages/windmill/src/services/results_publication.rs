@@ -1599,10 +1599,13 @@ pub async fn configure_results_website_policy_request(
         .transaction()
         .await
         .context("Failed to start results index refresh transaction")?;
+    // Names the admin in the entry of each publication the policy takes offline.
+    act_for_tenant(&tx, actor, AuditOrigin::Harvest, tenant_id).await?;
     refresh_public_results_index(&tx, tenant_id, &input.election_event_id).await?;
     tx.commit()
         .await
         .context("Failed to commit results index refresh")?;
+    kick_audit_log_outbox();
 
     Ok(output)
 }
@@ -2106,6 +2109,7 @@ pub async fn revoke_results_publication_request(
         .transaction()
         .await
         .context("Failed to start results revocation cleanup transaction")?;
+    act_for_tenant(&tx, actor, AuditOrigin::Harvest, tenant_id).await?;
     cleanup_revoked_results_publication(
         &PgResultsPublications { transaction: &tx },
         &PgResultsEventPresentation { transaction: &tx },
@@ -2118,6 +2122,7 @@ pub async fn revoke_results_publication_request(
     tx.commit()
         .await
         .context("Failed to commit results revocation cleanup")?;
+    kick_audit_log_outbox();
 
     Ok(RevokeResultsPublicationOutput {
         publication_id: input.publication_id.clone(),
@@ -2128,6 +2133,7 @@ pub async fn revoke_results_publication_request(
 pub async fn refresh_results_publication_index_request(
     tenant_id: &str,
     input: &RefreshResultsPublicationIndexInput,
+    actor: &AuditActor,
 ) -> ResultsPublicationServiceResult<RefreshResultsPublicationIndexOutput> {
     let mut client = get_hasura_pool()
         .await
@@ -2138,6 +2144,7 @@ pub async fn refresh_results_publication_index_request(
         .transaction()
         .await
         .context("Failed to start results index refresh transaction")?;
+    act_for_tenant(&tx, actor, AuditOrigin::Harvest, tenant_id).await?;
     let election_event = get_election_event_by_id(&tx, tenant_id, &input.election_event_id)
         .await
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
@@ -2151,6 +2158,7 @@ pub async fn refresh_results_publication_index_request(
     tx.commit()
         .await
         .context("Failed to commit results index refresh")?;
+    kick_audit_log_outbox();
 
     Ok(RefreshResultsPublicationIndexOutput {
         election_event_id: input.election_event_id.clone(),
