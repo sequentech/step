@@ -52,6 +52,7 @@ use sequent_core::ballot::{
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::s3;
+use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::sqlite::election_event::replace_election_event_translation_overrides_sqlite;
 use sequent_core::temp_path::{generate_temp_file, get_file_size};
 use sequent_core::types::permissions::Permissions;
@@ -1917,6 +1918,18 @@ pub async fn configure_results_website_policy_request(
         .transaction()
         .await
         .context("Failed to start results website policy transaction")?;
+    // Held until commit, so that the policy read here is the one replaced.
+    // This is the row lock the update takes anyway, taken before the read.
+    tx.execute(
+        "SELECT 1 FROM sequent_backend.election_event \
+         WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
+        &[
+            &parse_uuid_v4(tenant_id).context("Invalid tenant id")?,
+            &parse_uuid_v4(&input.election_event_id).context("Invalid election event id")?,
+        ],
+    )
+    .await
+    .context("Failed to lock the election event")?;
     // What the event had before, `None` if it had no readable policy.
     let old_policy = get_election_event_by_id(&tx, tenant_id, &input.election_event_id)
         .await
