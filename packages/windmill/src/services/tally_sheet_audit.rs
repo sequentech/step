@@ -26,6 +26,8 @@ pub fn counted_tally_sheets<'a>(
 ) -> Vec<&'a TallySheet> {
     let tallied: HashSet<(&str, &str)> = plaintexts_data
         .iter()
+        // The tally writes no sheet of an acclaimed contest.
+        .filter(|data| !data.contest.is_acclaimed())
         .map(|data| (data.area.id.as_str(), data.contest.id.as_str()))
         .collect();
     tally_sheets
