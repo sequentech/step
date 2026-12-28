@@ -1517,7 +1517,27 @@ pub async fn refresh_public_results_index(
                 policy_matching_publications.push(publication);
             } else {
                 delete_publication_artifacts(tx, &publication).await?;
-                mark_publication_superseded(tx, &publication).await?;
+                if mark_publication_superseded(tx, &publication).await? {
+                    log_events.push(
+                        store_results_website_event(
+                            tx,
+                            tenant_id,
+                            election_event_id,
+                            admin,
+                            superseded_change(&publication),
+                        )
+                        .await?,
+                    );
+                }
+            }
+        }
+
+        policy_matching_publications
+    } else {
+        delete_public_results_artifacts(tenant_id, election_event_id).await?;
+        for publication in active_publications {
+            delete_publication_artifacts(tx, &publication).await?;
+            if mark_publication_superseded(tx, &publication).await? {
                 log_events.push(
                     store_results_website_event(
                         tx,
@@ -1529,24 +1549,6 @@ pub async fn refresh_public_results_index(
                     .await?,
                 );
             }
-        }
-
-        policy_matching_publications
-    } else {
-        delete_public_results_artifacts(tenant_id, election_event_id).await?;
-        for publication in active_publications {
-            delete_publication_artifacts(tx, &publication).await?;
-            mark_publication_superseded(tx, &publication).await?;
-            log_events.push(
-                store_results_website_event(
-                    tx,
-                    tenant_id,
-                    election_event_id,
-                    admin,
-                    superseded_change(&publication),
-                )
-                .await?,
-            );
         }
         Vec::new()
     };
