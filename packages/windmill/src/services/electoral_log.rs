@@ -13,6 +13,9 @@
 //! posted directly with `ElectoralLog::post`, after the change succeeds;
 //! sequentech/meta#16184 moves them to the outbox. Don't add direct writes
 //! for entries the outbox takes.
+//!
+//! The exception is secrets: showing or writing a secret attribute is logged
+//! first, and refused if the entry fails.
 
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::celery_app::get_celery_app;
