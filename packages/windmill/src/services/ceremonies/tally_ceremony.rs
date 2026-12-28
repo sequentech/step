@@ -59,6 +59,11 @@ use std::str::FromStr;
 use tracing::{event, instrument, Level};
 use uuid::Uuid;
 
+/// The annotation naming the admin who created a tally session.
+pub const EXECUTER_USERNAME_ANNOTATION: &str = "executer_username";
+/// The annotation holding that admin's id.
+pub const EXECUTER_USER_ID_ANNOTATION: &str = "executer_user_id";
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn find_last_tally_session_execution_and_all_related_data(
     hasura_transaction: &Transaction<'_>,
@@ -560,8 +565,8 @@ pub async fn create_tally_ceremony(
     let tally_session_id: String = Uuid::new_v4().to_string();
 
     let annotations: Value = json!({
-        "executer_username": username,
-        "executer_user_id": user_id,
+        EXECUTER_USERNAME_ANNOTATION: username,
+        EXECUTER_USER_ID_ANNOTATION: user_id,
         ELECTION_AREAS_ANNOTATION: serde_json::to_string(&election_areas(
             published_ballot_styles
                 .iter()
@@ -1032,10 +1037,10 @@ pub async fn set_tally_session_completed(
         };
 
         let username = annotations
-            .get("executer_username")
+            .get(EXECUTER_USERNAME_ANNOTATION)
             .and_then(|val| val.as_str().map(|s| s.to_string()));
         let user_id = annotations
-            .get("executer_user_id")
+            .get(EXECUTER_USER_ID_ANNOTATION)
             .and_then(|val| val.as_str().map(|s| s.to_string()));
         let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
             .with_context(|| "missing bulletin board")?;
