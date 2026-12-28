@@ -37,6 +37,7 @@ from .client import (
     Http,
     Keycloak,
     StepCli,
+    StepCliError,
     event_realm,
     http_get,
     jwt_claims,
