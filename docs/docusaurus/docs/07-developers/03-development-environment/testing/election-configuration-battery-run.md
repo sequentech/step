@@ -33,6 +33,15 @@ then repeat the command without `--dry-run-only` on a fresh disposable stack.
 Keep the product revision, battery revision and the two case results with the run.
 Do not reuse a shared database for the draft migration.
 
+## Other product prerequisites
+
+The battery does not change deployed cache defaults or add flags to Step CLI.
+Use a build with voter import `--timeout-seconds` and duplicate votes
+`--ballot-id`, `--username-prefix` and `--offset` for the large plurality
+benchmarks. Check those commands with `--help` before running the benchmarks.
+With the original JWKS cache lifetime, a newly imported event can need more
+time before voters can authenticate.
+
 ## Rust runner
 
 [robot-rust v0.1.0](https://github.com/Findeton/robot-rust/tree/v0.1.0) provides the parser,
