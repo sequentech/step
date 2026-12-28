@@ -1257,7 +1257,7 @@ class BackendJourneys(unittest.TestCase):
         self.assert_rejected(
             self.vote(a2, "Dave", token)[1],
             "CheckVotesInOtherAreasFailed",
-            "Cannot insert cast vote, votes already present in other area(s)",
+            "The voter already voted in another area",
         )
         # The tally only counts voters in the area of their ballot; move a2 back.
         self.step(
