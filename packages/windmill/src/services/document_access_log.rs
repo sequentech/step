@@ -5,14 +5,14 @@
 //! Electoral-log entries of who read a document's password or downloaded a
 //! document of an election event.
 //!
-//! What they open cannot be taken back, so an entry is stored in the
-//! electoral-log outbox before the password or the download link is returned,
-//! and nothing is returned if it cannot be stored. The log worker builds the
+//! What they open cannot be taken back, so [`release_recorded`] stores an entry
+//! in the electoral-log outbox before the password or the download link is
+//! returned, and nothing is returned if it cannot be stored. The log worker builds the
 //! entry and signs it with the election event's system key; the admin is
 //! named in its body.
 
 use crate::services::electoral_log::ElectoralLogAdminContext;
-use crate::services::electoral_log_outbox::{store_log_event, PendingLogEvent};
+use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event};
 use crate::tasks::electoral_log::{LogEventBody, LogEventInput, LogMessageType};
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
@@ -78,40 +78,137 @@ pub fn document_access_event(
     })
 }
 
-/// Stores a document-access entry in the electoral-log outbox, in the
-/// caller's transaction. Dispatch it once that commits, and return what the
-/// admin asked for only after that.
+/// Records an access and hands `secret` back only once its entry is stored and
+/// the transaction committed. On any failure the secret is dropped. A document
+/// of no election event has no electoral log to write to.
 #[instrument(skip_all, err)]
-pub async fn store_document_access(
-    transaction: &Transaction<'_>,
+pub async fn release_recorded<T>(
+    transaction: Transaction<'_>,
     tenant_id: &str,
-    election_event_id: &str,
+    election_event_id: Option<&str>,
     document_id: &str,
     action: DocumentAccessAction,
     admin: &ElectoralLogAdminContext,
-) -> Result<PendingLogEvent> {
-    let input = document_access_event(tenant_id, election_event_id, document_id, action, admin)?;
-    store_log_event(
-        transaction,
-        &Uuid::parse_str(tenant_id).context("Invalid tenant id")?,
-        &Uuid::parse_str(election_event_id).context("Invalid election event id")?,
-        input,
-    )
-    .await
+    secret: T,
+) -> Result<T> {
+    let log_event = match election_event_id {
+        Some(election_event_id) => {
+            let input =
+                document_access_event(tenant_id, election_event_id, document_id, action, admin)?;
+            Some(
+                store_log_event(
+                    &transaction,
+                    &Uuid::parse_str(tenant_id).context("Invalid tenant id")?,
+                    &Uuid::parse_str(election_event_id).context("Invalid election event id")?,
+                    input,
+                )
+                .await?,
+            )
+        }
+        None => None,
+    };
+    transaction
+        .commit()
+        .await
+        .context("Failed to commit the document-access entry")?;
+    if let Some(log_event) = log_event {
+        dispatch_log_event(log_event);
+    }
+    Ok(secret)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::database::generate_hasura_pool;
 
-    #[test]
-    fn an_access_entry_names_the_admin_and_the_document() {
-        let admin = ElectoralLogAdminContext {
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
             user_id: "admin-id".to_string(),
             username: Some("admin".to_string()),
             authorized_election_ids: None,
             area_id: None,
-        };
+        }
+    }
+
+    /// Everything runs in a transaction that is rolled back; the transaction
+    /// `release_recorded` commits is a savepoint of it.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_secret_is_released_only_once_its_entry_is_stored() -> Result<()> {
+        let pool = generate_hasura_pool().await?;
+        let mut client = pool.get().await?;
+        let mut outer = client.transaction().await?;
+        outer
+            .batch_execute(
+                "CREATE SCHEMA IF NOT EXISTS sequent_backend;
+                 CREATE TABLE IF NOT EXISTS sequent_backend.electoral_log_outbox (
+                     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                     tenant_id UUID NOT NULL,
+                     election_event_id UUID NOT NULL,
+                     input JSONB NOT NULL,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 )",
+            )
+            .await?;
+        let tenant = Uuid::new_v4();
+        let tenant_id = tenant.to_string();
+        let event_id = Uuid::new_v4().to_string();
+        let count = "SELECT count(*) FROM sequent_backend.electoral_log_outbox
+                     WHERE tenant_id = $1";
+
+        let released = release_recorded(
+            outer.transaction().await?,
+            &tenant_id,
+            Some(&event_id),
+            "document",
+            DocumentAccessAction::PasswordRead,
+            &admin(),
+            "secret",
+        )
+        .await?;
+        assert_eq!(released, "secret");
+        assert_eq!(outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0), 1);
+
+        outer
+            .batch_execute(
+                "ALTER TABLE sequent_backend.electoral_log_outbox
+                 ADD CONSTRAINT refuse_new_entries CHECK (false) NOT VALID",
+            )
+            .await?;
+        let refused = release_recorded(
+            outer.transaction().await?,
+            &tenant_id,
+            Some(&event_id),
+            "document",
+            DocumentAccessAction::Download,
+            &admin(),
+            "secret",
+        )
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0), 1);
+
+        // No election event, no electoral log: nothing to refuse.
+        let released = release_recorded(
+            outer.transaction().await?,
+            &tenant_id,
+            None,
+            "document",
+            DocumentAccessAction::Download,
+            &admin(),
+            "secret",
+        )
+        .await?;
+        assert_eq!(released, "secret");
+
+        outer.rollback().await?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_access_entry_names_the_admin_and_the_document() {
+        let admin = admin();
 
         for (action, event_type, name) in [
             (

@@ -162,6 +162,17 @@ it("waits for committed metadata and preserves instructions for a legacy encrypt
     expect(done).toHaveBeenCalledTimes(1)
 })
 
+it("asks for a new link every time a document is downloaded", async () => {
+    const links = () => requestedOperations.filter((name) => name === "FetchDocument")
+    const first = renderDownload(jest.fn())
+    await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    renderDownload(jest.fn())
+    await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(2))
+    expect(links()).toHaveLength(2)
+})
+
 it("asks for the link once while a slow download runs", async () => {
     jest.mocked(downloadUrl).mockImplementationOnce(() => new Promise<void>(() => {}))
     const {SettingsContext} = require("@/providers/SettingsContextProvider")

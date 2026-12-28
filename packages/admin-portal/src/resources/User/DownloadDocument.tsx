@@ -5,7 +5,7 @@
 import React, {useContext, useEffect, useRef} from "react"
 import {FetchDocumentQuery, GetDocumentQuery} from "@/gql/graphql"
 import {useQuery} from "@apollo/client"
-import {FETCH_DOCUMENT} from "@/queries/FetchDocument"
+import {FETCH_DOCUMENT, FETCH_DOCUMENT_OPTIONS} from "@/queries/FetchDocument"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {CircularProgress} from "@mui/material"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -72,6 +72,7 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
         // Each request for a link is recorded in the electoral log, so stop
         // asking once there is one.
         pollInterval: linkReceived ? 0 : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+        ...FETCH_DOCUMENT_OPTIONS,
         onCompleted: () => {
             console.log(`completed fetching document`)
         },
