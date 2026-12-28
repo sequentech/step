@@ -3,28 +3,63 @@
 
 import {test, expect, eventPath, IDS} from "./fixtures"
 
-// OVCS links a practice election to the real one by annotation. A TEST label alone is inert.
-for (const {practiceName, legacyName, linked} of [
-    {practiceName: "TEST Practice", legacyName: undefined, linked: true},
-    {practiceName: "Practice ballot", legacyName: "Practice without legacy marker", linked: true},
-    {practiceName: "TEST Practice", legacyName: undefined, linked: false},
+const COUNCIL_EXTERNAL_ID = "post-community-council"
+
+// A test ballot is the election whose test_copy_of annotation names the real
+// one, by its external id or by its id. Its name and its legacy name don't count.
+for (const {scenario, testCopyOf, name = "TEST Practice", legacyName, open = true, gates} of [
+    {
+        scenario: "a test copy by external id",
+        testCopyOf: COUNCIL_EXTERNAL_ID,
+        gates: true,
+    },
+    {
+        scenario: "a test copy by id, named without TEST",
+        testCopyOf: IDS.election,
+        name: "Rehearsal",
+        legacyName: "Practice without legacy marker",
+        gates: true,
+    },
+    {
+        scenario: "a test copy that isn't open",
+        testCopyOf: COUNCIL_EXTERNAL_ID,
+        open: false,
+        gates: false,
+    },
+    {
+        scenario: "a test copy of another election",
+        testCopyOf: "post-another-council",
+        gates: false,
+    },
+    {
+        scenario: "an election only named TEST",
+        legacyName: "TEST Practice",
+        gates: false,
+    },
 ]) {
-    for (const completedPractice of linked ? [false, true] : [false]) {
-        const expected = completedPractice ? "unlocks" : "blocks"
-        const story = linked
-            ? `An annotated ${practiceName} ${expected} the actual ballot ${completedPractice ? "after" : "before"} a practice vote`
-            : "A TEST label without a test_copy_of link leaves the actual ballot available"
-        test(story, async ({page, portal}) => {
+    for (const completedPractice of [false, true]) {
+        const held = gates && !completedPractice
+        test(`${scenario} ${held ? "holds" : "doesn't hold"} the actual ballot, practice vote cast: ${completedPractice}`, async ({
+            page,
+            portal,
+        }) => {
+            Object.assign(portal.data.election, {external_id: COUNCIL_EXTERNAL_ID})
+            portal.publish()
             const practiceElectionId = "30000000-0000-4000-8000-000000000002"
             const practiceStyleId = "50000000-0000-4000-8000-000000000002"
             const practiceElection = {
                 ...portal.data.election,
                 id: practiceElectionId,
                 election_id: practiceElectionId,
-                annotations: linked ? {test_copy_of: IDS.election} : {},
                 presentation: {
                     ...portal.data.election.presentation,
-                    i18n: {en: {name: practiceName, description: "Practice before voting"}},
+                    i18n: {en: {name, description: "Practice before voting"}},
+                },
+                external_id: "post-practice",
+                annotations: testCopyOf ? {test_copy_of: testCopyOf} : {},
+                status: {
+                    ...portal.data.election.status,
+                    ...(open ? {} : {voting_status: "CLOSED", kiosk_voting_status: "CLOSED"}),
                 },
             }
             if (legacyName) Object.assign(practiceElection, {name: legacyName})
@@ -93,15 +128,13 @@ for (const {practiceName, legacyName, linked} of [
                 .getByRole("heading", {name: "Community Council"})
                 .locator("..")
                 .locator("..")
-            const practice = page
-                .getByRole("heading", {name: practiceName})
-                .locator("..")
-                .locator("..")
-            await expect(practice.getByRole("button", {name: /click to vote/i})).toBeEnabled()
-            if (!linked || completedPractice)
-                await expect(community.getByRole("button", {name: /click to vote/i})).toBeEnabled()
-            else
-                await expect(community.getByRole("button", {name: /click to vote/i})).toBeDisabled()
+            const practice = page.getByRole("heading", {name}).locator("..").locator("..")
+            const practiceVote = practice.getByRole("button", {name: /click to vote/i})
+            if (open) await expect(practiceVote).toBeEnabled()
+            else await expect(practiceVote).toHaveCount(0)
+            const actualVote = community.getByRole("button", {name: /click to vote/i})
+            if (held) await expect(actualVote).toBeDisabled()
+            else await expect(actualVote).toBeEnabled()
             expect(portal.graphql.callsTo("InsertCastVote")).toEqual([])
         })
     }
