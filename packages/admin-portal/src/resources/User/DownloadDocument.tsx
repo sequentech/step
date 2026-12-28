@@ -38,6 +38,7 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
         access?: ReportDocumentAccess
     }>()
     const downloadStarted = useRef(false)
+    const [linkReceived, setLinkReceived] = React.useState(false)
     const {globalSettings} = useContext(SettingsContext)
     const [tenantId] = useTenantStore()
     const documentScope = JSON.stringify([tenantId, documentId])
@@ -59,7 +60,9 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
                 // Document found, stop polling and trigger the next query
                 console.log("Document found, stopping polling.")
                 stopPolling()
-                harvestRefetch()
+                if (!linkReceived) {
+                    harvestRefetch()
+                }
             }
         },
     })
@@ -75,12 +78,20 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
             documentId,
         },
         skip: !documentId || !tenantId || downloaded,
-        pollInterval: globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+        // Each request for a link is recorded in the electoral log, so stop
+        // asking once there is one.
+        pollInterval: linkReceived ? 0 : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
         onCompleted: () => {
             console.log(`completed fetching document`)
             //harvestRefetch()
         },
     })
+
+    useEffect(() => {
+        if (data?.fetchDocument?.url) {
+            setLinkReceived(true)
+        }
+    }, [data?.fetchDocument?.url])
 
     let document = documents?.sequent_backend_document?.[0]
 

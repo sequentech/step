@@ -161,3 +161,17 @@ it("waits for committed metadata and preserves instructions for a legacy encrypt
     fireEvent.click(screen.getByText("Close"))
     expect(done).toHaveBeenCalledTimes(1)
 })
+
+it("asks for the link once while a slow download runs", async () => {
+    jest.mocked(downloadUrl).mockImplementationOnce(() => new Promise<void>(() => {}))
+    const {SettingsContext} = require("@/providers/SettingsContextProvider")
+    render(
+        React.createElement(SettingsContext.Provider, {
+            value: {globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 10}},
+            children: downloadElement(jest.fn()),
+        })
+    )
+    await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(1))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(requestedOperations.filter((name) => name === "FetchDocument")).toHaveLength(1)
+})
