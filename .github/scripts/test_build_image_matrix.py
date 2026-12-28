@@ -40,9 +40,9 @@ class BuildImageMatrixTests(unittest.TestCase):
             {"keycloak", "voting-portal", "admin-portal", "ballot-verifier",
              "results-portal", "harvest", "b4v6", "trustee", "windmill",
              "hasura", "loadtesting", "election-architect", "delivery-orchestrator",
-             "monitoring-renderer", "messaging-webhooks"},
+             "monitoring-renderer", "messaging-webhooks", "s3-defaults"},
         )
-        self.assertEqual(len(rows), 15)
+        self.assertEqual(len(rows), 16)
 
     def test_monitoring_and_webhooks_use_their_production_build_contexts(self):
         result = self.select("all")
@@ -61,6 +61,13 @@ class BuildImageMatrixTests(unittest.TestCase):
                 self.assertTrue((ROOT / context).is_dir())
                 self.assertTrue((ROOT / dockerfile).is_file())
 
+    def test_s3_defaults_builds_from_its_package(self):
+        result = self.select("all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {row["service"]: row for row in json.loads(result.stdout)["include"]}
+        self.assertEqual(rows["s3-defaults"]["context"], "packages/s3-defaults")
+        self.assertTrue((ROOT / rows["s3-defaults"]["file"]).is_file())
+
     def test_root_ecr_marks_only_images_with_a_root_account_repository(self):
         # Repositories in gitops iac/live/prod-root/aws/eu-west-1/ecr. A push
         # to a repository that doesn't exist fails the image's build.
@@ -72,7 +79,7 @@ class BuildImageMatrixTests(unittest.TestCase):
             {"keycloak", "voting-portal", "admin-portal", "ballot-verifier",
              "results-portal", "harvest", "windmill", "hasura", "loadtesting",
              "monitoring-renderer", "messaging-webhooks", "b4v6", "trustee",
-             "election-architect", "delivery-orchestrator"},
+             "election-architect", "delivery-orchestrator", "s3-defaults"},
         )
 
     def test_only_release_pushes_to_the_root_account(self):
