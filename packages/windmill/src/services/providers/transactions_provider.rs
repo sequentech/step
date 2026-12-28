@@ -34,9 +34,7 @@ where
                 .rollback()
                 .await
                 .with_context(|| format!("Rollback error after transaction error {:?}", err))?;
-            // Import tasks inspect the original rejection for structured problems
-            // and its cause for the reason a setting was refused.
-            return Err(err);
+            return Err(anyhow!("{}", err).into());
         }
     }
 

@@ -141,13 +141,7 @@ policy_value! {
     /// Deliberately spoiling the ballot. `EInvalidVotePolicy`.
     InvalidVote, column = "presentation.invalid_vote_policy",
     labels = "invalidVotePolicy", default = WarnInvalidImplicitAndExplicit,
-    {
-        Allowed,
-        Warn,
-        WarnInvalidImplicitAndExplicit,
-        NotAllowed,
-        AllowedWithExclusiveExplicit,
-    }
+    { Allowed, Warn, WarnInvalidImplicitAndExplicit, NotAllowed }
 }
 
 policy_value! {

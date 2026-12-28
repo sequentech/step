@@ -31,13 +31,6 @@ const App = () => {
     const {isAuthenticated, setTenantEvent} = useContext(AuthContext)
     const dispatch = useAppDispatch()
     const [loadElectionEventConfig] = useState(createElectionEventConfigLoader)
-    // Sign-in clears the previous voter's Redux state. With no eligible ballots there
-    // is no publication to restore the language menu. Keep only the public codes.
-    const [publicLanguages, setPublicLanguages] = useState<{
-        tenantId: string
-        eventId: string
-        codes: string[]
-    }>()
     const [loginHintRequest] = useState(() => {
         const acceptsLoginHints = routeAcceptsLoginHints(location.pathname)
 
@@ -113,12 +106,6 @@ const App = () => {
                 }
                 const presentation = config.election_event_presentation
                 const languageConf = presentation?.language_conf
-                const codes = languageConf?.enabled_language_codes
-                setPublicLanguages(
-                    codes && config.tenant_id === tenantId && config.election_event_id === eventId
-                        ? {tenantId, eventId, codes}
-                        : undefined
-                )
 
                 // Seed early routes from the public config, but never downgrade a
                 // full query result or frozen preview publication already stored.
@@ -192,18 +179,7 @@ const App = () => {
     }, [isAuthenticated, globalSettings.DISABLE_AUTH, navigate, tenantId, setupTenantEvent])
 
     return (
-        <PortalChrome
-            Wrapper={ApolloWrapper}
-            before={<ScrollRestoration />}
-            publicLanguageCodes={
-                !globalSettings.DISABLE_AUTH &&
-                publicLanguages &&
-                publicLanguages.tenantId === tenantId &&
-                publicLanguages.eventId === eventId
-                    ? publicLanguages.codes
-                    : undefined
-            }
-        >
+        <PortalChrome Wrapper={ApolloWrapper} before={<ScrollRestoration />}>
             <Outlet />
         </PortalChrome>
     )

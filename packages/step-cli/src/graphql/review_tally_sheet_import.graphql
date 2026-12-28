@@ -1,5 +1,5 @@
 mutation ReviewTallySheetImport(
-    $election_event_id: uuid!
+    $election_event_id: String!
     $import_id: String!
     $decision: String!
 ) {
