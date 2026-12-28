@@ -19,8 +19,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.AMQP;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.AuthDetails;
 import org.keycloak.events.admin.OperationType;
@@ -101,19 +99,21 @@ class CustomEventListenerProviderAdminEventTest {
     verify(publisher, never()).publish(any(), any());
   }
 
-  @ParameterizedTest
-  @CsvSource({
-    "tenant-tenant-id, users/user-id",
-    "master, users/user-id",
-    "tenant-tenant-id-event-event-id, groups/group-id",
-    "tenant-tenant-id-event-event-id, users",
-  })
-  void ignoresEventsThatAreNotAboutAnElectionEventUser(String realmName, String resourcePath) {
-    KeycloakSession untouched = mock(KeycloakSession.class);
+  @Test
+  void ignoresEventsThatAreNotAboutAnElectionEventUser() {
+    String[][] events = {
+      {"tenant-tenant-id", "users/user-id"},
+      {"master", "users/user-id"},
+      {EVENT_REALM, "groups/group-id"},
+      {EVENT_REALM, "users"},
+    };
+    for (String[] event : events) {
+      KeycloakSession untouched = mock(KeycloakSession.class);
 
-    new CustomEventListenerProvider(untouched, publisher)
-        .onEvent(adminEvent(realmName, resourcePath), false);
+      new CustomEventListenerProvider(untouched, publisher)
+          .onEvent(adminEvent(event[0], event[1]), false);
 
-    verifyNoInteractions(untouched, publisher);
+      verifyNoInteractions(untouched, publisher);
+    }
   }
 }
