@@ -98,6 +98,12 @@ const adminConfig = {
                     "ra-language-english",
                     "graphql",
                     "keycloak-js",
+                    // No story reaches these, so the scan above misses them; they
+                    // are first imported while stories run (reportWebVitals.ts's
+                    // dynamic import and setupTests.ts), which reloaded the page and
+                    // failed the stories in flight.
+                    "web-vitals",
+                    "@testing-library/jest-dom",
                 ],
             },
         }),
