@@ -33,10 +33,11 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
 }) => {
     const [downloaded, setDownloaded] = React.useState(false)
     const downloadStarted = useRef(false)
+    const [linkReceived, setLinkReceived] = React.useState(false)
     const {globalSettings} = useContext(SettingsContext)
     const [tenantId] = useTenantStore()
 
-    const {data: documents, refetch: hasuraRefetch} = useQuery<GetDocumentQuery>(GET_DOCUMENT, {
+    const {data: documents} = useQuery<GetDocumentQuery>(GET_DOCUMENT, {
         variables: {
             id: documentId,
             tenantId: tenantId,
@@ -48,27 +49,30 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
         },
         onCompleted: () => {
             console.log(`success downloading doc`)
-            harvestRefetch()
         },
     })
 
-    const {
-        loading,
-        error,
-        data,
-        refetch: harvestRefetch,
-    } = useQuery<FetchDocumentQuery>(FETCH_DOCUMENT, {
+    const {loading, error, data} = useQuery<FetchDocumentQuery>(FETCH_DOCUMENT, {
         variables: {
             electionEventId,
             documentId,
         },
         skip: !documentId || !tenantId || downloaded,
-        pollInterval: globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+        // Each request for a link is recorded in the electoral log. Ask the
+        // server until there is one, never reusing the link of an earlier
+        // download, and then read it back without asking again.
+        pollInterval: linkReceived ? 0 : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+        fetchPolicy: linkReceived ? "cache-first" : "network-only",
         onCompleted: () => {
             console.log(`completed fetching document`)
-            harvestRefetch()
         },
     })
+
+    useEffect(() => {
+        if (data?.fetchDocument?.url) {
+            setLinkReceived(true)
+        }
+    }, [data?.fetchDocument?.url])
 
     let document = documents?.sequent_backend_document?.[0]
 

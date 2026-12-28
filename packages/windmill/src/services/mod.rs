@@ -15,6 +15,7 @@ pub mod custom_url;
 pub mod database;
 pub mod datafix;
 pub mod delete_election_event;
+pub mod document_access_log;
 pub mod documents;
 pub mod election;
 pub mod election_dates;
