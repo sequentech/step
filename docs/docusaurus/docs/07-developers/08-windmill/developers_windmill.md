@@ -241,10 +241,12 @@ rules. Code that does not follow them yet is tracked in
 6. **Exception: secrets.** Showing or writing a secret attribute is logged
    before it happens, and refused if the entry fails.
 
-The outbox takes only entries signed with the election event's system key, of
-the kinds the dispatcher accepts from internal producers: cast votes, refused
-votes, voter public keys and external API requests (see
-[Electoral log queue](#electoral-log-queue)). Other entries, such as those
+The outbox takes entries already signed with the election event's system key,
+of the kinds the dispatcher accepts from internal producers: cast votes,
+refused votes, voter public keys and external API requests (see
+[Electoral log queue](#electoral-log-queue)). It also takes events that the
+dispatcher builds and signs itself, such as the one naming the ballots
+discarded when a Datafix voter is disabled. Other entries, such as those
 signed by an admin, are still written directly with `ElectoralLog::post`,
 which retries a few times and loses the entry if every retry fails. Until
 they can use the outbox, post them after the change succeeds and handle a

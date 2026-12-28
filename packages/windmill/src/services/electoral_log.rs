@@ -4,7 +4,7 @@
 
 //! Builds and writes the entries of an election event's electoral log.
 //!
-//! Every entry follows the rules in "Writing an electoral-log entry", in
+//! Every entry should follow the rules in "Writing an electoral-log entry", in
 //! `docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md`:
 //! it is written only after its change succeeds, through the outbox
 //! ([`crate::services::electoral_log_outbox`]) in the change's own transaction
