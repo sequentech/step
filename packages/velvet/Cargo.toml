@@ -21,6 +21,8 @@ test = false
 [dependencies]
 clap = { version = "4.4", features = ["derive"] }
 rand = "0.9"
+rand_chacha = "0.9"
+sha2 = "0.10"
 sequent-core = { path="../sequent-core", features=["reports", "reports_sync", "log", "areas", "signatures", "sqlite", "default_features"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

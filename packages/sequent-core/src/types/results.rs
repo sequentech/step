@@ -11,6 +11,9 @@ use std::default::Default;
 // Keys for annotations fields in ResultAreaContest
 pub const EXTENDED_METRICS: &str = "extended_metrics";
 pub const PROCESS_RESULTS: &str = "process_results";
+/// How a tie for the last seats of a count was settled, or that it waits for
+/// an external procedure (velvet's `ContestResult::tie_break`).
+pub const TIE_BREAK: &str = "tie_break";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum ResultDocumentType {
