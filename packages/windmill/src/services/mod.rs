@@ -57,6 +57,7 @@ pub mod serialize_tasks_logs;
 pub mod sql_utils;
 pub mod support_materials;
 pub mod tally_sheet_import;
+pub mod tally_sheet_log;
 pub mod tally_sheets;
 pub mod tasks_execution;
 pub mod tasks_semaphore;
