@@ -17,10 +17,9 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::postgres::document::get_document;
 use windmill::services::document_access_log::{
-    store_document_access, DocumentAccessAction,
+    release_recorded, DocumentAccessAction,
 };
 use windmill::services::electoral_log::ElectoralLogAdminContext;
-use windmill::services::electoral_log_outbox::dispatch_log_event;
 use windmill::services::{database::get_hasura_pool, documents};
 
 #[derive(Deserialize, Debug)]
@@ -131,38 +130,22 @@ pub async fn fetch_document(
     .ok_or_else(|| (Status::NotFound, "Document not found".to_string()))?;
 
     // The link is not returned unless its entry is stored.
-    let log_event = match document.election_event_id.as_deref() {
-        Some(election_event_id) => Some(
-            store_document_access(
-                &hasura_transaction,
-                &claims.hasura_claims.tenant_id,
-                election_event_id,
-                &document.id,
-                DocumentAccessAction::Download,
-                &ElectoralLogAdminContext::from_claims(&claims),
-            )
-            .await
-            .map_err(|error| {
-                (
-                    Status::InternalServerError,
-                    format!(
-                        "Error recording the electoral-log entry: {error:#}"
-                    ),
-                )
-            })?,
-        ),
-        None => None,
-    };
-
-    hasura_transaction.commit().await.map_err(|err| {
+    let url = release_recorded(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        document.election_event_id.as_deref(),
+        &document.id,
+        DocumentAccessAction::Download,
+        &ElectoralLogAdminContext::from_claims(&claims),
+        url,
+    )
+    .await
+    .map_err(|error| {
         (
             Status::InternalServerError,
-            format!("Error committing transaction: {err}"),
+            format!("Error recording the electoral-log entry: {error:#}"),
         )
     })?;
-    if let Some(log_event) = log_event {
-        dispatch_log_event(log_event);
-    }
 
     Ok(Json(GetDocumentUrlResponse { url }))
 }
