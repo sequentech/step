@@ -675,6 +675,17 @@ pub fn voter_delete_event(
     })
 }
 
+/// The error of a step that ran after a voter edit whose electoral-log entry
+/// failed, naming both. The edit is in Keycloak whatever happens next, so a
+/// failed entry does not stop the steps the edit still owes: its error is
+/// reported once they have run.
+pub fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
+    match entry_error {
+        Some(entry_error) => format!("{error}; {entry_error}"),
+        None => error,
+    }
+}
+
 /// Stores `events` in the electoral-log outbox in one Hasura transaction and
 /// publishes them after it commits. An event that cannot be published then
 /// stays in the outbox for the relay.
@@ -3003,6 +3014,19 @@ mod voter_change_log_tests {
                 "voter": {"user_id": "voter-id", "username": null},
                 "initiated_by": {"user_id": "admin-id", "username": "admin"},
             })
+        );
+    }
+
+    /// A later step's error keeps the failed entry of the edit before it.
+    #[test]
+    fn a_later_error_also_names_the_failed_entry() {
+        assert_eq!(
+            with_entry_error("discard failed".into(), Some("entry failed")),
+            "discard failed; entry failed"
+        );
+        assert_eq!(
+            with_entry_error("discard failed".into(), None),
+            "discard failed"
         );
     }
 }
