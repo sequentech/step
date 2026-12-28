@@ -148,12 +148,13 @@ def replace_sample_keys():
         new_names = {name for name in names if name.startswith(NEW_NAME)}
         if not new_names and not sample_ids:
             continue
-        sample_ids |= {
-            provider["id"]
-            for provider in providers
-            if provider["providerId"] in SECRET_KEY_PROVIDERS
-            and provider["name"] not in new_names
-        }
+        secret_keys = [p for p in providers if p["providerId"] in SECRET_KEY_PROVIDERS]
+        # A published secret may have a new ID, so the first run replaces them all.
+        # A secret key added after that is somebody's own.
+        if sample_ids or not any(p["name"] in new_names for p in secret_keys):
+            sample_ids |= {p["id"] for p in secret_keys if p["name"] not in new_names}
+        # Left behind by a run that stopped before deleting them.
+        sample_ids |= {p["id"] for p in providers if NEW_NAME + p["id"] in new_names}
         new_names |= {NEW_NAME + sample_id for sample_id in sample_ids}
         for old in [p for p in providers if p["id"] in sample_ids]:
             old_keys.append(f"{path}/components/{old['id']}")
