@@ -17,8 +17,11 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.AMQP;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.keycloak.events.Event;
+import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.AuthDetails;
 import org.keycloak.events.admin.OperationType;
@@ -86,6 +89,31 @@ class CustomEventListenerProviderAdminEventTest {
     assertEquals("users/voter-id/reset-password", body.get("resource_path").asText());
     assertEquals("operator", body.get("actor_user_id").asText());
     assertFalse(input.get("body").asText().contains("secret"));
+  }
+
+  @Test
+  void anImpersonationNamesTheImpersonatorOnceItCommits() throws Exception {
+    when(session.realms().getRealm("realm-id").getName()).thenReturn(EVENT_REALM);
+    Event event = new Event();
+    event.setType(EventType.IMPERSONATE);
+    event.setRealmId("realm-id");
+    event.setUserId("voter-id");
+    event.setDetails(Map.of("impersonator_realm", "master", "impersonator", "operator"));
+
+    provider.onEvent(event);
+    KeycloakTransaction transaction = enlisted();
+    verifyNoInteractions(publisher);
+    transaction.begin();
+    transaction.commit();
+
+    ArgumentCaptor<byte[]> message = ArgumentCaptor.forClass(byte[].class);
+    verify(publisher).publish(any(AMQP.BasicProperties.class), message.capture());
+    JsonNode input = new ObjectMapper().readTree(message.getValue()).get(1).get("input");
+    assertEquals("IMPERSONATE", input.get("message_type").asText());
+    assertEquals("voter-id", input.get("user_id").asText());
+    JsonNode body = new ObjectMapper().readTree(input.get("body").asText());
+    assertEquals("master", body.get("actor_realm").asText());
+    assertEquals("operator", body.get("actor_username").asText());
   }
 
   @Test

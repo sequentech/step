@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.jbosslog.JBossLog;
+import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventType;
@@ -144,6 +145,8 @@ public class CustomEventListenerProvider implements EventListenerProvider {
               + "="
               + details.getOrDefault(CA_CERT_ISSUER_CN, "unknown");
       body = event.getError() + " " + certInfo;
+    } else if (event.getType() == EventType.IMPERSONATE) {
+      body = impersonationBody(details);
     } else {
       // Use the event error (or another appropriate field) as body for
       // non-communications events.
@@ -151,8 +154,48 @@ public class CustomEventListenerProvider implements EventListenerProvider {
     }
 
     // Publish the event to RabbitMQ with the complete JSON structure.
+    if (event.getType() == EventType.IMPERSONATE) {
+      // An admin's action on the voter: like the admin events, only once it commits.
+      logEventAfterCommit(
+          electionEventId, event.getType().toString(), body, userId, tenantId, username);
+      return;
+    }
     logEvent(
         electionEventId, event.getType().toString(), body, event.getUserId(), tenantId, username);
+  }
+
+  /**
+   * Who impersonated the voter. Keycloak reports an impersonation as a user event of the voter and
+   * sends no admin event for it.
+   */
+  private String impersonationBody(Map<String, String> details) {
+    Map<String, String> body = new LinkedHashMap<>();
+    body.put("operation", EventType.IMPERSONATE.toString());
+    body.put("actor_realm", details.get(Details.IMPERSONATOR_REALM));
+    body.put("actor_username", details.get(Details.IMPERSONATOR));
+    return toJson(body);
+  }
+
+  /** Publishes once the transaction commits: a rolled back change leaves no entry. */
+  private void logEventAfterCommit(
+      String electionEventId,
+      String messageType,
+      String body,
+      String userId,
+      String tenantId,
+      String username) {
+    session
+        .getTransactionManager()
+        .enlistAfterCompletion(
+            new AbstractKeycloakTransaction() {
+              @Override
+              protected void commitImpl() {
+                logEvent(electionEventId, messageType, body, userId, tenantId, username);
+              }
+
+              @Override
+              protected void rollbackImpl() {}
+            });
   }
 
   /**
@@ -180,19 +223,7 @@ public class CustomEventListenerProvider implements EventListenerProvider {
     String messageType = ADMIN_EVENT_PREFIX + event.getOperationType();
     String body = adminEventBody(event);
 
-    // Published once the change commits: a rolled back change leaves no entry.
-    session
-        .getTransactionManager()
-        .enlistAfterCompletion(
-            new AbstractKeycloakTransaction() {
-              @Override
-              protected void commitImpl() {
-                logEvent(electionEventId, messageType, body, userId, tenantId, username);
-              }
-
-              @Override
-              protected void rollbackImpl() {}
-            });
+    logEventAfterCommit(electionEventId, messageType, body, userId, tenantId, username);
   }
 
   /** The user a resource path such as "users/{id}/reset-password" is about, or null. */
@@ -216,10 +247,14 @@ public class CustomEventListenerProvider implements EventListenerProvider {
     body.put("actor_realm_id", actor.getRealmId());
     body.put("actor_client_id", actor.getClientId());
     body.put("actor_user_id", actor.getUserId());
+    return toJson(body);
+  }
+
+  private String toJson(Map<String, String> body) {
     try {
       return om.writeValueAsString(body);
     } catch (JsonProcessingException e) {
-      throw new IllegalStateException("Failed to serialize an admin event", e);
+      throw new IllegalStateException("Failed to serialize an electoral log entry", e);
     }
   }
 
