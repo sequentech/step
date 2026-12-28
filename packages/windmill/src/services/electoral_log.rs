@@ -12,6 +12,9 @@
 //! or right after a change made elsewhere, and nobody waits for it. The direct
 //! posts here are older code that sequentech/meta#16184 moves to an outbox:
 //! don't add new ones.
+//!
+//! The exception is secrets: showing or writing a secret attribute is logged
+//! first, and refused if the entry fails.
 
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::messaging::{latest_attempt_ids, ChannelFilter};
