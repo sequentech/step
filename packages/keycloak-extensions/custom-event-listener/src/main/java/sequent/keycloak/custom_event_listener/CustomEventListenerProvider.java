@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.jbosslog.JBossLog;
+import org.keycloak.events.Details;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.EventType;
@@ -158,6 +159,8 @@ public class CustomEventListenerProvider implements EventListenerProvider {
               + "="
               + details.getOrDefault(CA_CERT_ISSUER_CN, "unknown");
       body = UserEventDetails.safeError(event.getError()) + " " + certInfo;
+    } else if (event.getType() == EventType.IMPERSONATE) {
+      body = impersonationBody(details);
     } else {
       // Use the event error (or another appropriate field) as body for
       // non-communications events.
@@ -206,6 +209,18 @@ public class CustomEventListenerProvider implements EventListenerProvider {
         signinNetworkDispatcher.submit(snapshot);
       }
     }
+  }
+
+  /**
+   * Who impersonated the account. Keycloak reports an impersonation as a user event, with no admin
+   * event, and an election event's log stores only the body of a user event.
+   */
+  private String impersonationBody(Map<String, String> details) {
+    Map<String, String> body = new LinkedHashMap<>();
+    body.put("operation", EventType.IMPERSONATE.toString());
+    body.put("actor_realm", details.get(Details.IMPERSONATOR_REALM));
+    body.put("actor_username", details.get(Details.IMPERSONATOR));
+    return om.valueToTree(body).toString();
   }
 
   @Override

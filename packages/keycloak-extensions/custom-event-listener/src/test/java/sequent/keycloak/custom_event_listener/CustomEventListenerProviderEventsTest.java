@@ -70,6 +70,19 @@ class CustomEventListenerProviderEventsTest {
   }
 
   @Test
+  void anImpersonationNamesTheImpersonatorInTheBody() throws Exception {
+    account(realm(EVENT_REALM), USER_ID, "voter");
+    Event event = event(EVENT_REALM, EventType.IMPERSONATE, USER_ID, null);
+    event.setDetails(Map.of("impersonator_realm", "master", "impersonator", "operator"));
+
+    provider.onEvent(event);
+
+    JsonNode body = om.readTree(publishedInput().get("body").asText());
+    assertEquals("master", body.get("actor_realm").asText());
+    assertEquals("operator", body.get("actor_username").asText());
+  }
+
+  @Test
   void scanovateContractSurvivesTheRealListenerAndQueueEnvelope() throws Exception {
     JsonNode fixture =
         om.readTree(getClass().getResourceAsStream("/scanovate-failure-contract.json"));
