@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.cabd1797.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.586e74bb.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.65855b30.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -57,8 +57,11 @@ Do not reuse a shared database for the draft migration.</p>
 Use a build with voter import <code>--timeout-seconds</code> and duplicate votes
 <code>--ballot-id</code>, <code>--username-prefix</code> and <code>--offset</code> for the large plurality
 benchmarks. Check those commands with <code>--help</code> before running the benchmarks.
-With the original JWKS cache lifetime, a newly imported event can need more
-time before voters can authenticate.</p>
+The shipped JWKS cache lifetime and the standalone deployment guide use
+<code>max-age=30</code>. The Rust <code>harness_stack</code> tests still expect <code>max-age=1</code>. This
+product dependency makes the full adapter test command and the battery&#x27;s
+<code>checks</code> job fail until the policy is reviewed. A successful dry run only
+checks selection and keyword resolution.</p>
 <p>The OVCS expectations also cover <code>allowed-with-exclusive-explicit</code>, the original
 cause of an import rejection, UUID tally-sheet arguments and public language
 choices after login with no eligible ballot. They require the corresponding
@@ -72,14 +75,16 @@ keyword implementations, signature catalogue, portal sessions, lane guard, harne
 and Election Test Explorer integration in <code>packages/step-robot</code>. Both products use the
 same exact version and Git revision in the adapter&#x27;s own Cargo manifest and lockfile.
 Normal product builds do not need to fetch the runner.</p>
-<p>While the repository is private, configure Git for HTTPS read access to it. Run from the
-checkout root with the pinned Rust toolchain. The suite script builds the adapter automatically.</p>
-<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token builtin class-name" style="color:rgb(255, 203, 107)">export</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">CARGO_NET_GIT_FETCH_WITH_CLI</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">true</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token function" style="color:rgb(130, 170, 255)">cargo</span><span class="token plain"> </span><span class="token builtin class-name" style="color:rgb(255, 203, 107)">test</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--locked</span><span class="token plain"> --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> battery --dry-run-only </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><br></span></code></pre></div></div>
+<p>The public runner is pinned to <a href="https://github.com/Findeton/robot-rust/commit/5c4eaec9af7140b4089bbe83682ed55d9bbc79b7" target="_blank" rel="noopener noreferrer" class=""><code>5c4eaec9af7140b4089bbe83682ed55d9bbc79b7</code></a>.
+Cargo fetches it over HTTPS without a GitHub login or a runner secret. From the checkout
+root with the pinned Rust toolchain, run the following commands. The suite script
+builds the adapter automatically. This focused test target checks the harness and CI
+configuration. Omit <code>--test harness_tools</code> for the full adapter suite, including the
+JWKS checks described above.</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token function" style="color:rgb(130, 170, 255)">cargo</span><span class="token plain"> </span><span class="token builtin class-name" style="color:rgb(255, 203, 107)">test</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--locked</span><span class="token plain"> --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> harness_tools</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> battery --dry-run-only </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><br></span></code></pre></div></div>
 <p>The Docker build fetches the locked sources on the host into
 <code>.cache/robot-election/runner-cargo</code>. The container compiles with <code>--frozen</code> and a read-only
-checkout. CI needs <code>ROBOT_RUST_READ_TOKEN</code>, a fine-grained token limited to read-only Contents
-access for <code>Findeton/robot-rust</code>. Only the locked fetch step receives it. Never put credentials
-in a Git URL, Cargo cache or image. The default Step token cannot read the private repo. To upgrade, use the
+checkout. CI fetches the locked sources before the frozen build. To upgrade, use the
 same reviewed version and full commit ID on both products, regenerate the adapter lockfile,
 then repeat the tests and dry runs.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="lanes">Lanes<a href="#lanes" class="hash-link" aria-label="Direct link to Lanes" title="Direct link to Lanes" translate="no">​</a></h2>
@@ -206,7 +211,8 @@ cases a stopped plurality lane never reached as removed.</p>
 HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
 <code>STEP_E2E_BATTERY_COVERAGE=strict</code> makes the coverage gate fail the run.</p>
 <p>Hasura reads the signing keys from <code>certs.json</code> in MinIO. <code>AWS_S3_JWKS_CACHE_POLICY</code> in
-<code>.devcontainer/.env.development</code> is <code>max-age=1</code>, so the published key set expires from the cache after one second. An exported value wins over the file.</p>
+<code>.devcontainer/.env.development</code> is <code>max-age=30</code>. A newly imported event can need
+time before voters can authenticate. An exported value wins over the file.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="seeded-backgrounds">Seeded backgrounds<a href="#seeded-backgrounds" class="hash-link" aria-label="Direct link to Seeded backgrounds" title="Direct link to Seeded backgrounds" translate="no">​</a></h3>
 <p>Two suites draw a background of settings from a seed: <code>ballot/ballot-backgrounds.robot</code> (tag
 <code>family:ballot-background</code>) and the stack case in <code>tally/background_stack.robot</code>. The runner takes
@@ -793,16 +799,26 @@ and the 10,000-ballot case were discarded: the runner&#x27;s rates moved by 24% 
 (<code>packages/step-robot/src/tools/</code>); <code>step-robot TOOL --help</code> lists a tool&#x27;s options.</p>
 <table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting</td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>benchmark-keys</code></td><td>The benchmark keys the plurality lane can record; with <code>--check</code>, fails on any other (a dispatch&#x27;s <code>accept_benchmark_keys</code>)</td></tr><tr><td><code>tree-tag</code></td><td>The portal image tag of <code>STEP_E2E_IMAGE_TAG=tree</code></td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr><tr><td><code>credential-issuer</code></td><td>The stack&#x27;s test voter credential issuer (a Compose service)</td></tr></tbody></table>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="continuous-integration">Continuous integration<a href="#continuous-integration" class="hash-link" aria-label="Direct link to Continuous integration" title="Direct link to Continuous integration" translate="no">​</a></h2>
-<p>Pull requests that change the harness or runner run <code>robot-election-smoke.yml</code>. The smoke
-job checks shell syntax, the locked runner revision, Rust formatting and Explorer reports
-without fetching the private repository. Matching pushes to <code>ovcs</code> run only the
-plurality shard to record benchmark history.</p>
-<p>The nightly scheduler belongs in <code>.github/workflows/robot-election.yml</code> on <code>main</code>.
-At 03:17 UTC it dispatches the workflow of the same name on <code>ovcs</code> with
-<code>nightly=true</code> and <code>browser_set=all</code>. The product workflow uses its own run ID as the
-seed and adds 100 core elections and two more stack elections. A manual run can also
-request those settings. Install the product workflows and provide read access to the
-pinned runner before enabling the scheduler. No schedule runs from a product branch.</p>
+<p>The Robot workflows run only in <code>sequentech/step</code>. Ordinary Step CI is independent.</p>
+<ul>
+<li class=""><strong>PR smoke.</strong> On this product line, only <a href="https://github.com/sequentech/step/pull/4996" target="_blank" rel="noopener noreferrer" class="">#4996</a>
+from <code>feat/meta-11877-robot-election/ovcs</code> into <code>ovcs</code> can run the smoke job.
+It checks relevant changes to the harness, runner, Explorer and build files. It
+verifies anonymous access to the locked revision, shell syntax, Rust formatting
+and Explorer reports. Forks and other PRs are excluded even when the base matches.</li>
+<li class=""><strong>Product pushes.</strong> Matching changes on the <code>ovcs</code> branch
+run the plurality benchmark. PR heads and tags cannot start the battery.</li>
+<li class=""><strong>Off-hours runs.</strong> Only <code>main</code> holds the scheduler. It targets <code>release/10.1</code> at
+02:17 UTC and <code>ovcs</code> at 03:17 UTC. Before dispatch it checks the product marker,
+workflow, adapter lockfile and suite directory on the target. The product workflow
+uses its run ID as the seed and runs every browser case with 100 extra core
+elections and two more stack elections.</li>
+<li class=""><strong>Manual runs.</strong> After both product workflows and the scheduler are installed,
+choose the target explicitly. To request the full nightly settings for this product,
+use <code>gh workflow run robot-election.yml --ref main -f target=ovcs</code>. A direct
+dispatch with product-specific filters must use the <code>ovcs</code> branch.
+The scheduler uses GitHub&#x27;s built-in token to read Step files and dispatch the run.</li>
+</ul>
 <p>Until the scheduler exists on <code>main</code>, check the full selection locally with
 <code>scripts/e2e/run.sh --suite battery --dry-run-only --nightly</code>.</p>
 <p>The coverage job adds every full run (no lane, path or tag filter, every browser combination) to the
