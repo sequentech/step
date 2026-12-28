@@ -97,7 +97,7 @@ async fn event_permitted(
     }
 }
 
-async fn ensure_election_event_not_locked(
+pub(super) async fn ensure_election_event_not_locked(
     tenant_id: &str,
     election_event_id: &str,
 ) -> Result<(), (Status, String)> {

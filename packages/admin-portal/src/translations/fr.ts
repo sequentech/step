@@ -917,6 +917,58 @@ const frenchTranslation: TranslationType = {
                         "Vous ne pouvez pas continuer la cérémonie car la session de dépouillement n'est pas connectée ou le début de la cérémonie n'est pas autorisé.",
                 },
             },
+            idpAreaMapping: {
+                title: "Affectation des zones par IdP",
+                subtitle: "Zone des électeurs qui se connectent via un fournisseur d'identité",
+                empty: "Aucun fournisseur d'identité de cet événement électoral n'affecte ses électeurs à des zones. Ajoutez d'abord un mappeur de zones au fournisseur d'identité dans Keycloak.",
+                loadError: "Erreur lors du chargement de l'affectation des zones",
+                keyFormat: "Format de la clé :",
+                summary:
+                    "Clés et plages : {{keys}}. Zones avec une clé : {{areas}}. Zones sans clé : {{unmapped}}.",
+                unmappedAreas: "Sans clé : {{areas}}.",
+                moreAreas: "Et {{areas}} de plus.",
+                keycloakTooOld:
+                    "Keycloak doit être mis à jour avant d'importer une affectation. Sa version actuelle attribuerait une zone incorrecte aux électeurs.",
+                invalidTable:
+                    "Les électeurs ne peuvent pas se connecter avec cette affectation : {{error}}",
+                unknownAreas:
+                    "Zones de cette affectation absentes de l'événement électoral : {{areas}}.",
+                storedInMapper:
+                    "Chaque connexion lit cette affectation dans la base de données, ce qui est lent si elle est volumineuse. Pour la conserver en mémoire, exportez-la puis importez-la à nouveau.",
+                export: "Exporter en CSV",
+                exportUnmapped: "Exporter les zones sans clé",
+                exportError: "Erreur lors de l'exportation de l'affectation des zones",
+                import: "Importer un CSV",
+                importError: "Erreur lors de l'importation de l'affectation des zones",
+                importSuccess: "Affectation des zones remplacée",
+                fileFormat:
+                    "Le fichier CSV doit contenir une colonne key et une colonne area_id. Une clé peut être une plage, par exemple 09:0001..0420.",
+                fileErrors:
+                    "Le fichier contient des erreurs, rien n'a donc été modifié. Erreurs : {{errors}}.",
+                line: "Ligne {{line}} :",
+                confirm: {
+                    title: "Remplacer l'affectation des zones ?",
+                    changes:
+                        "Par rapport à l'affectation actuelle, clés et plages ajoutées : {{added}}, supprimées : {{removed}}, déplacées vers une autre zone : {{moved}}.",
+                    replaces: "Le fichier remplace toute l'affectation.",
+                    loggedInVoters:
+                        "Les électeurs déjà connectés peuvent recevoir une zone différente à leur prochaine connexion. Évitez de remplacer l'affectation pendant le vote.",
+                    everyKeycloakNode:
+                        "Continuez uniquement si tous les nœuds Keycloak ont été mis à jour. Un nœud avec une version antérieure attribuerait une zone incorrecte aux électeurs.",
+                    ok: "Remplacer",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "Le fichier doit contenir une colonne key et une colonne area_id.",
+                    MALFORMED_ROW: "La ligne doit contenir une clé et une zone.",
+                    INVALID_KEY: "La clé '{{value}}' n'est pas valide.",
+                    CONFLICTING_KEY: "La clé '{{value}}' est déjà affectée à une autre zone.",
+                    OVERLAPPING_RANGE: "La plage '{{value}}' chevauche une autre plage.",
+                    UNKNOWN_AREA:
+                        "La zone '{{value}}' ne fait pas partie de cet événement électoral.",
+                    EMPTY_FILE: "Le fichier ne contient aucune ligne.",
+                },
+            },
             importAreas: {
                 title: "Importer des Zones",
                 subtitle: "Importer des données de zones",

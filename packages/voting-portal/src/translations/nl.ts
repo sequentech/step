@@ -3,6 +3,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {TranslationType} from "./en"
 
+// The public ballot check loads these sections on their own.
+export const a11y: TranslationType["translations"]["a11y"] = {
+    skipToContent: "Ga naar hoofdinhoud",
+    helpAbout: "Hulp over {{topic}}",
+    copyToClipboard: "{{label}} naar klembord kopiëren",
+    previewMaterial: "Voorbeeld van {{title}}",
+    ballotsTable: "Stembiljetten",
+    ballotLocatorTabs: "Onderdelen van de stembiljetzoeker",
+    ballotIdLabel: "Stembiljet-ID",
+    votingProgress: "Voortgang van het stemmen",
+    stepOf: "Stap {{current}} van {{total}}",
+    selectUpTo_one: "Kies maximaal {{count}} optie",
+    selectUpTo_many: "Kies maximaal {{count}} opties",
+    selectUpTo_other: "Kies maximaal {{count}} opties",
+    selectExactly_one: "Kies {{count}} optie",
+    selectExactly_many: "Kies {{count}} opties",
+    selectExactly_other: "Kies {{count}} opties",
+    selectBetween: "Kies tussen {{min}} en {{max}} opties",
+}
+
+export const footer: TranslationType["translations"]["footer"] = {
+    poweredBy: "Aangedreven door <1></1>",
+}
+
+export const publicBallotLocator: TranslationType["translations"]["publicBallotLocator"] = {
+    title: "Controleer of uw stembiljet in de stembus zit",
+    description:
+        "Voer de stembiljet-ID van uw ontvangstbewijs in om te controleren of uw stembiljet in de stembus is opgenomen. U hoeft niet in te loggen.",
+    note: "Deze controle laat alleen zien of het stembiljet is opgenomen. Ze toont niets over de inhoud ervan.",
+    placeholder: "Stembiljet-ID van 64 tekens",
+    check: "Controleren",
+    checking: "Bezig met controleren…",
+    invalidBallotId:
+        "Een stembiljet-ID heeft 64 tekens: de cijfers 0 tot en met 9 en de letters a tot en met f. Controleer of u de volledige ID hebt gekopieerd.",
+    found: "Uw stembiljet is opgenomen in de stembus. Stembiljet-ID: {{ballotId}}",
+    notFound:
+        "Er is geen stembiljet met de ID {{ballotId}} opgenomen in de stembus van deze verkiezing.",
+    notFoundReasons:
+        "Controleer of de stembiljet-ID juist is ingevoerd. Let er ook op dat een geauditeerd stembiljet nooit in de stembus zit: een stembiljet auditen maakt het ongeldig in plaats van het uit te brengen, dus alleen de ID van het stembiljet dat u daarna hebt uitgebracht, kan worden gevonden.",
+    notFoundOtherElection:
+        "Deze pagina controleert alleen de verkiezing van de link of QR-code die u hebt geopend. Hebt u bij meer dan één verkiezing gestemd, gebruik dan de link of QR-code op het ontvangstbewijs van het stembiljet dat u wilt controleren.",
+    invalidLink:
+        "Deze link is niet geldig. Open de link of scan de QR-code op uw ontvangstbewijs opnieuw.",
+    error: "Uw stembiljet kon nu niet worden gecontroleerd. Probeer het later opnieuw.",
+    unavailable: "Deze controle is niet beschikbaar voor deze verkiezing.",
+    loadError:
+        "De gegevens over deze verkiezing konden niet worden geladen. Controleer uw verbinding en probeer het opnieuw. Lukt het nog steeds niet, controleer dan of de link volledig is.",
+    retry: "Opnieuw proberen",
+}
+
 const dutchTranslation: TranslationType = {
     translations: {
         common: {
@@ -10,24 +60,7 @@ const dutchTranslation: TranslationType = {
             showMore: "Toon meer",
             showLess: "Toon minder",
         },
-        a11y: {
-            skipToContent: "Ga naar hoofdinhoud",
-            helpAbout: "Hulp over {{topic}}",
-            copyToClipboard: "{{label}} naar klembord kopiëren",
-            previewMaterial: "Voorbeeld van {{title}}",
-            ballotsTable: "Stembiljetten",
-            ballotLocatorTabs: "Onderdelen van de stembiljetzoeker",
-            ballotIdLabel: "Stembiljet-ID",
-            votingProgress: "Voortgang van het stemmen",
-            stepOf: "Stap {{current}} van {{total}}",
-            selectUpTo_one: "Kies maximaal {{count}} optie",
-            selectUpTo_many: "Kies maximaal {{count}} opties",
-            selectUpTo_other: "Kies maximaal {{count}} opties",
-            selectExactly_one: "Kies {{count}} optie",
-            selectExactly_many: "Kies {{count}} opties",
-            selectExactly_other: "Kies {{count}} opties",
-            selectBetween: "Kies tussen {{min}} en {{max}} opties",
-        },
+        a11y,
         candidatesList: {
             collapseToggle: "Lijst {{listTitle}} in-/uitvouwen",
             showCandidates: "Kandidaten tonen",
@@ -45,9 +78,7 @@ const dutchTranslation: TranslationType = {
             confirmation: "Bevestiging",
             audit: "Audit",
         },
-        footer: {
-            poweredBy: "Aangedreven door <1></1>",
-        },
+        footer,
         contest: {
             acclamation: {
                 description:
@@ -549,23 +580,7 @@ const dutchTranslation: TranslationType = {
                 cleared: "Selecties voor {{contest}} gewist.",
             },
         },
-        publicBallotLocator: {
-            title: "Controleer of uw stembiljet in de stembus zit",
-            description:
-                "Voer de stembiljet-ID van uw ontvangstbewijs in om te controleren of uw stembiljet in de stembus is opgenomen. U hoeft niet in te loggen.",
-            note: "Deze controle laat alleen zien of het stembiljet is opgenomen. Ze toont niets over de inhoud ervan.",
-            placeholder: "Stembiljet-ID van 64 tekens",
-            check: "Controleren",
-            checking: "Bezig met controleren…",
-            invalidBallotId:
-                "Een stembiljet-ID heeft 64 tekens: de cijfers 0 tot en met 9 en de letters a tot en met f. Controleer of u de volledige ID hebt gekopieerd.",
-            found: "Uw stembiljet is opgenomen in de stembus. Stembiljet-ID: {{ballotId}}",
-            notFound: "Er is geen stembiljet met de ID {{ballotId}} opgenomen in de stembus.",
-            notFoundReasons:
-                "Controleer of de stembiljet-ID juist is ingevoerd. Let er ook op dat een geauditeerd stembiljet nooit in de stembus zit: een stembiljet auditen maakt het ongeldig in plaats van het uit te brengen, dus alleen de ID van het stembiljet dat u daarna hebt uitgebracht, kan worden gevonden.",
-            error: "Uw stembiljet kon nu niet worden gecontroleerd. Probeer het later opnieuw.",
-            unavailable: "Deze controle is niet beschikbaar voor deze verkiezing.",
-        },
+        publicBallotLocator,
         ballotLocator: {
             title: "Lokaliseer uw Stembiljet",
             titleResult: "Resultaat van uw Stembiljet Zoekopdracht",

@@ -10,7 +10,7 @@ import {Button, MenuItem, Tab, TableSortLabel, ThemeProvider} from "@mui/materia
 import ExpandableText from "../components/ExpandableText/ExpandableText"
 import CandidatesList from "../components/CandidatesList/CandidatesList"
 import LanguageMenu from "../components/LanguageMenu/LanguageMenu"
-import theme, {adminTheme} from "./theme"
+import {adminTheme, theme} from "./routerTheme"
 
 jest.mock("../components/LinkBehavior/LinkBehavior", () => "a")
 jest.mock("react-i18next", () => ({

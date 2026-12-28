@@ -6,7 +6,7 @@
 // which a clean `yarn install` does not produce. The components the ballot and
 // the slate chooser render are re-exported from their sources instead of the
 // whole barrel. Mapped in jest.config.cjs.
-export {default as theme} from "../../../ui-essentials/src/services/theme"
+export {theme} from "../../../ui-essentials/src/services/routerTheme"
 export {default as PresentationStyles} from "../../../ui-essentials/src/components/PresentationStyles/PresentationStyles"
 export {default as Dialog} from "../../../ui-essentials/src/components/Dialog/Dialog"
 export {default as Icon} from "../../../ui-essentials/src/components/Icon/Icon"

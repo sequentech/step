@@ -7,24 +7,37 @@ import {
     getPublicBallotLookupPolicy,
     IElectionEventPresentation,
 } from "@sequentech/ui-core"
+import {getKioskAwareUrl} from "./kioskUrls"
 
 export const PUBLIC_BALLOT_LOCATOR_SEGMENT = "public-ballot-locator"
 
+// The web server matches the same addresses to serve the locator's own page.
 const PUBLIC_BALLOT_LOCATOR_ROUTE = new RegExp(
-    `^/tenant/[^/]+/event/[^/]+/election/[^/]+/${PUBLIC_BALLOT_LOCATOR_SEGMENT}/?$`
+    `^/tenant/([^/]+)/event/([^/]+)/election/([^/]+)/${PUBLIC_BALLOT_LOCATOR_SEGMENT}/?$`
 )
 
-/** Whether the path is the public locator, which needs no login. */
-export const isPublicBallotLocatorPath = (pathname: string): boolean =>
-    PUBLIC_BALLOT_LOCATOR_ROUTE.test(pathname)
+/** The election whose ballot box a public locator checks. */
+export interface PublicBallotLocatorParams {
+    tenantId: string
+    eventId: string
+    electionId: string
+}
 
-/** The public check needs both the event's consent and a harvest address. */
+export const parsePublicBallotLocatorPath = (
+    pathname: string
+): PublicBallotLocatorParams | undefined => {
+    const match = PUBLIC_BALLOT_LOCATOR_ROUTE.exec(pathname)
+    if (!match) {
+        return undefined
+    }
+    const [, tenantId, eventId, electionId] = match
+    return {tenantId, eventId, electionId}
+}
+
+/** The public check is offered when the election event allows it. */
 export const isPublicBallotLookupAvailable = (
-    presentation: IElectionEventPresentation | null | undefined,
-    harvestUrl: string | undefined
-): boolean =>
-    getPublicBallotLookupPolicy(presentation) === EPublicBallotLookupPolicy.ENABLED &&
-    !!harvestUrl?.trim()
+    presentation: IElectionEventPresentation | null | undefined
+): boolean => getPublicBallotLookupPolicy(presentation) === EPublicBallotLookupPolicy.ENABLED
 
 export interface BallotTrackerUrlParams {
     origin: string
@@ -33,8 +46,9 @@ export interface BallotTrackerUrlParams {
     electionId: string
     ballotId: string
     isKiosk: boolean
+    /** The voting portal that any device can open, when it has another origin. */
+    votingPortalUrl?: string
     presentation: IElectionEventPresentation | null | undefined
-    harvestUrl: string | undefined
 }
 
 /**
@@ -42,6 +56,9 @@ export interface BallotTrackerUrlParams {
  * code. It is the public locator when the event allows it, with the Ballot ID
  * in the fragment so that it never reaches server logs; otherwise the locator
  * that needs a login.
+ *
+ * Voters open the public locator on their own devices, which a kiosk's address
+ * may refuse, so a kiosk links to the regular portal's when it is configured.
  */
 export const buildBallotTrackerUrl = ({
     origin,
@@ -50,12 +67,13 @@ export const buildBallotTrackerUrl = ({
     electionId,
     ballotId,
     isKiosk,
+    votingPortalUrl,
     presentation,
-    harvestUrl,
 }: BallotTrackerUrlParams): string => {
-    const electionPath = `${origin}/tenant/${tenantId}/event/${eventId}/election/${electionId}`
-    if (isPublicBallotLookupAvailable(presentation, harvestUrl)) {
-        return `${electionPath}/${PUBLIC_BALLOT_LOCATOR_SEGMENT}#${ballotId.toLowerCase()}`
+    const electionPath = `/tenant/${tenantId}/event/${eventId}/election/${electionId}`
+    if (isPublicBallotLookupAvailable(presentation)) {
+        const portal = getKioskAwareUrl(origin, votingPortalUrl, isKiosk).replace(/\/+$/, "")
+        return `${portal}${electionPath}/${PUBLIC_BALLOT_LOCATOR_SEGMENT}#${ballotId.toLowerCase()}`
     }
-    return `${electionPath}/ballot-locator/${ballotId}${isKiosk ? "?kiosk" : ""}`
+    return `${origin}${electionPath}/ballot-locator/${ballotId}${isKiosk ? "?kiosk" : ""}`
 }

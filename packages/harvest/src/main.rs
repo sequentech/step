@@ -58,12 +58,13 @@ async fn rocket() -> _ {
                 routes::api_datafix::replace_pin,
             ],
         )
+        .register(
+            "/api/public",
+            catchers![routes::public_ballot_lookup::public_lookup_crashed],
+        )
         .mount(
             "/api/public",
-            routes![
-                routes::public_ballot_lookup::public_locate_ballot,
-                routes::public_ballot_lookup::public_locate_ballot_preflight,
-            ],
+            routes![routes::public_ballot_lookup::public_locate_ballot],
         )
         .mount(
             "/",
@@ -174,6 +175,9 @@ async fn rocket() -> _ {
                 routes::trustees::export_trustees_route,
                 routes::realm_attributes::get_realm_attributes_route,
                 routes::realm_attributes::update_realm_attributes_route,
+                routes::idp_area_mapping::get_idp_area_mappings_route,
+                routes::idp_area_mapping::export_idp_area_mapping_route,
+                routes::idp_area_mapping::import_idp_area_mapping_route,
                 routes::realm_password_policy::get_realm_password_policy_route,
                 routes::realm_password_policy::update_realm_password_policy_route,
                 routes::voter_information_letter::generate_voter_information_letter,

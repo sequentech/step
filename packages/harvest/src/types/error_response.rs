@@ -52,6 +52,7 @@ pub enum ErrorCode {
     BallotPublicationValidation,
     TallyValidation,
     InvalidVotingChannels,
+    IdpAreaMappingRefused,
     // Add any other needed error codes
 }
 
