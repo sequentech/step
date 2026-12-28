@@ -411,6 +411,24 @@ mod tests {
     }
 
     #[test]
+    fn reenabling_a_voter_is_an_enable() {
+        let enabled = voter_edited(
+            None,
+            TENANT_ID,
+            EVENT_ID,
+            &voter(false, "area-a"),
+            &voter(true, "area-a"),
+        )
+        .unwrap();
+
+        assert_eq!(enabled.action, AdminAction::Enable);
+        let [field] = enabled.changes.as_slice() else {
+            panic!("{:?}", enabled.changes);
+        };
+        assert_eq!(field.path, "enabled");
+    }
+
+    #[test]
     fn disabling_a_voter_is_a_disable_and_an_unchanged_voter_no_change() {
         let disabled = voter_edited(
             None,

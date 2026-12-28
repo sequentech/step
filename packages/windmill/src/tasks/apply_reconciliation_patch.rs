@@ -796,4 +796,128 @@ mod tests {
         assert_eq!(changes[0].new, Some(json!("WARD2")));
         assert!(reconciliation_field_changes(&[]).is_empty());
     }
+
+    #[test]
+    fn reconciliation_changes_record_enabled_and_skip_an_attribute_that_kept_its_value() {
+        let changes = reconciliation_field_changes(&[
+            reconciled_item(SequentReconciliationField::Enabled(false, true)),
+            reconciled_item(SequentReconciliationField::KeycloakUA(
+                HashMap::from([
+                    ("kept".to_string(), "1".to_string()),
+                    ("changed".to_string(), "2".to_string()),
+                ]),
+                HashMap::from([
+                    ("kept".to_string(), "1".to_string()),
+                    ("changed".to_string(), "3".to_string()),
+                ]),
+            )),
+        ]);
+
+        let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+        assert_eq!(paths, ["attributes.changed", "enabled"]);
+        assert_eq!(changes[1].old, Some(json!(false)));
+        assert_eq!(changes[1].new, Some(json!(true)));
+    }
+
+    const TENANT_ID: &str = "7d6f1c2a-5b0e-4e0a-9a43-2f6c1b8d9e10";
+    const EVENT_ID: &str = "00000000-0000-4000-8000-00000000000e";
+
+    fn reconciliation_body() -> ApplyReconciliationPatchBody {
+        ApplyReconciliationPatchBody {
+            tenant_id: TENANT_ID.to_string(),
+            election_event_id: EVENT_ID.to_string(),
+            source: ReconciliationPatchSource::Datafix {
+                county_mun: "county".to_string(),
+            },
+            diff_document_id: "diff-document".to_string(),
+            applied_by_user_id: "admin-id".to_string(),
+            applied_by_username: Some("admin".to_string()),
+        }
+    }
+
+    #[test]
+    fn a_reconciled_voter_is_logged_in_the_event_log_for_the_admin_who_applied_the_file() {
+        let change = voter_reconciled(
+            &reconciliation_body(),
+            "voter",
+            &[reconciled_item(SequentReconciliationField::AreaName(
+                "WARD1".to_string(),
+                "WARD2".to_string(),
+            ))],
+        )
+        .unwrap()
+        .expect("an entry for a voter the file changed");
+
+        assert_eq!(change.action, AdminAction::Update);
+        assert_eq!(change.actor.user_id.as_deref(), Some("admin-id"));
+        assert_eq!(change.actor.username.as_deref(), Some("admin"));
+        assert_eq!(change.target.tenant_id.to_string(), TENANT_ID);
+        assert_eq!(
+            change.target.election_event_id.map(|id| id.to_string()),
+            Some(EVENT_ID.to_string())
+        );
+        assert_eq!(change.object.kind, task_audit::VOTER);
+        assert_eq!(change.object.id, uuid::Uuid::nil().to_string());
+        assert_eq!(change.object.name.as_deref(), Some("voter"));
+        assert_eq!(change.extra, json!({"source": "reconciliation"}));
+        let [area] = change.changes.as_slice() else {
+            panic!("{:?}", change.changes);
+        };
+        assert_eq!(area.path, "area_name");
+    }
+
+    #[test]
+    fn a_reconciled_voter_whose_values_stayed_the_same_has_no_entry() {
+        let entry = voter_reconciled(
+            &reconciliation_body(),
+            "voter",
+            &[
+                reconciled_item(SequentReconciliationField::Enabled(true, true)),
+                reconciled_item(SequentReconciliationField::AreaName(
+                    "WARD1".to_string(),
+                    "WARD1".to_string(),
+                )),
+            ],
+        )
+        .unwrap();
+
+        assert!(entry.is_none());
+    }
+
+    #[test]
+    fn a_reconciled_change_without_a_voter_id_is_an_error() {
+        let item = DiffItem {
+            voter_id: None,
+            ..reconciled_item(SequentReconciliationField::Enabled(false, true))
+        };
+
+        assert!(voter_reconciled(&reconciliation_body(), "voter", &[item]).is_err());
+    }
+
+    #[test]
+    fn bulk_failures_are_counted_with_the_row_failures() {
+        let mut summary = RowFailureSummary::default();
+        assert!(!summary.has_failures());
+
+        summary.record("voter-1".to_string(), "stale snapshot".to_string());
+        summary.extend([("voter-2".to_string(), "duplicate voter".to_string())]);
+
+        assert!(summary.has_failures());
+        assert_eq!(summary.total_count, 2);
+        assert_eq!(
+            summary.details[1],
+            ("voter-2".to_string(), "duplicate voter".to_string())
+        );
+        assert!(!summary.is_truncated());
+    }
+
+    #[test]
+    fn voter_group_tracker_finishes_with_the_last_voter() {
+        let mut tracker = VoterGroupTracker::default();
+        tracker.switch_to("voter-1").unwrap();
+        tracker.switch_to("voter-2").unwrap();
+
+        assert_eq!(tracker.finish(), Some("voter-2".to_string()));
+        assert_eq!(VoterGroupTracker::default().finish(), None);
+    }
 }

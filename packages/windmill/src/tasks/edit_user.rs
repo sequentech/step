@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
-use crate::services::audit_log::AuditActor;
+use crate::services::audit_log::{AdminChange, AuditActor};
 use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::database::get_hasura_pool;
@@ -262,6 +262,19 @@ async fn record_voter_edit(
     before: &User,
     after: &User,
 ) -> anyhow::Result<()> {
+    match voter_edit_entry(body, before, after)? {
+        Some(change) => task_audit::record(change).await,
+        None => Ok(()),
+    }
+}
+
+/// The audit entry of the edit, with the voter's secret attributes redacted
+/// on both sides. `None` when the edit changed nothing.
+fn voter_edit_entry(
+    body: &EditUserTaskBody,
+    before: &User,
+    after: &User,
+) -> anyhow::Result<Option<AdminChange>> {
     let secret_names: HashSet<String> = body.redacted_attribute_names.iter().cloned().collect();
     let (mut before, mut after) = (before.clone(), after.clone());
     redact_user(&mut before, &secret_names);
@@ -273,10 +286,7 @@ async fn record_voter_edit(
         &before,
         &after,
     )?;
-    if change.changes.is_empty() {
-        return Ok(());
-    }
-    task_audit::record(change).await
+    Ok((!change.changes.is_empty()).then_some(change))
 }
 
 /// Applies the requested Keycloak fields and returns the edited voter.
@@ -940,6 +950,76 @@ mod tests {
             authorized_election_ids: None,
             area_id: None,
         }
+    }
+
+    const AUDIT_TENANT_ID: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+    const AUDIT_EVENT_ID: &str = "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43";
+
+    fn audited_body(redacted: &[&str]) -> EditUserTaskBody {
+        EditUserTaskBody {
+            tenant_id: AUDIT_TENANT_ID.to_string(),
+            election_event_id: AUDIT_EVENT_ID.to_string(),
+            audit_actor: Some(AuditActor {
+                user_id: Some("admin-id".to_string()),
+                username: Some("admin".to_string()),
+                role: None,
+            }),
+            redacted_attribute_names: redacted.iter().map(|name| name.to_string()).collect(),
+            ..edit_body(None, HashMap::new())
+        }
+    }
+
+    fn voter_with(attributes: &[(&str, &str)]) -> User {
+        User {
+            id: Some("voter-id".to_string()),
+            username: Some("voter".to_string()),
+            enabled: Some(true),
+            attributes: Some(
+                attributes
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), vec![value.to_string()]))
+                    .collect(),
+            ),
+            ..User::default()
+        }
+    }
+
+    #[test]
+    fn a_voter_edit_entry_names_the_admin_and_never_carries_a_secret_value() {
+        let change = voter_edit_entry(
+            &audited_body(&["id-card"]),
+            &voter_with(&[("area-id", "area-a")]),
+            &voter_with(&[("area-id", "area-b"), ("id-card", "B456")]),
+        )
+        .unwrap()
+        .expect("an entry for an edit that changed the voter");
+
+        assert_eq!(change.actor.user_id.as_deref(), Some("admin-id"));
+        let secret = change
+            .changes
+            .iter()
+            .find(|field| field.path == "attributes.id-card")
+            .expect("the secret attribute is named");
+        assert_eq!(
+            secret.new,
+            Some(serde_json::json!([
+                crate::services::voter_secret_attributes::REDACTED_SECRET_VALUE
+            ]))
+        );
+        assert!(change
+            .changes
+            .iter()
+            .any(|field| field.path == "attributes.area-id"));
+        assert!(!format!("{change:?}").contains("B456"));
+    }
+
+    #[test]
+    fn a_voter_edit_that_changed_nothing_has_no_entry() {
+        let voter = voter_with(&[("area-id", "area-a")]);
+
+        assert!(voter_edit_entry(&audited_body(&[]), &voter, &voter)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
