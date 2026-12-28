@@ -244,6 +244,8 @@ rules. Code that does not follow them yet is tracked in
    be stored after the change, run the steps the change still owes, then fail
    the request or task saying the change was made without its entry. Bulk
    tasks list it with their other failures and go on.
+   A refused vote is the exception: if its entry can't be stored, that is
+   logged and the voter still gets the refusal.
 6. **Exception: secrets.** Showing or writing a secret attribute is logged
    before it happens, and refused if the entry fails.
 
