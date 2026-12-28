@@ -11,6 +11,9 @@
 //! change it records. The log worker builds it and signs it with the election
 //! event's system key; the admin is named in its body.
 
+use crate::services::ceremonies::tally_ceremony::{
+    EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_ID_ANNOTATION,
+};
 use crate::services::electoral_log::ElectoralLogAdminContext;
 use crate::services::electoral_log_outbox::{
     dispatch_log_event, store_log_event, Dispatch, PendingLogEvent,
@@ -214,8 +217,8 @@ pub fn tally_executer(annotations: Option<&Value>) -> Option<ElectoralLogAdminCo
             .map(str::to_string)
     };
     Some(ElectoralLogAdminContext {
-        user_id: text("executer_user_id")?,
-        username: text("executer_username"),
+        user_id: text(EXECUTER_USER_ID_ANNOTATION)?,
+        username: text(EXECUTER_USERNAME_ANNOTATION),
         authorized_election_ids: None,
         area_id: None,
     })
