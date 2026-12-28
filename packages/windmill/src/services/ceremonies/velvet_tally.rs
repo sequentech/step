@@ -971,6 +971,7 @@ pub async fn run_velvet_tally(
 mod tests {
     use super::*;
     use crate::services::weight_batches::weight_batch_offsets;
+    use crate::tasks::execute_tally_session::counted_tally_sheets;
     use sequent_core::ballot::VotingStatusChannel;
     use sequent_core::ballot_codec::multi_ballot::{BallotChoices, ContestChoices};
     use sequent_core::ballot_codec::vec::encode_vec_to_array;
@@ -978,6 +979,7 @@ mod tests {
     use sequent_core::types::ceremonies::CountingAlgType;
     use sequent_core::types::keycloak::{weight_bit_multiplier, VOTE_WEIGHT_BATCHES};
     use sequent_core::types::number_format::NumberFormatPolicy;
+    use sequent_core::types::tally_sheets::TallySheetStatus;
     use std::collections::BTreeMap;
     use velvet::config::{Config, PipeConfig, Stage, Stages};
     use velvet::fixtures::ballot_styles::get_ballot_style_1;
@@ -1535,5 +1537,55 @@ mod tests {
             lines,
             vec!["5".to_string(), MALFORMED_PLAINTEXT_LINE.to_string()]
         );
+    }
+
+    /// The tally writes no sheet of an acclaimed contest, so the electoral log
+    /// must not name one as counted.
+    #[test]
+    fn an_acclaimed_contest_counts_no_tally_sheet() {
+        let Fixture {
+            area,
+            contest,
+            ballot_style,
+            ..
+        } = fixture(ContestEncryptionPolicy::SINGLE_CONTEST);
+        let sheets = [TallySheet {
+            id: "sheet".to_string(),
+            tenant_id: area.tenant_id.clone(),
+            election_event_id: area.election_event_id.clone(),
+            election_id: contest.election_id.clone(),
+            contest_id: contest.id.clone(),
+            area_id: area.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content: None,
+            channel: None,
+            deleted_at: None,
+            created_by_user_id: "creator".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        }];
+        let tallied = |is_acclaimed| {
+            [AreaContestDataType {
+                plaintext_batches: vec![],
+                contest: Contest {
+                    is_acclaimed: Some(is_acclaimed),
+                    ..contest.clone()
+                },
+                ballot_style: ballot_style.clone(),
+                eligible_voters: 0,
+                area: area.clone(),
+                auditable_votes: 0,
+                votes_by_channel: None,
+            }]
+        };
+
+        assert_eq!(counted_tally_sheets(&sheets, &tallied(false)).len(), 1);
+        assert!(counted_tally_sheets(&sheets, &tallied(true)).is_empty());
     }
 }
