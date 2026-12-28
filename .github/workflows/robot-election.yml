@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Schedule Robot election batteries
+
+# Only this file on main owns the cron. The same workflow path on each product
+# branch contains its battery and accepts a nightly workflow_dispatch input.
+on:
+  schedule:
+    - cron: '17 2 * * *'  # release/10.1, UTC
+    - cron: '17 3 * * *'  # OVCS, UTC
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Product branch to run with nightly settings
+        type: choice
+        options: [release/10.1, ovcs]
+        default: release/10.1
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.repository == 'sequentech/step' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the battery on the selected product branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$CRON" in
+            '17 2 * * *') ref=release/10.1 ;;
+            '17 3 * * *') ref=ovcs ;;
+            '') ref=$TARGET ;;
+            *) exit 2 ;;
+          esac
+          case "$ref" in
+            release/10.1|ovcs) ;;
+            *) echo 'Unknown product branch' >&2; exit 2 ;;
+          esac
+          echo "Starting the full election battery on $ref"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/robot-election.yml/dispatches" \
+            -f ref="$ref" -f 'inputs[nightly]=true' -f 'inputs[browser_set]=all'
