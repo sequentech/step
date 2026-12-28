@@ -136,6 +136,42 @@ describe("sanitizePresentationCss", () => {
         expect(out).not.toContain("Other")
     })
 
+    describe.each([
+        ["a line separator", "(a\u2028b)"],
+        ["a paragraph separator", "(a\u2029b)"],
+        ["a bracket that is not closed", "(a[b)"],
+    ])("text with %s", (_name, text) => {
+        it("is dropped as a value", () => {
+            expect(sanitize(`.a { color: red; --x: ${text}; }`)).toBe(".a { color: red; }")
+        })
+
+        it("is dropped as a selector, with its rule", () => {
+            expect(sanitize(`.a:is${text} { color: blue; }.b { color: red; }`)).toBe(
+                ".b { color: red; }"
+            )
+        })
+
+        it("is dropped as a condition, with its at-rule", () => {
+            expect(sanitize(`@media ${text} { .a { color: blue; } }.b { color: red; }`)).toBe(
+                ".b { color: red; }"
+            )
+        })
+    })
+
+    it("drops a value that is a block", () => {
+        expect(sanitize(".a { color: red; --x: {color: blue}; }")).toBe(".a { color: red; }")
+    })
+
+    it("drops rules behind an HTML comment mark", () => {
+        expect(sanitize(".a { color: red; }<!-- .b { color: blue; }--> .c { color: blue; }")).toBe(
+            ".a { color: red; }"
+        )
+    })
+
+    it("leaves nothing of a dropped declaration in front of the next rule", () => {
+        expect(sanitize(':"b" color: blue;.a { color: red; }')).toBe(".a { color: red; }")
+    })
+
     it("keeps custom properties and vendor prefixes", () => {
         const css =
             ".a { --brand-color: red; --Space_2: 4px; --1: 0; -webkit-user-select: none; color: var(--brand-color); }"
