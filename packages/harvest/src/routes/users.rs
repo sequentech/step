@@ -1956,27 +1956,25 @@ pub async fn edit_user(
     // The edit is in Keycloak whatever happens next, so a failed voter-edit
     // entry does not stop the password-change entry: it is reported once that
     // has run.
-    let edit_entry_error = match (
-        input.election_event_id.as_deref(),
-        changes.as_ref(),
-    ) {
-        (Some(election_event_id), Some(changes)) => record_voter_edit(
-            &input.tenant_id,
-            election_event_id,
-            &input.user_id,
-            user.username.as_deref(),
-            &ElectoralLogAdminContext::from_claims(&claims),
-            changes,
-        )
-        .await
-        .err()
-        .map(|error| {
-            format!(
+    let edit_entry_error =
+        match (input.election_event_id.as_deref(), changes.as_ref()) {
+            (Some(election_event_id), Some(changes)) => record_voter_edit(
+                &input.tenant_id,
+                election_event_id,
+                &input.user_id,
+                user.username.as_deref(),
+                &ElectoralLogAdminContext::from_claims(&claims),
+                changes,
+            )
+            .await
+            .err()
+            .map(|error| {
+                format!(
                 "Voter edited, but its electoral-log entry failed: {error:#}"
             )
-        }),
-        _ => None,
-    };
+            }),
+            _ => None,
+        };
 
     if let (Some(election_event_id), Some(_)) =
         (input.election_event_id.as_deref(), input.password.as_ref())
