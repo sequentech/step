@@ -16,7 +16,7 @@ use crate::services::datafix::utils::{
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
     post_voter_password_change, record_log_events, voter_ballots_discard_event, voter_edit_event,
-    ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
+    with_entry_error, ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
     VoterPasswordChangeSource,
 };
 use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
@@ -554,11 +554,16 @@ async fn run_datafix_voter_edit(
 
     edit_keycloak_voter(ctx, client).await?;
 
-    if let Some(admin) = edit_initiator {
-        record_voter_edit(body, current_user.username.as_deref(), admin, &changes)
+    // The edit is in Keycloak whatever happens next, so a failed voter-edit
+    // entry does not stop the password-change entry or the release the edit
+    // owes: it is reported once they have run.
+    let edit_entry_error = match edit_initiator {
+        Some(admin) => record_voter_edit(body, current_user.username.as_deref(), admin, &changes)
             .await
-            .map_err(|err| format!("Voter edited, but its electoral-log entry failed: {err:#}"))?;
-    }
+            .err()
+            .map(|err| format!("Voter edited, but its electoral-log entry failed: {err:#}")),
+        None => None,
+    };
 
     if let Some(admin) = password_change_initiator {
         post_voter_password_change(
@@ -571,10 +576,30 @@ async fn run_datafix_voter_edit(
         )
         .await
         .map_err(|err| {
-            format!("Voter password changed, but its electoral-log entry failed: {err:#}")
+            with_entry_error(
+                format!("Voter password changed, but its electoral-log entry failed: {err:#}"),
+                edit_entry_error.as_deref(),
+            )
         })?;
     }
 
+    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
+        .await
+        .map_err(|err| with_entry_error(err, edit_entry_error.as_deref()))?;
+    edit_entry_error.map_or(Ok(()), Err)
+}
+
+/// The release a Datafix voter edit owes once Keycloak is edited: on a
+/// disable, it discards the voter's ballots, resets the voted channel and
+/// sends `SetNotVoted` when required.
+async fn release_edited_voter(
+    ctx: &DatafixEditCtx<'_>,
+    election_event: ElectionEvent,
+    plan: &VoterReleasePlan,
+    discard_initiator: Option<&ElectoralLogAdminContext>,
+    current_user: &User,
+) -> std::result::Result<(), String> {
+    let body = ctx.body;
     let Some(admin) = discard_initiator else {
         return Ok(());
     };

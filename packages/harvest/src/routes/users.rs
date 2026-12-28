@@ -43,8 +43,8 @@ use windmill::services::datafix::utils::datafix_annotations;
 use windmill::services::election::is_election_event_locked_down;
 use windmill::services::electoral_log::{
     post_voter_password_change, record_log_events, voter_delete_event,
-    voter_edit_event, ElectoralLogAdminContext, VoterChangeSource,
-    VoterChanges, VoterEdit, VoterPasswordChangeSource,
+    voter_edit_event, with_entry_error, ElectoralLogAdminContext,
+    VoterChangeSource, VoterChanges, VoterEdit, VoterPasswordChangeSource,
 };
 use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, VoterSecretAttributeAction,
@@ -1953,10 +1953,14 @@ pub async fn edit_user(
             }
         })?;
 
-    if let (Some(election_event_id), Some(changes)) =
-        (input.election_event_id.as_deref(), changes.as_ref())
-    {
-        record_voter_edit(
+    // The edit is in Keycloak whatever happens next, so a failed voter-edit
+    // entry does not stop the password-change entry: it is reported once that
+    // has run.
+    let edit_entry_error = match (
+        input.election_event_id.as_deref(),
+        changes.as_ref(),
+    ) {
+        (Some(election_event_id), Some(changes)) => record_voter_edit(
             &input.tenant_id,
             election_event_id,
             &input.user_id,
@@ -1965,14 +1969,14 @@ pub async fn edit_user(
             changes,
         )
         .await
-        .map_err(|error| -> EditUserError {
-            (
-                Status::InternalServerError,
-                format!("Voter edited, but its electoral-log entry failed: {error:#}"),
+        .err()
+        .map(|error| {
+            format!(
+                "Voter edited, but its electoral-log entry failed: {error:#}"
             )
-                .into()
-        })?;
-    }
+        }),
+        _ => None,
+    };
 
     if let (Some(election_event_id), Some(_)) =
         (input.election_event_id.as_deref(), input.password.as_ref())
@@ -1998,10 +2002,16 @@ pub async fn edit_user(
         .map_err(|error| -> EditUserError {
             (
                 Status::InternalServerError,
-                format!("Voter password changed, but its electoral-log entry failed: {error:#}"),
+                with_entry_error(
+                    format!("Voter password changed, but its electoral-log entry failed: {error:#}"),
+                    edit_entry_error.as_deref(),
+                ),
             )
                 .into()
         })?;
+    }
+    if let Some(error) = edit_entry_error {
+        return Err((Status::InternalServerError, error).into());
     }
 
     redact_user(&mut user, &secret_names);
