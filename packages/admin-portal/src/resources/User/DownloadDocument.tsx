@@ -33,7 +33,9 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
 }) => {
     const [downloaded, setDownloaded] = React.useState(false)
     const downloadStarted = useRef(false)
-    const [linkReceived, setLinkReceived] = React.useState(false)
+    // The document whose link has arrived: another one asks the server again.
+    const [linkedDocumentId, setLinkedDocumentId] = React.useState<string>()
+    const linkReceived = linkedDocumentId === documentId
     const {globalSettings} = useContext(SettingsContext)
     const [tenantId] = useTenantStore()
 
@@ -70,9 +72,9 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
 
     useEffect(() => {
         if (data?.fetchDocument?.url) {
-            setLinkReceived(true)
+            setLinkedDocumentId(documentId)
         }
-    }, [data?.fetchDocument?.url])
+    }, [data?.fetchDocument?.url, documentId])
 
     let document = documents?.sequent_backend_document?.[0]
 
