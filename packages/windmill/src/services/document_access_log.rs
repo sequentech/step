@@ -168,7 +168,10 @@ mod tests {
         )
         .await?;
         assert_eq!(released, "secret");
-        assert_eq!(outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0), 1);
+        assert_eq!(
+            outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0),
+            1
+        );
 
         outer
             .batch_execute(
@@ -187,7 +190,10 @@ mod tests {
         )
         .await;
         assert!(refused.is_err());
-        assert_eq!(outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0), 1);
+        assert_eq!(
+            outer.query_one(count, &[&tenant]).await?.get::<_, i64>(0),
+            1
+        );
 
         // No election event, no electoral log: nothing to refuse.
         let released = release_recorded(

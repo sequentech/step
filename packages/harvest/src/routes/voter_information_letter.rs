@@ -21,10 +21,10 @@ use uuid::Uuid;
 use windmill::postgres::reports::ReportType;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
-use windmill::services::document_password::save_password;
 use windmill::services::document_access_log::{
     release_recorded, DocumentAccessAction,
 };
+use windmill::services::document_password::save_password;
 use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, ElectoralLogAdminContext,
     VoterSecretAttributeAction, VoterSecretAttributeAudit,
