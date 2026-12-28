@@ -992,29 +992,30 @@ pub async fn edit_user(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
-    if let (Some(election_event_id), Some(changes)) =
-        (input.election_event_id.as_deref(), changes.as_ref())
-    {
-        record_voter_edit(
-            &claims,
-            &input.tenant_id,
-            election_event_id,
-            ElectoralLogUser {
-                user_id: &input.user_id,
-                username: user.username.as_deref(),
-            },
-            changes,
-        )
-        .await
-        .map_err(|error| {
-            (
-                Status::InternalServerError,
-                format!(
-                    "Voter edited, but its electoral-log entry failed: {error:#}"
-                ),
+    // The edit is in Keycloak whatever happens next, so a failed entry does
+    // not stop the Datafix SetNotVoted below: it is reported once that has
+    // run.
+    let entry_error =
+        match (input.election_event_id.as_deref(), changes.as_ref()) {
+            (Some(election_event_id), Some(changes)) => record_voter_edit(
+                &claims,
+                &input.tenant_id,
+                election_event_id,
+                ElectoralLogUser {
+                    user_id: &input.user_id,
+                    username: user.username.as_deref(),
+                },
+                changes,
             )
-        })?;
-    }
+            .await
+            .err()
+            .map(|error| {
+                format!(
+                "Voter edited, but its electoral-log entry failed: {error:#}"
+            )
+            }),
+            _ => None,
+        };
 
     // If the user is disabled via EDIT: send a SetNotVoted request to
     // VoterView, it is a Datafix requirement
@@ -1029,7 +1030,10 @@ pub async fn edit_user(
             .map_err(|e| {
                 (
                     Status::InternalServerError,
-                    format!("Error get_election_event_by_id {e:?}"),
+                    with_entry_error(
+                        format!("Error get_election_event_by_id {e:?}"),
+                        entry_error.as_deref(),
+                    ),
                 )
             })?;
             if is_datafix_election_event(&election_event) {
@@ -1045,7 +1049,19 @@ pub async fn edit_user(
         _ => {}
     }
 
+    if let Some(error) = entry_error {
+        return Err((Status::InternalServerError, error));
+    }
     Ok(Json(user))
+}
+
+/// The error of a step that ran after a voter edit whose electoral-log entry
+/// failed, naming both.
+fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
+    match entry_error {
+        Some(entry_error) => format!("{error}; {entry_error}"),
+        None => error,
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -1498,6 +1514,19 @@ mod tests {
         assert_eq!(
             delete_failure_message("delete of voter-b failed".into(), &[]),
             "delete of voter-b failed"
+        );
+    }
+
+    /// A later step's error keeps the failed entry of the edit before it.
+    #[test]
+    fn a_later_error_also_names_the_failed_entry() {
+        assert_eq!(
+            with_entry_error("lookup failed".into(), Some("entry failed")),
+            "lookup failed; entry failed"
+        );
+        assert_eq!(
+            with_entry_error("lookup failed".into(), None),
+            "lookup failed"
         );
     }
 }
