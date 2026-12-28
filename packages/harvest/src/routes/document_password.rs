@@ -16,7 +16,12 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, instrument};
 use windmill::postgres::document::get_document;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::document_access_log::{
+    store_document_access, DocumentAccessAction,
+};
 use windmill::services::document_password::read_password;
+use windmill::services::electoral_log::ElectoralLogAdminContext;
+use windmill::services::electoral_log_outbox::dispatch_log_event;
 
 #[derive(Debug, Deserialize)]
 pub struct GetDocumentPasswordInput {
@@ -102,6 +107,7 @@ pub async fn get_document_password(
     }
     let annotations = document
         .annotations
+        .clone()
         .map(serde_json::from_value::<DocumentAnnotations>)
         .transpose()
         .map_err(|error| {
@@ -140,10 +146,33 @@ pub async fn get_document_password(
     })?
     .ok_or_else(unavailable)?;
 
+    // The password is not returned unless its entry is stored.
+    let log_event = match document.election_event_id.as_deref() {
+        Some(election_event_id) => Some(
+            store_document_access(
+                &transaction,
+                &tenant_id,
+                election_event_id,
+                &document.id,
+                DocumentAccessAction::PasswordRead,
+                &ElectoralLogAdminContext::from_claims(&claims),
+            )
+            .await
+            .map_err(|error| {
+                error!(document_id = %document.id, "Failed to record the password read: {error:#}");
+                internal_error("Failed to record the electoral-log entry")
+            })?,
+        ),
+        None => None,
+    };
+
     transaction
         .commit()
         .await
         .map_err(|_| internal_error("Failed to finish password retrieval"))?;
+    if let Some(log_event) = log_event {
+        dispatch_log_event(log_event);
+    }
 
     Ok(Json(GetDocumentPasswordOutput {
         password: secret.password,
