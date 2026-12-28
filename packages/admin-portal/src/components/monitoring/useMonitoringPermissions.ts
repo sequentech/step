@@ -28,6 +28,8 @@ export interface MonitoringPermissions {
     view: EMonitoringCapability
     /** Changing dashboards, widgets and themes: also needs event edit and an open event. */
     configure: EMonitoringCapability
+    /** Logging helpdesk issues and changing their status, also on a locked down event. */
+    helpdesk: EMonitoringCapability
 }
 
 const capability = (granted: boolean) =>
@@ -47,5 +49,6 @@ export function useMonitoringPermissions(
                 has(IPermissions.ELECTION_EVENT_WRITE) &&
                 lock === EMonitoringLock.OPEN
         ),
+        helpdesk: capability(view && has(IPermissions.MONITORING_HELPDESK_WRITE)),
     }
 }

@@ -25,7 +25,9 @@ use windmill::services;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::electoral_log::ElectoralLogAdminContext;
-use windmill::services::import::configuration_package::typed_checksum;
+use windmill::services::import::configuration_package::{
+    schedule_rejection, typed_checksum, PackageMember,
+};
 use windmill::services::import::import_election_event::{
     get_document, get_zip_entries,
 };
@@ -382,7 +384,7 @@ pub async fn import_election_event_f(
     let zip_entries_result =
         get_zip_entries(temp_file_path, &document_type).await;
 
-    let (_zip_entries, file_election_event_schema) = match zip_entries_result {
+    let (zip_entries, file_election_event_schema) = match zip_entries_result {
         Ok((zip_entries, _, file_election_event_schema)) => {
             (zip_entries, file_election_event_schema)
         }
@@ -390,6 +392,24 @@ pub async fn import_election_event_f(
             return Ok(refuse(task_execution, Refusal::of_check(&err)).await);
         }
     };
+
+    // Check-only must reject exactly the scoped display settings the worker would.
+    let file_election_event_schema =
+        match services::import::configuration_package::project_parameters(
+            file_election_event_schema,
+            &zip_entries,
+            package.as_ref().map(|verified| {
+                verified.manifest.content.companion_events.as_slice()
+            }),
+            PackageMember::Standalone,
+        ) {
+            Ok(document) => document,
+            Err(error) => {
+                return Ok(
+                    refuse(task_execution, Refusal::of_check(&error)).await
+                )
+            }
+        };
 
     let document_result =
         services::import::import_election_event::get_election_event_schema(
@@ -410,6 +430,24 @@ pub async fn import_election_event_f(
                 );
             }
         };
+
+    // Check-only must not approve an unsigned or malformed scoped schedule
+    // that the worker would refuse, including inline dates alongside the CSVs.
+    if let Err(problem) = PackageMember::Standalone.schedule_member(
+        zip_entries.iter().map(|(name, _)| name.as_str()),
+        package.is_some(),
+        !election_event_schema
+            .scheduled_events
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty(),
+    ) {
+        return Ok(refuse(
+            task_execution,
+            Refusal::of_check(&schedule_rejection(problem)),
+        )
+        .await);
+    }
 
     let id = election_event_schema.election_event.id.clone();
     // What the read warned about without refusing (a different major version,
@@ -505,7 +543,8 @@ mod tests {
             "importer": {"user_id": "someone-else", "username": "someone-else"},
             "privileges": {
                 "group_assignment": "AnyGroup",
-                "permission_labels": "Allowed"
+                "permission_labels": "Allowed",
+                "trustee": "Allowed"
             },
         }))
         .unwrap()
@@ -558,7 +597,8 @@ mod tests {
     fn the_import_privileges_come_from_the_token() {
         use crate::test_claims::Claims;
         use windmill::services::import::import_users::{
-            GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+            GroupAssignmentPolicy, ImportUsersPrivileges,
+            PermissionLabelPolicy, TrusteePolicy,
         };
 
         let mut input = body("tenant");
@@ -574,6 +614,7 @@ mod tests {
                 Permissions::USER_WRITE,
                 Permissions::ROLE_WRITE,
                 Permissions::PERMISSION_LABEL_WRITE,
+                Permissions::TRUSTEE_WRITE,
             ])
             .build();
         stamp_initiators(&mut input, &administrator);
@@ -582,6 +623,7 @@ mod tests {
             ImportUsersPrivileges {
                 group_assignment: GroupAssignmentPolicy::AnyGroup,
                 permission_labels: PermissionLabelPolicy::Allowed,
+                trustee: TrusteePolicy::Allowed,
             }
         );
 

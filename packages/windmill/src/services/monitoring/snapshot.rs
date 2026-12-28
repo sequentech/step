@@ -26,10 +26,13 @@
 
 use super::config_store::get_live_config;
 use super::producers::{
-    poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts, LoginRow, Post,
-    SourceFigures, SourceStatus, VoterRow,
+    final_testing_state, poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts,
+    IssueRow, LoginRow, Post, SourceFigures, SourceStatus, UnlinkedApplication, VoterRow,
 };
-use super::projection::{load_event_places, refresh_voter_projection, FirstVoteSource};
+use super::projection::{
+    event_first_day, load_event_places, refresh_voter_projection, EventPlaces, FirstVoteSource,
+};
+use super::voting_activity::{applies_in_scope, private_vote_activity, unavailable_filters};
 use crate::postgres::monitoring_config::EventRef;
 use crate::services::time_zones::event_time_zone;
 use crate::types::miru_plugin::{MiruServerDocumentStatus, MiruTallySessionData};
@@ -38,13 +41,15 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
 use deadpool_postgres::{Client, Transaction};
 use futures::TryStreamExt;
+use sequent_core::ballot::{LifecycleWindow, LifecycleWindowState, LockedDown};
+use sequent_core::election_config::companion::test_copy_of;
 use sequent_core::monitoring::config::{ConfigKind, Settings};
-use sequent_core::monitoring::payload::ScopePayload;
+use sequent_core::monitoring::payload::{Notice, ScopePayload};
 use sequent_core::monitoring::revision::DashboardMode;
 use sequent_core::monitoring::scope::{election_set_key, ScopeKey};
 use sequent_core::monitoring::sources::{DataSourceId, PendingProducer, PostState};
 use sequent_core::monitoring::voter::dimension_value;
-use sequent_core::types::ceremonies::TallyExecutionStatus;
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -72,7 +77,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("2/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("7/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -92,23 +97,40 @@ pub struct CountedInputs {
     pub day: NaiveDate,
     /// Every column of the event's `monitoring_voter` rows.
     pub voters: String,
+    /// What the pass reads of the applications stored under no voter.
+    #[serde(default)]
+    pub unlinked_applications: String,
     pub elections: String,
     pub areas: String,
     /// Which elections each area votes in.
     pub area_elections: String,
     pub tally_sessions: String,
+    /// The event's lockdown and ballot identity mode.
+    pub event: String,
+    /// Digest of scoped, hourly private vote counts (not of ballots).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voting_activity: Option<CountedVotingActivity>,
     /// Every column of the event's sign-in counters.
     pub logins: String,
+    /// Every column of the event's helpdesk issues.
+    pub helpdesk: String,
     /// The sets of elections still asked for.
     pub sets: String,
     pub counted_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountedVotingActivity {
+    digest: String,
+    time_zone: String,
+    unavailable: Vec<Notice>,
 }
 
 impl CountedInputs {
     /// What moved since `earlier`, the inputs of the shown run; nothing when
     /// counting again would count its figures.
     pub fn moved_since(&self, earlier: &CountedInputs) -> Vec<&'static str> {
-        let fields: [(&'static str, bool); 12] = [
+        let fields: [(&'static str, bool); 16] = [
             ("version", self.version != earlier.version),
             (
                 "settings_revision",
@@ -121,6 +143,10 @@ impl CountedInputs {
             ("settings", self.settings != earlier.settings),
             ("day", self.day != earlier.day),
             ("voters", self.voters != earlier.voters),
+            (
+                "unlinked_applications",
+                self.unlinked_applications != earlier.unlinked_applications,
+            ),
             ("elections", self.elections != earlier.elections),
             ("areas", self.areas != earlier.areas),
             (
@@ -131,7 +157,13 @@ impl CountedInputs {
                 "tally_sessions",
                 self.tally_sessions != earlier.tally_sessions,
             ),
+            ("event", self.event != earlier.event),
+            (
+                "voting_activity",
+                self.voting_activity != earlier.voting_activity,
+            ),
             ("logins", self.logins != earlier.logins),
+            ("helpdesk", self.helpdesk != earlier.helpdesk),
             ("sets", self.sets != earlier.sets),
         ];
         let mut moved: Vec<&'static str> = fields
@@ -255,6 +287,11 @@ pub enum ScopeRead {
     },
     /// Counted, with nothing in the scope: zeros, [`empty_payload`].
     Empty,
+    /// An empty scope with the run's private voting activity settings.
+    EmptyPrivateVotingActivity {
+        time_zone: String,
+        notices: Vec<Notice>,
+    },
     /// The payload as stored: the exact JSON its hash is of.
     Payload {
         sha256_hex: String,
@@ -278,7 +315,8 @@ pub async fn read_scope(
 ) -> Result<ScopeRead> {
     let row = transaction
         .query_opt(
-            "SELECT s.producer_status, s.reason, encode(p.sha256, 'hex') AS sha256, p.payload
+            "SELECT s.producer_status, s.reason, encode(p.sha256, 'hex') AS sha256, p.payload,
+                    (r.counted_inputs -> 'voting_activity') AS private_activity
              FROM sequent_backend.monitoring_snapshot_source s
              JOIN sequent_backend.monitoring_snapshot_run r
                ON r.tenant_id = s.tenant_id AND r.election_event_id = s.election_event_id
@@ -308,6 +346,11 @@ pub async fn read_scope(
     };
     let status: String = row.get("producer_status");
     if status == "NOT_CONNECTED" {
+        if source.spec().producer.counts() {
+            // Counted before this source had a producer: the next pass
+            // counts it.
+            return Ok(ScopeRead::NotCounted);
+        }
         let reason: Option<String> = row.get("reason");
         let reason = reason
             .as_deref()
@@ -319,11 +362,43 @@ pub async fn read_scope(
     let text: Option<String> = row.get("payload");
     Ok(match (sha256, text) {
         (Some(sha256_hex), Some(text)) => ScopeRead::Payload { sha256_hex, text },
+        _ if source == DataSourceId::VotingEnrollmentActivity => {
+            if let Some(activity) = row.get::<_, Option<Value>>("private_activity") {
+                let activity: CountedVotingActivity = serde_json::from_value(activity)?;
+                let scope = ScopeKey::from_canonical(scope_key);
+                let notices = activity
+                    .unavailable
+                    .into_iter()
+                    .filter(|notice| {
+                        scope
+                            .as_ref()
+                            .is_some_and(|scope| applies_in_scope(scope, *notice))
+                    })
+                    .collect();
+                ScopeRead::EmptyPrivateVotingActivity {
+                    time_zone: activity.time_zone,
+                    notices,
+                }
+            } else {
+                ScopeRead::Empty
+            }
+        }
         _ => ScopeRead::Empty,
     })
 }
 
 pub use super::producers::empty_payload;
+
+impl ScopeRead {
+    pub fn empty_scope_payload(&self, source: DataSourceId, settings: &Settings) -> ScopePayload {
+        let mut payload = empty_payload(source, settings);
+        if let Self::EmptyPrivateVotingActivity { time_zone, notices } = self {
+            payload.private_voting_time_zone = Some(time_zone.clone());
+            payload.notices.extend(notices);
+        }
+        payload
+    }
+}
 
 /// The regions, Posts and countries a set of elections can be narrowed to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -770,14 +845,45 @@ fn count_and_store(facts: EventFacts, sets: Vec<ElectionSet>) -> Result<Counted>
     Ok(Counted { figures, sources })
 }
 
+/// The applications stored under no voter (`applicant_id` empty or
+/// `null`, as automatic pending decisions and rejections naming no enrolled
+/// voter are stored) in an area: their id, area, status, rejection reason
+/// and when last updated. Annotations are read as the voter projection's
+/// `LATEST_APPLICATIONS` reads them.
+macro_rules! unlinked_applications {
+    () => {
+        "SELECT id::text AS id, area_id,
+                CASE WHEN status IN ('PENDING', 'ACCEPTED', 'REJECTED') THEN status::text END
+                    AS status,
+                NULLIF(btrim(
+                    CASE
+                        WHEN jsonb_typeof(annotations) = 'object' THEN annotations
+                        WHEN jsonb_typeof(annotations) = 'string' THEN
+                            CASE WHEN pg_input_is_valid(annotations #>> '{}', 'jsonb') THEN
+                                CASE WHEN jsonb_typeof((annotations #>> '{}')::jsonb) = 'object'
+                                     THEN (annotations #>> '{}')::jsonb END
+                            END
+                    END->>'rejection_reason'
+                ), '') AS reason,
+                updated_at
+         FROM sequent_backend.applications
+         WHERE tenant_id = $1 AND election_event_id = $2
+           AND area_id IS NOT NULL
+           AND lower(btrim(applicant_id)) IN ('', 'null')"
+    };
+}
+
 /// Digests of what [`load_facts`] and `load_sets` read, in one statement.
 /// Each hashes the hash of each row, in key order, so no statement builds
 /// a string as large as the rows.
-const INPUT_DIGESTS: &str = "
+const INPUT_DIGESTS: &str = concat!("
     SELECT
         (SELECT md5(COALESCE(string_agg(md5(v::text), '' ORDER BY v.election_id, v.voter_id), ''))
          FROM sequent_backend.monitoring_voter v
          WHERE v.tenant_id = $1 AND v.election_event_id = $2) AS voters,
+        (SELECT md5(COALESCE(string_agg(md5(ROW(u.id, u.area_id, u.status, u.reason,
+                    u.updated_at)::text), '' ORDER BY u.id), ''))
+         FROM (", unlinked_applications!(), ") u) AS unlinked_applications,
         (SELECT md5(COALESCE(string_agg(md5(ROW(e.id, e.presentation, e.external_id,
                     e.annotations, e.status, e.initialization_report_generated)::text), ''
                     ORDER BY e.id), ''))
@@ -799,16 +905,27 @@ const INPUT_DIGESTS: &str = "
         (SELECT md5(COALESCE(string_agg(md5(ROW(t.id, t.election_ids, t.execution_status,
                     t.is_execution_completed, t.annotations)::text), '' ORDER BY t.id), ''))
          FROM sequent_backend.tally_session t
-         WHERE t.tenant_id = $1 AND t.election_event_id = $2) AS tally_sessions,
+         WHERE t.tenant_id = $1 AND t.election_event_id = $2
+           AND COALESCE(t.tally_type, 'ELECTORAL_RESULTS') <> 'INITIALIZATION_REPORT')
+        AS tally_sessions,
+        (SELECT md5(ROW(ee.presentation -> 'locked_down', ee.presentation -> 'ballot_identity')::text)
+         FROM sequent_backend.election_event ee
+         WHERE ee.tenant_id = $1 AND ee.id = $2) AS event,
+        (SELECT ee.presentation ->> 'ballot_identity' = 'pseudonym'
+         FROM sequent_backend.election_event ee
+         WHERE ee.tenant_id = $1 AND ee.id = $2) AS private_activity,
         (SELECT md5(COALESCE(string_agg(md5(l::text), ''
                     ORDER BY l.bucket_start, l.event_type, l.registration, l.area_key), ''))
          FROM sequent_backend.monitoring_login_counter l
          WHERE l.tenant_id = $1 AND l.election_event_id = $2) AS logins,
+        (SELECT md5(COALESCE(string_agg(md5(h::text), '' ORDER BY h.id), ''))
+         FROM sequent_backend.monitoring_helpdesk_issue h
+         WHERE h.tenant_id = $1 AND h.election_event_id = $2) AS helpdesk,
         (SELECT md5(COALESCE(string_agg(md5(ROW(s.election_set_key, s.election_ids)::text), ''
                     ORDER BY s.election_set_key), ''))
          FROM sequent_backend.monitoring_election_set s
          WHERE s.tenant_id = $1 AND s.election_event_id = $2
-           AND s.requested_at > now() - make_interval(secs => $3)) AS sets";
+           AND s.requested_at > now() - make_interval(secs => $3)) AS sets");
 
 /// What the pass counts from, as its transaction sees it.
 async fn counted_inputs(
@@ -819,7 +936,7 @@ async fn counted_inputs(
     settings_revision: i32,
     config_generation: i64,
     now: DateTime<Utc>,
-) -> Result<CountedInputs> {
+) -> Result<(CountedInputs, bool)> {
     let kept = SET_KEPT_FOR.num_seconds() as f64;
     let row = transaction
         .query_one(
@@ -832,21 +949,29 @@ async fn counted_inputs(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(settings, zone.name()))?)
     );
-    Ok(CountedInputs {
-        version: INPUTS_READER.to_string(),
-        settings_revision,
-        config_generation,
-        settings,
-        day: now.date_naive(),
-        voters: row.get("voters"),
-        elections: row.get("elections"),
-        areas: row.get("areas"),
-        area_elections: row.get("area_elections"),
-        tally_sessions: row.get("tally_sessions"),
-        logins: row.get("logins"),
-        sets: row.get("sets"),
-        counted_at: now,
-    })
+    Ok((
+        CountedInputs {
+            version: INPUTS_READER.to_string(),
+            settings_revision,
+            config_generation,
+            settings,
+            day: now.date_naive(),
+            voters: row.get("voters"),
+            unlinked_applications: row.get("unlinked_applications"),
+            elections: row.get("elections"),
+            areas: row.get("areas"),
+            area_elections: row.get("area_elections"),
+            tally_sessions: row.get("tally_sessions"),
+            event: row.get::<_, Option<String>>("event").unwrap_or_default(),
+            voting_activity: None,
+            logins: row.get("logins"),
+            helpdesk: row.get("helpdesk"),
+            sets: row.get("sets"),
+            counted_at: now,
+        },
+        row.get::<_, Option<bool>>("private_activity")
+            .unwrap_or(false),
+    ))
 }
 
 /// What the run at `revision` records it was counted from; `None` when it
@@ -908,7 +1033,7 @@ async fn count(
 
     let now = Utc::now();
     let zone = event_time_zone(transaction, event.tenant_id, event.election_event_id).await?;
-    let inputs = counted_inputs(
+    let (mut inputs, pseudonymous) = counted_inputs(
         transaction,
         event,
         settings,
@@ -918,6 +1043,23 @@ async fn count(
         now,
     )
     .await?;
+    let mut prepared = None;
+    if pseudonymous {
+        let places = load_event_places(transaction, event).await?;
+        let all: Vec<Uuid> = places.elections.keys().copied().collect();
+        let sets = load_complete_sets(transaction, event, &all).await?;
+        let on = event_first_day(transaction, event, zone, now).await?;
+        let activity =
+            private_vote_activity(event, &places, &sets, &settings.scope, zone, on).await?;
+        // A revote or reassessment can change the series without changing
+        // timestamp-free participation or any monitoring-voter row.
+        inputs.voting_activity = Some(CountedVotingActivity {
+            digest: format!("{:x}", Sha256::digest(serde_json::to_vec(&activity)?)),
+            time_zone: zone.name().to_string(),
+            unavailable: unavailable_filters(&settings.scope),
+        });
+        prepared = Some((places, sets, activity));
+    }
     let shown = live_snapshot(transaction, event).await?;
     if let Some(shown) = &shown {
         match recorded_inputs(transaction, event, shown.revision).await? {
@@ -941,16 +1083,17 @@ async fn count(
         }
     }
 
-    let facts = load_facts(transaction, event, settings, zone, inputs.day).await?;
-    let all: Vec<Uuid> = facts.posts.iter().map(|post| post.id).collect();
-    let full_key =
-        election_set_key(all.iter().map(Uuid::to_string)).map_err(|error| anyhow!("{error}"))?;
-    let mut sets = load_sets(transaction, event).await?;
-    if !sets.iter().any(|set| set.key == full_key) {
-        // An election added since the set was recorded.
-        request_election_set(transaction, event, &all).await?;
-        sets = load_sets(transaction, event).await?;
-    }
+    let (places, sets, private_vote_activity) = match prepared {
+        Some((places, sets, activity)) => (places, sets, Some(activity)),
+        None => {
+            let places = load_event_places(transaction, event).await?;
+            let all: Vec<Uuid> = places.elections.keys().copied().collect();
+            let sets = load_complete_sets(transaction, event, &all).await?;
+            (places, sets, None)
+        }
+    };
+    let mut facts = load_facts(transaction, event, settings, zone, inputs.day, places).await?;
+    facts.private_vote_activity = private_vote_activity;
     let counted = tokio::task::spawn_blocking(move || count_and_store(facts, sets))
         .await
         .context("Counting the snapshot panicked")??;
@@ -1184,6 +1327,22 @@ async fn source_rows(
         .collect())
 }
 
+async fn load_complete_sets(
+    transaction: &Transaction<'_>,
+    event: EventRef,
+    all: &[Uuid],
+) -> Result<Vec<ElectionSet>> {
+    let full_key =
+        election_set_key(all.iter().map(Uuid::to_string)).map_err(|error| anyhow!("{error}"))?;
+    let sets = load_sets(transaction, event).await?;
+    if sets.iter().any(|set| set.key == full_key) {
+        return Ok(sets);
+    }
+    // An election may have been added since the full set was recorded.
+    request_election_set(transaction, event, all).await?;
+    load_sets(transaction, event).await
+}
+
 async fn load_sets(transaction: &Transaction<'_>, event: EventRef) -> Result<Vec<ElectionSet>> {
     let kept = SET_KEPT_FOR.num_seconds() as f64;
     Ok(transaction
@@ -1250,11 +1409,12 @@ pub async fn load_facts(
     settings: &Settings,
     zone: Tz,
     today: NaiveDate,
+    places: EventPlaces,
 ) -> Result<EventFacts> {
     let params: [&(dyn tokio_postgres::types::ToSql + Sync); 2] =
         [&event.tenant_id, &event.election_event_id];
     let counting = counting_states(transaction, event).await?;
-    let places = load_event_places(transaction, event).await?;
+    let lockdown = event_lockdown(transaction, event).await?;
     let mapping = &settings.scope.region;
     let region_of = |raw: Option<&String>| dimension_value(mapping, raw.map(String::as_str), today);
 
@@ -1329,7 +1489,7 @@ pub async fn load_facts(
             }
         }
     }
-    let posts = transaction
+    let elections = transaction
         .query(
             "SELECT id, presentation, external_id, annotations, status,
                     COALESCE(initialization_report_generated, false) AS initialized
@@ -1339,12 +1499,29 @@ pub async fn load_facts(
             &params,
         )
         .await
-        .context("Failed to read the event's elections")?
+        .context("Failed to read the event's elections")?;
+    let named: HashMap<String, Uuid> = elections
+        .iter()
+        .flat_map(|row| {
+            let id: Uuid = row.get("id");
+            let external_id: Option<String> = row.get("external_id");
+            [
+                Some(id.to_string()),
+                external_id.map(|text| text.trim().to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(move |name| (name, id))
+        })
+        .collect();
+    let posts = elections
         .iter()
         .map(|row| {
             let id: Uuid = row.get("id");
             let annotations: Option<Value> = row.get("annotations");
             let status: Option<Value> = row.get("status");
+            let test_copy_of = test_copy_of(annotations.as_ref())
+                .map(|original| copied_post(original, &named, id));
             let mut regions = post_regions.remove(&id).unwrap_or_default();
             if let Some(key) = &mapping.election_annotation {
                 let raw = annotations
@@ -1359,7 +1536,12 @@ pub async fn load_facts(
                 name: post_name(row.get("presentation"), row.get("external_id"), id),
                 regions,
                 poll: poll_state(Some(voting_status(status.as_ref())), row.get("initialized")),
+                final_testing: final_testing_state(
+                    final_testing_window(status.as_ref()),
+                    &lockdown,
+                ),
                 counting: counting.get(&id).copied().unwrap_or(PostState::NotTallied),
+                test_copy_of,
             }
         })
         .collect();
@@ -1385,6 +1567,48 @@ pub async fn load_facts(
             }
         })
         .collect();
+    let issues = transaction
+        .query(
+            "SELECT election_id, region, category, status, reported_at
+             FROM sequent_backend.monitoring_helpdesk_issue
+             WHERE tenant_id = $1 AND election_event_id = $2",
+            &params,
+        )
+        .await
+        .context("Failed to read the helpdesk issues")?
+        .iter()
+        .map(|row| {
+            let status: String = row.get("status");
+            Ok(IssueRow {
+                post_id: row.get("election_id"),
+                region: row.get("region"),
+                category: row.get("category"),
+                status: status
+                    .parse()
+                    .with_context(|| format!("Unknown helpdesk issue status {status}"))?,
+                reported_at: row.get("reported_at"),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let unlinked_applications = transaction
+        .query(concat!(unlinked_applications!(), " ORDER BY id"), &params)
+        .await
+        .context("Failed to read the applications stored under no voter")?
+        .iter()
+        .filter_map(|row| {
+            let state: Option<&str> = row.get("status");
+            let enrollment = enrollment(state)?;
+            let decided = enrollment != Enrollment::Pending;
+            let reason: Option<String> = row.get("reason");
+            Some(UnlinkedApplication {
+                id: row.get("id"),
+                area_id: row.get("area_id"),
+                enrollment,
+                reason: reason.filter(|_| enrollment == Enrollment::Rejected),
+                decided_at: decided.then(|| row.get("updated_at")),
+            })
+        })
+        .collect();
     let area_elections = places
         .areas
         .into_iter()
@@ -1395,10 +1619,47 @@ pub async fn load_facts(
         zone,
         posts,
         voters,
+        unlinked_applications,
         area_elections,
         area_regions,
         logins,
+        issues,
+        private_vote_activity: None,
     })
+}
+
+/// The Post an ERT test twin copies, as its `test_copy_of` names it: the
+/// election `named` holds under that text (its external id or its id),
+/// else the twin itself, so its test votes still count at a Post.
+pub fn copied_post(original: &str, named: &HashMap<String, Uuid>, twin: Uuid) -> Uuid {
+    named.get(original).copied().unwrap_or(twin)
+}
+
+/// An election's final testing window, as its status records it.
+pub fn final_testing_window(status: Option<&Value>) -> Option<LifecycleWindowState> {
+    status?
+        .get("lifecycle_windows")?
+        .get(LifecycleWindow::FINAL_TESTING.to_string())?
+        .as_str()?
+        .parse()
+        .ok()
+}
+
+/// Whether the event is locked down (`presentation.locked_down`); a value
+/// that cannot be read is not locked down.
+async fn event_lockdown(transaction: &Transaction<'_>, event: EventRef) -> Result<LockedDown> {
+    let row = transaction
+        .query_opt(
+            "SELECT presentation -> 'locked_down' FROM sequent_backend.election_event
+             WHERE tenant_id = $1 AND id = $2",
+            &[&event.tenant_id, &event.election_event_id],
+        )
+        .await
+        .context("Failed to read the event's lockdown")?;
+    Ok(row
+        .and_then(|row| row.get::<_, Option<Value>>(0))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default())
 }
 
 const TALLY_SESSION_DATA: &str = "miru:tally-session-data";
@@ -1411,17 +1672,25 @@ pub fn is_tallied(execution_status: Option<&str>, is_execution_completed: bool) 
         && is_execution_completed
 }
 
+/// Whether a tally session of this type counts results. An initialization
+/// report tallies no votes, so it never makes its elections tallied. A
+/// session with no type counts results, as the column's default has it.
+pub fn counts_results(tally_type: Option<&str>) -> bool {
+    tally_type != Some(TallyType::INITIALIZATION_REPORT.to_string().as_str())
+}
+
 /// Where each election stands in counting and transmission: tallied once a
-/// tally session of it succeeded; transmitted once every package of it was
-/// received by as many servers as its threshold asks; failed while one
-/// was refused and not yet received enough.
+/// tally session of it that counts results succeeded; transmitted once
+/// every package of it was received by as many servers as its threshold
+/// asks; failed while one was refused and not yet received enough.
 async fn counting_states(
     transaction: &Transaction<'_>,
     event: EventRef,
 ) -> Result<HashMap<Uuid, PostState>> {
     let rows = transaction
         .query(
-            "SELECT election_ids, execution_status, is_execution_completed, annotations
+            "SELECT election_ids, execution_status, is_execution_completed, annotations,
+                    tally_type
              FROM sequent_backend.tally_session
              WHERE tenant_id = $1 AND election_event_id = $2",
             &[&event.tenant_id, &event.election_event_id],
@@ -1434,6 +1703,12 @@ async fn counting_states(
         let elections: Option<Vec<Uuid>> = row.get("election_ids");
         let status: Option<String> = row.get("execution_status");
         let completed: Option<bool> = row.get("is_execution_completed");
+        let tally_type: Option<String> = row.get("tally_type");
+        // An initialization report counts no votes: its elections are not
+        // tallied by it, and the input digest leaves it out too.
+        if !counts_results(tally_type.as_deref()) {
+            continue;
+        }
         // As a recount has it: a session that succeeded and completed. A
         // cancelled one is CANCELLED, and what it transmitted is not read.
         if !is_tallied(status.as_deref(), completed.unwrap_or(false)) {
@@ -1601,8 +1876,15 @@ pub async fn prune_snapshots(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_tallied, CountedInputs, RECOUNT_EVERY};
+    use super::{
+        copied_post, counts_results, final_testing_window, is_tallied, CountedInputs,
+        CountedVotingActivity, RECOUNT_EVERY,
+    };
     use chrono::{Duration, NaiveDate, TimeZone, Utc};
+    use sequent_core::ballot::LifecycleWindowState;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use uuid::Uuid;
 
     fn inputs() -> CountedInputs {
         CountedInputs {
@@ -1612,11 +1894,15 @@ mod tests {
             settings: "s".to_string(),
             day: NaiveDate::from_ymd_opt(2026, 9, 30).unwrap(),
             voters: "v".to_string(),
+            unlinked_applications: "u".to_string(),
             elections: "e".to_string(),
             areas: "a".to_string(),
             area_elections: "ae".to_string(),
             tally_sessions: "t".to_string(),
+            event: "ev".to_string(),
+            voting_activity: None,
             logins: "l".to_string(),
+            helpdesk: "h".to_string(),
             sets: "x".to_string(),
             counted_at: Utc.with_ymd_and_hms(2026, 9, 30, 12, 0, 0).unwrap(),
         }
@@ -1631,6 +1917,23 @@ mod tests {
         later.logins = "l2".to_string();
         later.day = later.day.succ_opt().unwrap();
         assert_eq!(later.moved_since(&earlier), vec!["day", "logins"]);
+        let mut locked = inputs();
+        locked.event = "ev2".to_string();
+        assert_eq!(locked.moved_since(&earlier), vec!["event"], "a lockdown");
+        let mut private = inputs();
+        private.voting_activity = Some(CountedVotingActivity {
+            digest: "different hourly figures".into(),
+            time_zone: "Asia/Manila".into(),
+            unavailable: Vec::new(),
+        });
+        assert_eq!(private.moved_since(&earlier), vec!["voting_activity"]);
+        let mut reported = inputs();
+        reported.helpdesk = "h2".to_string();
+        assert_eq!(
+            reported.moved_since(&earlier),
+            vec!["helpdesk"],
+            "a helpdesk issue"
+        );
 
         let mut old = inputs();
         old.counted_at += RECOUNT_EVERY;
@@ -1645,11 +1948,62 @@ mod tests {
     }
 
     #[test]
+    fn the_final_testing_window_is_read_from_the_status() {
+        let status = |windows: serde_json::Value| json!({"lifecycle_windows": windows});
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "CLOSED"})))),
+            Some(LifecycleWindowState::CLOSED)
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "OPEN"})))),
+            Some(LifecycleWindowState::OPEN)
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"TEST_VOTING": "CLOSED"})))),
+            None,
+            "another window"
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "DONE"})))),
+            None
+        );
+        assert_eq!(final_testing_window(Some(&json!({}))), None);
+        assert_eq!(final_testing_window(None), None);
+    }
+
+    #[test]
+    fn a_test_twin_counts_at_the_post_it_copies() {
+        let official = Uuid::from_u128(1);
+        let twin = Uuid::from_u128(2);
+        let named: HashMap<String, Uuid> = [
+            ("BKK".to_string(), official),
+            (official.to_string(), official),
+            ("BKK:test".to_string(), twin),
+            (twin.to_string(), twin),
+        ]
+        .into();
+        assert_eq!(copied_post("BKK", &named, twin), official);
+        assert_eq!(copied_post(&official.to_string(), &named, twin), official);
+        assert_eq!(
+            copied_post("MNL", &named, twin),
+            twin,
+            "an election not in the event"
+        );
+    }
+
+    #[test]
     fn a_session_tallied_its_elections_once_it_succeeded_and_completed() {
         assert!(is_tallied(Some("SUCCESS"), true));
         assert!(!is_tallied(Some("SUCCESS"), false), "still finishing");
         assert!(!is_tallied(Some("CANCELLED"), true), "cancelled");
         assert!(!is_tallied(Some("IN_PROGRESS"), true));
         assert!(!is_tallied(None, true));
+    }
+
+    #[test]
+    fn an_initialization_report_does_not_tally_its_elections() {
+        assert!(!counts_results(Some("INITIALIZATION_REPORT")));
+        assert!(counts_results(Some("ELECTORAL_RESULTS")));
+        assert!(counts_results(None), "no type counts results");
     }
 }

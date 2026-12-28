@@ -15,12 +15,15 @@
 # Action handlers use {{HARVEST_DOMAIN}} resolved by the engine from env
 # (set HARVEST_DOMAIN=harvest:8400 on the pod — no sed at apply time).
 #
-# Pin matches gitops hasura engine version.
-ARG HASURA_VERSION=v2.33.1
-# Digest of hasura/graphql-engine:v2.33.1.cli-migrations-v3, so the base cannot
+# Pin matches gitops hasura engine version. v2.51.9 is Ubuntu 24.04 with
+# ca-certificates 20260816ubuntu0.24.04.2, which no longer trusts the roots
+# behind the compromised eMudhra intermediates
+# (https://github.com/sequentech/meta/issues/14445).
+ARG HASURA_VERSION=v2.51.9
+# Digest of hasura/graphql-engine:v2.51.9.cli-migrations-v3, so the base cannot
 # change under a tag that upstream rebuilds. This is the multi-arch index digest,
 # so amd64 and arm64 both still resolve. Update it together with HASURA_VERSION.
-ARG HASURA_DIGEST=sha256:02577c5e456726cbe1888e377d21c464979ed888636047adf3aae678d9ab70e6
+ARG HASURA_DIGEST=sha256:8395a8809893eee44771f8bfa74b1387061fe14594313afd25c3dcce53c0d47c
 FROM hasura/graphql-engine:${HASURA_VERSION}.cli-migrations-v3@${HASURA_DIGEST}
 
 # Upstream image includes user/group hasura (UID/GID 1001). Prefer non-root

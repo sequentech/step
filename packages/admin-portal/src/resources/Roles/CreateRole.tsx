@@ -14,7 +14,10 @@ import {CREATE_ROLE} from "@/queries/CreateRole"
 import {DataGrid, GridColDef, GridRenderCellParams, GridToolbar} from "@mui/x-data-grid"
 import {IPermissions} from "@/types/keycloak"
 import {getEnumValues} from "./EditRole"
+import {permissionQuickFilter} from "./permissionQuickFilter"
 //import {CreateRoleMutationVariables} from "@/gql/graphql"
+
+const validPermissions = getEnumValues(IPermissions)
 
 interface CreateRoleProps {
     close?: () => void
@@ -38,7 +41,6 @@ export const CreateRole: React.FC<CreateRoleProps> = ({close, permissions}) => {
     const [createRole] = useMutation(CREATE_ROLE) //<CreateRoleMutationVariables>(CREATE_ROLE)
     const notify = useNotify()
     const refresh = useRefresh()
-    let validPermissions = getEnumValues(IPermissions)
 
     const onSubmit: SubmitHandler<any> = async () => {
         console.log("creating role")
@@ -94,7 +96,7 @@ export const CreateRole: React.FC<CreateRoleProps> = ({close, permissions}) => {
                             t(`usersAndRolesScreen.permissions.${permission.name}`),
                     }
                 })
-        }, [rolePermissions])
+        }, [permissions, rolePermissions, t])
 
     const editRolePermission = (props: GridRenderCellParams<any, boolean>) => async () => {
         const exsitPermmistion = rolePermissions.find((p) => p === props.row.name)
@@ -109,6 +111,7 @@ export const CreateRole: React.FC<CreateRoleProps> = ({close, permissions}) => {
     const columns: GridColDef[] = [
         {
             field: "displayName",
+            getApplyQuickFilterFn: permissionQuickFilter,
             headerName: "Permission",
             width: 350,
             editable: false,

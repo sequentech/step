@@ -49,6 +49,30 @@ enum VotingStatusUpdateSource {
     Scheduled,
 }
 
+/// Whether an event-wide change is made, or only worked out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EventChange {
+    Apply,
+    /// Reads what the change would do, without locking or writing.
+    Plan,
+}
+
+/// What a manual event-wide change would do now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventStatusPlan {
+    /// Each channel of the event it changes, with its status before.
+    pub from: Vec<(VotingStatusChannel, VotingStatus)>,
+    /// The Posts whose status it changes, by id, with their names.
+    pub posts: BTreeMap<String, String>,
+}
+
+impl EventStatusPlan {
+    /// Whether the change would change nothing.
+    pub fn is_empty(&self) -> bool {
+        self.from.is_empty()
+    }
+}
+
 /// A Post an event-wide change left as it was, and why: `reason` is the
 /// refusal's code (e.g. `ballot-box-seal-policy`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -144,7 +168,7 @@ pub async fn update_event_voting_status(
     new_status: &VotingStatus,
     channels: &Option<Vec<VotingStatusChannel>>,
 ) -> Result<(ElectionEvent, Vec<SkippedElection>)> {
-    let (election_event, skipped) = update_event_voting_status_impl(
+    let (election_event, skipped, _) = update_event_voting_status_impl(
         hasura_transaction,
         tenant_id,
         user_id,
@@ -155,6 +179,7 @@ pub async fn update_event_voting_status(
         VotingStatusUpdateSource::Manual,
         &HashSet::new(),
         None,
+        EventChange::Apply,
     )
     .await?;
     let skipped = skipped
@@ -166,6 +191,34 @@ pub async fn update_event_voting_status(
         })
         .collect();
     Ok((election_event, skipped))
+}
+
+/// What a manual event-wide change to `new_status` would change now, read
+/// without locking or writing anything. A signed change plans again under
+/// the status locks before it runs.
+#[instrument(err)]
+pub async fn plan_event_voting_status(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    new_status: &VotingStatus,
+    channels: &Option<Vec<VotingStatusChannel>>,
+) -> Result<EventStatusPlan> {
+    Ok(update_event_voting_status_impl(
+        hasura_transaction,
+        tenant_id,
+        None,
+        None,
+        election_event_id,
+        new_status,
+        channels,
+        VotingStatusUpdateSource::Manual,
+        &HashSet::new(),
+        None,
+        EventChange::Plan,
+    )
+    .await?
+    .2)
 }
 
 #[instrument(err)]
@@ -192,6 +245,7 @@ pub async fn update_scheduled_event_voting_status(
         VotingStatusUpdateSource::Scheduled,
         own_rows,
         None,
+        EventChange::Apply,
     )
     .await?
     .0)
@@ -222,6 +276,7 @@ pub async fn update_scheduled_event_voting_status_for(
         VotingStatusUpdateSource::Scheduled,
         own_rows,
         only,
+        EventChange::Apply,
     )
     .await?
     .1)
@@ -241,7 +296,12 @@ async fn update_event_voting_status_impl(
     own_rows: &HashSet<String>,
     // Posts an event-wide opening still waits for (I, §9); all when `None`.
     only: Option<&HashSet<String>>,
-) -> Result<(ElectionEvent, BTreeMap<String, (String, TransitionRefusal)>)> {
+    change: EventChange,
+) -> Result<(
+    ElectionEvent,
+    BTreeMap<String, (String, TransitionRefusal)>,
+    EventStatusPlan,
+)> {
     // Read before the status locks, as the route reads the opening rule.
     let closing = match event_ids(tenant_id, election_event_id) {
         Some((tenant, event))
@@ -260,7 +320,9 @@ async fn update_event_voting_status_impl(
     };
     // Read-modify-write of the event's and every Post's status: lock them
     // (the event row and the election rows) before reading.
-    lock_status_rows(hasura_transaction, tenant_id, election_event_id, None).await?;
+    if change == EventChange::Apply {
+        lock_status_rows(hasura_transaction, tenant_id, election_event_id, None).await?;
+    }
     let election_event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id)
         .await
         .with_context(|| "Error obtaining election event")?;
@@ -332,7 +394,7 @@ async fn update_event_voting_status_impl(
 
     if election_event.is_archived {
         info!("Election event is archived, skipping");
-        return Ok((election_event, BTreeMap::new()));
+        return Ok((election_event, BTreeMap::new(), EventStatusPlan::default()));
     }
 
     // Posts that can't open yet with respect to their initialization at the
@@ -459,6 +521,8 @@ async fn update_event_voting_status_impl(
     let mut left_unpublished: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
 
     let mut logged_changes = 0_usize;
+    let mut planned_from: Vec<(VotingStatusChannel, VotingStatus)> = vec![];
+    let statuses_before = elections_status.clone();
     for channel in channels {
         if source == VotingStatusUpdateSource::Scheduled {
             let elections_ids = apply_scheduled_event_channel(
@@ -566,6 +630,7 @@ async fn update_event_voting_status_impl(
 
         status.close_early_voting_if_online_status_change(channel, new_status.clone());
         status.set_status_by_channel(channel, new_status.clone());
+        planned_from.push((channel, current_voting_status.clone()));
 
         let mut elections_ids: Vec<String> = Vec::new();
         let mut kept: Vec<String> = vec![];
@@ -647,8 +712,7 @@ async fn update_event_voting_status_impl(
                             continue;
                         }
                     }
-                    status.close_early_voting_if_online_status_change(channel, new_status.clone());
-                    status.set_status_by_channel(channel, new_status.clone());
+                    apply_event_status_to_election(status, channel, new_status);
                 }
                 elections_ids.push(election.id.clone());
             }
@@ -707,6 +771,32 @@ async fn update_event_voting_status_impl(
         }
     }
 
+    // A Post already at the new status is on the board's list, not on the
+    // plan's: the change leaves it as it was.
+    let changed = |election_id: &String, channel: VotingStatusChannel| {
+        statuses_before
+            .get(election_id)
+            .map(|status| status.status_by_channel(channel))
+            != elections_status
+                .get(election_id)
+                .map(|status| status.status_by_channel(channel))
+    };
+    let plan = EventStatusPlan {
+        from: planned_from,
+        posts: elections
+            .iter()
+            .filter(|election| {
+                board_posts.iter().any(|(channel, ids)| {
+                    ids.contains(&election.id) && changed(&election.id, *channel)
+                })
+            })
+            .map(|election| (election.id.clone(), post_display_name(election, &language)))
+            .collect(),
+    };
+    if change == EventChange::Plan {
+        return Ok((election_event, skipped, plan));
+    }
+
     if matches!(*new_status, VotingStatus::OPEN | VotingStatus::CLOSED) && !board_posts.is_empty() {
         finish_cast_vote_key_for_status_change(
             hasura_transaction,
@@ -748,6 +838,13 @@ async fn update_event_voting_status_impl(
     }
 
     for (channel, elections_ids) in board_posts {
+        // An event-wide close also logs each Post it closed, as a close of
+        // one Post does ("Voting closed (election)").
+        let closed_posts = if *new_status == VotingStatus::CLOSED {
+            posts_closed_in_channel(&statuses_before, &elections_status, &elections_ids, channel)
+        } else {
+            vec![]
+        };
         update_board_on_status_change(
             hasura_transaction,
             &tenant_id,
@@ -762,6 +859,20 @@ async fn update_event_voting_status_impl(
         )
         .await
         .with_context(|| "Error updating electoral board on status change")?;
+        for election_id in closed_posts {
+            post_election_status_change(
+                hasura_transaction,
+                tenant_id,
+                user_id,
+                username,
+                &election_event.id,
+                &election_id,
+                election_event.bulletin_board_reference.clone(),
+                &VotingStatus::CLOSED,
+                channel,
+            )
+            .await?;
+        }
         logged_changes += 1;
     }
 
@@ -769,7 +880,31 @@ async fn update_event_voting_status_impl(
         queue_voting_checkpoint(&tenant_id, election_event_id, reason).await;
     }
 
-    Ok((election_event, skipped))
+    Ok((election_event, skipped, plan))
+}
+
+/// The Posts among `election_ids` that this change closed in `channel`: not
+/// closed there before, closed after. A Post that stays never-opened, or
+/// was already closed, isn't one.
+pub fn posts_closed_in_channel(
+    before: &HashMap<String, ElectionStatus>,
+    after: &HashMap<String, ElectionStatus>,
+    election_ids: &[String],
+    channel: VotingStatusChannel,
+) -> Vec<String> {
+    election_ids
+        .iter()
+        .filter(|election_id| {
+            let was = before
+                .get(*election_id)
+                .map(|status| status.status_by_channel(channel));
+            let is = after
+                .get(*election_id)
+                .map(|status| status.status_by_channel(channel));
+            is == Some(VotingStatus::CLOSED) && was != Some(VotingStatus::CLOSED)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Writes an event-wide voting status change, past its checks and logs:
@@ -1159,23 +1294,17 @@ impl TransitionRefusal {
     }
 }
 
-/// The election annotation naming the election an ERT test twin copies.
-pub const TEST_COPY_OF_ANNOTATION: &str = "test_copy_of";
-
 /// Whether `election` is an ERT test twin, by its machine-readable
 /// annotation; never by its name.
 pub fn is_test_copy(election: &sequent_core::types::hasura::core::Election) -> bool {
     is_test_copy_annotations(election.annotations.as_ref())
 }
 
-/// Whether an election's `annotations` mark it an ERT test twin: a
-/// `test_copy_of` text that is not blank. The one reading of the marker,
-/// for the package's elections and the tenant's stored rows alike.
+/// Whether an election's `annotations` mark it an ERT test twin, for the
+/// package's elections and the tenant's stored rows alike: sequent-core's
+/// one reading of the marker.
 pub fn is_test_copy_annotations(annotations: Option<&Value>) -> bool {
-    annotations
-        .and_then(|annotations| annotations.get(TEST_COPY_OF_ANNOTATION))
-        .and_then(Value::as_str)
-        .is_some_and(|original| !original.trim().is_empty())
+    sequent_core::election_config::companion::is_test_election(annotations)
 }
 
 /// Whether opening `election` is refused because it is a test twin and the
@@ -1684,6 +1813,26 @@ fn apply_scheduled_event_channel(
     Ok(changed)
 }
 
+/// Applies an event-wide OPEN or CLOSED to one election. An election already
+/// in that status is left as it is, so closing the event doesn't move the
+/// `last_stopped_at` of an election closed by hand earlier: the cast check
+/// reads that time to decide whether the grace period applies.
+fn apply_event_status_to_election(
+    status: &mut ElectionStatus,
+    channel: VotingStatusChannel,
+    new_status: &VotingStatus,
+) {
+    // Early voting closes with any event-wide online open or close, even for
+    // an election whose online channel is already in the new status.
+    if status.status_by_channel(VotingStatusChannel::EARLY_VOTING) != VotingStatus::CLOSED {
+        status.close_early_voting_if_online_status_change(channel, new_status.clone());
+    }
+    if status.status_by_channel(channel) == *new_status {
+        return;
+    }
+    status.set_status_by_channel(channel, new_status.clone());
+}
+
 #[cfg(test)]
 fn apply_scheduled_channel(
     status: &mut ElectionStatus,
@@ -1757,6 +1906,62 @@ mod scheduled_channel_tests {
             channel,
             &new_status,
         )
+    }
+
+    /// An event-wide close (scheduled or manual) logs "Voting closed
+    /// (election)" for the Posts it closed only: not one that never opened,
+    /// nor one already closed (meta#15874). A manual close lists every Post
+    /// it covers, so the list given may hold unchanged ones too.
+    #[test]
+    fn a_scheduled_close_logs_only_the_posts_it_closed() {
+        let online = VotingStatusChannel::ONLINE;
+        for seal_policy in [
+            BallotBoxSealPolicy::SEAL_AT_CLOSE,
+            BallotBoxSealPolicy::DO_NOT_SEAL,
+        ] {
+            let mut open = ElectionStatus::default();
+            ran(&mut open, online, VotingStatus::OPEN);
+            let mut paused = ElectionStatus::default();
+            ran(&mut paused, online, VotingStatus::PAUSED);
+            let mut closed = ElectionStatus::default();
+            ran(&mut closed, online, VotingStatus::CLOSED);
+            let mut before: HashMap<String, ElectionStatus> = HashMap::new();
+            before.insert("open".into(), open);
+            before.insert("paused".into(), paused);
+            before.insert("never-opened".into(), ElectionStatus::default());
+            before.insert("closed".into(), closed);
+            let configured: HashMap<String, VotingChannels> = before
+                .keys()
+                .map(|id| (id.clone(), enabled(true, false, false)))
+                .collect();
+
+            let mut after = before.clone();
+            let mut event = ElectionEventStatus::default();
+            event.set_status_by_channel(online, VotingStatus::OPEN);
+            let changed = apply_scheduled_event_channel(
+                &mut event,
+                &mut after,
+                &configured,
+                online,
+                &VotingStatus::CLOSED,
+                seal_policy,
+            )
+            .unwrap();
+
+            let mut logged = posts_closed_in_channel(&before, &after, &changed, online);
+            logged.sort();
+            assert_eq!(logged, vec!["open".to_string(), "paused".to_string()]);
+            assert_eq!(
+                after["never-opened"].status_by_channel(online),
+                VotingStatus::NOT_STARTED
+            );
+            // Even when listed, a Post that was closed already or stays
+            // never-opened gets no entry.
+            let everyone: Vec<String> = before.keys().cloned().collect();
+            let mut logged = posts_closed_in_channel(&before, &after, &everyone, online);
+            logged.sort();
+            assert_eq!(logged, vec!["open".to_string(), "paused".to_string()]);
+        }
     }
 
     #[test]
@@ -2635,5 +2840,90 @@ mod published_ballots_tests {
             TransitionRefusal::NoPublishedBallots.code(),
             "no-published-ballots"
         );
+    }
+}
+
+#[cfg(test)]
+mod event_status_tests {
+    use super::*;
+    use chrono::{Duration, Utc};
+
+    #[test]
+    fn event_close_keeps_the_stop_time_of_an_election_closed_by_hand() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::CLOSED,
+            ..Default::default()
+        };
+        status.voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert_eq!(status.voting_period_dates.last_stopped_at, Some(stopped));
+    }
+
+    #[test]
+    fn event_online_close_closes_early_voting_of_an_election_closed_by_hand() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::CLOSED,
+            early_voting_status: VotingStatus::OPEN,
+            ..Default::default()
+        };
+        status.voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.early_voting_status, VotingStatus::CLOSED);
+        assert_eq!(status.voting_period_dates.last_stopped_at, Some(stopped));
+    }
+
+    #[test]
+    fn event_online_close_keeps_the_stop_time_of_closed_early_voting() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::OPEN,
+            early_voting_status: VotingStatus::CLOSED,
+            ..Default::default()
+        };
+        status.early_voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert_eq!(
+            status.early_voting_period_dates.last_stopped_at,
+            Some(stopped)
+        );
+    }
+
+    #[test]
+    fn event_close_still_closes_open_elections() {
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::OPEN,
+            ..Default::default()
+        };
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert!(status.voting_period_dates.last_stopped_at.is_some());
     }
 }

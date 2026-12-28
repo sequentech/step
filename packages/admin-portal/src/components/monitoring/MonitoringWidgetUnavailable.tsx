@@ -16,10 +16,11 @@ import {
 } from "./types"
 import {MonitoringDataTable} from "./MonitoringDataTable"
 import {MonitoringKpi} from "./MonitoringKpi"
+import {reasonText} from "./lib/notices"
 
 export interface MonitoringWidgetUnavailableProps {
     state: MonitoringUnavailableState
-    /** A NOT_CONNECTED producer, as the server names it. */
+    /** A NOT_CONNECTED producer, as the server names it; an unknown one is read as words. */
     reason?: string | null
     /** Why an INVALID definition cannot be shown. */
     problem?: string
@@ -98,12 +99,12 @@ export function MonitoringWidgetUnavailable({
         state === EWidgetRenderState.SCOPE_PENDING && reason === EPendingReason.SETTINGS_PENDING
             ? SETTINGS_PENDING_WORDS
             : WORDS[state]
-    const reasonText = reason ? t(`monitoring.reasons.${reason}`, {defaultValue: reason}) : ""
+    const reasonWords = reason ? reasonText(t, reason) : ""
     const errors = diagnostics.map((diagnostic) => diagnostic.message)
     return (
         <Stack spacing={1} role="status" sx={{py: 2}}>
             <Typography variant="subtitle1" component="p">
-                {t(words.title, {reason: reasonText || t("monitoring.unavailable.unknownReason")})}
+                {t(words.title, {reason: reasonWords || t("monitoring.unavailable.unknownReason")})}
             </Typography>
             <Typography variant="body2" color="text.secondary">
                 {t(words.help)}

@@ -2718,6 +2718,8 @@ const frenchTranslation: TranslationType = {
                 "admin-dashboard-view": "Vue du Tableau de Bord d'Administration",
                 "monitoring-view": "Voir les Tableaux de Bord de Suivi",
                 "monitoring-configure": "Configurer les Tableaux de Bord de Suivi",
+                "monitoring-helpdesk-write":
+                    "Enregistrer les incidents d'assistance et modifier leur statut",
                 "election-event-signatures-tab": "Onglet Signatures de l'Événement Électoral",
                 "signing-rules-read": "Signatures : voir les actions protégées",
                 "signing-rules-write": "Signatures : modifier les actions protégées",
@@ -3071,6 +3073,10 @@ const frenchTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refusé",
+                    skipped: "Aucun changement",
+                    mixed: "Résultats mixtes",
+                    unknownOutcome: "Tentative (résultat inconnu)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3617,6 +3623,10 @@ const frenchTranslation: TranslationType = {
                     "Impossible de créer la cérémonie de clés : une ou plusieurs étiquettes d’autorisations sont manquantes.",
                 errorAllElectionsPermissionLabels:
                     "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
+                errorTrusteeRunnerNotRegistered:
+                    "Aucune cérémonie de clés n’a été créée : l’exécuteur HSM d’un ou de plusieurs dépositaires sélectionnés n’a pas encore enregistré ses clés actuelles (par exemple, après une réinitialisation du tenant). Les exécuteurs se réenregistrent d’eux-mêmes en quelques minutes : patientez, puis créez à nouveau la cérémonie de clés.",
+                errorTenantResetting:
+                    "Aucune cérémonie de clés n’a été créée : ce tenant est en cours de réinitialisation. Attendez la fin de la réinitialisation, puis créez à nouveau la cérémonie de clés.",
                 automaticCeremonyToggle: "Cérémonie automatique",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4317,6 +4327,12 @@ const frenchTranslation: TranslationType = {
                 election:
                     "Pour commencer le vote, il faut une publication de cette élection : publiez-la d'abord.",
             },
+            initializeNeedsKeysCeremony: "Lancez d'abord la cérémonie des clés de cette élection.",
+            postPaused: {
+                column: "Statut",
+                post: "En pause",
+                event: "En pause au niveau de l'événement",
+            },
             sealRefusals: {
                 startAgain:
                     "Le vote ne peut pas reprendre : avec Sceller à la clôture, un vote clôturé reste clos et ses urnes sont scellées.",
@@ -4406,6 +4422,14 @@ const frenchTranslation: TranslationType = {
                     "Le total des votes invalides ({{totalInvalid}}) doit être égal aux votes invalides implicites ({{implicitInvalid}}) plus les votes invalides explicites ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Le total des votes ({{totalVotes}}) doit être égal au total des votes valides ({{totalValidVotes}}) plus le total des votes invalides ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ce décompte ({{count}}) dépasse ce qu'un dépouillement peut contenir ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Les votes des candidats totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Les votes invalides implicites et explicites totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalVotesOutOfRange:
+                    "Le total des votes valides plus le total des votes invalides donne {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorithme de dépouillement de ce scrutin ({{countingAlgorithm}}) n'est pas reconnu, le nombre autorisé de votes de candidats ne peut donc pas être déterminé. Vérifiez la configuration du scrutin.",
                 blankBallotsInconsistent:
@@ -5261,6 +5285,7 @@ const frenchTranslation: TranslationType = {
                 notUpdated: "Pas encore compté",
                 refresh: "toutes les {{seconds}} s",
                 export: "Exporter",
+                helpdesk: "Incidents d'assistance",
                 editDashboard: "Modifier le tableau de bord",
                 preset: "Préréglage de tableaux de bord",
                 reload: "Chercher de nouveaux chiffres",
@@ -5306,17 +5331,19 @@ const frenchTranslation: TranslationType = {
                 helpdesk: "Assistance",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION:
-                    "les élections de test ne peuvent pas encore être signalées",
                 CREDENTIAL_ISSUED_EVENT: "l'émission des identifiants n'est pas encore enregistrée",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "les tests finaux et le verrouillage ne sont pas encore enregistrés",
                 ATTACK_DETECTION_FEED: "aucun flux de détection d'attaques n'est connecté",
                 HELPDESK_INTEGRATION: "aucun système d'assistance n'est connecté",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Les tentatives avec des noms d'utilisateur non enregistrés n'appartiennent à aucun poste ; elles ne sont donc comptées que pour l'ensemble de l'événement.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Ces chiffres excluent les tentatives avec des noms d'utilisateur non enregistrés ; elles sont comptées pour l'ensemble de l'événement.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5325,6 +5352,14 @@ const frenchTranslation: TranslationType = {
                     "Dessiné avec les derniers réglages ; les chiffres sont comptés avec eux au prochain passage.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Dessiné avec les réglages actuels : ceux avec lesquels les chiffres ont été comptés ne sont plus conservés.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Chiffres provisoires : les détections sont comptées à partir des événements de connexion selon les règles propres à Step jusqu'à ce qu'un flux de détection d'attaques soit connecté.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Chiffres provisoires : incidents enregistrés dans Step jusqu'à ce qu'un système d'assistance soit connecté.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Chiffres provisoires : les détections sont comptées à partir des événements de connexion selon les règles propres à Step jusqu'à ce que le flux de détection d'attaques de {{owner}} soit connecté.",
             },
             unavailable: {
                 notConnected: "Non connecté · {{reason}}",
@@ -5427,6 +5462,56 @@ const frenchTranslation: TranslationType = {
                         "{{widget}} n'a plus le choix « {{selector}} ». Rechargez le tableau de bord et exportez à nouveau.",
                     unknownOption:
                         "La valeur choisie pour « {{selector}} » dans {{widget}} n'est plus proposée. Choisissez-la à nouveau et exportez.",
+                },
+            },
+            helpdesk: {
+                title: "Incidents d'assistance",
+                close: "Fermer",
+                saved: "Enregistré. Les chiffres du tableau de bord suivront au prochain comptage, d'ici {{seconds}} secondes.",
+                timeZone: "Les heures sont en {{timeZone}}.",
+                invalid: "Certaines valeurs de l'incident ne sont pas acceptées.",
+                log: {
+                    title: "Enregistrer un incident",
+                    post: "Poste",
+                    region: "Région",
+                    none: "Non précisé",
+                    category: "Catégorie",
+                    categoryHelp: "Obligatoire, {{max}} caractères au maximum.",
+                    reference: "Référence",
+                    referenceHelp:
+                        "La référence de l'incident dans un système d'assistance, s'il en a une.",
+                    status: "Statut",
+                    submit: "Enregistrer l'incident",
+                },
+                list: {
+                    title: "Incidents",
+                    filter: "Afficher",
+                    ALL: "Tous",
+                    PENDING: "En attente",
+                    RESOLVED: "Résolus",
+                    empty: "Aucun incident à afficher.",
+                    loading: "Chargement des incidents",
+                    failed: "Les incidents n'ont pas pu être chargés.",
+                },
+                columns: {
+                    reference: "Référence",
+                    post: "Poste",
+                    region: "Région",
+                    category: "Catégorie",
+                    status: "Statut",
+                    reported: "Signalé",
+                    resolved: "Résolu",
+                    actions: "Actions",
+                },
+                status: {
+                    OPEN: "Ouvert",
+                    IN_PROGRESS: "En cours",
+                    RESOLVED: "Résolu",
+                },
+                actions: {
+                    markInProgress: "Marquer en cours",
+                    markResolved: "Marquer comme résolu",
+                    reopen: "Rouvrir",
                 },
             },
             editor: {
@@ -5885,7 +5970,7 @@ const frenchTranslation: TranslationType = {
                     object: "ouverture du vote",
                     appliesTo: "Chaque $t(signing.terms.post)",
                     description:
-                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post).",
+                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post) ; lancée pour tout l'événement électoral, elle ouvre l'événement et les $t(signing.terms.posts) que liste sa demande.",
                 },
                 "close-voting": {
                     label: "Clôturer le vote",
@@ -6454,6 +6539,7 @@ const frenchTranslation: TranslationType = {
                 voter_id: "Compte électeur",
                 initiation_id: "Demande de vérification",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Zone de l’électeur",
                 requester_id: "Compte de l’agent demandeur",
                 secret_attributes: "Noms des attributs protégés",
@@ -6540,6 +6626,7 @@ const frenchTranslation: TranslationType = {
                 sendTo: "Envoyer à {{count}} destinations",
                 awaiting: "{{item}} : en attente de signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6633,6 +6720,8 @@ const frenchTranslation: TranslationType = {
                     "La planification s'exécute dans le fuseau horaire principal de l'événement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ne fait pas partie des fuseaux horaires configurés de l'événement. Choisissez-en un.",
+                pastVotingTime:
+                    "Cette heure est passée ou dans moins de {{minutes}} minutes, et l'ouverture ou la clôture du vote nécessite des signatures : le planificateur pourrait ne pas l'exécuter à temps. S'il ne s'exécute pas, utilisez l'action signée {{action}}.",
             },
             schedule: {
                 allElections: "Toutes les élections",

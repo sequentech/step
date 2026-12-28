@@ -29,6 +29,11 @@ pub trait UserTaskLedger: Sync {
         executed_by: &str,
         annotations: Value,
     ) -> impl Future<Output = anyhow::Result<TasksExecution>> + Send;
+    fn fail_import_if_in_progress(
+        &self,
+        task: &TasksExecution,
+        message: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
     fn fail(
         &self,
         task: &TasksExecution,

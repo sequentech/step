@@ -82,7 +82,7 @@ jest.mock("./PublishList", () => {
     }
 })
 jest.mock("./usePublishPermissions", () => ({
-    usePublishPermissions: () => ({canPublishStopVoting: true}),
+    usePublishPermissions: () => ({canPublishStopVoting: true, canPublishStartVoting: true}),
 }))
 jest.mock("@/hooks/useZonedFormat", () => ({
     useEventPresentation: () => ({ballot_box_seal_policy: "do-not-seal"}),
@@ -191,6 +191,16 @@ const stopOnlineVoting = async () => {
     await act(async () => fireEvent.click(screen.getByRole("button", {name: "Confirm"})))
 }
 
+const startButton = () =>
+    screen.getByRole("button", {name: "publish.action.startVotingPeriod"}) as HTMLButtonElement
+
+const startOnlineVoting = async () => {
+    await waitFor(() => expect(startButton().disabled).toBe(false), {timeout: 5000})
+    fireEvent.click(startButton())
+    fireEvent.click(within(screen.getByRole("menu")).getByText("publish.action.startOnlineVoting"))
+    await act(async () => fireEvent.click(screen.getByRole("button", {name: "Confirm"})))
+}
+
 // Long enough that only an explicit refresh can show the change within a test.
 const NO_POLL_MS = 600_000
 
@@ -259,5 +269,56 @@ describe("the Publish tab after Stop", () => {
         // onChange never fires here.
         server.election = "CLOSED"
         await waitFor(() => expect(stopButton().disabled).toBe(true), {timeout: 2000})
+    })
+})
+
+describe("the Publish tab's event Start", () => {
+    it("opens one signing request for the event and changes nothing yet", async () => {
+        server = {election: "PAUSED", event: "PAUSED"}
+        mockUpdateEvent.mockResolvedValue({
+            data: {
+                update_event_voting_status: {
+                    election_event_id: "event",
+                    skipped_elections: [],
+                    signing_request: {id: "request"},
+                },
+            },
+        })
+        showTab(EPublishType.Event, NO_POLL_MS)
+        await startOnlineVoting()
+
+        expect(mockUpdateEvent).toHaveBeenCalledTimes(1)
+        expect(mockUpdateEvent).toHaveBeenCalledWith({
+            variables: {
+                electionEventId: "event",
+                votingStatus: "OPEN",
+                votingChannel: ["ONLINE"],
+            },
+        })
+        expect(mockOpenSigning).toHaveBeenCalledTimes(1)
+        expect(mockOpenSigning.mock.calls[0][0]).toEqual(
+            expect.objectContaining({signing_request: {id: "request"}})
+        )
+        // Waiting for signatures: voting hasn't started, so Start stays available.
+        await waitFor(() => expect(startButton().disabled).toBe(false))
+        expect(screen.queryByRole("progressbar")).toBeNull()
+    })
+
+    it("starts the event's voting at once when it needs no signatures", async () => {
+        server = {election: "PAUSED", event: "PAUSED"}
+        mockUpdateEvent.mockImplementation(async () => {
+            server.event = "OPEN"
+            return {
+                data: {
+                    update_event_voting_status: {election_event_id: "event", skipped_elections: []},
+                },
+            }
+        })
+        showTab(EPublishType.Event, NO_POLL_MS)
+        await startOnlineVoting()
+
+        expect(mockUpdateEvent).toHaveBeenCalledTimes(1)
+        expect(mockOpenSigning).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(startButton().disabled).toBe(true))
     })
 })

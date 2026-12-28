@@ -162,7 +162,10 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             CHANNEL_CHOICE_POLICY,
             "Channel Choice Policy",
             "OTP_CHANNELS asks the voter how to get the verification code, among the channels"
-                + " the voter's Post offers for codes (realm attribute sequent.messaging).",
+                + " the voter's Post offers for codes (realm attribute sequent.messaging)."
+                + " OTP_CHANNELS_AND_AUTHENTICATOR_APP also offers an authenticator app, where the"
+                + " Post offers Email: the code confirms the email address, and the app is set up"
+                + " before the lookup-and-update-user step sends the application.",
             ProviderConfigProperty.LIST_TYPE,
             EnrollmentChannels.ChannelChoicePolicy.NONE.name());
     channelChoicePolicy.setOptions(
@@ -496,6 +499,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       errors.addAll(
           EnrollmentChannels.validate(
               offeredChannels(context, configMap, formData),
+              formChannelChoice(configMap).secondFactors(),
               formData,
               PHONE_NUMBER,
               EnrollmentChannels.consentVersion(context.getRealm())));
@@ -868,7 +872,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     EnrollmentChannels.ChannelChoicePolicy channelChoice = formChannelChoice(configMap);
     Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice);
 
-    if (channelChoice == EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (channelChoice.asksForChannel()) {
       EnrollmentChannels.recordConsent(
           context.getAuthenticationSession(),
           context.getHttpRequest().getDecodedFormParameters(),
@@ -888,20 +892,18 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   }
 
   /**
-   * Whether the submitted form asks for a channel: OTP_CHANNELS only when configured so and not in
-   * LOGIN mode (which never shows the choice). Otherwise the form's channel fields are ignored
-   * (R7-09).
+   * The channel choice the submitted form asks for: the configured one, except in LOGIN mode (which
+   * never shows the choice). Without one, the form's channel fields are ignored (R7-09).
    */
   static EnrollmentChannels.ChannelChoicePolicy formChannelChoice(Map<String, String> configMap) {
-    return asksForChannel(configMap) && !FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
-        ? EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        : EnrollmentChannels.ChannelChoicePolicy.NONE;
+    return FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
+        ? EnrollmentChannels.ChannelChoicePolicy.NONE
+        : EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY));
   }
 
   static boolean asksForChannel(Map<String, String> configMap) {
-    return EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        .name()
-        .equals(configMap.get(CHANNEL_CHOICE_POLICY));
+    return EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY))
+        .asksForChannel();
   }
 
   /** The channels the voter's Post offers, once the form names the Post's election. */
@@ -925,6 +927,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     RealmModel realm = context.getRealm();
     List<MessageChannel> offered = offeredChannels(context, configMap, formData);
     form.setAttribute("messagingChannels", VoterChannels.names(offered));
+    form.setAttribute(
+        "messagingSecondFactors",
+        formChannelChoice(configMap).secondFactors().stream().map(Enum::name).toList());
     // Each Post's channels, so the page shows the selected Post's and refreshes them when the Post
     // changes; the server checks the submitted Post again.
     String postAttribute = configMap.get(POST_ELECTION_ATTRIBUTE);

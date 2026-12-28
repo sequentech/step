@@ -121,8 +121,7 @@ public final class ConsentPlacement {
         && DeferredRegistrationUserCreation.FormMode.REGISTRATION
             .getValue()
             .equals(configMap.get(DeferredRegistrationUserCreation.FORM_MODE))
-        && DeferredRegistrationUserCreation.formChannelChoice(configMap)
-            == EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
+        && DeferredRegistrationUserCreation.formChannelChoice(configMap).asksForChannel()
         && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo());
   }
 

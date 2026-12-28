@@ -355,7 +355,6 @@ export function ReadinessDialog({
         return () => {
             current = false
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [event.id, testedId, attempt])
     // A late answer about an event no longer chosen is never read.
     const forTested = answer && answer.testedId === testedId ? answer : null

@@ -1593,7 +1593,8 @@ async fn get_publication_elections_returns_the_elections_listed_by_the_publicati
         "UPDATE sequent_backend.election
          SET presentation = '{\"sort_order\": 1}', description = 'Listed',
              spoil_ballot_option = true, is_consolidated_ballot_encoding = false,
-             labels = '{\"l\": 1}', annotations = '{\"a\": 1}', eml = 'not exported'
+             labels = '{\"l\": 1}', annotations = '{\"a\": 1}', eml = 'not exported',
+             external_id = 'listed-post'
          WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3",
         &[&a.tenant, &a.event, &listed],
     )
@@ -1623,6 +1624,7 @@ async fn get_publication_elections_returns_the_elections_listed_by_the_publicati
             "created_at",
             "description",
             "election_event_id",
+            "external_id",
             "id",
             "is_consolidated_ballot_encoding",
             "labels",
@@ -1641,6 +1643,7 @@ async fn get_publication_elections_returns_the_elections_listed_by_the_publicati
     assert_eq!(election["is_consolidated_ballot_encoding"], json!(false));
     assert_eq!(election["labels"], json!({"l": 1}));
     assert_eq!(election["annotations"], json!({"a": 1}));
+    assert_eq!(election["external_id"], json!("listed-post"));
     tx.rollback().await.unwrap();
 }
 

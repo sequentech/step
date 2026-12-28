@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::tasks_execution::{
-    insert_tasks_execution, update_export_task_execution_status_if_in_progress,
-    update_task_execution_status,
+    insert_tasks_execution, update_task_execution_status,
+    update_task_execution_status_if_in_progress,
 };
 use crate::services::export::integration_secrets::IntegrationSecretsExport;
 use crate::services::serialize_tasks_logs::*;
@@ -561,12 +561,12 @@ pub async fn update_export_complete(
     let annotations = serde_json::to_value(TaskAnnotations {
         document_id: Some(document_id),
     })?;
-    let updated = update_export_task_execution_status_if_in_progress(
+    let updated = update_task_execution_status_if_in_progress(
         &task.tenant_id,
         &task.id,
         TasksExecutionStatus::SUCCESS,
         Some(new_logs),
-        annotations,
+        Some(annotations),
     )
     .await
     .context("Failed to update export task execution record")?;
@@ -671,12 +671,12 @@ pub async fn update_export_fail(
     ))?;
     let annotations = serde_json::to_value(TaskAnnotations { document_id: None })?;
 
-    update_export_task_execution_status_if_in_progress(
+    update_task_execution_status_if_in_progress(
         &task.tenant_id,
         &task.id,
         TasksExecutionStatus::FAILED,
         Some(new_logs),
-        annotations,
+        Some(annotations),
     )
     .await
     .context("Failed to update export task execution record with failure status")?;
@@ -705,4 +705,19 @@ pub async fn update_fail_preserving_annotations(
     )
     .await
     .context("Failed to update task execution record with failure status")
+}
+
+/// Record a dispatch failure without replacing a worker's terminal result
+/// or attaching export-specific metadata to an import task.
+pub async fn update_import_dispatch_fail(task: &TasksExecution, message: &str) -> Result<bool> {
+    let logs = serde_json::to_value(append_general_log(&task.logs, &format!("Error: {message}")))?;
+    update_task_execution_status_if_in_progress(
+        &task.tenant_id,
+        &task.id,
+        TasksExecutionStatus::FAILED,
+        Some(logs),
+        None,
+    )
+    .await
+    .context("Failed to record import dispatch failure")
 }

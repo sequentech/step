@@ -50,6 +50,8 @@ mod tests {
                 ("cast vote seal key pin (manual or verified): event-scope admission held before signing and through append", "ScopeAdmission::admit(&scope)")),
             (("windmill/src/services/ceremonies/sealed_box_ballots.rs", "deliver_once"),
                 ("tally's sealed-box records: admitted before signing (post_verified / post_rejected)", "ScopeAdmission::admit")),
+            (("windmill/src/tasks/edit_user.rs", "reject_and_record"),
+                ("a disabled voter's ballot discard: admitted in discard_voter_ballots before the discard and signing; refused = nothing discarded or signed", "ScopeAdmission::admit")),
             (("windmill/src/tasks/electoral_log.rs", "store_batch_leased"),
                 ("the batch task (drainer): under its scopes' leases, stores waiting entries in first-wait order", "take_leases")),
         ])

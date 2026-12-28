@@ -146,6 +146,33 @@ fn a_database_write_failure_rolls_back_the_partial_results_event() {
     );
 }
 
+#[test]
+fn a_count_beyond_the_results_database_rolls_back_the_results_event() {
+    let input = tempdir().unwrap();
+    let output = tempdir().unwrap();
+    // The census fits u64 but not the database's i64 column.
+    let election = ElectionReportDataComputed {
+        census: u64::MAX,
+        ..election()
+    };
+
+    let error = populate_results_tables(input.path(), output.path(), vec![election], &config())
+        .expect_err("a census beyond i64 must fail the export");
+    assert!(error.to_string().contains("census"), "{error}");
+
+    // The results event is written before the election row, so only a
+    // rollback keeps it out of the database.
+    let database = Connection::open(output.path().join(DATABASE_FILENAME)).unwrap();
+    let event_tables: i64 = database
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'results_event'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(event_tables, 0, "the failed export must commit nothing");
+}
+
 #[tokio::test]
 async fn decoded_ballots_preserve_bytes_and_replace_only_the_matching_area() {
     let directory = tempdir().unwrap();

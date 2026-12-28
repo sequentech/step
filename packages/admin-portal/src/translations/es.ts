@@ -3151,6 +3151,7 @@ const spanishTranslation: TranslationType = {
                 "admin-dashboard-view": "Vista del Panel de Administración",
                 "monitoring-view": "Ver Paneles de Monitorización",
                 "monitoring-configure": "Configurar Paneles de Monitorización",
+                "monitoring-helpdesk-write": "Registrar incidencias de soporte y cambiar su estado",
                 "election-event-signatures-tab": "Pestaña Firmas del Evento Electoral",
                 "signing-rules-read": "Firmas: ver acciones protegidas",
                 "signing-rules-write": "Firmas: editar acciones protegidas",
@@ -3501,6 +3502,10 @@ const spanishTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rechazado",
+                    skipped: "Sin cambios",
+                    mixed: "Resultados mixtos",
+                    unknownOutcome: "Intentado (resultado desconocido)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -4038,6 +4043,10 @@ const spanishTranslation: TranslationType = {
                     "No se puede crear la ceremonia de claves: falta una o más etiquetas de permisos.",
                 errorAllElectionsPermissionLabels:
                     "Elige una elección: los usuarios con etiquetas de permisos no pueden crear una ceremonia de claves para todas las elecciones.",
+                errorTrusteeRunnerNotRegistered:
+                    "No se creó la ceremonia de claves: el ejecutor HSM de uno o más de los custodios seleccionados aún no ha registrado sus claves actuales (por ejemplo, tras un reinicio del tenant). Los ejecutores se registran de nuevo por sí solos en pocos minutos: espera y vuelve a crear la ceremonia de claves.",
+                errorTenantResetting:
+                    "No se creó la ceremonia de claves: este tenant se está reiniciando. Espera a que termine el reinicio y vuelve a crear la ceremonia de claves.",
                 automaticCeremonyToggle: "Ceremonia automática",
                 trusteeSelection: {
                     selectedCount: "Autoridades seleccionadas: {{selected}} de {{total}}",
@@ -4749,6 +4758,12 @@ const spanishTranslation: TranslationType = {
                 election:
                     "Para comenzar la votación hace falta una publicación de esta elección: publíquela primero.",
             },
+            initializeNeedsKeysCeremony: "Ejecute primero la ceremonia de claves de esta elección.",
+            postPaused: {
+                column: "Estado",
+                post: "En pausa",
+                event: "En pausa a nivel del evento",
+            },
             sealRefusals: {
                 startAgain:
                     "La votación no puede volver a empezar: con Sellar al cierre, la votación que se ha cerrado sigue cerrada y sus urnas están selladas.",
@@ -4838,6 +4853,14 @@ const spanishTranslation: TranslationType = {
                     "El total de votos inválidos ({{totalInvalid}}) debe ser igual a los votos inválidos implícitos ({{implicitInvalid}}) más los votos inválidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de votos ({{totalVotes}}) debe ser igual al total de votos válidos ({{totalValidVotes}}) más el total de votos inválidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este recuento ({{count}}) es mayor de lo que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Los votos de los candidatos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Los votos inválidos implícitos más los explícitos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de votos válidos más el total de votos inválidos suma {{count}}, más de lo que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "El algoritmo de recuento de esta pregunta ({{countingAlgorithm}}) no se reconoce, por lo que no se puede determinar el número permitido de votos de candidatos. Revise la configuración de la pregunta.",
                 blankBallotsInconsistent:
@@ -5682,6 +5705,7 @@ const spanishTranslation: TranslationType = {
                 notUpdated: "Aún sin recuento",
                 refresh: "cada {{seconds}} s",
                 export: "Exportar",
+                helpdesk: "Incidencias de soporte",
                 editDashboard: "Editar panel",
                 preset: "Preajuste de paneles",
                 reload: "Buscar cifras nuevas",
@@ -5727,16 +5751,17 @@ const spanishTranslation: TranslationType = {
                 helpdesk: "Soporte",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "aún no se pueden marcar las elecciones de prueba",
                 CREDENTIAL_ISSUED_EVENT: "aún no se registra la emisión de credenciales",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "aún no se registran las pruebas finales y el bloqueo",
                 ATTACK_DETECTION_FEED: "no hay ninguna fuente de detección de ataques conectada",
                 HELPDESK_INTEGRATION: "no hay ningún sistema de soporte conectado",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Los intentos con nombres de usuario no registrados no pertenecen a ningún puesto, por lo que solo se cuentan para todo el evento.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "La actividad de voto no está disponible con el filtro de país: el país del censo no consta en las papeletas privadas. Quita el filtro de país para ver el gráfico.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "La actividad de voto no está disponible con el filtro de región: la región configurada proviene del censo, no de las papeletas privadas. Quita el filtro de región para ver el gráfico.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Estas cifras no incluyen los intentos con nombres de usuario no registrados; se cuentan para todo el evento.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5745,6 +5770,14 @@ const spanishTranslation: TranslationType = {
                     "Dibujado con la configuración más reciente; las cifras se cuentan con ella en la próxima pasada.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Dibujado con la configuración actual: la configuración con la que se contaron las cifras ya no se conserva.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionales: las detecciones se cuentan a partir de los eventos de inicio de sesión con las reglas propias de Step hasta que se conecte una fuente de detección de ataques.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Cifras provisionales: incidencias registradas en Step hasta que se conecte un sistema de soporte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionales: las detecciones se cuentan a partir de los eventos de inicio de sesión con las reglas propias de Step hasta que se conecte la fuente de detección de ataques de {{owner}}.",
             },
             unavailable: {
                 notConnected: "No conectado · {{reason}}",
@@ -5847,6 +5880,56 @@ const spanishTranslation: TranslationType = {
                         "{{widget}} ya no tiene la opción «{{selector}}». Recargue el panel y vuelva a exportar.",
                     unknownOption:
                         "El valor elegido para «{{selector}}» en {{widget}} ya no se ofrece. Elíjalo de nuevo y exporte.",
+                },
+            },
+            helpdesk: {
+                title: "Incidencias de soporte",
+                close: "Cerrar",
+                saved: "Guardado. Las cifras del panel se actualizan en el siguiente recuento, en un máximo de {{seconds}} segundos.",
+                timeZone: "Las horas están en {{timeZone}}.",
+                invalid: "Algunos valores de la incidencia no se aceptan.",
+                log: {
+                    title: "Registrar incidencia",
+                    post: "Puesto",
+                    region: "Región",
+                    none: "Sin especificar",
+                    category: "Categoría",
+                    categoryHelp: "Obligatoria, como máximo {{max}} caracteres.",
+                    reference: "Referencia",
+                    referenceHelp:
+                        "La referencia de la incidencia en un sistema de soporte, si la tiene.",
+                    status: "Estado",
+                    submit: "Registrar incidencia",
+                },
+                list: {
+                    title: "Incidencias",
+                    filter: "Mostrar",
+                    ALL: "Todas",
+                    PENDING: "Pendientes",
+                    RESOLVED: "Resueltas",
+                    empty: "No hay incidencias que mostrar.",
+                    loading: "Cargando incidencias",
+                    failed: "No se pudieron cargar las incidencias.",
+                },
+                columns: {
+                    reference: "Referencia",
+                    post: "Puesto",
+                    region: "Región",
+                    category: "Categoría",
+                    status: "Estado",
+                    reported: "Notificada",
+                    resolved: "Resuelta",
+                    actions: "Acciones",
+                },
+                status: {
+                    OPEN: "Abierta",
+                    IN_PROGRESS: "En curso",
+                    RESOLVED: "Resuelta",
+                },
+                actions: {
+                    markInProgress: "Marcar en curso",
+                    markResolved: "Marcar como resuelta",
+                    reopen: "Reabrir",
                 },
             },
             editor: {
@@ -6359,7 +6442,7 @@ const spanishTranslation: TranslationType = {
                     object: "apertura de la votación",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "Se inicia en Publicar con Comenzar votación. Abre la votación en el $t(signing.terms.post).",
+                        "Se inicia en Publicar con Comenzar votación. Abre la votación en el $t(signing.terms.post); iniciada para todo el evento electoral, abre el evento y los $t(signing.terms.posts) que lista su solicitud.",
                 },
                 "close-voting": {
                     label: "Cerrar la votación",
@@ -6925,6 +7008,7 @@ const spanishTranslation: TranslationType = {
                 voter_id: "Cuenta del votante",
                 initiation_id: "Solicitud de verificación",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Área del votante",
                 requester_id: "Cuenta del personal solicitante",
                 secret_attributes: "Nombres de los atributos protegidos",
@@ -7011,6 +7095,7 @@ const spanishTranslation: TranslationType = {
                 sendTo: "Enviar a {{count}} destinos",
                 awaiting: "{{item}}: esperando firmas",
                 awaitingProgress: "{{item}}: esperando firmas ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: la firma falló. Abre la solicitud para ver por qué",
                 downloadSignedItem: "Descargar PDF firmado de {{item}}",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -7102,6 +7187,8 @@ const spanishTranslation: TranslationType = {
                     "La programación se ejecuta en la zona horaria principal del evento, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} no es una de las zonas horarias configuradas del evento. Elige una de ellas.",
+                pastVotingTime:
+                    "Esta hora ya pasó o falta menos de {{minutes}} minutos, y abrir o cerrar la votación necesita firmas, así que el planificador podría no ejecutarlo a tiempo. Si no se ejecuta, usa la acción firmada {{action}}.",
             },
             schedule: {
                 allElections: "Todas las elecciones",

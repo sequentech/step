@@ -2707,6 +2707,7 @@ const catalanTranslation: TranslationType = {
                 "admin-dashboard-view": "Vista del Tauler d'Administració",
                 "monitoring-view": "Veure Taulers de Monitoratge",
                 "monitoring-configure": "Configurar Taulers de Monitoratge",
+                "monitoring-helpdesk-write": "Registrar incidències de suport i canviar-ne l'estat",
                 "election-event-signatures-tab": "Pestanya Signatures de l'Esdeveniment Electoral",
                 "signing-rules-read": "Signatures: veure accions protegides",
                 "signing-rules-write": "Signatures: editar accions protegides",
@@ -3065,6 +3066,10 @@ const catalanTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rebutjat",
+                    skipped: "Sense canvis",
+                    mixed: "Resultats diversos",
+                    unknownOutcome: "Intentat (resultat desconegut)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3601,6 +3606,10 @@ const catalanTranslation: TranslationType = {
                     "No es pot crear la cerimònia de claus: falta almenys una etiqueta de permís.",
                 errorAllElectionsPermissionLabels:
                     "Tria una elecció: els usuaris amb etiquetes de permís no poden crear una cerimònia de claus per a totes les eleccions.",
+                errorTrusteeRunnerNotRegistered:
+                    "No s'ha creat la cerimònia de claus: l'executor HSM d'un o més dels custodis seleccionats encara no ha registrat les seves claus actuals (per exemple, després d'un reinici del tenant). Els executors es tornen a registrar sols en pocs minuts: espera i torna a crear la cerimònia de claus.",
+                errorTenantResetting:
+                    "No s'ha creat la cerimònia de claus: aquest tenant s'està reiniciant. Espera que acabi el reinici i torna a crear la cerimònia de claus.",
                 automaticCeremonyToggle: "Cerimònia automàtica",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4294,6 +4303,12 @@ const catalanTranslation: TranslationType = {
                 election:
                     "Per començar la votació cal una publicació d'aquesta elecció: publiqueu-la primer.",
             },
+            initializeNeedsKeysCeremony: "Executeu primer la cerimònia de claus d'aquesta elecció.",
+            postPaused: {
+                column: "Estat",
+                post: "En pausa",
+                event: "En pausa a nivell de l'esdeveniment",
+            },
             sealRefusals: {
                 startAgain:
                     "La votació no pot tornar a començar: amb «Segellar en tancar», la votació que s'ha tancat continua tancada i les seves urnes estan segellades.",
@@ -4383,6 +4398,14 @@ const catalanTranslation: TranslationType = {
                     "El total de vots invàlids ({{totalInvalid}}) ha de ser igual als vots invàlids implícits ({{implicitInvalid}}) més els vots invàlids explícits ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de vots ({{totalVotes}}) ha de ser igual al total de vots vàlids ({{totalValidVotes}}) més el total de vots invàlids ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Aquest recompte ({{count}}) és més gran del que admet un escrutini ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Els vots dels candidats sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Els vots invàlids implícits més els explícits sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de vots vàlids més el total de vots invàlids suma {{count}}, més del que admet un escrutini ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorisme de recompte d'aquesta pregunta ({{countingAlgorithm}}) no es reconeix, de manera que no es pot determinar el nombre permès de vots de candidats. Reviseu la configuració de la pregunta.",
                 blankBallotsInconsistent:
@@ -5228,6 +5251,7 @@ const catalanTranslation: TranslationType = {
                 notUpdated: "Encara sense recompte",
                 refresh: "cada {{seconds}} s",
                 export: "Exportar",
+                helpdesk: "Incidències de suport",
                 editDashboard: "Editar el tauler",
                 preset: "Valor predefinit de taulers",
                 reload: "Cerca xifres noves",
@@ -5273,16 +5297,19 @@ const catalanTranslation: TranslationType = {
                 helpdesk: "Suport",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "encara no es poden marcar les eleccions de prova",
                 CREDENTIAL_ISSUED_EVENT: "encara no es registra l'emissió de credencials",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "encara no es registren les proves finals i el bloqueig",
                 ATTACK_DETECTION_FEED: "no hi ha cap font de detecció d'atacs connectada",
                 HELPDESK_INTEGRATION: "no hi ha cap sistema de suport connectat",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Els intents amb noms d'usuari no registrats no pertanyen a cap lloc, de manera que només es compten per a tot l'esdeveniment.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Aquestes xifres no inclouen els intents amb noms d'usuari no registrats; es compten per a tot l'esdeveniment.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5291,6 +5318,14 @@ const catalanTranslation: TranslationType = {
                     "Dibuixat amb la configuració més recent; les xifres es compten amb ella a la propera passada.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Dibuixat amb la configuració actual: la configuració amb què es van comptar les xifres ja no es conserva.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Xifres provisionals: les deteccions es compten a partir dels esdeveniments d'inici de sessió amb les regles pròpies de Step fins que es connecti una font de detecció d'atacs.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Xifres provisionals: incidències registrades a Step fins que es connecti un sistema de suport.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Xifres provisionals: les deteccions es compten a partir dels esdeveniments d'inici de sessió amb les regles pròpies de Step fins que es connecti la font de detecció d'atacs de {{owner}}.",
             },
             unavailable: {
                 notConnected: "No connectat · {{reason}}",
@@ -5392,6 +5427,56 @@ const catalanTranslation: TranslationType = {
                         "{{widget}} ja no té l'opció «{{selector}}». Torneu a carregar el tauler i exporteu de nou.",
                     unknownOption:
                         "El valor triat per a «{{selector}}» a {{widget}} ja no s'ofereix. Torneu-lo a triar i exporteu.",
+                },
+            },
+            helpdesk: {
+                title: "Incidències de suport",
+                close: "Tancar",
+                saved: "Desat. Les xifres del tauler s'actualitzen en el recompte següent, en un màxim de {{seconds}} segons.",
+                timeZone: "Les hores són en {{timeZone}}.",
+                invalid: "Alguns valors de la incidència no s'accepten.",
+                log: {
+                    title: "Registrar incidència",
+                    post: "Lloc",
+                    region: "Regió",
+                    none: "Sense especificar",
+                    category: "Categoria",
+                    categoryHelp: "Obligatòria, com a màxim {{max}} caràcters.",
+                    reference: "Referència",
+                    referenceHelp:
+                        "La referència de la incidència en un sistema de suport, si en té.",
+                    status: "Estat",
+                    submit: "Registrar incidència",
+                },
+                list: {
+                    title: "Incidències",
+                    filter: "Mostrar",
+                    ALL: "Totes",
+                    PENDING: "Pendents",
+                    RESOLVED: "Resoltes",
+                    empty: "No hi ha incidències per mostrar.",
+                    loading: "S'estan carregant les incidències",
+                    failed: "No s'han pogut carregar les incidències.",
+                },
+                columns: {
+                    reference: "Referència",
+                    post: "Lloc",
+                    region: "Regió",
+                    category: "Categoria",
+                    status: "Estat",
+                    reported: "Notificada",
+                    resolved: "Resolta",
+                    actions: "Accions",
+                },
+                status: {
+                    OPEN: "Oberta",
+                    IN_PROGRESS: "En curs",
+                    RESOLVED: "Resolta",
+                },
+                actions: {
+                    markInProgress: "Marcar en curs",
+                    markResolved: "Marcar com a resolta",
+                    reopen: "Reobrir",
                 },
             },
             editor: {
@@ -5847,7 +5932,7 @@ const catalanTranslation: TranslationType = {
                     object: "obertura de la votació",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "S'inicia a Publicar amb Començar el període de votació. Obre la votació al $t(signing.terms.post).",
+                        "S'inicia a Publicar amb Començar el període de votació. Obre la votació al $t(signing.terms.post); iniciada per a tot l'esdeveniment electoral, obre l'esdeveniment i els $t(signing.terms.posts) que llista la seva sol·licitud.",
                 },
                 "close-voting": {
                     label: "Tancar la votació",
@@ -6412,6 +6497,7 @@ const catalanTranslation: TranslationType = {
                 voter_id: "Compte del votant",
                 initiation_id: "Sol·licitud de verificació",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Àrea del votant",
                 requester_id: "Compte del personal sol·licitant",
                 secret_attributes: "Noms dels atributs protegits",
@@ -6498,6 +6584,7 @@ const catalanTranslation: TranslationType = {
                 sendTo: "Enviar a {{count}} destins",
                 awaiting: "{{item}}: esperant signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6591,6 +6678,8 @@ const catalanTranslation: TranslationType = {
                     "La programació s'executa en el fus horari principal de l'esdeveniment, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} no és un dels fusos horaris configurats de l'esdeveniment. Trieu-ne un.",
+                pastVotingTime:
+                    "Aquesta hora ja ha passat o falten menys de {{minutes}} minuts, i obrir o tancar la votació necessita signatures, així que el planificador podria no executar-ho a temps. Si no s'executa, fes servir l'acció signada {{action}}.",
             },
             schedule: {
                 allElections: "Totes les eleccions",

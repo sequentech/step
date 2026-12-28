@@ -6,6 +6,7 @@ import {Box, Divider, IconButton, Stack, Tooltip, Typography} from "@mui/materia
 import DownloadIcon from "@mui/icons-material/Download"
 import EditIcon from "@mui/icons-material/Edit"
 import RefreshIcon from "@mui/icons-material/Refresh"
+import SupportAgentIcon from "@mui/icons-material/SupportAgent"
 import {Button} from "react-admin"
 import {useTranslation} from "react-i18next"
 import {type MonitoringDashboardSummary, type MonitoringSnapshot} from "./types"
@@ -27,6 +28,8 @@ export interface MonitoringHeaderProps {
     onRefresh?: () => void
     /** Absent while there is no snapshot to export. */
     onExport?: () => void
+    /** Given only to viewers who may log helpdesk issues. */
+    onHelpdesk?: () => void
     /** Given only to viewers who may configure. */
     onEditDashboard?: () => void
     /** The dashboard selectors, shown beside the section. */
@@ -34,7 +37,7 @@ export interface MonitoringHeaderProps {
 }
 
 /**
- * {preset} Dashboard preset · Export · Edit dashboard
+ * {preset} Dashboard preset · Export · Helpdesk issues · Edit dashboard
  * Section ▾ · Region ▾ · Post ▾ · Country ▾ · ● Updated {time} ({zone}) · every {n} s ↻
  */
 export function MonitoringHeader({
@@ -47,6 +50,7 @@ export function MonitoringHeader({
     refreshMs,
     onRefresh,
     onExport,
+    onHelpdesk,
     onEditDashboard,
     children,
 }: MonitoringHeaderProps) {
@@ -91,6 +95,11 @@ export function MonitoringHeader({
                     >
                         <DownloadIcon />
                     </Button>
+                    {onHelpdesk ? (
+                        <Button onClick={onHelpdesk} label={t("monitoring.header.helpdesk")}>
+                            <SupportAgentIcon />
+                        </Button>
+                    ) : null}
                     {onEditDashboard ? (
                         <Button
                             onClick={onEditDashboard}

@@ -3263,6 +3263,7 @@ const englishTranslation = {
                 "admin-dashboard-view": "Admin Dashboard View",
                 "monitoring-view": "View Monitoring Dashboards",
                 "monitoring-configure": "Configure Monitoring Dashboards",
+                "monitoring-helpdesk-write": "Record helpdesk issues and change their status",
                 "election-event-signatures-tab": "Election Event Signatures Tab",
                 "signing-rules-read": "Signatures: read protected actions",
                 "signing-rules-write": "Signatures: edit protected actions",
@@ -3602,6 +3603,10 @@ const englishTranslation = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refused",
+                    skipped: "No change",
+                    mixed: "Mixed outcomes",
+                    unknownOutcome: "Attempted (outcome unknown)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -4102,6 +4107,10 @@ const englishTranslation = {
                     "Cannot create Key Ceremony: one or more permission labels are missing.",
                 errorAllElectionsPermissionLabels:
                     "Choose an election: users with permission labels can't create a Key Ceremony for all elections.",
+                errorTrusteeRunnerNotRegistered:
+                    "No Key Ceremony was created: the HSM runner of one or more selected trustees has not registered its current keys yet (for example, after a tenant reset). Runners register again on their own within a few minutes: wait, then create the Key Ceremony again.",
+                errorTenantResetting:
+                    "No Key Ceremony was created: this tenant is being reset. Wait until the reset finishes, then create the Key Ceremony again.",
                 automaticCeremonyToggle: "Automatic Ceremony",
                 trusteeSelection: {
                     selectedCount: "Trustees selected: {{selected}} of {{total}}",
@@ -4853,6 +4862,12 @@ const englishTranslation = {
                 event: "Start Voting needs an event publication: publish the event first, or start each Post from its own Publish tab.",
                 election: "Start Voting needs a publication of this Post: publish it first.",
             },
+            initializeNeedsKeysCeremony: "Run the key ceremony for this Post first.",
+            postPaused: {
+                column: "Status",
+                post: "Paused",
+                event: "Paused at event level",
+            },
             sealRefusals: {
                 startAgain:
                     "Voting can't start again: with Seal at close, voting that has closed stays closed and its ballot boxes are sealed.",
@@ -4942,6 +4957,14 @@ const englishTranslation = {
                     "Total invalid votes ({{totalInvalid}}) must equal implicit invalid votes ({{implicitInvalid}}) plus explicit invalid votes ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Total votes ({{totalVotes}}) must equal total valid votes ({{totalValidVotes}}) plus total invalid votes ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "This count ({{count}}) is larger than a tally can hold ({{limit}})",
+                candidateVotesOutOfRange:
+                    "The candidate votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Implicit plus explicit invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalVotesOutOfRange:
+                    "Total valid votes plus total invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
                 unknownCountingAlgorithm:
                     "This contest's counting algorithm ({{countingAlgorithm}}) is not recognised, so the allowed number of candidate votes cannot be determined. Check the contest configuration.",
                 blankBallotsInconsistent:
@@ -5776,6 +5799,7 @@ const englishTranslation = {
                 notUpdated: "Not counted yet",
                 refresh: "every {{seconds}} s",
                 export: "Export",
+                helpdesk: "Helpdesk issues",
                 editDashboard: "Edit dashboard",
                 preset: "Dashboard preset",
                 reload: "Check for new figures",
@@ -5821,15 +5845,17 @@ const englishTranslation = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "test elections cannot be marked yet",
                 CREDENTIAL_ISSUED_EVENT: "issuing credentials is not recorded yet",
-                FINAL_TESTING_LOCKDOWN_STATE: "final testing and lockdown are not recorded yet",
                 ATTACK_DETECTION_FEED: "no attack detection feed is connected",
                 HELPDESK_INTEGRATION: "no helpdesk system is connected",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Attempts by unregistered usernames belong to no Post, so they are counted for the whole event only.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Voting activity is unavailable with a Country filter: registry country is not recorded on private ballots. Clear Country to see the chart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Voting activity is unavailable with a Region filter: the configured region comes from voter records, not private ballots. Clear Region to see the chart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "These figures leave out attempts by unregistered usernames; they are counted for the whole event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5838,6 +5864,14 @@ const englishTranslation = {
                     "Drawn with the latest settings; the figures are counted with them in the next pass.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Drawn with the current settings: those the figures were counted under are no longer kept.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Interim figures: detections are counted from sign-in events by Step's own rules until an attack detection feed is connected.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Interim figures: issues recorded in Step until a helpdesk system is connected.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Interim figures: detections are counted from sign-in events by Step's own rules until {{owner}}'s attack detection feed is connected.",
             },
             unavailable: {
                 notConnected: "Not connected · {{reason}}",
@@ -5939,6 +5973,55 @@ const englishTranslation = {
                         "{{widget}} no longer has the choice “{{selector}}”. Reload the dashboard and export again.",
                     unknownOption:
                         "The value chosen for “{{selector}}” in {{widget}} is no longer offered. Choose it again and export.",
+                },
+            },
+            helpdesk: {
+                title: "Helpdesk issues",
+                close: "Close",
+                saved: "Saved. The dashboard's figures follow on the next count, within {{seconds}} seconds.",
+                timeZone: "Times are in {{timeZone}}.",
+                invalid: "Some of the issue's values are not accepted.",
+                log: {
+                    title: "Log issue",
+                    post: "Post",
+                    region: "Region",
+                    none: "None",
+                    category: "Category",
+                    categoryHelp: "Required, at most {{max}} characters.",
+                    reference: "Reference",
+                    referenceHelp: "The issue's reference in a helpdesk system, if it has one.",
+                    status: "Status",
+                    submit: "Log issue",
+                },
+                list: {
+                    title: "Issues",
+                    filter: "Show",
+                    ALL: "All",
+                    PENDING: "Pending",
+                    RESOLVED: "Resolved",
+                    empty: "No issues to show.",
+                    loading: "Loading issues",
+                    failed: "The issues could not be loaded.",
+                },
+                columns: {
+                    reference: "Reference",
+                    post: "Post",
+                    region: "Region",
+                    category: "Category",
+                    status: "Status",
+                    reported: "Reported",
+                    resolved: "Resolved",
+                    actions: "Actions",
+                },
+                status: {
+                    OPEN: "Open",
+                    IN_PROGRESS: "In progress",
+                    RESOLVED: "Resolved",
+                },
+                actions: {
+                    markInProgress: "Mark in progress",
+                    markResolved: "Mark resolved",
+                    reopen: "Reopen",
                 },
             },
             editor: {
@@ -6446,7 +6529,7 @@ const englishTranslation = {
                     object: "opening of voting",
                     appliesTo: "Each $t(signing.terms.post)",
                     description:
-                        "Started in Publish with Start voting. Opens voting at the $t(signing.terms.post).",
+                        "Started in Publish with Start voting. Opens voting at the $t(signing.terms.post); started for the whole election event, it opens the event and the $t(signing.terms.posts) its request lists.",
                 },
                 "close-voting": {
                     label: "Close voting",
@@ -7002,6 +7085,7 @@ const englishTranslation = {
                 voter_id: "Voter account",
                 initiation_id: "Verification request",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Voter area",
                 requester_id: "Requesting staff account",
                 secret_attributes: "Protected attribute names",
@@ -7120,6 +7204,7 @@ const englishTranslation = {
                 sendTo: "Send to {{count}} destinations",
                 awaiting: "{{item}}: awaiting signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -7178,6 +7263,8 @@ const englishTranslation = {
                 cronZone: "The schedule runs in the event's primary timezone, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} isn't one of the event's configured timezones. Choose one of them.",
+                pastVotingTime:
+                    "This time is in the past or less than {{minutes}} minutes away, and opening or closing voting needs signatures, so the scheduler may not run it on time. If it doesn't run, use the signed {{action}} action.",
             },
             schedule: {
                 allElections: "All elections",

@@ -31,6 +31,8 @@ export interface MonitoringDataTableDialogProps {
     queries?: Record<string, unknown>
     /** Notice codes, as the server sends them; shown in the viewer's language. */
     notices?: string[]
+    /** Who delivers the attack detection feed, which its notice names. */
+    detectionsOwner?: string | null
 }
 
 /**
@@ -47,6 +49,7 @@ export function MonitoringDataTableDialog({
     tables,
     queries,
     notices = [],
+    detectionsOwner,
 }: MonitoringDataTableDialogProps) {
     const {t, i18n} = useTranslation()
     const heading = t("monitoring.dataTable.title", {widget: title})
@@ -70,7 +73,7 @@ export function MonitoringDataTableDialog({
                 <Stack spacing={2}>
                     {notices.map((notice) => (
                         <Alert key={notice} severity="info">
-                            {noticeText(t, notice)}
+                            {noticeText(t, notice, {detectionsOwner})}
                         </Alert>
                     ))}
                     {sections.map((section, index) => {

@@ -224,8 +224,26 @@ pub(super) fn derive(
     let mut schedules = Vec::new();
     let mut schedule_rows = Vec::new();
     for given in defaults.rows("scheduledevents") {
+        // Report a bad target at the original cell, before expanding Posts.
+        let targeted =
+            super::super::schedule_scope::ScheduleTarget::from_row(given)?
+                .is_some();
         let aliases = match given.text("election_alias") {
             Some(alias) if !alias.trim().is_empty() => vec![alias.to_string()],
+            // These actions cannot run per Post. An explicitly targeted row
+            // with no Post belongs once to its selected election event.
+            _ if targeted
+                && matches!(
+                    given.text("type"),
+                    Some(
+                        "END_ENROLLMENT_PERIOD"
+                            | "START_LOCKDOWN_PERIOD"
+                            | "END_LOCKDOWN_PERIOD"
+                    )
+                ) =>
+            {
+                vec![String::new()]
+            }
             _ => posts.clone(),
         };
         for alias in aliases {

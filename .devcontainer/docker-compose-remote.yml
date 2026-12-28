@@ -283,7 +283,7 @@ services:
       retries: 100
       start_period: 30s
     profiles: ["full", "base"]
-    image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
+    image: hasura/graphql-engine:v2.51.9.cli-migrations-v3
     container_name: hasura
     restart: always
     volumes:
@@ -320,7 +320,7 @@ services:
   data-connector-agent:
     profiles: ["full", "base"]
     container_name: data-connector-agent
-    image: hasura/graphql-data-connector:v2.31.0
+    image: hasura/graphql-data-connector:v2.51.9
     restart: always
     environment:
       QUARKUS_LOG_LEVEL: ERROR

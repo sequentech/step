@@ -93,6 +93,7 @@ export enum IPermissions {
     ADMIN_DASHBOARD_VIEW = "admin-dashboard-view",
     MONITORING_VIEW = "monitoring-view",
     MONITORING_CONFIGURE = "monitoring-configure",
+    MONITORING_HELPDESK_WRITE = "monitoring-helpdesk-write",
     DOCUMENT_READ = "document-read",
     DOCUMENT_WRITE = "document-write",
     SUPPORT_MATERIAL_READ = "support-material-read",

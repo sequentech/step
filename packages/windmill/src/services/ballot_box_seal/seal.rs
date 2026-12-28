@@ -1640,7 +1640,11 @@ mod tests {
             )
             .unwrap();
             assert_eq!(census.len() as u64, joined.eligible_voters, "{column:?}");
-            let tally: HashMap<String, u64> = joined.ballot_contents.into_iter().collect();
+            let tally: HashMap<String, u64> = joined
+                .ballot_contents
+                .into_iter()
+                .map(|(content, weight, _)| (content, weight))
+                .collect();
             for ballot in [&alice, &bob] {
                 let (disposition, weight) = disposition_of(&sealed, ballot);
                 assert_eq!(disposition, SealDisposition::Counted);
@@ -1695,7 +1699,11 @@ mod tests {
             Some(MultiplicitySource::VoteWeight(1)),
         )
         .unwrap();
-        let weights: HashMap<String, u64> = joined.ballot_contents.into_iter().collect();
+        let weights: HashMap<String, u64> = joined
+            .ballot_contents
+            .into_iter()
+            .map(|(content, weight, _)| (content, weight))
+            .collect();
         assert_eq!(weights.get(&current.ballot_id), Some(&7));
         assert_eq!(weights.get(&other.ballot_id), Some(&2));
         assert_eq!(

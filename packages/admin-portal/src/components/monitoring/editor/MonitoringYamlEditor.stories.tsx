@@ -41,10 +41,15 @@ export const Editing: Story = {
         const text = await editor(canvasElement)
         await expect(text).toHaveTextContent("id: turnout-by-group")
         await userEvent.click(text)
-        await userEvent.keyboard("{Control>}{End}{/Control}# edited")
-        await waitFor(() =>
-            expect(args.onChange).toHaveBeenLastCalledWith(expect.stringMatching(/# edited$/))
-        )
+        await userEvent.keyboard("{Control>}{End}{/Control}")
+        // CodeMirror observes contenteditable mutations. Let it report each simulated
+        // keystroke before asking user-event to mutate the DOM again.
+        let expected = WIDGET_YAML
+        for (const character of "# edited") {
+            await userEvent.keyboard(character)
+            expected += character
+            await waitFor(() => expect(args.onChange).toHaveBeenLastCalledWith(expected))
+        }
     },
 }
 

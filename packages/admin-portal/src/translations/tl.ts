@@ -2717,6 +2717,8 @@ const tagalogTranslation: TranslationType = {
                 "admin-dashboard-view": "Tingnan ang Dashboard ng Admin",
                 "monitoring-view": "Tingnan ang mga Dashboard ng Pagsubaybay",
                 "monitoring-configure": "I-configure ang mga Dashboard ng Pagsubaybay",
+                "monitoring-helpdesk-write":
+                    "Magtala ng mga isyu sa helpdesk at baguhin ang kanilang katayuan",
                 "election-event-signatures-tab": "Tab ng mga Pirma ng Kaganapan sa Halalan",
                 "signing-rules-read": "Mga Pirma: tingnan ang mga protektadong aksyon",
                 "signing-rules-write": "Mga Pirma: i-edit ang mga protektadong aksyon",
@@ -3068,6 +3070,10 @@ const tagalogTranslation: TranslationType = {
                 statusKind: {
                     pending: "Nakabinbin",
                     ran: "Tumakbo",
+                    refused: "Tinanggihan",
+                    skipped: "Walang pagbabago",
+                    mixed: "Magkakaibang resulta",
+                    unknownOutcome: "Sinubukan (hindi alam ang resulta)",
                     cancelled: "Kinansela",
                     overdue: "Lampas na",
                 },
@@ -3610,6 +3616,10 @@ const tagalogTranslation: TranslationType = {
                     "Hindi maipagawa ang Key Ceremony: may nawawala sa isa o higit pang permission label.",
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
+                errorTrusteeRunnerNotRegistered:
+                    "Walang nagawang Key Ceremony: hindi pa nairerehistro ng HSM runner ng isa o higit pang napiling trustee ang kasalukuyang mga key nito (halimbawa, pagkatapos ng tenant reset). Kusang nagrerehistro muli ang mga runner sa loob ng ilang minuto: maghintay, saka gumawa muli ng Key Ceremony.",
+                errorTenantResetting:
+                    "Walang nagawang Key Ceremony: nire-reset ang tenant na ito. Maghintay hanggang matapos ang reset, saka gumawa muli ng Key Ceremony.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
                 trusteeSelection: {
                     selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
@@ -4324,6 +4334,12 @@ const tagalogTranslation: TranslationType = {
                 election:
                     "Kailangan ng publication ng Post na ito para Simulan ang Pagboto: i-publish muna ito.",
             },
+            initializeNeedsKeysCeremony: "Patakbuhin muna ang key ceremony para sa Post na ito.",
+            postPaused: {
+                column: "Status",
+                post: "Naka-pause",
+                event: "Naka-pause sa antas ng event",
+            },
             sealRefusals: {
                 startAgain:
                     "Hindi na muling masisimulan ang botohan: sa I-seal sa pagsasara, nananatiling sarado ang botohang naisara na at naka-seal ang mga ballot box nito.",
@@ -4413,6 +4429,14 @@ const tagalogTranslation: TranslationType = {
                     "Ang kabuuang bilang ng mga di-balidong boto ({{totalInvalid}}) ay dapat katumbas ng implicit na di-balidong boto ({{implicitInvalid}}) kasama ang explicit na di-balidong boto ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Ang kabuuang bilang ng boto ({{totalVotes}}) ay dapat katumbas ng kabuuang balidong boto ({{totalValidVotes}}) kasama ang kabuuang di-balidong boto ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ang bilang na ito ({{count}}) ay mas malaki kaysa kayang hawakan ng tally ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Ang kabuuan ng boto ng mga kandidato ay {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Ang implicit at explicit na di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalVotesOutOfRange:
+                    "Ang kabuuang balidong boto kasama ang kabuuang di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
                 unknownCountingAlgorithm:
                     "Hindi nakikilala ang counting algorithm ng paligsahang ito ({{countingAlgorithm}}), kaya hindi matukoy ang pinapayagang bilang ng mga boto ng kandidato. Suriin ang konpigurasyon ng paligsahan.",
                 blankBallotsInconsistent:
@@ -5267,6 +5291,7 @@ const tagalogTranslation: TranslationType = {
                 notUpdated: "Hindi pa nabibilang",
                 refresh: "bawat {{seconds}} s",
                 export: "I-export",
+                helpdesk: "Mga isyu sa helpdesk",
                 editDashboard: "I-edit ang dashboard",
                 preset: "Preset ng dashboard",
                 reload: "Tingnan ang bagong bilang",
@@ -5312,15 +5337,17 @@ const tagalogTranslation: TranslationType = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "hindi pa maaaring markahan ang mga pagsubok na halalan",
                 CREDENTIAL_ISSUED_EVENT: "hindi pa naitatala ang pag-isyu ng kredensyal",
-                FINAL_TESTING_LOCKDOWN_STATE: "hindi pa naitatala ang huling pagsubok at lockdown",
                 ATTACK_DETECTION_FEED: "walang nakakonektang feed ng pagtukoy ng atake",
                 HELPDESK_INTEGRATION: "walang nakakonektang helpdesk system",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Ang mga pagtatangka gamit ang hindi rehistradong username ay hindi kabilang sa anumang Post, kaya binibilang lamang ang mga ito para sa buong event.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa bansa: hindi nakalagay ang bansang nakarehistro sa mga pribadong balota. Alisin ang filter ng bansa upang makita ang tsart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa rehiyon: mula sa talaan ng mga botante ang rehiyon, hindi mula sa mga pribadong balota. Alisin ang filter ng rehiyon upang makita ang tsart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Hindi kasama sa mga bilang na ito ang mga pagtatangka gamit ang hindi rehistradong username; binibilang ang mga ito para sa buong event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5329,6 +5356,14 @@ const tagalogTranslation: TranslationType = {
                     "Iginuhit gamit ang pinakabagong setting; bibilangin ang mga numero gamit ito sa susunod na pagbilang.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Iginuhit gamit ang kasalukuyang setting: hindi na itinatago ang setting na ginamit sa pagbilang ng mga numero.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Pansamantalang mga numero: binibilang ang mga natukoy mula sa mga event ng pag-login ayon sa sariling mga panuntunan ng Step hanggang maikonekta ang isang feed ng pagtukoy ng atake.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Pansamantalang mga numero: mga isyung naitala sa Step hanggang maikonekta ang isang helpdesk system.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Pansamantalang mga numero: binibilang ang mga natukoy mula sa mga event ng pag-login ayon sa sariling mga panuntunan ng Step hanggang maikonekta ang feed ng pagtukoy ng atake ng {{owner}}.",
             },
             unavailable: {
                 notConnected: "Hindi nakakonekta · {{reason}}",
@@ -5431,6 +5466,55 @@ const tagalogTranslation: TranslationType = {
                         "Wala nang pagpipiliang “{{selector}}” ang {{widget}}. I-reload ang dashboard at mag-export muli.",
                     unknownOption:
                         "Hindi na iniaalok ang halagang pinili para sa “{{selector}}” sa {{widget}}. Piliin itong muli at mag-export.",
+                },
+            },
+            helpdesk: {
+                title: "Mga isyu sa helpdesk",
+                close: "Isara",
+                saved: "Na-save. Susunod ang mga numero ng dashboard sa susunod na pagbilang, sa loob ng {{seconds}} segundo.",
+                timeZone: "Ang mga oras ay nasa {{timeZone}}.",
+                invalid: "Hindi tinatanggap ang ilan sa mga value ng isyu.",
+                log: {
+                    title: "Magtala ng isyu",
+                    post: "Post",
+                    region: "Rehiyon",
+                    none: "Wala",
+                    category: "Kategorya",
+                    categoryHelp: "Kailangan, hanggang {{max}} na character.",
+                    reference: "Reference",
+                    referenceHelp: "Ang reference ng isyu sa isang helpdesk system, kung mayroon.",
+                    status: "Katayuan",
+                    submit: "Magtala ng isyu",
+                },
+                list: {
+                    title: "Mga isyu",
+                    filter: "Ipakita",
+                    ALL: "Lahat",
+                    PENDING: "Nakabinbin",
+                    RESOLVED: "Nalutas na",
+                    empty: "Walang isyung maipapakita.",
+                    loading: "Nilo-load ang mga isyu",
+                    failed: "Hindi ma-load ang mga isyu.",
+                },
+                columns: {
+                    reference: "Reference",
+                    post: "Post",
+                    region: "Rehiyon",
+                    category: "Kategorya",
+                    status: "Katayuan",
+                    reported: "Iniulat",
+                    resolved: "Nalutas",
+                    actions: "Mga aksyon",
+                },
+                status: {
+                    OPEN: "Bukas",
+                    IN_PROGRESS: "Isinasagawa",
+                    RESOLVED: "Nalutas na",
+                },
+                actions: {
+                    markInProgress: "Markahang isinasagawa",
+                    markResolved: "Markahang nalutas na",
+                    reopen: "Buksan muli",
                 },
             },
             editor: {
@@ -5949,7 +6033,7 @@ const tagalogTranslation: TranslationType = {
                     object: "pagbubukas ng pagboto",
                     appliesTo: "Bawat $t(signing.terms.post)",
                     description:
-                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post).",
+                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post); kapag sinimulan para sa buong election event, binubuksan nito ang event at ang $t(signing.terms.posts) na nakalista sa request.",
                 },
                 "close-voting": {
                     label: "Isara ang pagboto",
@@ -6521,6 +6605,7 @@ const tagalogTranslation: TranslationType = {
                 voter_id: "Account ng botante",
                 initiation_id: "Kahilingan sa pagpapatunay",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Lugar ng botante",
                 requester_id: "Account ng kawani na humiling",
                 secret_attributes: "Mga pangalan ng protektadong katangian",
@@ -6607,6 +6692,7 @@ const tagalogTranslation: TranslationType = {
                 sendTo: "Ipadala sa {{count}} destinasyon",
                 awaiting: "{{item}}: naghihintay ng mga pirma",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6700,6 +6786,8 @@ const tagalogTranslation: TranslationType = {
                 cronZone: "Tumatakbo ang iskedyul sa pangunahing timezone ng event, {{zone}}.",
                 unconfiguredZone:
                     "Ang {{zone}} ay hindi isa sa mga naka-configure na timezone ng event. Pumili ng isa sa mga ito.",
+                pastVotingTime:
+                    "Lumipas na ang oras na ito o wala nang {{minutes}} minuto, at kailangan ng pirma ang pagbubukas o pagsasara ng botohan, kaya maaaring hindi ito mapatakbo ng scheduler sa oras. Kung hindi ito tumakbo, gamitin ang may-pirmang aksyong {{action}}.",
             },
             schedule: {
                 allElections: "Lahat ng halalan",

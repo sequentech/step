@@ -20,3 +20,10 @@ dimensions:
 unknown_label: Unknown
 # The dashboard selectors keep the portal's words (Region, Post, Country),
 # translated and aware of what a viewer is allowed to see.
+# Attack detections are counted from sign-in events by Step's own rules
+# until VOTE-SECOPS connects its detection feed; the notice names it. The
+# thresholds are the defaults, per quarter hour.
+detections:
+  owner: VOTE-SECOPS
+  credential_stuffing_failures: 20
+  otp_abuse_requests: 20

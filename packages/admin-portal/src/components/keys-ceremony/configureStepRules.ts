@@ -2,6 +2,27 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {CreateKeysError} from "../../types/ceremonies"
+
+const CREATE_KEYS_ERROR_MESSAGES: Record<CreateKeysError, string> = {
+    [CreateKeysError.PERMISSION_LABELS]: "keysGeneration.configureStep.errorPermisionLabels",
+    [CreateKeysError.ALL_ELECTIONS_WITH_PERMISSION_LABELS]:
+        "keysGeneration.configureStep.errorAllElectionsPermissionLabels",
+    [CreateKeysError.TRUSTEE_RUNNER_NOT_REGISTERED]:
+        "keysGeneration.configureStep.errorTrusteeRunnerNotRegistered",
+    [CreateKeysError.TENANT_RESETTING]: "keysGeneration.configureStep.errorTenantResetting",
+}
+
+/**
+ * The translation key of the message for a Key Ceremony the backend refused
+ * with a typed `error_message`, or null for a success or an error it doesn't
+ * type, which the generic handling reports.
+ */
+export const createKeysErrorMessage = (errorMessage: string | null | undefined): string | null =>
+    errorMessage && Object.prototype.hasOwnProperty.call(CREATE_KEYS_ERROR_MESSAGES, errorMessage)
+        ? CREATE_KEYS_ERROR_MESSAGES[errorMessage as CreateKeysError]
+        : null
+
 /**
  * Users restricted by election permission labels must pick one of their
  * elections: only unrestricted admins may create a Key Ceremony for all the

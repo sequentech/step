@@ -272,6 +272,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       return;
     }
 
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      // The voter chose an authenticator app: it is set up before the application is sent.
+      EnrollmentAuthenticatorApp.challenge(context);
+      return;
+    }
+
     RealmModel realm = context.getRealm();
     String realmId = realm.getId();
     String tenantId = getTenantId(context.getSession(), realmId);
@@ -298,7 +304,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.getAuthenticationSession().getAuthNote(RegistrationPage.FIELD_PASSWORD);
 
     CredentialModel passwordModel = Utils.buildPassword(context.getSession(), password);
-    CredentialModel otpCredential = MessageOTPCredentialModel.create(/* isSetup= */ true);
+    Optional<CredentialModel> appCredential =
+        EnrollmentAuthenticatorApp.confirmedCredential(realm, context.getAuthenticationSession());
+    CredentialModel otpCredential =
+        appCredential.orElseGet(() -> MessageOTPCredentialModel.create(/* isSetup= */ true));
     List<CredentialModel> credentials = Arrays.asList(passwordModel, otpCredential);
 
     Map<String, Object> annotationsMap = new HashMap<>();
@@ -672,7 +681,9 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.getEvent().detail(Details.AUTH_TYPE, authType);
     }
 
-    if (auto2FA) {
+    if (appCredential.isPresent()) {
+      user.credentialManager().createCredentialThroughProvider(appCredential.get());
+    } else if (auto2FA) {
       // Generate a MessageOTP credential for the user and remove the required
       // action
       MessageOTPCredentialProvider credentialProvider = getCredentialProvider(context.getSession());
@@ -1185,6 +1196,13 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   @Override
   public void action(AuthenticationFlowContext context) {
     log.info("action(): start");
+
+    if (EnrollmentAuthenticatorApp.pending(context.getAuthenticationSession())) {
+      if (EnrollmentAuthenticatorApp.confirm(context)) {
+        authenticate(context);
+      }
+      return;
+    }
 
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();

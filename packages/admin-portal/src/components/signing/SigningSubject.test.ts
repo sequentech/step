@@ -38,6 +38,12 @@ describe("a signed value in the organization's words", () => {
         ).toBe("Online: Paused, Telephone: Not started")
     })
 
+    it("names an event-wide opening's Posts as signed", () => {
+        expect(worded(t, "posts", ["Post A", "Dr. B: C"], "Post A, Dr. B: C")).toBe(
+            "Post A, Dr. B: C"
+        )
+    })
+
     it("keeps a code it has no words for as signed", () => {
         expect(worded(t, "from", ["SMOKE=SIGNAL"], "SMOKE=SIGNAL")).toBe("SMOKE: SIGNAL")
         expect(worded(t, "channels", ["SMOKE"], "SMOKE")).toBe("SMOKE")

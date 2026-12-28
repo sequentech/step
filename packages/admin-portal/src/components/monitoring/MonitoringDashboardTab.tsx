@@ -60,7 +60,7 @@ export function MonitoringDashboardTab({
     editorApi,
 }: MonitoringDashboardTabProps) {
     const {t} = useTranslation()
-    const {view, configure} = useMonitoringPermissions(lock)
+    const {view, configure, helpdesk} = useMonitoringPermissions(lock)
     const [modeError, setModeError] = useState(false)
     const [setMode, {loading: changingMode}] = useMutation<
         MonitoringSetModeMutation,
@@ -170,6 +170,7 @@ export function MonitoringDashboardTab({
                         dashboards={list.dashboards}
                         presetTitle={list.preset?.title}
                         configure={configure}
+                        helpdesk={helpdesk}
                         refreshSeconds={list.refresh_seconds}
                     />
                     {editor.element}

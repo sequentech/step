@@ -414,6 +414,49 @@ fn activity(request: &MonitoringExportRequest) -> Result<ExportedWidget, Monitor
     )
 }
 
+#[test]
+fn a_private_scope_accepts_an_empty_day_and_carries_only_its_own_counts() {
+    let preset = presets::load("comelec").unwrap().unwrap();
+    let settings = preset.set.settings.as_ref().unwrap();
+    let widget = &preset.set.widgets["voting-activity"];
+    let scope = ScopeSelection::default().for_widget(widget, &PostPinning::Selectable);
+    let mut payload = manila_payload(settings);
+    payload.private_voting_time_zone = Some("Asia/Manila".into());
+    let mut requested = request();
+    requested
+        .selector_values
+        .insert("day".into(), "2026-05-12".into());
+    let evaluate_at_scope = |payload| {
+        evaluate_widget(
+            widget,
+            &IndexMap::new(),
+            &requested,
+            &scope,
+            payload,
+            Some(settings),
+        )
+        .unwrap()
+    };
+    let running = evaluate_at_scope(payload.clone());
+    assert_eq!(
+        series_rows(&running),
+        [("2026-05-12T00:00:00".into(), 0, 15)]
+    );
+
+    payload
+        .notices
+        .push(Notice::VotingActivityUnavailableForCountry);
+    let unavailable = evaluate_at_scope(payload);
+    assert!(series_rows(&unavailable).is_empty());
+    let WidgetData::Evaluated { queries } = unavailable.data else {
+        panic!("evaluated")
+    };
+    assert_eq!(
+        queries["data"].notices,
+        [Notice::VotingActivityUnavailableForCountry]
+    );
+}
+
 /// `(bucket_start, voted, voted_cumulative)` of each row.
 fn series_rows(exported: &ExportedWidget) -> Vec<(String, u64, u64)> {
     let WidgetData::Evaluated { queries } = &exported.data else {

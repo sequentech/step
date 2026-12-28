@@ -12,7 +12,7 @@ use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::hasura::extra::TasksExecutionStatus;
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::voter_import::FileIntegrityPolicy;
-use tracing::info;
+use tracing::{error, info};
 use windmill::services::electoral_log::ElectoralLogAdminContext;
 use windmill::services::export::export_users::{ExportBody, ExportUsersBody};
 use windmill::services::participation_authorization::{
@@ -96,19 +96,28 @@ pub async fn import_users_with(
     match sent {
         Ok(()) => {}
         Err(error) => {
-            ledger.fail(
-                &task_execution,
-                &format!("Failed to enqueue user import: {}", error.debug),
-            ).await.map_err(|update_error| (
-                Status::InternalServerError,
-                format!("Failed to mark unqueued user import failed: {update_error:?}"),
-            ))?;
-            let mut failed_task = task_execution.clone();
-            failed_task.execution_status =
-                TasksExecutionStatus::FAILED.to_string();
-            return Ok(ImportUsersOutput {
-                task_execution: failed_task,
-            });
+            error!(task_id = %task_execution.id, error = %error.debug, "Failed to enqueue voter import");
+            let updated = ledger
+                .fail_import_if_in_progress(
+                    &task_execution,
+                    "Could not confirm delivery of the Import Voters task. Check the voter list before importing the file again.",
+                )
+                .await
+                .map_err(|update_error| {
+                    error!(task_id = %task_execution.id, error = ?update_error, "Failed to record voter import dispatch failure");
+                    (
+                        Status::InternalServerError,
+                        "Could not record the Import Voters task failure.".to_string(),
+                    )
+                })?;
+            // Keep the task id even if a worker won the race. The widget polls
+            // the persisted status rather than trusting this response snapshot.
+            let mut task_execution = task_execution;
+            if updated {
+                task_execution.execution_status =
+                    TasksExecutionStatus::FAILED.to_string();
+            }
+            return Ok(ImportUsersOutput { task_execution });
         }
     };
 

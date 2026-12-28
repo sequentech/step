@@ -38,6 +38,12 @@ const CYCLE_PAUSE: Duration = Duration::from_secs(1);
 /// failed and the seal's next attempt.
 const SEAL_RETRY_PAUSE: Duration = Duration::from_secs(60);
 
+/// The cycles between two registrations of an identity already registered.
+/// The platform may have lost it (a tenant reset restores older keys and
+/// drops the runner's binding): the same keys are registered again, never
+/// new ones.
+const REGISTRATION_REFRESH_CYCLES: u32 = 60;
+
 /// Run cycles until SIGTERM or SIGINT, which end the loop between two cycles.
 pub(crate) async fn run<A: BoardAccess>(
     mut platform: PlatformClient,
@@ -243,6 +249,9 @@ pub(crate) struct SealedRunner {
     /// The identity new keys ceremonies are to take.
     current: TrusteePublicKeys,
     registration: RegistrationState,
+    /// The cycles since the current identity was last registered, or since
+    /// a registration of it was last attempted again.
+    cycles_since_registration: u32,
     /// Whether the last registration was refused as in use, so that it is
     /// logged once.
     in_use_logged: bool,
@@ -276,6 +285,7 @@ impl SealedRunner {
             max_hold,
             current: fresh_identity(keyring)?,
             registration: RegistrationState::Pending,
+            cycles_since_registration: 0,
             in_use_logged: false,
             retiring: Vec::new(),
             unacknowledged: BTreeMap::new(),
@@ -291,6 +301,7 @@ impl SealedRunner {
             Ok(Registration::Registered) => {
                 info!("registered this runner's identity for the next keys ceremonies");
                 self.registration = RegistrationState::Registered;
+                self.cycles_since_registration = 0;
                 self.in_use_logged = false;
             }
             Ok(Registration::InUse) => {
@@ -307,6 +318,34 @@ impl SealedRunner {
                 error!(code = %code, "the platform refused this runner's identity");
             }
             Err(err) => error!("registering this runner's identity: {err:#}"),
+        }
+    }
+
+    /// Register the current identity again, with the same keys, once every
+    /// [`REGISTRATION_REFRESH_CYCLES`] cycles: a tenant reset may have put
+    /// older keys back in the trustee's row and dropped this runner's
+    /// binding. The platform takes the same keys again without changing
+    /// anything else. The identity stays registered whatever the answer: a
+    /// refused or failed refresh is attempted again on the next round.
+    async fn refresh(&mut self, platform: &mut PlatformClient) {
+        self.cycles_since_registration =
+            self.cycles_since_registration.saturating_add(1);
+        if self.cycles_since_registration < REGISTRATION_REFRESH_CYCLES {
+            return;
+        }
+        self.cycles_since_registration = 0;
+        match platform.register_keys(&self.current).await {
+            Ok(Registration::Registered) => {}
+            Ok(Registration::InUse) => info!(
+                "a running keys ceremony uses other keys of this trustee: \
+                 this runner's identity is registered again later"
+            ),
+            Ok(Registration::Refused(code)) => {
+                error!(code = %code, "the platform refused this runner's identity again");
+            }
+            Err(err) => {
+                error!("registering this runner's identity again: {err:#}")
+            }
         }
     }
 
@@ -836,7 +875,7 @@ pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
 
 /// One cycle of a runner whose keys are sealed to the HSM: report the halts
 /// the platform has not recorded, register the current identity until it is
-/// taken, answer the actions, settle the unacknowledged answers whose
+/// taken (and the same one again from time to time), answer the actions, settle the unacknowledged answers whose
 /// actions are no longer listed, follow the list (with the sealed boards only
 /// when the answer has them), end the holds that are over, drop the retired
 /// identities, close the sessions over keys no longer held, and advance the
@@ -862,8 +901,9 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
             }
         }
     }
-    if runner.registration == RegistrationState::Pending {
-        runner.register(platform).await;
+    match runner.registration {
+        RegistrationState::Pending => runner.register(platform).await,
+        RegistrationState::Registered => runner.refresh(platform).await,
     }
     let TrusteeEventUpdates {
         boards,
@@ -1918,6 +1958,81 @@ mod sealed_tests {
         assert_eq!(result(&calls[3])["code"], "KEYS_NOT_HELD");
         assert_eq!(runner.registration, RegistrationState::Registered);
         assert_eq!(sessions.advanced, 4);
+    }
+
+    /// A tenant reset may put older keys back in the trustee's row while
+    /// this runner, already registered, holds newer ones: the runner
+    /// registers its same current identity again once every
+    /// `REGISTRATION_REFRESH_CYCLES` cycles, never a new one, and stays
+    /// registered whatever the platform answers.
+    #[tokio::test]
+    async fn a_registered_runner_registers_the_same_identity_again_periodically(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let identity = runner.current.clone();
+        runner.cycles_since_registration = REGISTRATION_REFRESH_CYCLES - 2;
+        let quiet = updates(&[(DKG, None)], Vec::new(), Some(&[]));
+        let taken = registration("REGISTERED");
+        let in_use = registration("TRUSTEE_KEYS_IN_USE");
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            // Not due yet.
+            (200, &quiet),
+            // Due: the same keys again, then the cycle goes on.
+            (200, &taken),
+            (200, &quiet),
+            // Not due again until a full round has passed.
+            (200, &quiet),
+            // Due again: a refusal keeps the identity registered.
+            (200, &in_use),
+            (200, &quiet),
+            // And a failure too.
+            (500, "the platform failed"),
+            (200, &quiet),
+        ]);
+        let hsm = FakeHsm::default();
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        runner.cycles_since_registration = REGISTRATION_REFRESH_CYCLES - 1;
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        runner.cycles_since_registration = REGISTRATION_REFRESH_CYCLES - 1;
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 9);
+        for call in [2, 5, 7] {
+            let body = graphql_body(&calls[call]);
+            assert!(
+                body["query"]
+                    .as_str()
+                    .unwrap()
+                    .contains("register_trustee_keys"),
+                "{call}"
+            );
+            let registration = &body["variables"]["registration"];
+            assert_eq!(
+                registration["signing_public_key"],
+                identity.signing_public_key.as_str()
+            );
+            assert_eq!(
+                registration["share_encryption_public_key"],
+                identity.share_encryption_public_key.as_str()
+            );
+            assert_eq!(registration["keys_custody"], "HSM_SEALED");
+        }
+        for call in [1, 3, 4, 6, 8] {
+            assert!(graphql_body(&calls[call])["query"]
+                .as_str()
+                .unwrap()
+                .contains("trustee_event_updates"));
+        }
+        assert_eq!(runner.current, identity);
+        assert!(runner.retiring.is_empty());
+        assert_eq!(runner.registration, RegistrationState::Registered);
+        assert_eq!(sessions.advanced, 5);
     }
 
     #[tokio::test]

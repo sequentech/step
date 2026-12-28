@@ -245,7 +245,7 @@ Subjects per action:
 | Action | Subject |
 |---|---|
 | Initialize voting | `{publication_id}`; a country-by-country initialization (initialization scope Post and country) carries the country in `area_id`, one request per country |
-| Open voting / Close voting | `{channel}` / `{channels}` (sorted) |
+| Open voting / Close voting | `{channels, from}`: the channels it changes (sorted) and each one's status before, as `CHANNEL=STATUS`. Opening voting for the whole event (`/update-event-voting-status`) is one request with no Post: `{channels, from, election_ids, posts}`, the event's channels, the Posts it opens (sorted ids) and their names. Before it runs it plans the opening again under the status locks, and a different set of channels, statuses or Posts refuses it with `state-changed` |
 | Election returns, other reports | `{report_type, document_sha256, template_id}` |
 | Transmit results | `{tally_session_id, package_sha256, eml_sha256, destinations}` |
 | Approve a voter | `{application_id, applicant_registry_id, decision: "approve", submitted_at, reason, registry_record}` |

@@ -80,6 +80,13 @@ pub fn layout(bundle: &Bundle) -> Layout {
         &bundle.export,
     )];
 
+    if !bundle.scoped_parameters.is_empty() {
+        importable.push(Artifact::json(
+            super::parameter_scope::MEMBER,
+            &serde_json::json!(bundle.scoped_parameters),
+        ));
+    }
+
     // The census, only when there is one — same rule as `reports` below, and for a
     // sharper reason. A plan may carry the shape of an election long before anybody
     // has the membership list, and with no Voters sheet `build_voters` returns a
@@ -110,19 +117,28 @@ pub fn layout(bundle: &Bundle) -> Layout {
         ));
     }
 
-    // The scheduled-events member is the JSON-in-CSV shape, always written even
-    // when empty: the voting window lives here, so an absent file and an empty one
-    // should not be told apart by whether the source had a sheet.
-    let schedule_columns: Vec<&str> = bundle
-        .scheduled_events
-        .columns
-        .iter()
-        .map(String::as_str)
-        .collect();
-    importable.push(Artifact::text(
-        member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
-        json_csv(&schedule_columns, &bundle.scheduled_events.rows),
-    ));
+    // Keep the legacy member byte-identical unless a row is scoped. New
+    // members deliberately do not match an old receiver's global schedule.
+    let mut schedule = |name: String, table: &super::build::JsonTable| {
+        let columns: Vec<_> =
+            table.columns.iter().map(String::as_str).collect();
+        importable.push(Artifact::text(name, json_csv(&columns, &table.rows)));
+    };
+    if let Some(companions) = &bundle.companion_schedules {
+        use super::schedule_scope::ScheduleTarget;
+        for (target, table) in [
+            (ScheduleTarget::Live, &bundle.scheduled_events),
+            (ScheduleTarget::Ert, &companions.ert),
+            (ScheduleTarget::Ftl, &companions.ftl),
+        ] {
+            schedule(target.member_name(suffix), table);
+        }
+    } else {
+        schedule(
+            member::file_name(member::SCHEDULED_EVENTS, suffix, "csv"),
+            &bundle.scheduled_events,
+        );
+    }
 
     if let Some(reports) = &bundle.reports {
         importable.push(Artifact::csv(

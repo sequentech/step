@@ -46,6 +46,26 @@ pub const ERT_CENSUS_MEMBER_STEM: &str = "ert_census";
 /// What a rehearsal companion's display name is followed by.
 pub const REHEARSAL_DISPLAY_NAME_SUFFIX: &str = "ERT";
 
+/// The election annotation naming the election an ERT test twin copies.
+pub const TEST_COPY_OF_ANNOTATION: &str = "test_copy_of";
+
+/// The election an ERT test twin copies, as its `annotations` name it: a
+/// `test_copy_of` text that is not blank, trimmed. `None` for an official
+/// election. The one reading of the marker; never the election's name.
+pub fn test_copy_of(annotations: Option<&serde_json::Value>) -> Option<&str> {
+    annotations?
+        .get(TEST_COPY_OF_ANNOTATION)?
+        .as_str()
+        .map(str::trim)
+        .filter(|original| !original.is_empty())
+}
+
+/// Whether an election's `annotations` mark it an ERT test twin, whose
+/// ballots are test votes and never votes.
+pub fn is_test_election(annotations: Option<&serde_json::Value>) -> bool {
+    test_copy_of(annotations).is_some()
+}
+
 /// Every companion role's external id suffix: a configuration whose external
 /// id ends with one of them is itself a companion's.
 const COMPANION_EXTERNAL_ID_SUFFIXES: [&str; 2] =

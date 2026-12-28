@@ -13,6 +13,23 @@ use tracing::{event, instrument, Level};
 use uuid::Uuid;
 
 #[instrument(skip(keycloak_transaction), err)]
+pub async fn find_realm_id(
+    keycloak_transaction: &Transaction<'_>,
+    realm_name: &str,
+) -> Result<Option<String>> {
+    keycloak_transaction
+        .query_opt(
+            "SELECT id::VARCHAR AS id FROM realm WHERE name = $1",
+            &[&realm_name],
+        )
+        .await
+        .context("Error querying realm ID")?
+        .map(|row| row.try_get("id"))
+        .transpose()
+        .context("Error reading realm ID")
+}
+
+#[instrument(skip(keycloak_transaction), err)]
 pub async fn get_realm_id(
     keycloak_transaction: &Transaction<'_>,
     realm_name: String,

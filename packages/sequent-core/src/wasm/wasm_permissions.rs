@@ -85,6 +85,7 @@ export enum IPermissions {
     ADMIN_DASHBOARD_VIEW = "admin-dashboard-view",
     MONITORING_VIEW = "monitoring-view",
     MONITORING_CONFIGURE = "monitoring-configure",
+    MONITORING_HELPDESK_WRITE = "monitoring-helpdesk-write",
     TALLY_RESOLUTION_SUBMIT = "tally-resolution-submit",
     ELECTION_EVENT_SIGNATURES_TAB = "election-event-signatures-tab",
     SIGNING_RULES_READ = "signing-rules-read",

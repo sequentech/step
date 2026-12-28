@@ -40,7 +40,7 @@ to both the person's account and their certificate.
 | Action | Started in | What is signed | When enough people have signed |
 |---|---|---|---|
 | Initialize voting | Post > **Publish**, **Generate Initialization Report** | The Post and its published configuration | Initializes the Post and generates its Initialization Report. |
-| Open voting | Post > **Publish**, **Start voting** | The Post and the channel | Opens voting at the Post. |
+| Open voting | Post > **Publish**, **Start voting**; or the election event's **Publish**, **Start voting** for every Post at once | The Post and the channel; for the whole election event, its channels and the Posts that would open | Opens voting at the Post; for the whole election event, opens the event and every Post the request lists. |
 | Close voting | Post > **Publish**, **Stop voting** | The Post and its channels | Closes voting. The closing record lists the closing signatures. |
 | Generate election returns | **Reports** | The election returns PDF of a Post and country | Releases the signed PDF for download, printing and transmission. |
 | Generate other election reports | **Reports** | The Initialization Report or participation report PDF; per-voter manual verification and activity logs are not integrated | Releases the signed report. A released Initialization Report initializes its Post. |
@@ -50,6 +50,17 @@ to both the person's account and their certificate.
 | Approve a configuration version | **Publish** | The changes in the version and their digest | Publishes the version. |
 | Confirm a key share (key ceremony) | **Keys**, by each trustee | The ceremony, the trustee and the public custody proof's hash | Records the trustee's custody confirmation and approval signature. |
 | Contribute a key share (tally) | **Tally**, by each trustee | The tally, the trustee and the public custody proof's hash | Records the trustee's tally authorization and approval signature. |
+
+Starting voting for the whole election event while **Open voting** needs signatures creates
+one signing request, not one per Post. It lists the Posts that would open now: those with
+published ballots, leaving out any Post whose voting was closed while **Close voting**
+needs signatures. Once the last signature is in, the election event and the listed Posts
+open together. If the Posts that would open, or the event's voting status, changed in the
+meantime, the request fails and nothing opens; start voting again for a new request.
+The request belongs to the election event, not to a Post, so anyone who can sign
+**Open voting** can sign it, whichever Post they sign for, with the action's usual
+signature count and rules.
+Stopping voting stays a change of each Post.
 
 Every action starts **Off**. An action that is off runs exactly as it does without this
 feature. [Signing a protected action](./05-election_management_election-event_signatures_signing.md)

@@ -59,13 +59,13 @@ import {WizardStyles} from "@/components/styles/WizardStyles"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
 import {Clear} from "@mui/icons-material"
-import {CreateKeysError} from "@/types/ceremonies"
 import {electionSearchFilter} from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {
     MIN_THRESHOLD,
     availableSelectedTrustees,
     canChooseAllElections,
+    createKeysErrorMessage,
     defaultTrusteeNames,
     needsMoreTrustees,
     trusteeShortfall,
@@ -496,7 +496,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         electionId?: string
         name?: string
         isAutomaticCeremony: boolean
-    }) => Promise<string | null> = async ({
+    }) => Promise<{keysCeremonyId: string | null; refused: boolean}> = async ({
         threshold,
         trusteeNames,
         electionId,
@@ -514,32 +514,29 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             },
         })
 
-        let error_message = data?.create_keys_ceremony?.error_message
-        let hasPermissionLabelError = false
-        if (error_message) {
-            let error = error_message as CreateKeysError
-            if (error == CreateKeysError.PERMISSION_LABELS) {
-                setErrors(t("keysGeneration.configureStep.errorPermisionLabels"))
-                hasPermissionLabelError = true
-            } else if (error == CreateKeysError.ALL_ELECTIONS_WITH_PERMISSION_LABELS) {
-                setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
-                hasPermissionLabelError = true
-            }
+        // A typed refusal (permission labels, or a retryable one: HSM runners
+        // not registered yet, tenant being reset) has its own message, and
+        // nothing was created.
+        const typedErrorKey = createKeysErrorMessage(data?.create_keys_ceremony?.error_message)
+        if (typedErrorKey) {
+            setErrors(t(typedErrorKey))
+            return {keysCeremonyId: null, refused: true}
         }
         if (errors && errors.length > 0) {
-            if (!hasPermissionLabelError) {
-                setErrors(
-                    t("keysGeneration.configureStep.errorCreatingCeremony", {
-                        error: errors.map((e) => e.message).join("; "),
-                    })
-                )
-            }
-            return null
+            setErrors(
+                t("keysGeneration.configureStep.errorCreatingCeremony", {
+                    error: errors.map((e) => e.message).join("; "),
+                })
+            )
+            return {keysCeremonyId: null, refused: false}
         }
         if (data) {
             console.log(data)
         }
-        return data?.create_keys_ceremony?.keys_ceremony_id ?? null
+        return {
+            keysCeremonyId: data?.create_keys_ceremony?.keys_ceremony_id || null,
+            refused: false,
+        }
     }
 
     // Called by the confirmation dialog to create the Keys Ceremony
@@ -564,7 +561,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             : t("keysGeneration.configureStep.allElections")
 
         try {
-            const keysCeremonyId = await createKeysCeremony({
+            const {keysCeremonyId, refused} = await createKeysCeremony({
                 threshold,
                 trusteeNames,
                 name: electionName,
@@ -573,6 +570,9 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             })
             if (keysCeremonyId) {
                 setNewId(keysCeremonyId)
+            } else if (refused) {
+                // Its own message is shown: no generic failure on top.
+                setIsLoading(false)
             } else {
                 notify(t("keysGeneration.configureStep.errorCreatingCeremony", {error: "error"}), {
                     type: "error",

@@ -15,11 +15,14 @@ import {
 import {ListActions} from "../../components/ListActions"
 import {ChipList} from "../../components/ChipList"
 import {Typography} from "@mui/material"
+import {ThemeProvider} from "@mui/material/styles"
+import {useDatagridSelectionTheme} from "@/hooks/useDatagridSelectionTheme"
 import {generateRowClickHandler} from "../../services/RowClickService"
 import {useTenantStore} from "../../providers/TenantContextProvider"
 import {electionSearchQuery, electionSearchText} from "../../services/ElectionSearch"
-import {translateFromPresentation} from "@sequentech/ui-core"
+import {IElectionEventStatus, IElectionStatus, translateFromPresentation} from "@sequentech/ui-core"
 import {useTranslation} from "react-i18next"
+import {PostPausedChips} from "../Publish/PostPausedChips"
 
 const OMIT_FIELDS = ["id", "is_consolidated_ballot_encoding", "spoil_ballot_option"]
 
@@ -40,6 +43,28 @@ export interface ListElectionProps {
     aside?: ReactElement
 }
 
+/** A paused Post, or an open Post of a paused event, says so. */
+const PausedStatus: React.FC<{label?: string}> = () => (
+    <FunctionField
+        render={(election: {status?: unknown}) => (
+            <ReferenceField
+                source="election_event_id"
+                reference="sequent_backend_election_event"
+                link={false}
+            >
+                <FunctionField
+                    render={(event: {status?: unknown}) => (
+                        <PostPausedChips
+                            electionStatus={election.status as IElectionStatus | null}
+                            eventStatus={event.status as IElectionEventStatus | null}
+                        />
+                    )}
+                />
+            </ReferenceField>
+        )}
+    />
+)
+
 /** The record's name in the interface language, from its presentation. */
 const PresentationName: React.FC<{label?: string}> = () => {
     const {i18n} = useTranslation()
@@ -55,13 +80,15 @@ const PresentationName: React.FC<{label?: string}> = () => {
 }
 
 export const ListElection: React.FC<ListElectionProps & PropsWithChildren> = ({aside}) => {
+    const {t} = useTranslation()
+    const selectionTheme = useDatagridSelectionTheme()
     const [tenantId] = useTenantStore()
     const [openDrawer, setOpenDrawer] = React.useState<boolean>(false)
 
     const rowClickHandler = generateRowClickHandler(["election_event_id"])
 
     return (
-        <>
+        <ThemeProvider theme={selectionTheme}>
             <Typography variant="h5">Elections</Typography>
             <List
                 actions={
@@ -75,6 +102,7 @@ export const ListElection: React.FC<ListElectionProps & PropsWithChildren> = ({a
                     <TextField source="id" />
                     <PresentationName label="Name" />
                     <TextField source="description" />
+                    <PausedStatus label={String(t("publish.postPaused.column"))} />
                     <BooleanField source="is_consolidated_ballot_encoding" />
                     <BooleanField source="spoil_ballot_option" />
                     <ReferenceManyField
@@ -95,6 +123,6 @@ export const ListElection: React.FC<ListElectionProps & PropsWithChildren> = ({a
                     </ReferenceField>
                 </DatagridConfigurable>
             </List>
-        </>
+        </ThemeProvider>
     )
 }

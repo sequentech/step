@@ -3330,7 +3330,12 @@ fn map(
                 "schedule date is absent",
             )
         })?;
-        let mut cells = Vec::with_capacity(3);
+        let mut cells = Vec::with_capacity(4);
+        if let Some(target) =
+            super::schedule_scope::ScheduleTarget::from_row(original)?
+        {
+            cells.push(("election_event_type", json!(target.as_str())));
+        }
         if let Some(election) = election {
             cells.push((
                 "election.external_id",

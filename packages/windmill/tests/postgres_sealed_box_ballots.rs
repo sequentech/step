@@ -514,7 +514,12 @@ fn a_box_that_matches_its_seal_is_counted_from_the_manifest_and_verified_once() 
         let message = w.seal(&tx, w.manifest(entries, 7), &w.key).await;
 
         let counted = w.count(&tx).await.unwrap();
-        let mut contents = counted.merge_result.ballot_contents.clone();
+        let mut contents: Vec<(String, u64)> = counted
+            .merge_result
+            .ballot_contents
+            .iter()
+            .map(|(content, multiplicity, _)| (content.clone(), *multiplicity))
+            .collect();
         contents.sort();
         assert_eq!(
             contents,

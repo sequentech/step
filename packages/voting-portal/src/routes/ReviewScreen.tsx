@@ -92,7 +92,10 @@ import {
     readSessionBallotLocator,
     SessionBallotLocator,
 } from "../store/castVotes/sessionBallotData"
-import {setConfirmationScreenData} from "../store/castVotes/confirmationScreenDataSlice"
+import {
+    selectConfirmationScreenData,
+    setConfirmationScreenData,
+} from "../store/castVotes/confirmationScreenDataSlice"
 import {selectElectionById} from "../store/elections/electionsSlice"
 import {completeAcclaimedElection, isDeclineToVoteByElectionId} from "../store/extra/extraSlice"
 import {isSameBallotSelection} from "../services/BallotSelectionComparison"
@@ -645,6 +648,10 @@ export const ReviewScreen: React.FC = () => {
     const location = useLocation()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
     const auditStatus = useAppSelector(selectBallotAuditStatus(String(electionId)))
+    const confirmationScreenData = useAppSelector(selectConfirmationScreenData(String(electionId)))
+    // Set on arrival only: the cast itself leaves this screen through its submit.
+    // An audited ballot is hidden from this screen too, but keeps its status.
+    const [isBackAfterCast] = useState(!auditableBallot && !auditStatus && !!confirmationScreenData)
     const [auditBallotHelp, setAuditBallotHelp] = useState<boolean>(false)
     const [openBallotIdHelp, setOpenBallotIdHelp] = useState(false)
     const [openReviewScreenHelp, setReviewScreenHelp] = useState(false)
@@ -659,12 +666,6 @@ export const ReviewScreen: React.FC = () => {
     const navigate = useNavigate()
     const submit = useSubmit()
     const {tenantId, eventId} = useParams<TenantEventType>()
-    useEffect(() => {
-        if (auditStatus === EBallotAuditStatus.AUDITED)
-            navigate(
-                `/tenant/${tenantId}/event/${eventId}/election/${electionId}/vote${location.search}`
-            )
-    }, [auditStatus, tenantId, eventId, electionId, navigate, location.search])
     const [errorMsg, setErrorMsg] = useState<string>()
     const authContext = useContext(AuthContext)
     const [recovery, setRecovery] = useState(ECastRecovery.READY)
@@ -764,7 +765,8 @@ export const ReviewScreen: React.FC = () => {
 
     // The review shows the selections in the store and casts the encrypted
     // ballot. They differ when the selections changed after encrypting, for
-    // example through the browser history.
+    // example through the browser history. A ballot that can't be decoded can't
+    // be compared, so it isn't cast either.
     const hasStaleBallot = useMemo(() => {
         if (!auditableBallot || !selectionState) {
             return false
@@ -773,31 +775,41 @@ export const ReviewScreen: React.FC = () => {
             const encryptedSelection = isMultiContest
                 ? decodeAuditableMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : decodeAuditableBallot(auditableBallot as IAuditableSingleBallot)
-            return (
-                !!encryptedSelection && !isSameBallotSelection(encryptedSelection, selectionState)
-            )
+            return !encryptedSelection || !isSameBallotSelection(encryptedSelection, selectionState)
         } catch (error) {
             console.log(`Error decoding the ballot under review: ${error}`)
-            return false
+            return true
         }
     }, [auditableBallot, selectionState, isMultiContest])
 
-    const votePath = `/tenant/${tenantId}/event/${eventId}/election/${electionId}/vote${location.search}`
+    const mustEncryptAgain = auditStatus === EBallotAuditStatus.AUDITED || hasStaleBallot
+    const electionPath = `/tenant/${tenantId}/event/${eventId}/election/${electionId}`
+    const votePath = `${electionPath}/vote${location.search}`
+    const editPath = isDeclineToVote ? `${electionPath}/start${location.search}` : votePath
 
     useEffect(() => {
-        if (hasStaleBallot) {
-            navigate(votePath, {replace: true})
+        if (mustEncryptAgain) {
+            navigate(editPath, {replace: true})
+        } else if (isBackAfterCast) {
+            navigate(`${electionPath}/confirmation${location.search}`, {replace: true})
         }
-    }, [hasStaleBallot, navigate, votePath])
+    }, [mustEncryptAgain, isBackAfterCast, navigate, editPath, electionPath, location.search])
 
     const errorSelectionState = useMemo(() => {
-        if (!selectionState || !ballotStyle || isFullyAcclaimed || hasStaleBallot) {
+        // Without the ballot, as once it is cast, its encryption policy is unknown.
+        if (
+            !auditableBallot ||
+            !selectionState ||
+            !ballotStyle ||
+            isFullyAcclaimed ||
+            hasStaleBallot
+        ) {
             return []
         }
         return isMultiContest
             ? interpretMultiContestSelection(selectionState, ballotStyle.ballot_eml)
             : interpretContestSelection(selectionState, ballotStyle.ballot_eml)
-    }, [selectionState, isMultiContest, ballotStyle?.ballot_eml, hasStaleBallot])
+    }, [auditableBallot, selectionState, isMultiContest, ballotStyle?.ballot_eml, hasStaleBallot])
 
     const reviewSummary = useMemo(
         () =>
@@ -1020,7 +1032,10 @@ export const ReviewScreen: React.FC = () => {
     }
 
     const needsRecovery =
-        (!ballotStyle || !auditableBallot || !selectionState) && isGoldenPolicy && !isFullyAcclaimed
+        (!ballotStyle || !auditableBallot || !selectionState) &&
+        isGoldenPolicy &&
+        !isFullyAcclaimed &&
+        !isBackAfterCast
     useEffect(() => {
         if (needsRecovery && recovery === ECastRecovery.READY && !castingRef.current)
             void goldenUserCastBallotAction()

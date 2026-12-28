@@ -52,6 +52,8 @@ export type PhoneFieldProps = {
     invalid: boolean
     describedBy?: string
     inputRef: (input: HTMLInputElement | null) => void
+    // Whether the widget also posts the country as country_code: once per form.
+    postCountry?: boolean
 }
 
 // A phone number with its country prefix. The number is posted under the
@@ -59,7 +61,7 @@ export type PhoneFieldProps = {
 // plain input posts what the voter types.
 export default function PhoneField(props: PhoneFieldProps) {
     const {id, resources, defaultValue, pattern, placeholder, required, readOnly, disabled} = props
-    const {invalid, describedBy, inputRef} = props
+    const {invalid, describedBy, inputRef, postCountry = true} = props
     const input = useRef<HTMLInputElement | null>(null)
     // With the widget, the number is posted by its hidden input. React writes
     // the input's name on every update, so it has to know which one it is.
@@ -83,7 +85,8 @@ export default function PhoneField(props: PhoneFieldProps) {
                 initialCountry: "auto",
                 separateDialCode: true,
                 customPlaceholder: (example: string) => example.replace(/\d/g, "0"),
-                hiddenInput: () => ({phone: id, country: "country_code"}),
+                hiddenInput: () =>
+                    postCountry ? {phone: id, country: "country_code"} : {phone: id},
                 geoIpLookup: lookupCountry,
             })
             element.addEventListener("input", validate)
@@ -108,7 +111,7 @@ export default function PhoneField(props: PhoneFieldProps) {
             widget?.destroy()
             setEnhanced(false)
         }
-    }, [id, resources, pattern])
+    }, [id, resources, pattern, postCountry])
 
     // A locked phone is sent empty.
     useEffect(() => {

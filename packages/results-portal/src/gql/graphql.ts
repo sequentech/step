@@ -1790,6 +1790,7 @@ export type UpdateEventMessagingConfigOutput = {
 export type UpdateEventVotingStatusOutput = {
   __typename?: 'UpdateEventVotingStatusOutput';
   election_event_id?: Maybe<Scalars['uuid']['output']>;
+  signing_request?: Maybe<SigningRequestSummary>;
   skipped_elections?: Maybe<Array<SkippedElection>>;
 };
 

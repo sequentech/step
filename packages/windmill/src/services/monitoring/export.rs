@@ -31,14 +31,13 @@
 //! the file can be checked without uploading it.
 
 use super::config_store::{get_config_at_generation, EventRef};
-use super::snapshot::{
-    complete_snapshot, empty_payload, read_scope, scope_catalogue, LiveSnapshot, ScopeRead,
-};
+use super::snapshot::{complete_snapshot, read_scope, scope_catalogue, LiveSnapshot, ScopeRead};
+use super::voting_activity::{evaluate_scoped, scoped_days};
 use anyhow::anyhow;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use indexmap::IndexMap;
-use sequent_core::monitoring::compute::{evaluate, event_days, ColumnKind, QueryResult};
+use sequent_core::monitoring::compute::{ColumnKind, QueryResult};
 use sequent_core::monitoring::config::{
     ConfigSet, DynamicOptions, Param, ScopeSelector, Settings, Widget,
 };
@@ -492,8 +491,8 @@ async fn collect_widget(
             })
         }
         ScopeRead::NotConnected { reason } => return Ok(not_connected(reason)),
-        ScopeRead::Empty => match settings {
-            Some(settings) => empty_payload(source, settings),
+        ScopeRead::Empty | ScopeRead::EmptyPrivateVotingActivity { .. } => match settings {
+            Some(settings) => read.empty_scope_payload(source, settings),
             // A pass counts only with settings, so a counted scope has them.
             None => {
                 return Err(MonitoringExportError::Internal(anyhow!(
@@ -530,7 +529,12 @@ pub fn evaluate_widget(
     // The Day selector's options are the days of the whole series, as the
     // dashboard offered them.
     let dynamic = DynamicOptionValues {
-        event_days: event_days(&payload),
+        event_days: scoped_days(
+            widget,
+            &payload,
+            std::iter::once(&request.selector_values)
+                .chain(request.widget_selector_values.get(&widget.id)),
+        ),
     };
     let requested = selector_values_for(widget, request, &dynamic);
     let mut resolved = resolve_widget(widget, dashboard_values, &requested, &dynamic)
@@ -554,7 +558,7 @@ pub fn evaluate_widget(
     }
     let mut queries = IndexMap::new();
     for (name, query) in &resolved.queries {
-        let result = evaluate(widget.source, query, &payload, settings)
+        let result = evaluate_scoped(widget.source, query, &payload, settings)
             .map_err(|report| invalid_report(&widget.id, &report))?;
         queries.insert(name.clone(), result);
     }

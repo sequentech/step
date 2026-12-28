@@ -44,10 +44,15 @@ pub const WARNING_VOTING_WINDOW_DAYS: &str = "voting-window-days";
 pub const WARNING_FINAL_TESTING_LEAD_TIME: &str = "final-testing-lead-time";
 pub const WARNING_CLOSE_BEFORE_OPEN: &str = "close-before-open";
 pub const WARNING_SHORT_LAST_DAY: &str = "short-last-day";
+pub const WARNING_SIGNED_TRANSITION_TOO_SOON: &str = "signed-transition-too-soon";
 /// A last local voting day shorter than this many hours is noted. How the
 /// 30-day rule applies to Posts far west of the primary zone is the
 /// election authority's decision (ticket D4); the check only warns.
 pub const SHORT_LAST_DAY_HOURS: i64 = 12;
+/// A scheduled opening or closing of voting that needs signatures must be at
+/// least this far ahead when saved, so the signers can cover it before the
+/// scheduler fires it. Anything sooner is refused at fire time anyway.
+pub const SIGNED_TRANSITION_MIN_LEAD_MINUTES: i64 = 10;
 
 /// The date as the form sends it: a wall time and its zone, or (older
 /// clients) an instant with an offset.
@@ -236,8 +241,24 @@ fn scheduled_instant(
     election_id: &str,
     processor: &EventProcessors,
 ) -> Option<DateTime<Utc>> {
+    stored_instant(
+        events,
+        tenant_id,
+        election_event_id,
+        Some(election_id),
+        processor,
+    )
+}
+
+fn stored_instant(
+    events: &[ScheduledEvent],
+    tenant_id: &str,
+    election_event_id: &str,
+    election_id: Option<&str>,
+    processor: &EventProcessors,
+) -> Option<DateTime<Utc>> {
     let task_id =
-        generate_manage_date_task_name(tenant_id, election_event_id, Some(election_id), processor);
+        generate_manage_date_task_name(tenant_id, election_event_id, election_id, processor);
     events
         .iter()
         .find(|event| {
@@ -392,6 +413,38 @@ pub(crate) fn is_voting_window_processor(processor: &EventProcessors) -> bool {
     )
 }
 
+/// The note for an opening or closing of voting saved at `at` that is in
+/// the past or less than [`SIGNED_TRANSITION_MIN_LEAD_MINUTES`] away, when
+/// it changed (`previous` is the stored instant; re-saving it unchanged is
+/// fine). Only used when the transition needs signatures: the scheduler may
+/// fire it before anyone can sign. The save still goes through (meta#15875);
+/// the admin gets a warning to use the signed action if it doesn't run.
+pub fn too_soon_to_sign_warning(
+    processor: &EventProcessors,
+    at: DateTime<Utc>,
+    previous: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let action = match processor {
+        EventProcessors::START_VOTING_PERIOD => "Open voting",
+        EventProcessors::END_VOTING_PERIOD => "Close voting",
+        _ => return None,
+    };
+    if previous == Some(at) || at >= now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES) {
+        return None;
+    }
+    let when = if at <= now {
+        "is in the past".to_string()
+    } else {
+        format!("is less than {SIGNED_TRANSITION_MIN_LEAD_MINUTES} minutes away")
+    };
+    Some(format!(
+        "This time ({}) {when}: it needs signatures, and the scheduler may run it before \
+         they can cover it. If it doesn't run, use the signed {action} action.",
+        instant_text(at)
+    ))
+}
+
 /// How far in the past a lockdown date may be and still count as "now":
 /// the portal's "Lock down now" / "End lockdown now" send the browser's now.
 const LOCKDOWN_NOW_GRACE_SECS: i64 = 120;
@@ -482,6 +535,33 @@ pub async fn save_schedule(
     let scheduled_date = cron_config
         .as_ref()
         .and_then(|cron| cron.scheduled_date.clone());
+
+    // A signed transition saved in the past or too soon gets a warning below,
+    // once the signing rules are known (VOTE-LIFECYCLE; the import paths
+    // don't go through here).
+    let too_soon = match (
+        scheduled_outcome::transition_action(&event_processor.to_string()),
+        scheduled_date.as_deref(),
+    ) {
+        (Some(_), Some(date)) => {
+            let at = parse_instant(date)?;
+            let events = find_scheduled_event_by_election_event_id(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+            )
+            .await?;
+            let previous = stored_instant(
+                &events,
+                tenant_id,
+                election_event_id,
+                election_id,
+                event_processor,
+            );
+            too_soon_to_sign_warning(event_processor, at, previous, Utc::now())
+        }
+        _ => None,
+    };
 
     match election_id {
         None if is_lockdown_processor(event_processor) => {
@@ -620,6 +700,42 @@ pub async fn save_schedule(
             actor,
         )
         .await?;
+    }
+
+    // Saved anyway (meta#15875): the admin is told to use the signed action
+    // if the scheduler can't run it.
+    if let (Some(note), Some(action)) = (
+        too_soon,
+        scheduled_outcome::transition_action(&event_processor.to_string()),
+    ) {
+        if let (Ok(tenant), Ok(event)) = (
+            uuid::Uuid::parse_str(tenant_id),
+            uuid::Uuid::parse_str(election_event_id),
+        ) {
+            let post = election_id.and_then(|id| uuid::Uuid::parse_str(id).ok());
+            let state =
+                scheduled_outcome::EventState::read(hasura_transaction, tenant, event).await?;
+            if state.needs_signatures(action, post) {
+                warn!("Signed voting transition saved in the past or too soon: {note}");
+                warnings.push(ScheduleWarning {
+                    code: WARNING_SIGNED_TRANSITION_TOO_SOON.into(),
+                    election_id: election_id.map(str::to_owned),
+                    message_key: "lifecycle.input.pastVotingTime".into(),
+                    params: params(&[
+                        ("minutes", json!(SIGNED_TRANSITION_MIN_LEAD_MINUTES)),
+                        (
+                            "action_key",
+                            json!(match event_processor {
+                                EventProcessors::END_VOTING_PERIOD => {
+                                    "signing.actions.close-voting.label"
+                                }
+                                _ => "signing.actions.open-voting.label",
+                            }),
+                        ),
+                    ]),
+                });
+            }
+        }
     }
 
     Ok(SavedSchedule {

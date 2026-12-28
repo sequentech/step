@@ -45,6 +45,8 @@ for these permissions, and how existing tenants get them, are in
 A `sign-<action>` permission is what **Who can sign** shows for the action. Signing also
 needs access to the request's Post through the user's permission labels (an unlabelled
 Post is accessible without a label; a labelled Post requires a matching label), and, for the trustees' steps, being the request's trustee.
+Opening voting for the whole election event is one request with no Post, so it needs no
+label: any holder of `sign-open-voting` can sign it.
 Signers need no permission on the Signatures tab: the request panel gives them what they
 need.
 

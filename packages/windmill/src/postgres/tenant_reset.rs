@@ -45,10 +45,19 @@ pub const PRESERVED_TABLES: &[(&str, &str)] = &[
     ),
     ("tenant_reset_baseline", "the state a reset returns to"),
     ("tenant_reset_state", "marks the reset in progress"),
+    (
+        "trustee_runner_identity",
+        "which trustees an HSM runner manages: kept so that restored or relabelled rows are still checked",
+    ),
 ];
 
-/// The reset's own rows among `PRESERVED_TABLES`.
-const RESET_OWN_TABLES: &[&str] = &["tenant_reset_baseline", "tenant_reset_state"];
+/// The rows among `PRESERVED_TABLES` that are not operator-provisioned: a
+/// reset keeps them, and deleting the tenant deletes them.
+const RESET_OWN_TABLES: &[&str] = &[
+    "tenant_reset_baseline",
+    "tenant_reset_state",
+    "trustee_runner_identity",
+];
 
 /// Cast-vote sealing rows are removed with their election event (ON DELETE
 /// CASCADE), which is the only way their guard lets them go.
@@ -91,6 +100,10 @@ pub const NOT_RESTORED_TABLES: &[(&str, &str)] = &[
     (
         "tasks_execution",
         "earlier Apply tasks are matched to a re-import; the reset keeps its own task",
+    ),
+    (
+        "trustee_runner_binding",
+        "HSM runners register their current keys again: a baseline's binding would name keys they may no longer hold",
     ),
 ];
 
@@ -993,6 +1006,15 @@ mod tests {
         assert_eq!(table_role("audit_log_outbox"), TableRole::TenantLog);
         assert_eq!(table_role("tenant_reset_baseline"), TableRole::Preserved);
         assert_eq!(table_role("trustee"), TableRole::Restored);
+        // The trustee rows come back from the baseline; what their runners
+        // registered does not, so a ceremony waits for them to register
+        // again.
+        assert_eq!(table_role("trustee_runner_binding"), TableRole::NotRestored);
+        // Which trustees a runner manages survives the reset, so that a
+        // restored or relabelled row is still checked; it is not
+        // operator-provisioned, so deleting the tenant still deletes it.
+        assert_eq!(table_role("trustee_runner_identity"), TableRole::Preserved);
+        assert!(RESET_OWN_TABLES.contains(&"trustee_runner_identity"));
         // Never captured into a baseline or restored from one, and not
         // operator-provisioned: deleting the whole tenant still deletes them.
         for plugin in ["plugin_tenant", "plugin_record", "plugin_record_event"] {

@@ -1,6 +1,12 @@
 table:
     name: ballot_box_seal
     schema: sequent_backend
+configuration:
+    column_config:
+        public_document_id:
+            comment: "The seal record's document: public or private, by the event's Seal Record Publication policy."
+        public_path:
+            comment: "The seal record's path in the public bucket; NULL for a restricted (private) record."
 object_relationships:
     - name: area
       using:

@@ -2689,6 +2689,8 @@ const basqueTranslation: TranslationType = {
                 "admin-dashboard-view": "Admin Panela Ikusi",
                 "monitoring-view": "Monitorizazio-panelak ikusi",
                 "monitoring-configure": "Monitorizazio-panelak konfiguratu",
+                "monitoring-helpdesk-write":
+                    "Laguntza-gorabeherak erregistratu eta haien egoera aldatu",
                 "election-event-signatures-tab": "Hauteskunde Ekitaldiaren Sinadurak Fitxa",
                 "signing-rules-read": "Sinadurak: ikusi ekintza babestuak",
                 "signing-rules-write": "Sinadurak: editatu ekintza babestuak",
@@ -3035,6 +3037,10 @@ const basqueTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Baztertuta",
+                    skipped: "Aldaketarik ez",
+                    mixed: "Emaitza mistoak",
+                    unknownOutcome: "Saiakera eginda (emaitza ezezaguna)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
@@ -3573,6 +3579,10 @@ const basqueTranslation: TranslationType = {
                     "Errorea Giltzen Zeremonia sortzerakoan: Gutxienez baimen-etiketa bat falta da.",
                 errorAllElectionsPermissionLabels:
                     "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
+                errorTrusteeRunnerNotRegistered:
+                    "Ez da Giltzen Zeremoniarik sortu: hautatutako zaindari baten edo gehiagoren HSM exekutatzaileak ez ditu oraindik bere uneko giltzak erregistratu (adibidez, tenant-a berrezarri ondoren). Exekutatzaileak minutu gutxitan erregistratzen dira berriro beren kabuz: itxaron eta sortu berriro Giltzen Zeremonia.",
+                errorTenantResetting:
+                    "Ez da Giltzen Zeremoniarik sortu: tenant hau berrezartzen ari da. Itxaron berrezarpena amaitu arte eta sortu berriro Giltzen Zeremonia.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
@@ -4263,6 +4273,12 @@ const basqueTranslation: TranslationType = {
                 election:
                     "Bozketa hasteko hauteskunde honen argitalpen bat behar da: argitaratu lehenik.",
             },
+            initializeNeedsKeysCeremony: "Exekutatu lehenik hauteskunde honen gakoen zeremonia.",
+            postPaused: {
+                column: "Egoera",
+                post: "Etenda",
+                event: "Gertaeraren mailan etenda",
+            },
             sealRefusals: {
                 startAgain:
                     "Bozketa ezin da berriro hasi: Zigilatu ixtean aukerarekin, itxi den bozketa itxita geratzen da eta bere hautestontziak zigilatuta daude.",
@@ -4352,6 +4368,14 @@ const basqueTranslation: TranslationType = {
                     "Boto baliogabeen guztizkoak ({{totalInvalid}}) boto baliogabe inplizituen ({{implicitInvalid}}) eta boto baliogabe esplizituen ({{explicitInvalid}}) baturaren berdina izan behar du",
                 totalVotesDoesNotMatch:
                     "Boto guztizkoak ({{totalVotes}}) boto baliodun guztizkoen ({{totalValidVotes}}) eta boto baliogabe guztizkoen ({{totalInvalid}}) baturaren berdina izan behar du",
+                tallyCountOutOfRange:
+                    "Zenbaketa hau ({{count}}) kontaketa batek onar dezakeena baino handiagoa da ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Hautagaien botoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Boto baliogabe inplizituen eta esplizituen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalVotesOutOfRange:
+                    "Boto baliodun guztizkoen eta boto baliogabe guztizkoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
                 unknownCountingAlgorithm:
                     "Galdera honen zenbaketa-algoritmoa ({{countingAlgorithm}}) ez da ezaguna, beraz ezin da zehaztu hautagaien botoen baimendutako kopurua. Egiaztatu galderaren konfigurazioa.",
                 blankBallotsInconsistent:
@@ -5199,6 +5223,7 @@ const basqueTranslation: TranslationType = {
                 notUpdated: "Oraindik zenbatu gabe",
                 refresh: "{{seconds}} s-ro",
                 export: "Esportatu",
+                helpdesk: "Laguntza-gorabeherak",
                 editDashboard: "Editatu panela",
                 preset: "Panelen aurrezarpena",
                 reload: "Bilatu datu berriak",
@@ -5244,16 +5269,19 @@ const basqueTranslation: TranslationType = {
                 helpdesk: "Laguntza",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "oraindik ezin dira proba-hauteskundeak markatu",
                 CREDENTIAL_ISSUED_EVENT: "kredentzialen igorpena ez da oraindik erregistratzen",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "azken probak eta blokeoa ez dira oraindik erregistratzen",
                 ATTACK_DETECTION_FEED: "ez dago erasoak detektatzeko iturririk konektatuta",
                 HELPDESK_INTEGRATION: "ez dago laguntza-sistemarik konektatuta",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Erregistratu gabeko erabiltzaile-izenen saiakerak ez dira inongo posturenak, eta, beraz, gertaera osorako soilik zenbatzen dira.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Zifra hauek ez dituzte erregistratu gabeko erabiltzaile-izenen saiakerak barne hartzen; gertaera osorako zenbatzen dira.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -5262,6 +5290,14 @@ const basqueTranslation: TranslationType = {
                     "Azken ezarpenekin marraztua; zifrak hurrengo zenbaketan zenbatzen dira haiekin.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Uneko ezarpenekin marraztua: zifrak zenbatzeko erabili ziren ezarpenak ez dira gordetzen.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, erasoak detektatzeko iturri bat konektatu arte.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Behin-behineko zifrak: Step-en erregistratutako gorabeherak, laguntza-sistema bat konektatu arte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, {{owner}} erakundearen erasoak detektatzeko iturria konektatu arte.",
             },
             unavailable: {
                 notConnected: "Konektatu gabe · {{reason}}",
@@ -5364,6 +5400,56 @@ const basqueTranslation: TranslationType = {
                         "{{widget}} widgetak ez du jada «{{selector}}» aukera. Kargatu berriro panela eta esportatu berriro.",
                     unknownOption:
                         "{{widget}} widgetean «{{selector}}» aukerarako hautatutako balioa ez dago jada eskuragarri. Hautatu berriro eta esportatu.",
+                },
+            },
+            helpdesk: {
+                title: "Laguntza-gorabeherak",
+                close: "Itxi",
+                saved: "Gordeta. Panelaren zifrak hurrengo zenbaketan eguneratuko dira, gehienez {{seconds}} segundoko epean.",
+                timeZone: "Orduak {{timeZone}} ordu-eremuan daude.",
+                invalid: "Gorabeheraren balio batzuk ez dira onartzen.",
+                log: {
+                    title: "Gorabehera erregistratu",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    none: "Zehaztu gabe",
+                    category: "Kategoria",
+                    categoryHelp: "Derrigorrezkoa, gehienez {{max}} karaktere.",
+                    reference: "Erreferentzia",
+                    referenceHelp:
+                        "Gorabeheraren erreferentzia laguntza-sistema batean, baldin badu.",
+                    status: "Egoera",
+                    submit: "Gorabehera erregistratu",
+                },
+                list: {
+                    title: "Gorabeherak",
+                    filter: "Erakutsi",
+                    ALL: "Guztiak",
+                    PENDING: "Egiteke",
+                    RESOLVED: "Konponduak",
+                    empty: "Ez dago erakusteko gorabeherarik.",
+                    loading: "Gorabeherak kargatzen",
+                    failed: "Ezin izan dira gorabeherak kargatu.",
+                },
+                columns: {
+                    reference: "Erreferentzia",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    category: "Kategoria",
+                    status: "Egoera",
+                    reported: "Jakinarazia",
+                    resolved: "Konpondua",
+                    actions: "Ekintzak",
+                },
+                status: {
+                    OPEN: "Irekita",
+                    IN_PROGRESS: "Martxan",
+                    RESOLVED: "Konponduta",
+                },
+                actions: {
+                    markInProgress: "Markatu martxan",
+                    markResolved: "Markatu konponduta",
+                    reopen: "Berrireki",
                 },
             },
             editor: {
@@ -5818,7 +5904,7 @@ const basqueTranslation: TranslationType = {
                     object: "bozketaren irekiera",
                     appliesTo: "$t(signing.terms.post) bakoitza",
                     description:
-                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an.",
+                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an; hauteskunde-gertaera osorako hasita, gertaera eta eskaerak zerrendatzen dituen $t(signing.terms.posts) irekitzen ditu.",
                 },
                 "close-voting": {
                     label: "Bozketa itxi",
@@ -6387,6 +6473,7 @@ const basqueTranslation: TranslationType = {
                 voter_id: "Hauteslearen kontua",
                 initiation_id: "Egiaztapen-eskaera",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Hauteslearen eremua",
                 requester_id: "Eskaera egin duen langilearen kontua",
                 secret_attributes: "Babestutako atributuen izenak",
@@ -6473,6 +6560,7 @@ const basqueTranslation: TranslationType = {
                 sendTo: "Bidali {{count}} helburutara",
                 awaiting: "{{item}}: sinaduren zain",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
@@ -6563,6 +6651,8 @@ const basqueTranslation: TranslationType = {
                 cronZone: "Programazioa gertaeraren ordu-eremu nagusian exekutatzen da: {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ez da gertaeraren ordu-eremu konfiguratuetako bat. Aukeratu horietako bat.",
+                pastVotingTime:
+                    "Ordu hau iragan da edo {{minutes}} minutu baino gutxiago falta dira, eta bozketa ireki edo ixteak sinadurak behar ditu, beraz programatzaileak agian ez du garaiz exekutatuko. Exekutatzen ez bada, erabili {{action}} ekintza sinatua.",
             },
             schedule: {
                 allElections: "Hauteskunde guztiak",

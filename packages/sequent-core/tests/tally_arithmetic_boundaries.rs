@@ -46,7 +46,10 @@ fn invalid_vote_components_cannot_wrap_to_a_plausible_declared_total() {
     };
     let errors = validate_area_contest_results(&sheet, None);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code, "invalid_total_invalid");
+    // No declared total could match a sum beyond the counter range.
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].field, "total_invalid");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
 }
 
 #[test]
@@ -64,20 +67,30 @@ fn valid_and_invalid_ballots_cannot_wrap_to_a_zero_turnout() {
     };
     let errors = validate_area_contest_results(&sheet, None);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code, "invalid_total_votes");
+    // No declared total could match a sum beyond the counter range.
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].field, "total_votes");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
 }
 
 #[test]
-fn candidate_mark_sums_above_u64_are_valid_only_when_the_contest_allows_them() {
+fn candidate_mark_sums_above_u64_are_rejected_whatever_the_mark_bound() {
     let sheet = AreaContestResults {
         total_votes: Some(u64::MAX),
         total_valid_votes: Some(u64::MAX),
         candidate_results: candidate_results(&[u64::MAX, 1]),
         ..Default::default()
     };
-    // MAX + 1 marks fit a two-mark contest with MAX ballots. Saturating the
-    // sum would also wrongly accept it when only one mark is permitted.
-    assert!(validate_area_contest_results(&sheet, Some(2)).is_empty());
+    // Tally processing cannot represent MAX + 1 marks, even when a two-mark
+    // contest would otherwise allow them, so the sheet is refused up front:
+    // as out of range when the voting rules allow the sum, and as a rules
+    // violation when they do not.
+    let errors = validate_area_contest_results(&sheet, Some(2));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
+    assert_eq!(errors[0].params["limit"], u64::MAX.to_string());
+
     let errors = validate_area_contest_results(&sheet, Some(1));
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "invalid_total_valid_votes");

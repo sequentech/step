@@ -12,8 +12,9 @@ const meta = {
     component: MonitoringWidgetUnavailable,
     args: {
         state: EWidgetRenderState.NOT_CONNECTED,
-        reason: "ATTACK_DETECTION_FEED",
-        title: "Attack detections",
+        // Made up: every source the platform has is counted.
+        reason: "STORY_FEED",
+        title: "Story feed",
     },
 } satisfies Meta<typeof MonitoringWidgetUnavailable>
 export default meta
@@ -22,19 +23,28 @@ type Story = StoryObj<typeof meta>
 export const NotConnected: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(
-            canvas.getByText("Not connected · no attack detection feed is connected")
-        ).toBeVisible()
+        // A reason this build has no words for, read as words.
+        await expect(canvas.getByText("Not connected · Story feed")).toBeVisible()
         await expect(canvas.getByText("Nothing is shown until it is.")).toBeVisible()
         expect(canvas.queryByText("0")).toBeNull()
     },
 }
 
-export const NotConnectedUnknownReason: Story = {
-    args: {reason: "A_FUTURE_PRODUCER"},
+/** A reason this build has words for. */
+export const NotConnectedKnownReason: Story = {
+    args: {reason: "HELPDESK_INTEGRATION", title: "Helpdesk issues"},
     play: async ({canvasElement}) => {
         await expect(
-            within(canvasElement).getByText("Not connected · A_FUTURE_PRODUCER")
+            within(canvasElement).getByText("Not connected · no helpdesk system is connected")
+        ).toBeVisible()
+    },
+}
+
+export const NotConnectedWithoutReason: Story = {
+    args: {reason: null},
+    play: async ({canvasElement}) => {
+        await expect(
+            within(canvasElement).getByText("Not connected · data source not available")
         ).toBeVisible()
     },
 }
@@ -74,7 +84,7 @@ export const RenderFailedShowsTable: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByText("The chart could not be drawn")).toBeVisible()
-        await expect(canvas.getByRole("table", {name: "Attack detections"})).toBeVisible()
+        await expect(canvas.getByRole("table", {name: "Story feed"})).toBeVisible()
     },
 }
 

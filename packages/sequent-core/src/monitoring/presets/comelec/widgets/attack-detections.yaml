@@ -5,7 +5,7 @@
 # Attacks the platform detected, over time and by category.
 id: attack-detections
 title: Attack detections
-description: Bot and coordinated-attack detections.
+description: Brute force, credential stuffing and OTP abuse detections.
 source: attack_detections
 requirements: [SW-F-0283]
 selectors:

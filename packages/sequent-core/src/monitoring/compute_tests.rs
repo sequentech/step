@@ -472,6 +472,38 @@ fn an_hourly_series_shows_one_day_and_carries_the_running_total_in() {
 }
 
 #[test]
+fn private_vote_timing_can_be_unavailable_without_hiding_enrollment_or_turnout()
+{
+    let mut payload = activity_payload();
+    payload
+        .notices
+        .push(Notice::VotingActivityUnavailableForCountry);
+    let mut activity = query(QueryTemplate::Timeseries);
+    activity.measures = vec![Voted];
+    activity.grain = Some(TimeGrain::Hour);
+    let result = run(VotingEnrollmentActivity, &activity, &payload);
+    assert!(
+        result.rows.is_empty(),
+        "don't show uncounted votes as zeroes"
+    );
+    assert_eq!(
+        result.notices,
+        [Notice::VotingActivityUnavailableForCountry]
+    );
+
+    activity.measures = vec![Approved];
+    let enrollment = run(VotingEnrollmentActivity, &activity, &payload);
+    assert_eq!(enrollment.rows.len(), 4);
+    assert!(enrollment.notices.is_empty());
+
+    let mut summary = query(QueryTemplate::Summary);
+    summary.measures = vec![Voted];
+    let summary = run(VotingEnrollmentActivity, &summary, &payload);
+    assert_eq!(column(&summary, "voted"), [json!(9)]);
+    assert!(summary.notices.is_empty());
+}
+
+#[test]
 fn an_hourly_series_without_a_day_shows_every_hour() {
     let mut hourly = query(QueryTemplate::Timeseries);
     hourly.measures = vec![Voted];

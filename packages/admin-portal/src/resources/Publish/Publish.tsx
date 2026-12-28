@@ -61,6 +61,7 @@ import {EditPreview} from "./EditPreview"
 import FormDialog from "@/components/FormDialog"
 import {EPublishActions} from "@/types/publishActions"
 import {FiredTransitions} from "./FiredTransitions"
+import {PostPausedChips} from "./PostPausedChips"
 import {WaitingForThisPost} from "@/resources/ElectionEvent/Signatures/WaitingForThisPost"
 import {getGraphQLActionErrorMessage} from "@/services/graphqlActionError"
 import {CREATE_TALLY_CEREMONY} from "@/queries/CreateTallyCeremony"
@@ -174,7 +175,8 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         } = useGetOne<Sequent_Backend_Election_Event>(
             "sequent_backend_election_event",
             {id: electionEventId},
-            {enabled: !!electionId}
+            // Polled for the event's own pause, which the Post's status chips show.
+            {enabled: !!electionId, refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
         )
         const {
             data: initializationSnapshots,
@@ -449,6 +451,20 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         votingChannel,
                     },
                 })
+                if (
+                    openSigning(data?.update_event_voting_status, {
+                        onChange: () => refresh(),
+                    })
+                ) {
+                    // One request for the event and its Posts: nothing changes until it is signed.
+                    const current = (record?.status as IElectionEventStatus | undefined)
+                        ?.voting_status
+                    handleSetPublishStatus(
+                        current ? MAP_ELECTION_EVENT_STATUS_PUBLISH[current] : PublishStatus.Void
+                    )
+                    setChangingStatus(false)
+                    return
+                }
                 setSkippedElections(
                     (data?.update_event_voting_status?.skipped_elections ?? []).map((election) => ({
                         election_id: String(election.election_id),
@@ -743,6 +759,13 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 ) : null}
                 {viewMode === ViewMode.List && type === EPublishType.Election && electionId ? (
                     <>
+                        <PostPausedChips
+                            electionStatus={electionStatus}
+                            eventStatus={
+                                initializationEvent?.status as IElectionEventStatus | undefined
+                            }
+                            sx={{mb: 2}}
+                        />
                         <WaitingForThisPost
                             electionEventId={electionEventId}
                             electionId={electionId}
