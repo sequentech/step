@@ -575,7 +575,9 @@ fn file_names(
 ) -> std::result::Result<Vec<String>, TransmissionRefusal> {
     let mut names = Vec::new();
     for name in archive.file_names() {
-        let name = name.map_err(|error| unreadable(format!("bad entry name: {error}")))?;
+        let Ok(name) = name else {
+            return Err(unreadable("bad entry name"));
+        };
         if !name.ends_with('/') {
             names.push(name.into_owned());
         }
