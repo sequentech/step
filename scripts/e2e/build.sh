@@ -71,13 +71,13 @@ else
 fi
 [[ "$TARGET" == /* ]] && mkdir -p "$TARGET"
 
-# Backend-only and UI journeys do not depend on the private runner.
+# Backend-only and UI journeys do not depend on the pinned runner.
 robot=false
 if [[ $BINARIES == battery || ( $BINARIES != release && ${STEP_E2E_SUITE:-journeys} != journeys ) ]]; then
     robot=true
-    # Resolve the private runner on the host. Docker only sees a read-only,
+    # Resolve the pinned runner on the host. Docker only sees a read-only,
     # separate Cargo home with the locked sources, outside the shared CI cache.
-    (cd "$ROOT" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    (cd "$ROOT" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" \
         cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml)
 fi
 

@@ -601,7 +601,7 @@ fn the_plurality_shard_has_its_own_stack_and_a_thousand_voters() {
     assert!(workflow.contains("--electorate"));
     let backend = read(".github/workflows/backend-e2e.yml");
     assert!(!backend.contains("--suite all"));
-    assert!(!backend.contains("ROBOT_RUST_READ_TOKEN"));
+    assert!(!backend.contains("robot-rust"));
     assert!(!backend.contains("STEP_ROBOT_ELECTORATE"));
 }
 
@@ -654,6 +654,23 @@ fn a_push_has_a_concurrency_group_no_other_run_cancels() {
 }
 
 #[test]
+fn the_battery_rejects_other_refs_before_builds_and_reports() {
+    let workflow = workflow();
+    let tools = job(&workflow, "tools", "plan");
+    assert!(tools.contains("if: &product-ref"));
+    assert!(tools.contains("github.repository == 'sequentech/step'"));
+    assert!(
+        tools.contains("github.event_name == 'push' || github.event_name == 'workflow_dispatch'")
+    );
+    assert!(tools.contains("github.ref == 'refs/heads/ovcs'"));
+    assert!(job(&workflow, "checks", "build").contains("if: *product-ref"));
+    assert!(job(&workflow, "embeds", "coverage").contains("needs: [tools]"));
+    assert!(!workflow.contains("\n  pull_request:"));
+    assert!(!workflow.contains("\n  schedule:"));
+    assert!(workflow.contains("github.event_name == 'push' && 'plurality'"));
+}
+
+#[test]
 fn the_nightly_dispatch_adds_extra_seeds() {
     let workflow = workflow();
     assert!(workflow.contains("nightly:\n        description:"));
@@ -663,9 +680,19 @@ fn the_nightly_dispatch_adds_extra_seeds() {
 }
 
 #[test]
-fn the_pull_request_smoke_builds_no_private_dependency() {
+fn only_the_upstream_battery_pr_can_run_smoke() {
     let smoke = read(".github/workflows/robot-election-smoke.yml");
     assert!(smoke.contains("\n  pull_request:"));
+    for condition in [
+        "github.repository == 'sequentech/step'",
+        "github.event.pull_request.head.repo.full_name == github.repository",
+        "github.event.pull_request.number == 4996",
+        "github.head_ref == 'feat/meta-11877-robot-election/ovcs'",
+        "github.base_ref == 'ovcs'",
+    ] {
+        assert!(smoke.contains(condition), "{condition}");
+    }
+    assert!(smoke.contains("GIT_TERMINAL_PROMPT: '0'"));
     assert!(smoke.contains("persist-credentials: false"));
     assert!(smoke.contains("cargo metadata --frozen --no-deps"));
     assert!(smoke.contains("node --test"));
@@ -701,7 +728,7 @@ fn the_aggregate_reports_every_unsuccessful_dependency() {
         .unwrap()[1]
         .to_string();
     // Pushes run only the plurality shard to record the benchmark, and are no pull request's check.
-    assert!(header.contains("if: ${{ always() && github.event_name != 'push' }}"));
+    assert!(header.contains("if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.tools.result != 'skipped' }}"));
     // Adapted: the tools job that builds step-robot is a dependency too.
     assert!(header.contains("needs: [tools, plan, checks, build, battery, embeds]"));
     let aggregate = workflow.split_once("\n  coverage:\n").unwrap().1;
@@ -1469,7 +1496,7 @@ fn no_battery_file_sends_its_reader_to_robot_framework_or_python() {
 }
 
 #[test]
-fn the_private_engine_is_only_resolved_by_the_test_runner() {
+fn the_public_runner_is_pinned_and_only_used_by_the_adapter() {
     let manifest = read("packages/step-robot/Cargo.toml");
     let parsed: toml::Value = toml::from_str(&manifest).unwrap();
     let engine = &parsed["dependencies"]["robot-rust"];
@@ -1487,6 +1514,19 @@ fn the_private_engine_is_only_resolved_by_the_test_runner() {
     assert!(build.contains("cargo build --frozen --manifest-path packages/step-robot/Cargo.toml"));
     assert!(!build.contains("GH_TOKEN"));
     let workflow = workflow();
-    assert_eq!(workflow.matches("secrets.ROBOT_RUST_READ_TOKEN").count(), 1);
+    assert_eq!(
+        engine["git"].as_str(),
+        Some("https://github.com/Findeton/robot-rust.git")
+    );
+    for forbidden in [
+        "secrets.",
+        "git-credential",
+        "credential.https",
+        "GIT_CONFIG_KEY",
+    ] {
+        assert!(!workflow.contains(forbidden), "{forbidden}");
+    }
+    assert!(workflow
+        .contains("run: cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml"));
     assert_eq!(workflow.matches("*fetch-robot-rust").count(), 2);
 }

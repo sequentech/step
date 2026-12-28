@@ -2057,7 +2057,7 @@ fn the_harness_tools_run_the_named_step_robot_else_the_reused_one_else_a_cargo_b
     let logged = run(&["--dry-run-only", "--skip-build", "--lanes", "core"], &[]);
     assert!(logged.contains("reused product"), "{logged}");
     assert!(!logged.contains("cargo "), "{logged}");
-    // Otherwise build the private adapter from the checkout root.
+    // Otherwise build the adapter from the checkout root.
     let logged = run(&["--dry-run-only", "--lanes", "core"], &[]);
     let packages = t.root.join("packages");
     assert!(

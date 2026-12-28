@@ -1025,7 +1025,7 @@ kind = "test"
 runner = "cargo"
 cost = "fast"
 cwd = "."
-command = "cargo test --config net.git-fetch-with-cli=true --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test run_battery --test project_lock --test sample_memory"
+command = "cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test run_battery --test project_lock --test sample_memory"
 workflows = ["robot-election.yml"]
 
 [[checks]]

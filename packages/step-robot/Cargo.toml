@@ -14,7 +14,7 @@ publish = false
 name = "step-robot"
 path = "src/main.rs"
 
-# Keep the private test runner outside the product workspace and lockfile.
+# Keep the test runner outside the product workspace and lockfile.
 [workspace]
 resolver = "2"
 

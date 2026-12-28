@@ -76,8 +76,11 @@ The battery does not change deployed cache defaults or add flags to Step CLI.
 Use a build with voter import `--timeout-seconds` and duplicate votes
 `--ballot-id`, `--username-prefix` and `--offset` for the large plurality
 benchmarks. Check those commands with `--help` before running the benchmarks.
-With the original JWKS cache lifetime, a newly imported event can need more
-time before voters can authenticate.
+The shipped JWKS cache lifetime and the standalone deployment guide use
+`max-age=30`. The Rust `harness_stack` tests still expect `max-age=1`. This
+product dependency makes the full adapter test command and the battery's
+`checks` job fail until the policy is reviewed. A successful dry run only
+checks selection and keyword resolution.
 
 The OVCS expectations also cover `allowed-with-exclusive-explicit`, the original
 cause of an import rejection, UUID tally-sheet arguments and public language
@@ -95,20 +98,21 @@ and Election Test Explorer integration in `packages/step-robot`. Both products u
 same exact version and Git revision in the adapter's own Cargo manifest and lockfile.
 Normal product builds do not need to fetch the runner.
 
-While the repository is private, configure Git for HTTPS read access to it. Run from the
-checkout root with the pinned Rust toolchain. The suite script builds the adapter automatically.
+The public runner is pinned to [`5c4eaec9af7140b4089bbe83682ed55d9bbc79b7`](https://github.com/Findeton/robot-rust/commit/5c4eaec9af7140b4089bbe83682ed55d9bbc79b7).
+Cargo fetches it over HTTPS without a GitHub login or a runner secret. From the checkout
+root with the pinned Rust toolchain, run the following commands. The suite script
+builds the adapter automatically. This focused test target checks the harness and CI
+configuration. Omit `--test harness_tools` for the full adapter suite, including the
+JWKS checks described above.
 
 ```bash
-export CARGO_NET_GIT_FETCH_WITH_CLI=true
-cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target
+cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test harness_tools
 scripts/e2e/run.sh --suite battery --dry-run-only --nightly
 ```
 
 The Docker build fetches the locked sources on the host into
 `.cache/robot-election/runner-cargo`. The container compiles with `--frozen` and a read-only
-checkout. CI needs `ROBOT_RUST_READ_TOKEN`, a fine-grained token limited to read-only Contents
-access for `Findeton/robot-rust`. Only the locked fetch step receives it. Never put credentials
-in a Git URL, Cargo cache or image. The default Step token cannot read the private repo. To upgrade, use the
+checkout. CI fetches the locked sources before the frozen build. To upgrade, use the
 same reviewed version and full commit ID on both products, regenerate the adapter lockfile,
 then repeat the tests and dry runs.
 
@@ -281,7 +285,8 @@ HEAD commit plus a digest of uncommitted changes, so two worktrees never share a
 `STEP_E2E_BATTERY_COVERAGE=strict` makes the coverage gate fail the run.
 
 Hasura reads the signing keys from `certs.json` in MinIO. `AWS_S3_JWKS_CACHE_POLICY` in
-`.devcontainer/.env.development` is `max-age=1`, so the published key set expires from the cache after one second. An exported value wins over the file.
+`.devcontainer/.env.development` is `max-age=30`. A newly imported event can need
+time before voters can authenticate. An exported value wins over the file.
 
 ### Seeded backgrounds
 
@@ -1048,17 +1053,25 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 
 ## Continuous integration
 
-Pull requests that change the harness or runner run `robot-election-smoke.yml`. The smoke
-job checks shell syntax, the locked runner revision, Rust formatting and Explorer reports
-without fetching the private repository. Matching pushes to `ovcs` run only the
-plurality shard to record benchmark history.
+The Robot workflows run only in `sequentech/step`. Ordinary Step CI is independent.
 
-The nightly scheduler belongs in `.github/workflows/robot-election.yml` on `main`.
-At 03:17 UTC it dispatches the workflow of the same name on `ovcs` with
-`nightly=true` and `browser_set=all`. The product workflow uses its own run ID as the
-seed and adds 100 core elections and two more stack elections. A manual run can also
-request those settings. Install the product workflows and provide read access to the
-pinned runner before enabling the scheduler. No schedule runs from a product branch.
+- **PR smoke.** On this product line, only [#4996](https://github.com/sequentech/step/pull/4996)
+  from `feat/meta-11877-robot-election/ovcs` into `ovcs` can run the smoke job.
+  It checks relevant changes to the harness, runner, Explorer and build files. It
+  verifies anonymous access to the locked revision, shell syntax, Rust formatting
+  and Explorer reports. Forks and other PRs are excluded even when the base matches.
+- **Product pushes.** Matching changes on the `ovcs` branch
+  run the plurality benchmark. PR heads and tags cannot start the battery.
+- **Off-hours runs.** Only `main` holds the scheduler. It targets `release/10.1` at
+  02:17 UTC and `ovcs` at 03:17 UTC. Before dispatch it checks the product marker,
+  workflow, adapter lockfile and suite directory on the target. The product workflow
+  uses its run ID as the seed and runs every browser case with 100 extra core
+  elections and two more stack elections.
+- **Manual runs.** After both product workflows and the scheduler are installed,
+  choose the target explicitly. To request the full nightly settings for this product,
+  use `gh workflow run robot-election.yml --ref main -f target=ovcs`. A direct
+  dispatch with product-specific filters must use the `ovcs` branch.
+  The scheduler uses GitHub's built-in token to read Step files and dispatch the run.
 
 Until the scheduler exists on `main`, check the full selection locally with
 `scripts/e2e/run.sh --suite battery --dry-run-only --nightly`.

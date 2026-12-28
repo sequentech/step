@@ -15,7 +15,7 @@
 name: Robot election configuration battery
 
 on:
-  # Full batteries are manual or nightly. Pull requests never fetch the private runner.
+  # Only product branches run the battery. PR smoke has a separate workflow.
   # A push to the base branch runs only the plurality shard, to record the
   # benchmarks' values for subsequent runs.
   push:
@@ -119,6 +119,11 @@ env:
 jobs:
   # step-robot on the runner: the harness tools of the plan, build and coverage jobs.
   tools:
+    # workflow_dispatch has no branch filter. Gate both independent entry jobs.
+    if: &product-ref >-
+      github.repository == 'sequentech/step' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/ovcs'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -128,18 +133,7 @@ jobs:
 
       - &fetch-robot-rust
         name: Fetch locked Rust runner dependencies
-        env:
-          GH_TOKEN: ${{ secrets.ROBOT_RUST_READ_TOKEN }}
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Set ROBOT_RUST_READ_TOKEN with read access to Findeton/robot-rust only."
-            exit 1
-          fi
-          cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml
+        run: cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml
 
       - name: Build step-robot
         run: cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target
@@ -215,6 +209,7 @@ jobs:
           if [[ -z $LANES$PATHS$FILTERED && $BROWSER_SET == all ]]; then echo full=true; else echo full=false; fi >> "$GITHUB_OUTPUT"
 
   checks:
+    if: *product-ref
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -741,7 +736,8 @@ jobs:
   # built with the portals' own code. The coverage job requires them.
   embeds:
     # A push runs only the plurality shard, and builds no Explorer.
-    if: github.event_name != 'push'
+    needs: [tools]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -763,7 +759,7 @@ jobs:
     # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
     # fail this required check instead of skipping it (a skipped check passes). A push
     # runs only the plurality shard, so it skips this job.
-    if: ${{ always() && github.event_name != 'push' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.tools.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

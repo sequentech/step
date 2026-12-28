@@ -33,7 +33,7 @@
 # The browser lane adds .devcontainer/docker-compose-robot-portal.yml.
 #
 # Signing-key freshness: the published keys' Cache-Control is AWS_S3_JWKS_CACHE_POLICY
-# (.devcontainer/.env.development, max-age=1); an operator's exported value wins.
+# (.devcontainer/.env.development, max-age=30); an operator's exported value wins.
 #
 # Environment, besides scripts/e2e/run.sh's and scripts/e2e/build.sh's:
 #   STEP_E2E_PRODUCT           ovcs or release-10.1 (default: scripts/e2e/product); every lane
@@ -232,9 +232,9 @@ step_robot_tools() {
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
         target=${CARGO_TARGET_DIR:-rust-local-target}
         [[ $target == /* ]] || target=$ROOT/packages/$target
-        CARGO_TARGET_DIR="$target" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+        CARGO_TARGET_DIR="$target" \
             cargo build --locked --quiet --manifest-path packages/step-robot/Cargo.toml ||
-            { echo 'Could not build step-robot; check Git access to robot-rust or set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
+            { echo 'Could not build step-robot; check the Cargo error above or set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
         STEP_ROBOT=$target/debug/step-robot
         has_project_lock "$STEP_ROBOT" || { echo "No step-robot with project-lock at $STEP_ROBOT" >&2; exit 2; }
     fi
@@ -535,7 +535,7 @@ if selected core; then
         [[ -x $STEP_E2E_BIN_DIR/$tool ]] || missing+=("$STEP_E2E_BIN_DIR/$tool")
     done
 fi
-# The private runner is built separately and is required by every lane.
+# The pinned runner is built separately and is required by every lane.
 [[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
 if ((${#missing[@]})); then
     echo "Missing battery tool(s): ${missing[*]}. Build them (without --skip-build)." >&2
