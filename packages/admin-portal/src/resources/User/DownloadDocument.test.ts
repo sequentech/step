@@ -98,12 +98,16 @@ beforeEach(() => {
 
 afterEach(() => client.stop())
 
-const downloadElement = (onDownload: () => void, documentId = "document") =>
+const downloadElement = (
+    onDownload: () => void,
+    documentId = "document",
+    fileName: string | null = "old-name"
+) =>
     React.createElement(ApolloProvider, {
         client,
         children: React.createElement(DownloadDocument, {
             documentId,
-            fileName: "old-name",
+            fileName,
             showReportPasswordDialog: true,
             onDownload,
         }),
@@ -185,4 +189,24 @@ it("asks for the link once while a slow download runs", async () => {
     await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(1))
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
     expect(requestedOperations.filter((name) => name === "FetchDocument")).toHaveLength(1)
+})
+
+it("asks for a new link when the document changes before the download starts", async () => {
+    const links = () => requestedOperations.filter((name) => name === "FetchDocument")
+    // An earlier download leaves the other document's link in the cache.
+    const earlier = render(downloadElement(jest.fn(), "other-document"))
+    await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(1))
+    earlier.unmount()
+
+    // With no file name and no metadata yet, the download has its link and waits.
+    const metadata = document
+    document = undefined
+    const view = render(downloadElement(jest.fn(), "document", null))
+    await waitFor(() => expect(links()).toHaveLength(2))
+    expect(downloadUrl).toHaveBeenCalledTimes(1)
+
+    document = metadata
+    view.rerender(downloadElement(jest.fn(), "other-document", null))
+    await waitFor(() => expect(downloadUrl).toHaveBeenCalledTimes(2))
+    expect(links()).toHaveLength(3)
 })
