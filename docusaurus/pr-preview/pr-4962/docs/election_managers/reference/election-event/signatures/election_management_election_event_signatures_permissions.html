@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Signature permissions | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4962/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_permissions"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Signature permissions | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4962/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4962/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_permissions"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4962/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_permissions" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4962/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_permissions" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Signature permissions","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4962/docs/election_managers/reference/election-event/signatures/election_management_election_event_signatures_permissions"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4962/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4962/assets/js/runtime~main.a9927ba2.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4962/assets/js/main.5bc5b1e4.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4962/assets/js/runtime~main.ab9320db.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4962/assets/js/main.5803dc69.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -21,6 +21,8 @@ for these permissions, and how existing tenants get them, are in
 <p>A <code>sign-&lt;action&gt;</code> permission is what <strong>Who can sign</strong> shows for the action. Signing also
 needs access to the request&#x27;s Post through the user&#x27;s permission labels (an unlabelled
 Post is accessible without a label; a labelled Post requires a matching label), and, for the trustees&#x27; steps, being the request&#x27;s trustee.
+Opening voting for the whole election event is one request with no Post, so it needs no
+label: any holder of <code>sign-open-voting</code> can sign it.
 Signers need no permission on the Signatures tab: the request panel gives them what they
 need.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="how-they-are-enforced">How they are enforced<a href="#how-they-are-enforced" class="hash-link" aria-label="Direct link to How they are enforced" title="Direct link to How they are enforced" translate="no">​</a></h2>
