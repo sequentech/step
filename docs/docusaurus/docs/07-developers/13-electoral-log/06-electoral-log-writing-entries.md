@@ -28,6 +28,8 @@ them yet is tracked in [sequentech/meta#16184](https://github.com/sequentech/met
 5. **A failed entry doesn't leave the change half-done.** If the entry can't be stored after the
    change, the steps the change still owes run anyway, and the request or task then fails saying the
    change was made without its entry. Bulk tasks list it with their other failures and go on.
+   A refused vote is the exception: if its entry can't be stored, that is
+   logged and the voter still gets the refusal.
 6. **Exception: secrets.** Showing or writing a secret attribute is logged before it happens, and
    refused if the entry fails.
 
