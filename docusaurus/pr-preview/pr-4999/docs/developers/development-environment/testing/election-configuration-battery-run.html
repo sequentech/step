@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.49e0c76f.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.fa065176.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -15,6 +15,44 @@
 services and tallies actually do. The <a class="" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-batteries">test plan</a> explains what
 counts as a test. The <a class="" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-fields">field index</a> is the list every run is measured
 against.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="tally-cases-with-a-separate-product-dependency">Tally cases with a separate product dependency<a href="#tally-cases-with-a-separate-product-dependency" class="hash-link" aria-label="Direct link to Tally cases with a separate product dependency" title="Direct link to Tally cases with a separate product dependency" translate="no">​</a></h2>
+<p>Two stack cases exercise a saved draw and a later revision to the first of two tied
+seats. Their expected results depend on <a href="https://github.com/sequentech/step/pull/5127" target="_blank" rel="noopener noreferrer" class="">Step #5127</a>.
+The product change is under review in <a href="https://github.com/sequentech/meta/issues/16185" target="_blank" rel="noopener noreferrer" class="">Meta #16185</a>.
+It includes a migration and open policy questions about how a tied seat is resolved.
+The battery keeps its original expectations. A dry run proves only that both cases
+are selected and their keywords resolve.</p>
+<p>To check selection, run this from the checkout root.</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> stack </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><span class="token plain"> --dry-run-only </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--paths</span><span class="token plain"> tally/random_election_stack.robot </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;The stack keeps a lot&#x27;s draw*&quot;</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;The stack revises the first seat*&quot;</span><br></span></code></pre></div></div>
+<p>To verify the results, use an isolated checkout with the matching reviewed product
+change and the battery together. Rebuild the binaries and images from that tree,
+then repeat the command without <code>--dry-run-only</code> on a fresh disposable stack.
+Keep the product revision, battery revision and the two case results with the run.
+Do not reuse a shared database for the draft migration.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="other-product-prerequisites">Other product prerequisites<a href="#other-product-prerequisites" class="hash-link" aria-label="Direct link to Other product prerequisites" title="Direct link to Other product prerequisites" translate="no">​</a></h2>
+<p>The battery does not change deployed cache defaults or add flags to Step CLI.
+Use a build with voter import <code>--timeout-seconds</code> and duplicate votes
+<code>--ballot-id</code>, <code>--username-prefix</code> and <code>--offset</code> for the large plurality
+benchmarks. Check those commands with <code>--help</code> before running the benchmarks.
+With the original JWKS cache lifetime, a newly imported event can need more
+time before voters can authenticate.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="rust-runner">Rust runner<a href="#rust-runner" class="hash-link" aria-label="Direct link to Rust runner" title="Direct link to Rust runner" translate="no">​</a></h2>
+<p><a href="https://github.com/Findeton/robot-rust/tree/v0.1.0" target="_blank" rel="noopener noreferrer" class="">robot-rust v0.1.0</a> provides the parser,
+execution engine, native keyword API, XML output and Playwright client. Step supplies the
+keyword implementations, signature catalogue, portal sessions, lane guard, harness tools
+and Election Test Explorer integration in <code>packages/step-robot</code>. Both products use the
+same exact version and Git revision in the adapter&#x27;s own Cargo manifest and lockfile.
+Normal product builds do not need to fetch the runner.</p>
+<p>While the repository is private, configure Git for HTTPS read access to it. Run from the
+checkout root with the pinned Rust toolchain. The suite script builds the adapter automatically.</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token builtin class-name" style="color:rgb(255, 203, 107)">export</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">CARGO_NET_GIT_FETCH_WITH_CLI</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">true</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token function" style="color:rgb(130, 170, 255)">cargo</span><span class="token plain"> </span><span class="token builtin class-name" style="color:rgb(255, 203, 107)">test</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--locked</span><span class="token plain"> --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot --dry-run-only </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><br></span></code></pre></div></div>
+<p>The Docker build fetches the locked sources on the host into
+<code>.cache/robot-election/runner-cargo</code>. The container compiles with <code>--frozen</code> and a read-only
+checkout. CI needs <code>ROBOT_RUST_READ_TOKEN</code>, a fine-grained token limited to read-only Contents
+access for <code>Findeton/robot-rust</code>. Only the locked fetch step receives it. Never put credentials
+in a Git URL, Cargo cache or image. The default Step token cannot read the private repo. To upgrade, use the
+same reviewed version and full commit ID on both products, regenerate the adapter lockfile,
+then repeat the tests and dry runs.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="lanes">Lanes<a href="#lanes" class="hash-link" aria-label="Direct link to Lanes" title="Direct link to Lanes" translate="no">​</a></h2>
 <p>Every case carries exactly one lane tag and one <code>layer:</code> tag. The layer names the evidence the case
 produces, for example <code>layer:portal-behaviour</code> or <code>layer:import-persistence-publication-contract</code>.</p>
@@ -22,7 +60,7 @@ produces, for example <code>layer:portal-behaviour</code> or <code>layer:import-
 <code>.resource</code> files and implements Robot Framework&#x27;s execution rules and the battery&#x27;s keyword
 libraries in Rust. No lane needs Robot Framework or Python. It writes Robot&#x27;s <code>output.xml</code>
 (schema 5) and Election Test Explorer data. The browser lane&#x27;s keywords drive headless Chromium
-through step-robot&#x27;s own Playwright client. The <code>portal-browser</code> service runs the Playwright server
+through the shared Playwright client. The <code>portal-browser</code> service runs the Playwright server
 in Microsoft&#x27;s pinned Playwright image; it fetches <code>playwright-core</code> of the image&#x27;s version from
 npm when it starts.</p>
 <table><thead><tr><th>Lane</th><th>Tag</th><th>Needs</th><th>What runs</th></tr></thead><tbody><tr><td>core</td><td><code>lane-core</code></td><td>step-robot and the cargo examples and binaries in <code>scripts/e2e/robot/battery/common/core-tools.txt</code></td><td>Release crates (<code>sequent-core</code>, <code>velvet</code>) without services</td></tr><tr><td>plurality</td><td>none (<code>plurality.robot</code>)</td><td>The isolated stack</td><td>The original plurality election smoke test and the benchmarks: votes per second, and 10,000- and 100,000-ballot tallies</td></tr><tr><td>stack</td><td><code>lane-stack</code></td><td>The isolated Compose stack</td><td>Import, key ceremony, publication, casts and tally through <code>step-cli</code>, Hasura and harvest</td></tr><tr><td>browser</td><td><code>lane-browser</code></td><td>The stack and <code>.devcontainer/docker-compose-robot-portal.yml</code></td><td>The release voting and admin portals in headless Chromium</td></tr></tbody></table>
@@ -46,7 +84,7 @@ needs no services. Before any lane runs, step-robot&#x27;s dry run (<code>--dryr
 checks that every keyword the selected lanes reach is ported to Rust. The harness tools
 (selection, checks, image plans, coverage and the publication scan) are step-robot
 subcommands: <code>run.sh</code> uses <code>STEP_E2E_STEP_ROBOT</code>, else (with <code>--skip-build</code>) the step-robot in
-<code>STEP_E2E_BIN_DIR</code> when it runs on the host, else it builds <code>packages/target/debug/step-robot</code>
+<code>STEP_E2E_BIN_DIR</code> when it runs on the host, else it builds <code>packages/rust-local-target/debug/step-robot</code>
 with cargo.</li>
 <li class="">The browser lane runs on the portal overlay, <code>.devcontainer/docker-compose-robot-portal.yml</code>,
 which builds the release voting and admin portals and pulls a pinned Playwright image. When the
@@ -140,7 +178,7 @@ removes it. Set <code>STEP_E2E_TMP_REPORT=suite</code> to print that size after 
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># Everything, with the browser lane (all browser cases) on the portal overlay run.sh adds</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain" style="display:inline-block"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># Core lane only: builds just step-robot and the cargo examples</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> core</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain" style="display:inline-block"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># Browser lane, every combination</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> browser </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--nightly</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain" style="display:inline-block"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># Check every lane&#x27;s suites without Docker: step-robot&#x27;s dry run (every keyword must be</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># ported), the harness checks and a coverage report</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot --dry-run-only</span><br></span></code></pre></div></div>
 <p>The harness tools run on the host&#x27;s step-robot: the one <code>STEP_E2E_STEP_ROBOT</code> names, else (with
 <code>--skip-build</code>) the step-robot in <code>STEP_E2E_BIN_DIR</code> when it runs on the host, else <code>run.sh</code> builds
-<code>packages/target/debug/step-robot</code> with cargo. A stack run checks the lanes with the step-robot it
+<code>packages/rust-local-target/debug/step-robot</code> with cargo. A stack run checks the lanes with the step-robot it
 built for the driver.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="harness-tools">Harness tools<a href="#harness-tools" class="hash-link" aria-label="Direct link to Harness tools" title="Direct link to Harness tools" translate="no">​</a></h3>
 <p><code>run.sh</code>, the workflow and the checks call the harness tools as step-robot subcommands
@@ -177,7 +215,7 @@ carries a digest of them (<code>&lt;commit&gt;-dirty-&lt;digest&gt;</code>), so 
 share an image.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="replay-one-case">Replay one case<a href="#replay-one-case" class="hash-link" aria-label="Direct link to Replay one case" title="Direct link to Replay one case" translate="no">​</a></h2>
 <p>Run one case by its full name. In the core lane:</p>
-<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token function" style="color:rgb(130, 170, 255)">cargo</span><span class="token plain"> build </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--locked</span><span class="token plain"> --manifest-path packages/Cargo.toml </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-p</span><span class="token plain"> step-robot</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">STEP_E2E_BIN_DIR</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token operator" style="color:rgb(137, 221, 255)">&lt;</span><span class="token plain">directory with battery_rules, battery_audit_ballot and velvet</span><span class="token operator" style="color:rgb(137, 221, 255)">&gt;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">packages/target/debug/step-robot </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;F01 Velvet counts plurality, areas side by side, weight 1, PAPER count still pending&quot;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--outputdir</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out&quot;</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--explorer</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out/explorer&quot;</span><span class="token plain"> scripts/e2e/robot/battery</span><br></span></code></pre></div></div>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token function" style="color:rgb(130, 170, 255)">cargo</span><span class="token plain"> build </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--locked</span><span class="token plain"> --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain"></span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">STEP_E2E_BIN_DIR</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token operator" style="color:rgb(137, 221, 255)">&lt;</span><span class="token plain">directory with battery_rules, battery_audit_ballot and velvet</span><span class="token operator" style="color:rgb(137, 221, 255)">&gt;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">packages/rust-local-target/debug/step-robot </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;F01 Velvet counts plurality, areas side by side, weight 1, PAPER count still pending&quot;</span><span class="token plain"> </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--outputdir</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out&quot;</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--explorer</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out/explorer&quot;</span><span class="token plain"> scripts/e2e/robot/battery</span><br></span></code></pre></div></div>
 <p>On the stack:</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> stack </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored&quot;</span><br></span></code></pre></div></div>
 <p>A run filtered with <code>--test</code> or <code>--include</code> that selects no case in any lane fails. The message
@@ -199,9 +237,8 @@ and prints it in each lane&#x27;s log. It also writes it to <code>background-see
 directory, which is part of the uploaded artifact, together with the commands that replay it. To
 replay a seed from a clean checkout:</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> stack </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--paths</span><span class="token plain"> tally </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--seed</span><span class="token plain"> </span><span class="token number" style="color:rgb(247, 140, 108)">24751</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--test</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;A seeded background of five area settings leaves the mayoral tally unchanged&quot;</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">scripts/e2e/run.sh </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--suite</span><span class="token plain"> robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--lanes</span><span class="token plain"> core </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--paths</span><span class="token plain"> ballot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--seed</span><span class="token plain"> </span><span class="token number" style="color:rgb(247, 140, 108)">24751</span><span class="token plain"> </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--include</span><span class="token plain"> family:ballot-background</span><br></span></code></pre></div></div>
-<p>In CI the seed is fixed at 1 for pull requests, so they stay reproducible. Only pull requests run
-the whole workflow today (see &quot;Which triggers run&quot; below). For a run with another seed, use the replay
-commands above with an explicit <code>--seed</code>.</p>
+<p>A manual run accepts a seed. Without one, CI uses the run ID. To replay a run locally,
+use the recorded seed with <code>--seed</code>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="random-elections">Random elections<a href="#random-elections" class="hash-link" aria-label="Direct link to Random elections" title="Direct link to Random elections" translate="no">​</a></h3>
 <p>Two suites draw whole elections from seeds and check them against an independent reference
 count, which step-robot computes from the product&#x27;s rules without velvet&#x27;s or sequent-core&#x27;s
@@ -227,8 +264,8 @@ It takes one to two minutes.</li>
 on its first 30 ballots: import, one voter per ballot, key ceremony, publication, encrypted votes,
 every paper count of the election entered through harvest (approved, disapproved or left
 pending), and the tally. It compares the stored contest results, every area&#x27;s results (parent
-areas included) and the instant-runoff rounds with the reference. It runs one election on pull
-requests and three on a scheduled run (<code>STEP_ROBOT_RANDOM_STACK_SEEDS</code>), and a second case runs the
+areas included) and the instant-runoff rounds with the reference. A manual run uses one election
+and a nightly run uses three (<code>STEP_ROBOT_RANDOM_STACK_SEEDS</code>), and a second case runs the
 <code>stack</code> elections of <code>tally/random-seeds.json</code> on every run. A third case, the tie-break case,
 pauses on a tie, resolves it as an administrator would and checks the rerun (see &quot;Ties and lots&quot;
 below).</li>
@@ -477,13 +514,13 @@ finds the stack idle gives the later ones their full 180 seconds again (a level 
 still falling when the wait ends is idle). The sampler also measures the stack while the rates are
 measured (the driver, which signs, is not one of the containers it watches): a stack that used more
 than the idle bound then made a busy calibration too. A busy calibration (not idle, or busy while
-it measured) does not measure the runner, and a stack that stays busy (a pull request that leaves
+it measured) does not measure the runner, and a stack that stays busy (a change that leaves
 a task spinning) is a regression of its own. A calibration without any CPU samples when
 <code>STEP_E2E_REQUIRE_TOOLS=1</code>, which CI sets, or one where any listed container had no CPU sample over
 the window (its cgroup was not resolved, it was recreated, or it was not running when the sampler
 started), whether the wait ended idle or busy, or one without samples of the time its rates were
 measured or of each all-core round, cannot say whether the stack was idle: under <code>STEP_E2E_REQUIRE_TOOLS=1</code> it fails its
-case, on a pull request too. Locally it calibrates and says so. Each wait (how long, whether the
+case. Locally it calibrates and says so. Each wait (how long, whether the
 stack went idle, its cores, the bound, the busiest containers of a busy stack and the containers
 without a sample) is recorded in <code>run.json</code>&#x27;s <code>cases</code>, in the summary and in the Explorer, beside
 each calibration&#x27;s rates and the stack&#x27;s cores.</p>
@@ -496,16 +533,15 @@ waits for the stack to be under the level before it plus that share (and under t
 a level that does not come back within the wait makes it a busy calibration. A level that fell is
 no reason: the calibration after the work saw more of the runner, not less, and the all-core rate
 is corrected for the stack&#x27;s level in both calibrations (below).</p>
-<p>What a busy calibration does is <code>STEP_ROBOT_BENCHMARK_BUSY</code>&#x27;s: <code>fail</code> (the default) or <code>warn</code>. The
-top of the idle level on CI&#x27;s runners (0.97 of a core) sits near the bound (1.2), so a runner&#x27;s
-neighbour could make the stack look busy: CI sets <code>fail</code> on pushes to the base branch and on a
-dispatch that resets the history, where runs are recorded, and <code>warn</code> on pull requests. So:</p>
+<p><code>STEP_ROBOT_BENCHMARK_BUSY</code> controls how CI handles a busy calibration. It defaults to
+<code>fail</code> for runs that record benchmark history. Other runs use <code>warn</code> because shared CPU
+load on a hosted runner can make an idle stack look busy.</p>
 <ul>
-<li class="">A pull request fails on a value judged slower or worse than its recorded runs, a missing value,
+<li class="">Every run fails on a value judged slower or worse than its recorded runs, a missing value,
 a runner too noisy to judge, an OOM kill, a stopped sampler, a refused cast, and a calibration
 without the CPU samples to say whether the stack was idle.</li>
-<li class="">A busy calibration only warns on a pull request: the case is judged on its values as measured,
-it records nothing, and the warning is in the step&#x27;s log, the job summary, a <code>::warning</code>
+<li class="">In <code>warn</code> mode, a busy calibration produces a warning. The case uses its measured values
+without updating the history. The warning appears in the step&#x27;s log, the job summary, a <code>::warning</code>
 annotation on the shard&#x27;s check, <code>run.json</code>&#x27;s case <code>warnings</code> and the Explorer. A 10,000-ballot
 case that only warned is still the reference of the 100,000-ballot case&#x27;s marginal cost, which is
 judged, and that case records nothing either. A drift past 10% (of either rate) when only the
@@ -518,15 +554,11 @@ are report-only), so in practice every such drift fails its case, and the excuse
 next case: a 10,000-ballot case whose tally was left unjudged excuses the 100,000-ballot case&#x27;s
 marginal cost, with a warning, instead of failing it as missing. Round 11 let the case pass
 judged on nothing. Any drift when the stack was still busy after the
-work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy on a
-pull request too: round 9 excused any drift beside any busy calibration, so a pull request that
-left 1.6 cores spinning after its tally drifted 14%, left every value unjudged and passed. Only the
+work (or its idle level rose to it), alone or on both sides of the work, fails as too noisy. Only the
 calibrations a case is judged with give busy reasons or must have CPU samples: a first
 calibration after the work that was taken again for its drift is neither.</li>
-<li class="">A push fails on all of these, busy calibrations included. A regression a pull request&#x27;s own busy
-stack hid (a task it left spinning, which slows its values and keeps them unjudged as busy) fails
-the next push, and stays red on every later push and pull request until the history is reset
-(Results, below): a value that failed is never recorded.</li>
+<li class="">Runs that record benchmark history fail on busy calibrations. Failed values never enter
+the history.</li>
 </ul>
 <p>A normalised value is scaled once, by the mean of its own calibration&#x27;s two rates (one core for a
 one-core metric, all cores for an all-core one), and its drift is how far that rate moved between
@@ -601,7 +633,7 @@ within the bound does not lower: it leaves the one signing thread a core of its 
 one-core rate is not corrected.</p>
 <p>Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
 case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
-fails on every run, pull request or push (but a pull request&#x27;s busy calibration, above), with &quot;the
+fails on every run, subject to the busy calibration rules above, with &quot;the
 runner is too noisy to judge this case&quot;, which gives the all-core rates as corrected for the stack,
 with the rates measured and the stack&#x27;s cores beside each: its
 judged normalised values are <code>unjudged</code>, and nothing of the case is recorded. Only the rates the
@@ -669,22 +701,18 @@ from is not recorded again, so a re-run of a push counts its commit once. A hist
 against nor overwritten; replace it deliberately, as below. A run without a history leaves the
 variable unset: nothing can then fail against a baseline, so the summary and the Explorer say <strong>No
 history: nothing judged</strong> in bold, <code>run.json</code> has <code>&quot;history&quot;: false</code>, and in CI the shard&#x27;s run step
-emits a <code>::warning</code>, an <code>::error</code> annotation on a pull request&#x27;s shard check (the check itself
-passes, since the pull request&#x27;s author cannot restore the history) and a line in the job summary
-(a <code>::notice</code> on a dispatch that resets the history).</p>
+emits a warning and adds a line to the job summary. A dispatch that explicitly resets
+the history emits a notice.</p>
 <p>In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
-jobs. When it reached a benchmark, it saves its history as the Actions cache <code>benchmarks-v1-&lt;product&gt;-&lt;run id&gt;-&lt;attempt&gt;</code> (<code>v1</code> is the history&#x27;s format, step-robot&#x27;s <code>benchmark::VERSION</code>, so a history of
-another format is never restored; one key per attempt, so a re-run saves too), and pull requests
+jobs. When it reached a benchmark, it saves its history as the Actions cache <code>benchmarks-v1-&lt;product&gt;-g&lt;generation&gt;-&lt;run-id&gt;-&lt;attempt&gt;</code> (<code>v1</code> is the history&#x27;s format, step-robot&#x27;s <code>benchmark::VERSION</code>, so a history of
+another format is never restored; one key per attempt, so a re-run saves too), and later runs
 restore the newest one. A push that was slower is not recorded, so a merged slowdown fails every
-later push and pull request until someone accepts it: to accept an intended change, or to replace a
-corrupt history, reset the history. Raise the repository variable <code>BENCHMARK_HISTORY_GENERATION</code>
+later run until someone accepts it. To accept an intended change or replace a corrupt history,
+reset the history. Raise the repository variable <code>BENCHMARK_HISTORY_GENERATION</code>
 (unset is 0); the cache keys and the reports carry the generation, so the caches and reports of an
 older generation are never restored, and the next push records a first run, whose values have no
 baseline until three pushes recorded theirs:</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gh variable </span><span class="token builtin class-name" style="color:rgb(255, 203, 107)">set</span><span class="token plain"> BENCHMARK_HISTORY_GENERATION </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--body</span><span class="token plain"> </span><span class="token number" style="color:rgb(247, 140, 108)">1</span><span class="token plain">   </span><span class="token comment" style="color:rgb(105, 112, 152);font-style:italic"># one more than the current value</span><br></span></code></pre></div></div>
-<p>Set it explicitly, to 0 too (<code>--body 0</code>) before any reset: runs of the repository read it either
-way, but a pull request from a fork or Dependabot that reads it as empty, unset or not given, looks
-up the generation the newest recording run marked (below) before it judges.</p>
 <p>A manual run on the base branch with the workflow&#x27;s <code>reset_benchmark_history</code> input resets it too,
 and records at once, but GitHub offers a manual run only for a workflow the default branch has.</p>
 <p>To accept a deliberate change of a few values&#x27; level (a new runner image, an accepted trade-off)
@@ -694,9 +722,8 @@ the workflow&#x27;s <code>accept_benchmark_keys</code> input (keys as <code>prod
 (<code>STEP_ROBOT_BENCHMARK_ACCEPT</code>): they are <code>no-baseline</code> and record a first value, and every other key
 is judged as usual. The run records like a push, in the current generation, and its
 <code>benchmarks/recorded.json</code> names the keys it accepted, so neither the cache (it saves the newest)
-nor the restore from a report (the newest recording run&#x27;s) brings the dropped runs back. A pull
-request cannot: the input exists only on a manual run, and the workflow passes it only on the base
-branch. Before any shard runs, the plan job checks the keys against those the plurality lane can
+nor the restore from a report (the newest recording run&#x27;s) brings the dropped runs back. Only a
+manual run on the base branch accepts this input. Before any shard runs, the plan job checks the keys against those the plurality lane can
 record (<code>step-robot benchmark-keys</code>, from the benchmark cases of <code>plurality.robot</code> and the services
 the benchmark overlay limits): a mistyped key fails the dispatch there, and a key whose case never
 recorded a run is still accepted. A list naming no key (blank, or commas alone) fails the check too. A
@@ -716,22 +743,7 @@ push&#x27;s; GitHub keeps one run of the group pending, and a newer one cancels 
 several queued pushes only the last records, and a dispatch cancelled while it waited must be
 dispatched again.</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gh workflow run robot-election.yml </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--ref</span><span class="token plain"> release/10.1 </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-f</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">accept_benchmark_keys</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">release-10.1/10000x10/tally_seconds,release-10.1/100000x10/tally_seconds</span><br></span></code></pre></div></div>
-<p>GitHub documents repository variables for neither a pull request from a fork nor one Dependabot
-opens, and a variable a run is not given reads as empty, like an unset one. So a pull request
-from a fork, or one Dependabot opens, that sees no <code>BENCHMARK_HISTORY_GENERATION</code> looks up the
-generation the newest recording run on the base branch marked (<code>benchmarks/recorded.json</code>, or a
-push from before the marker: generation 0): when it is 0 it judges against generation 0&#x27;s restored
-history, and otherwise against that run&#x27;s own history (its report&#x27;s <code>benchmarks/history.json</code>), so
-a fork&#x27;s pull request is judged after a reset too. A run whose report is absent (cancelled, or
-expired) is passed over; a download is tried three times, and one that still fails ends the
-lookup rather than fall back to an older run&#x27;s report, of an older generation maybe. When the
-lookup fails (no run listed, a download that failed, or a malformed <code>recorded.json</code>) it keeps the
-restored history but judges nothing, with a <code>::warning</code> and a line in the job summary that say
-which (the listing failed, the download of which run&#x27;s report failed, or which marker is
-malformed), rather
-than judge against a history a reset may have replaced. A pull request from the repository
-itself reads the variable and never looks it up.
-Deleting the caches alone no longer resets the history: the shards would restore it from the
+<p>Deleting the caches alone no longer resets the history: the shards would restore it from the
 newest recording run&#x27;s report (below).</p>
 <p>A newer recording run never cancels the running one, which finishes and records its benchmarks;
 GitHub keeps at most one more run of the group pending, so of several quick pushes the running one
@@ -741,7 +753,7 @@ repository&#x27;s limit. A shard that finds no cache takes the history from the 
 that recorded one, within the 30 days reports are kept (<code>robot-election-10-1-shard-plurality</code>, whose
 <code>benchmarks/history.json</code> and <code>benchmarks/recorded.json</code> say what it recorded and in which
 generation; the job needs <code>actions: read</code>): a push, or a manual run that reset the history, of the
-current generation. It says so in a <code>::notice</code>, so an evicted cache does not leave pull requests
+current generation. It says so in a <code>::notice</code>, so an evicted cache does not leave later runs
 unjudged until three pushes record again, and a reset is never undone. Each <code>gh</code> call is tried
 three times; one that keeps failing is a <code>::warning</code>, and the shard runs without a history. To
 restore the cache itself, re-run the plurality shard of that run: it restores the history from the
@@ -825,7 +837,7 @@ needs a product decision are listed as <code>open_rules</code> and never count a
 <li class="">
 <p><strong>Seeded backgrounds.</strong> The ballot background suite takes a seed. The default is 1, and the seed is
 shown in the suite metadata, case names and tags. Replay with another seed:</p>
-<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">packages/target/debug/step-robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--variable</span><span class="token plain"> BACKGROUND_SEED:4711 </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--outputdir</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out&quot;</span><span class="token plain"> scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot</span><br></span></code></pre></div></div>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">packages/rust-local-target/debug/step-robot </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--variable</span><span class="token plain"> BACKGROUND_SEED:4711 </span><span class="token punctuation" style="color:rgb(199, 146, 234)">\</span><span class="token plain"></span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">  </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--outputdir</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;</span><span class="token string variable" style="color:rgb(191, 199, 213)">$SCRATCH</span><span class="token string" style="color:rgb(195, 232, 141)">/out&quot;</span><span class="token plain"> scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot</span><br></span></code></pre></div></div>
 </li>
 </ul>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="harness-tools-1">Harness tools<a href="#harness-tools-1" class="hash-link" aria-label="Direct link to Harness tools" title="Direct link to Harness tools" translate="no">​</a></h3>
@@ -833,31 +845,38 @@ shown in the suite metadata, case names and tags. Replay with another seed:</p>
 (<code>packages/step-robot/src/tools/</code>); <code>step-robot TOOL --help</code> lists a tool&#x27;s options.</p>
 <table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting</td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>benchmark-keys</code></td><td>The benchmark keys the plurality lane can record; with <code>--check</code>, fails on any other (a dispatch&#x27;s <code>accept_benchmark_keys</code>)</td></tr><tr><td><code>tree-tag</code></td><td>The portal image tag of <code>STEP_E2E_IMAGE_TAG=tree</code></td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr><tr><td><code>credential-issuer</code></td><td>The stack&#x27;s test voter credential issuer (a Compose service)</td></tr></tbody></table>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="continuous-integration">Continuous integration<a href="#continuous-integration" class="hash-link" aria-label="Direct link to Continuous integration" title="Direct link to Continuous integration" translate="no">​</a></h2>
-<p>The workflow <code>.github/workflows/robot-election.yml</code> runs on pull requests to <code>release/10.1</code>. <strong>The pull
-request run is the complete run.</strong> It runs the core, plurality, stack and every browser case. Strict
-coverage then requires a passing verdict for every in-scope case.</p>
+<p>Pull requests that change the harness or runner run <code>robot-election-smoke.yml</code>. The smoke
+job checks shell syntax, the locked runner revision, Rust formatting and Explorer reports
+without fetching the private repository. Matching pushes to <code>release/10.1</code> run only the
+plurality shard to record benchmark history.</p>
+<p>The nightly scheduler belongs in <code>.github/workflows/robot-election.yml</code> on <code>main</code>.
+At 02:17 UTC it dispatches the workflow of the same name on <code>release/10.1</code> with
+<code>nightly=true</code> and <code>browser_set=all</code>. The product workflow uses its own run ID as the
+seed and adds 100 core elections and two more stack elections. A manual run can also
+request those settings. Install the product workflows and provide read access to the
+pinned runner before enabling the scheduler. No schedule runs from a product branch.</p>
+<p>Until the scheduler exists on <code>main</code>, check the full selection locally with
+<code>scripts/e2e/run.sh --suite robot --dry-run-only --nightly</code>.</p>
 <p>The work is too long for one hosted job, so the workflow splits it:</p>
 <table><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td><code>tools</code></td><td>Builds step-robot, which runs the harness tools of the plan, build and coverage jobs</td></tr><tr><td><code>plan</code></td><td>Selects the shards from the committed plan <code>scripts/e2e/battery-shards.json</code> with <code>step-robot select --plan</code>: the battery matrix and the coverage job&#x27;s expected shards derive from it, and a shard that would select no case of this product is left out</td></tr><tr><td><code>checks</code></td><td>The Explorer tests, step-robot&#x27;s tests (its harness tools, the planning tests and the checks of <code>run.sh</code>, the Compose overlays and this workflow included), a step-robot dry run of every lane that requires every keyword to be ported, and <code>run.sh --dry-run-only</code> with <code>step-robot check-harness</code></td></tr><tr><td><code>build</code></td><td>Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache</td></tr><tr><td><code>battery</code></td><td>Eight shards on separate runners, each with its own stack from the build job&#x27;s images and binaries: <code>core</code>, <code>plurality</code>, <code>stack-event</code>, <code>stack-election-access-ballot</code>, <code>stack-tally</code>, <code>browser-admin-event</code>, <code>browser-portal-layout</code> and <code>browser-portal-voter</code></td></tr><tr><td><code>embeds</code></td><td>Builds the voting-portal and admin-portal embeds the Explorer frames for a test&#x27;s ballot, event and tally</td></tr><tr><td><code>coverage</code></td><td>Strict coverage over every shard&#x27;s <code>output.xml</code>, and one Election Test Explorer for every shard, with its evidence, the embeds, the run&#x27;s coverage and the history of full runs; runs even when a shard or the embeds failed, but not when the run was cancelled</td></tr></tbody></table>
-<p>The <code>checks</code> job runs step-robot&#x27;s tests (<code>cargo test --locked -p step-robot</code>): its libraries, its
+<p>The <code>checks</code> job runs step-robot&#x27;s tests (<code>cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target</code>): its libraries, its
 harness tools, the planning model and what <code>run.sh</code>, the Compose overlays and this workflow promise
 (<code>packages/step-robot/tests/</code>). No Python or Robot Framework is installed, and
 <code>step-robot check-harness</code> fails when a Python file or a pip requirements file appears under
 <code>scripts/e2e/robot</code>. The tests run with <code>STEP_E2E_REQUIRE_TOOLS=1</code>, so a host tool they need fails
 them instead of skipping them; among them, <code>run.sh</code>&#x27;s, the project lock&#x27;s and the memory
 sampler&#x27;s check with a shell fake for Docker that every selected lane of <code>run.sh</code> runs, that a
-selection of no case fails and that no Python runs (locally, from <code>packages</code>:
-<code>cargo test -p step-robot --test run_robot --test project_lock --test sample_memory</code>). The driver&#x27;s
+selection of no case fails and that no Python runs (locally, from the checkout root:
+<code>cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --test run_robot --test project_lock --test sample_memory</code>). The driver&#x27;s
 runtime image (<code>packages/Dockerfile.cargo-packages</code>) installs no Python either: it leaves out
 <code>software-properties-common</code>, which nothing in it used and which brought <code>python3</code> in. The OVCS
 branch&#x27;s image still installs it, on purpose: its driver also runs OVCS&#x27;s backend journeys, which
 are Python. The two images differ there by design; do not align them.</p>
 <p>The coverage job adds every run with every browser combination to the Explorer&#x27;s history of full
-runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull
-requests only read the history; a dispatch (or, once the workflow is on <code>main</code>, the schedule) on
+runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. A full dispatch on
 <code>release/10.1</code> saves it, under a cache key of its run and attempt. A history that cannot be read is
 never replaced: the job warns, says in its summary that the run was not added, and does not save.
-Each lane records the commit under test, a pull request&#x27;s head rather than its merge commit
-(<code>STEP_E2E_COMMIT</code>), as the history does.</p>
+Each lane and the history record the commit under test (<code>STEP_E2E_COMMIT</code>).</p>
 <p>Each shard gives its lane a budget (<code>STEP_E2E_LANE_MINUTES</code>). When the budget runs out, <code>run.sh</code> sends
 SIGINT to the lane&#x27;s step-robot inside its container. It stops
 and still writes its output: the interrupted case and
@@ -929,39 +948,12 @@ why <code>browser-portal-voter</code> lists the OVCS-only <code>portal/voter-opt
 says nothing about this revision&#x27;s battery. Only this revision&#x27;s workflow run, with its <code>coverage</code>
 job passing, shows that every in-scope case passed.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="which-triggers-run">Which triggers run<a href="#which-triggers-run" class="hash-link" aria-label="Direct link to Which triggers run" title="Direct link to Which triggers run" translate="no">​</a></h3>
-<p>The repository&#x27;s default branch is <code>main</code>. Today <code>.github/workflows/robot-election.yml</code> exists on
-neither <code>main</code> nor <code>release/10.1</code>. It comes with the pull request that adds it.</p>
-<ul>
-<li class="">
-<p><strong>What runs now:</strong> <code>pull_request</code>. The workflow runs on that pull request and on later pull
-requests to <code>release/10.1</code> that touch its paths, with the fixed background seed 1.</p>
-</li>
-<li class="">
-<p><strong><code>push</code>:</strong> once the workflow is on <code>release/10.1</code>, a push to it that touches the same paths runs
-only the plurality shard, to record the benchmarks&#x27; values for later pull requests (see
-&quot;Benchmarks&quot; above). Pushes have a concurrency group of their own, so no other run on
-<code>release/10.1</code>, such as a dispatch, cancels one.</p>
-</li>
-<li class="">
-<p><strong><code>schedule</code>:</strong> GitHub fires a schedule only on the default branch, <code>main</code>; on <code>release/10.1</code> it
-never fires. The nightly run, with a seed taken from the run id and the extra random elections,
-therefore does not exist until the
-file is on <code>main</code>. That holds even after this pull request merges into <code>release/10.1</code>.</p>
-</li>
-<li class="">
-<p><strong><code>workflow_dispatch</code>:</strong> GitHub offers a manual run only once the workflow file exists on the
-default branch. From then on it can be run against the <code>release/10.1</code> ref, with <code>browser_set</code> and
-an optional <code>background_seed</code> (blank means the run id):</p>
+<p>GitHub needs the workflow on <code>main</code> for scheduling and manual dispatch. The
+scheduler uses the repository Actions token to dispatch the product workflow.
+It checks out no source and receives no runner credential. To replay a seed after
+the workflow is registered on <code>main</code>, select the product branch explicitly.</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">gh workflow run robot-election.yml </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">--ref</span><span class="token plain"> release/10.1 </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-f</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">browser_set</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token plain">all </span><span class="token parameter variable" style="color:rgb(191, 199, 213)">-f</span><span class="token plain"> </span><span class="token assign-left variable" style="color:rgb(191, 199, 213)">background_seed</span><span class="token operator" style="color:rgb(137, 221, 255)">=</span><span class="token number" style="color:rgb(247, 140, 108)">24751</span><br></span></code></pre></div></div>
-<p>Until then, run a full battery with a varying seed locally or on an isolated host, using the
-one-line <code>run.sh</code> replay with an explicit <code>--seed</code>.</p>
-</li>
-<li class="">
-<p>Putting the workflow on <code>main</code> is a separate decision, outside this pull request. The <code>schedule</code>
-and <code>workflow_dispatch</code> triggers and the seed input stay in the workflow as designed, dormant until
-then.</p>
-</li>
-</ul>
+<p>Add <code>-f nightly=true</code> to include the extra random elections.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="artifacts">Artifacts<a href="#artifacts" class="hash-link" aria-label="Direct link to Artifacts" title="Direct link to Artifacts" translate="no">​</a></h2>
 <p>Each shard uploads <code>robot-election-10-1-shard-&lt;shard&gt;</code> after scanning it for secrets. The
 <code>coverage</code> job downloads only <code>robot-election-10-1-shard-*</code>, never the binaries or image archives. The <code>coverage</code> job
@@ -1066,6 +1058,6 @@ matrix runs. It also fails when any shard job did not succeed.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="who-validated-what">Who validated what<a href="#who-validated-what" class="hash-link" aria-label="Direct link to Who validated what" title="Direct link to Who validated what" translate="no">​</a></h2>
 <p>Record each validation with where it ran and who ran it. Keep these apart: a GitHub CI run, an agent
 running locally in a task checkout, Codex on a developer&#x27;s laptop, and a person running it themselves.</p>
-<table><thead><tr><th>Date</th><th>Commit</th><th>What ran</th><th>Where</th><th>Who</th><th>Result</th></tr></thead><tbody><tr><td></td><td></td><td></td><td>GitHub CI / task checkout / laptop</td><td>CI / agent / Codex / person</td><td></td></tr></tbody></table></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-batteries"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Election configuration test plan</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-fields"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Election configuration field index</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#lanes" class="table-of-contents__link toc-highlight">Lanes</a></li><li><a href="#first-start" class="table-of-contents__link toc-highlight">First start</a><ul><li><a href="#evidence-downloads-and-portal-views" class="table-of-contents__link toc-highlight">Evidence, downloads and portal views</a></li><li><a href="#replaying-a-test-coverage-families-benchmarks-and-history" class="table-of-contents__link toc-highlight">Replaying a test, coverage, families, benchmarks and history</a></li></ul></li><li><a href="#run-it" class="table-of-contents__link toc-highlight">Run it</a><ul><li><a href="#harness-tools" class="table-of-contents__link toc-highlight">Harness tools</a></li></ul></li><li><a href="#replay-one-case" class="table-of-contents__link toc-highlight">Replay one case</a><ul><li><a href="#seeded-backgrounds" class="table-of-contents__link toc-highlight">Seeded backgrounds</a></li><li><a href="#random-elections" class="table-of-contents__link toc-highlight">Random elections</a></li><li><a href="#benchmarks" class="table-of-contents__link toc-highlight">Benchmarks</a></li></ul></li><li><a href="#deterministic-configuration-tables" class="table-of-contents__link toc-highlight">Deterministic configuration tables</a><ul><li><a href="#harness-tools-1" class="table-of-contents__link toc-highlight">Harness tools</a></li></ul></li><li><a href="#continuous-integration" class="table-of-contents__link toc-highlight">Continuous integration</a><ul><li><a href="#which-triggers-run" class="table-of-contents__link toc-highlight">Which triggers run</a></li></ul></li><li><a href="#artifacts" class="table-of-contents__link toc-highlight">Artifacts</a></li><li><a href="#reading-the-coverage-report" class="table-of-contents__link toc-highlight">Reading the coverage report</a></li><li><a href="#who-validated-what" class="table-of-contents__link toc-highlight">Who validated what</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+<table><thead><tr><th>Date</th><th>Commit</th><th>What ran</th><th>Where</th><th>Who</th><th>Result</th></tr></thead><tbody><tr><td></td><td></td><td></td><td>GitHub CI / task checkout / laptop</td><td>CI / agent / Codex / person</td><td></td></tr></tbody></table></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-batteries"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Election configuration test plan</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-fields"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Election configuration field index</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#tally-cases-with-a-separate-product-dependency" class="table-of-contents__link toc-highlight">Tally cases with a separate product dependency</a></li><li><a href="#other-product-prerequisites" class="table-of-contents__link toc-highlight">Other product prerequisites</a></li><li><a href="#rust-runner" class="table-of-contents__link toc-highlight">Rust runner</a></li><li><a href="#lanes" class="table-of-contents__link toc-highlight">Lanes</a></li><li><a href="#first-start" class="table-of-contents__link toc-highlight">First start</a><ul><li><a href="#evidence-downloads-and-portal-views" class="table-of-contents__link toc-highlight">Evidence, downloads and portal views</a></li><li><a href="#replaying-a-test-coverage-families-benchmarks-and-history" class="table-of-contents__link toc-highlight">Replaying a test, coverage, families, benchmarks and history</a></li></ul></li><li><a href="#run-it" class="table-of-contents__link toc-highlight">Run it</a><ul><li><a href="#harness-tools" class="table-of-contents__link toc-highlight">Harness tools</a></li></ul></li><li><a href="#replay-one-case" class="table-of-contents__link toc-highlight">Replay one case</a><ul><li><a href="#seeded-backgrounds" class="table-of-contents__link toc-highlight">Seeded backgrounds</a></li><li><a href="#random-elections" class="table-of-contents__link toc-highlight">Random elections</a></li><li><a href="#benchmarks" class="table-of-contents__link toc-highlight">Benchmarks</a></li></ul></li><li><a href="#deterministic-configuration-tables" class="table-of-contents__link toc-highlight">Deterministic configuration tables</a><ul><li><a href="#harness-tools-1" class="table-of-contents__link toc-highlight">Harness tools</a></li></ul></li><li><a href="#continuous-integration" class="table-of-contents__link toc-highlight">Continuous integration</a><ul><li><a href="#which-triggers-run" class="table-of-contents__link toc-highlight">Which triggers run</a></li></ul></li><li><a href="#artifacts" class="table-of-contents__link toc-highlight">Artifacts</a></li><li><a href="#reading-the-coverage-report" class="table-of-contents__link toc-highlight">Reading the coverage report</a></li><li><a href="#who-validated-what" class="table-of-contents__link toc-highlight">Who validated what</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
