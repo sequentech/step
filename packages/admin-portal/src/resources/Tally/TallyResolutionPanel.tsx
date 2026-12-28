@@ -38,14 +38,7 @@ import {IPermissions} from "@/types/keycloak"
 import {ITallyExecutionStatus} from "@/types/ceremonies"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {ITieBreakingPolicy, useNumberFormat} from "@sequentech/ui-core"
-import {
-    contestsWithSeveralRecords,
-    formatTiedVoteShare,
-    laterRecordsOf,
-    resolutionPanelLists,
-    SUPERSEDED_RESOLUTION_STATUS,
-    tallyResolutionInputs,
-} from "./utils"
+import {formatTiedVoteShare} from "./utils"
 
 const GLOBAL_AREA_ID = "__global__"
 
@@ -88,8 +81,6 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
     const {globalSettings} = useContext(SettingsContext)
     const tallyData = useAtomValue(tallyQueryData)
     const [selectedResolutionId, setSelectedResolutionId] = useState<string | null>(null)
-    // Selections are keyed by resolution record id: a tie for several seats has
-    // one record per seat in the same contest, and each is decided on its own.
     // draftSelections: temporary, updated by radio onChange (not yet committed)
     const [draftSelections, setDraftSelections] = useState<Record<string, string>>({})
     // pendingSelections: committed by clicking Save; drives the Apply button and chip state
@@ -140,26 +131,39 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const areas = tallyData?.sequent_backend_area ?? []
 
-    // The latest pending record per contest; every resolved record, revisable
-    // even while a later seat of its contest waits; and the superseded records,
-    // which an earlier decision's change set aside: listed as such, never
-    // decided again.
-    const {
-        pending: latestPendingResolutions,
-        resolved: resolvedResolutions,
-        superseded: supersededResolutions,
-    } = useMemo(() => resolutionPanelLists(allResolutions ?? []), [allResolutions])
+    // Keep only the latest pending resolution per contest (handles re-submissions)
+    const latestPendingResolutions = useMemo(() => {
+        const pending = (allResolutions ?? []).filter((r) => r.status === "pending")
+        const byContest = new Map<string, Sequent_Backend_Tally_Session_Resolution>()
+        for (const r of pending) {
+            if (!r.contest_id) continue
+            const existing = byContest.get(r.contest_id)
+            if (!existing || r.created_at > existing.created_at) {
+                byContest.set(r.contest_id, r)
+            }
+        }
+        return Array.from(byContest.values())
+    }, [allResolutions])
 
-    // Combined display list: pending first, then resolved, then superseded
+    // All resolved resolutions, sorted most-recent first.
+    // Excludes contests that currently have a pending resolution — those are superseded.
+    const resolvedResolutions = useMemo(() => {
+        const pendingContestIds = new Set(
+            latestPendingResolutions.map((r) => r.contest_id).filter((id): id is string => !!id)
+        )
+        return (allResolutions ?? [])
+            .filter(
+                (r) =>
+                    r.status === "resolved" &&
+                    !(r.contest_id && pendingContestIds.has(r.contest_id))
+            )
+            .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    }, [allResolutions, latestPendingResolutions])
+
+    // Combined display list: pending first, then resolved
     const allDisplayResolutions = useMemo(
-        () => [...latestPendingResolutions, ...resolvedResolutions, ...supersededResolutions],
-        [latestPendingResolutions, resolvedResolutions, supersededResolutions]
-    )
-
-    // Contests listed with a record per seat: their items name the tied candidates.
-    const severalRecordContests = useMemo(
-        () => contestsWithSeveralRecords(allDisplayResolutions),
-        [allDisplayResolutions]
+        () => [...latestPendingResolutions, ...resolvedResolutions],
+        [latestPendingResolutions, resolvedResolutions]
     )
 
     const allContestIds = useMemo(() => {
@@ -298,13 +302,11 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                 if (!matchesArea) return false
             }
             if (filterStatuses.length > 0) {
-                const isLocallyDecided = !!pendingSelections[r.id]
+                const isLocallyDecided = !!(r.contest_id && pendingSelections[r.contest_id])
                 const matchesAny = filterStatuses.some((status) => {
                     if (status === "decided") return r.status === "pending" && isLocallyDecided
                     if (status === "pending") return r.status === "pending" && !isLocallyDecided
                     if (status === "resolved") return r.status === "resolved"
-                    if (status === SUPERSEDED_RESOLUTION_STATUS)
-                        return r.status === SUPERSEDED_RESOLUTION_STATUS
                     return false
                 })
                 if (!matchesAny) return false
@@ -355,8 +357,9 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const hasResolvedRedecisions = resolvedResolutions.some(
         (r) =>
-            pendingSelections[r.id] &&
-            pendingSelections[r.id] !==
+            r.contest_id &&
+            pendingSelections[r.contest_id] &&
+            pendingSelections[r.contest_id] !==
                 (r.resolution_data as TallySessionResolutionData)?.resolved_by_candidate_id
     )
 
@@ -366,15 +369,17 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
     const canApply =
         !submitting &&
         ((tallySession.execution_status === ITallyExecutionStatus.AWAITING_INPUT &&
-            latestPendingResolutions.some((r) => pendingSelections[r.id])) ||
+            latestPendingResolutions.some(
+                (r) => r.contest_id && pendingSelections[r.contest_id]
+            )) ||
             hasResolvedRedecisions)
 
     const handleSave = () => {
         if (!selectedResolution?.contest_id) return
-        const resolutionId = selectedResolution.id
-        const draftValue = draftSelections[resolutionId]
+        const contestId = selectedResolution.contest_id
+        const draftValue = draftSelections[contestId]
         if (!draftValue) return
-        setPendingSelections((prev) => ({...prev, [resolutionId]: draftValue}))
+        setPendingSelections((prev) => ({...prev, [contestId]: draftValue}))
         if (!isPendingSelected) {
             setResolvedEditingIds((prev) => {
                 const next = {...prev}
@@ -386,14 +391,14 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const handleUndoDecision = () => {
         if (!selectedResolution?.contest_id) return
-        const resolutionId = selectedResolution.id
-        const savedCandidate = pendingSelections[resolutionId]
+        const contestId = selectedResolution.contest_id
+        const savedCandidate = pendingSelections[contestId]
         if (savedCandidate) {
-            setDraftSelections((prev) => ({...prev, [resolutionId]: savedCandidate}))
+            setDraftSelections((prev) => ({...prev, [contestId]: savedCandidate}))
         }
         setPendingSelections((prev) => {
             const next = {...prev}
-            delete next[resolutionId]
+            delete next[contestId]
             return next
         })
         if (!isPendingSelected && selectedResolution) {
@@ -408,7 +413,7 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         if (currentCandidate) {
             setDraftSelections((prev) => ({
                 ...prev,
-                [selectedResolution.id]: currentCandidate,
+                [selectedResolution.contest_id!]: currentCandidate,
             }))
         }
         setResolvedEditingIds((prev) => ({...prev, [selectedResolution.id]: true}))
@@ -416,13 +421,27 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const handleSubmit = async () => {
         setSubmitting(true)
+        const pendingContestIds = new Set(
+            latestPendingResolutions.map((r) => r.contest_id).filter(Boolean)
+        )
+        const resolvedContestIds = new Set(
+            resolvedResolutions.map((r) => r.contest_id).filter(Boolean)
+        )
         try {
             await submitTallyResolution({
                 variables: {
                     election_event_id: electionEventId,
                     tally_session_id: tallySession.id,
-                    // Each decision names its record, so any seat of a tie can be revised.
-                    resolutions: tallyResolutionInputs(pendingSelections, allDisplayResolutions),
+                    resolutions: Object.entries(pendingSelections)
+                        .filter(
+                            ([contest_id]) =>
+                                pendingContestIds.has(contest_id) ||
+                                resolvedContestIds.has(contest_id)
+                        )
+                        .map(([contest_id, selected_candidate_id]) => ({
+                            contest_id,
+                            selected_candidate_id,
+                        })),
                 },
                 context: {
                     headers: {"x-hasura-role": IPermissions.TALLY_RESOLUTION_SUBMIT},
@@ -461,43 +480,27 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         if (round !== undefined && round !== null) {
             parts.push(t("tally.pendingResolutions.round", {round}))
         }
-        // A contest with a record per seat: the tied candidates tell the seats apart.
-        if (contestId && severalRecordContests.has(contestId)) {
-            const tiedIds =
-                (r.resolution_data as TallySessionResolutionData)?.tied_candidate_ids ?? []
-            const names = (candidates ?? [])
-                .filter((c) => tiedIds.includes(c.id))
-                .map((c) => aliasRenderer(c.presentation))
-            if (names.length > 0) {
-                parts.push(t("tally.pendingResolutions.tiedAmong", {candidates: names.join(", ")}))
-            }
-        }
         return parts.join(" | ")
     }
 
     const renderResolutionItem = (resolution: Sequent_Backend_Tally_Session_Resolution) => {
         const isPending = resolution.status === "pending"
-        const isSuperseded = resolution.status === SUPERSEDED_RESOLUTION_STATUS
-        const isDecided = isPending && !!pendingSelections[resolution.id]
+        const isDecided =
+            isPending && !!(resolution.contest_id && pendingSelections[resolution.contest_id])
         const isResolvedRedecided =
             !isPending &&
-            !!pendingSelections[resolution.id] &&
-            pendingSelections[resolution.id] !==
+            !!(resolution.contest_id && pendingSelections[resolution.contest_id]) &&
+            pendingSelections[resolution.contest_id] !==
                 (resolution.resolution_data as TallySessionResolutionData)?.resolved_by_candidate_id
         const isSelected = selectedResolutionId === resolution.id
         const subtitle = getResolutionSubtitle(resolution)
         const titleKey = isPending
             ? "tally.pendingResolutions.tieResolutionRequired"
-            : isSuperseded
-              ? "tally.pendingResolutions.tieSuperseded"
-              : "tally.pendingResolutions.tieResolved"
+            : "tally.pendingResolutions.tieResolved"
 
         let chipLabel: string
-        let chipColor: "warning" | "info" | "success" | "default"
-        if (isSuperseded) {
-            chipLabel = t("tally.pendingResolutions.supersededStatus")
-            chipColor = "default"
-        } else if (isDecided || isResolvedRedecided) {
+        let chipColor: "warning" | "info" | "success"
+        if (isDecided || isResolvedRedecided) {
             chipLabel = t("tally.pendingResolutions.pendingApplyStatus")
             chipColor = "info"
         } else if (isPending) {
@@ -551,16 +554,7 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                     label={chipLabel}
                     size="small"
                     color={chipColor}
-                    sx={{
-                        ml: 1,
-                        flexShrink: 0,
-                        borderRadius: "100px",
-                        // White text on the warning orange and the info blue is below
-                        // 4.5:1 contrast; black text on them is above it.
-                        ...(chipColor === "warning" || chipColor === "info"
-                            ? {color: "common.black"}
-                            : {}),
-                    }}
+                    sx={{ml: 1, flexShrink: 0, borderRadius: "100px"}}
                 />
                 <ChevronRightIcon fontSize="small" color="action" sx={{ml: 0.5, flexShrink: 0}} />
             </Box>
@@ -571,26 +565,17 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         {id: "pending", name: t("tally.pendingResolutions.pendingResolutionStatus")},
         {id: "decided", name: t("tally.pendingResolutions.pendingApplyStatus")},
         {id: "resolved", name: t("tally.pendingResolutions.resolvedStatus")},
-        {
-            id: SUPERSEDED_RESOLUTION_STATUS,
-            name: t("tally.pendingResolutions.supersededStatus"),
-        },
     ]
 
     const isPendingSelected = selectedResolution?.status === "pending"
-    const isSupersededSelected = selectedResolution?.status === SUPERSEDED_RESOLUTION_STATUS
     const isDecidedSelected =
-        isPendingSelected && !!(selectedResolution && pendingSelections[selectedResolution.id])
+        isPendingSelected &&
+        !!(selectedResolution?.contest_id && pendingSelections[selectedResolution.contest_id])
     const isResolvedEditing =
         !isPendingSelected && !!(selectedResolution && resolvedEditingIds[selectedResolution.id])
     const isResolvedRedecided =
-        !isPendingSelected && !!(selectedResolution && pendingSelections[selectedResolution.id])
-    // What revising the selected decision sets aside: its contest's later
-    // seats or rounds, decided or waiting, as the tally service does.
-    const laterOfSelected =
-        selectedResolution?.status === "resolved"
-            ? laterRecordsOf(allResolutions ?? [], selectedResolution)
-            : []
+        !isPendingSelected &&
+        !!(selectedResolution?.contest_id && pendingSelections[selectedResolution.contest_id])
     const tiedVoteCount: number =
         (selectedResolution?.resolution_data as TallySessionResolutionData)?.vote_count ?? 0
     const tiedVotePercent = formatTiedVoteShare(tiedVoteCount, totalVotes, policy)
@@ -599,7 +584,9 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         .join(", ")
     // Draft value: show the draft selection if set, otherwise fall back to the committed selection
     const currentDraftValue = selectedResolution?.contest_id
-        ? (draftSelections[selectedResolution.id] ?? pendingSelections[selectedResolution.id] ?? "")
+        ? (draftSelections[selectedResolution.contest_id] ??
+          pendingSelections[selectedResolution.contest_id] ??
+          "")
         : ""
 
     return (
@@ -844,15 +831,6 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                         percent: tiedVotePercent ?? "?",
                                     })}
                                 </Alert>
-                            ) : isSupersededSelected ? (
-                                <Alert severity="warning">
-                                    <AlertTitle>
-                                        {t("tally.pendingResolutions.supersededTitle")}
-                                    </AlertTitle>
-                                    {t("tally.pendingResolutions.supersededBody", {
-                                        candidates: tiedCandidateNames || "?",
-                                    })}
-                                </Alert>
                             ) : (
                                 <Alert severity="success">
                                     <AlertTitle>
@@ -866,17 +844,6 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                     })}
                                 </Alert>
                             )}
-                            {(isResolvedEditing || isResolvedRedecided) &&
-                                laterOfSelected.length > 0 && (
-                                    <Alert severity="warning">
-                                        <AlertTitle>
-                                            {t("tally.pendingResolutions.revisionSetsAsideTitle")}
-                                        </AlertTitle>
-                                        {t("tally.pendingResolutions.revisionSetsAsideBody", {
-                                            count: laterOfSelected.length,
-                                        })}
-                                    </Alert>
-                                )}
 
                             <Box
                                 sx={{
@@ -914,21 +881,10 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                     onChange={(_, candidate) => {
                                         setDraftSelections((prev) => ({
                                             ...prev,
-                                            [selectedResolution.id]: candidate?.id ?? "",
+                                            [selectedResolution.contest_id!]: candidate?.id ?? "",
                                         }))
                                     }}
-                                    renderInput={(params) => (
-                                        <TextField
-                                            {...params}
-                                            size="small"
-                                            inputProps={{
-                                                ...params.inputProps,
-                                                "aria-label": t(
-                                                    "tally.pendingResolutions.selectCandidateToAdvance"
-                                                ),
-                                            }}
-                                        />
-                                    )}
+                                    renderInput={(params) => <TextField {...params} size="small" />}
                                 />
                             </Box>
                         </Box>
@@ -957,7 +913,7 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                             flexShrink: 0,
                         }}
                     >
-                        {selectedResolution && !isSupersededSelected && (
+                        {selectedResolution && (
                             <>
                                 {isDecidedSelected ? (
                                     <Button

@@ -1089,7 +1089,6 @@ export type SubmitTallyResolutionOutput = {
 
 export type TallyResolutionInput = {
     contest_id: Scalars["uuid"]["input"]
-    resolution_id?: InputMaybe<Scalars["uuid"]["input"]>
     selected_candidate_id: Scalars["uuid"]["input"]
 }
 
