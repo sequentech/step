@@ -12,9 +12,10 @@ jest.mock("sql.js", () => ({
     __esModule: true,
     default: async () => ({Database: class {}}),
 }))
+type LinkQueryOptions = {skip?: boolean; variables: {documentId?: string}}
 jest.mock("@apollo/client", () => ({
     gql: (parts: TemplateStringsArray) => parts.join(""),
-    useQuery: (_query: unknown, options: any) => {
+    useQuery: (_query: unknown, options: LinkQueryOptions) => {
         if (!options.skip) mockLinkRequest(options.variables.documentId)
         return {loading: false, data: undefined}
     },
