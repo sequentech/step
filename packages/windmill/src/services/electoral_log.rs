@@ -2,10 +2,23 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+//! Builds and writes the entries of an election event's electoral log.
+//!
+//! Every entry follows the rules in "Writing an electoral-log entry", in
+//! `docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md`:
+//! it is written only after its change succeeds, through the outbox
+//! ([`crate::services::electoral_log_outbox`]) in the change's own transaction
+//! or right after a change made elsewhere, and nobody waits for it. Entries
+//! the outbox can't take yet, such as those signed by an admin, are still
+//! posted directly with `ElectoralLog::post`, after the change succeeds;
+//! sequentech/meta#16184 moves them to the outbox. Don't add direct writes
+//! for entries the outbox takes.
+
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::electoral_log_outbox::record_log_event;
 use crate::services::insert_cast_vote::hash_voter_id;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
@@ -924,6 +937,38 @@ impl ElectoralLog {
         voter_username: Option<String>,
         area_id: String,
     ) -> Result<()> {
+        let input = self.cast_vote_error_event(
+            tenant_id.clone(),
+            event_id.clone(),
+            election_id,
+            pseudonym_h,
+            error,
+            voter_ip,
+            voter_country,
+            voter_id,
+            voter_username,
+            area_id,
+        )?;
+        // Through the outbox, as an accepted vote's entry: the refused voter
+        // does not wait for RabbitMQ, and the entry is kept while it is down.
+        record_log_event(&tenant_id, &event_id, input).await
+    }
+
+    /// The queued event whose entry records a refused vote.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cast_vote_error_event(
+        &self,
+        tenant_id: String,
+        event_id: String,
+        election_id: Option<String>,
+        pseudonym_h: PseudonymHash,
+        error: String,
+        voter_ip: String,
+        voter_country: String,
+        voter_id: String,
+        voter_username: Option<String>,
+        area_id: String,
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id.clone());
         let election = ElectionIdString(election_id);
         let error = CastVoteErrorString(error);
@@ -955,11 +1000,7 @@ impl ElectoralLog {
                     .with_context(|| "Error serializing post cast vote")?,
             ),
         };
-        let celery_app = get_celery_app().await;
-        celery_app
-            .send_task(enqueue_electoral_log_event::new(input))
-            .await?;
-        Ok(())
+        Ok(input)
     }
 
     #[instrument(skip(self))]

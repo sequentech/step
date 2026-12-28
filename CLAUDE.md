@@ -131,6 +131,7 @@ reuse lint                           # Every file must have SPDX headers
 - **Pinned crate**: `wasm-bindgen` 0.2.104 — do not change
 - **Forked crate**: `celery` uses a custom fork (Findeton/rusty-celery)
 - **Hasura changes must go through** `hasura console` (not the web UI directly) for migrations to be tracked
+- **Electoral log entries follow one pattern**: read [Writing an electoral-log entry](docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md#writing-an-electoral-log-entry) before adding or moving an entry. In short: only after the change succeeds, through the outbox, and nobody waits for it
 - **Rust toolchain**: 1.96.0 stable, WASM targets: `wasm32-unknown-unknown`
 - **Node.js**: 20.x, package manager: Yarn (workspaces)
 - **Java**: JDK 17 for Keycloak extensions
