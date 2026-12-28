@@ -2,14 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Delivery of electoral log events that must commit with the change they
-//! record: the signed CastVote of an accepted vote, and the event naming the
-//! ballots discarded when a Datafix voter is disabled. The event is stored in
-//! `sequent_backend.electoral_log_outbox` in the transaction that makes the
-//! change, so a committed change always has it. After the commit the event is
-//! published in the background, on a channel the process shares, and the
-//! confirmed rows are deleted in batches; the caller does not wait for
-//! RabbitMQ. Rows left behind, for example because RabbitMQ was unavailable,
+//! Delivery of electoral log events through
+//! `sequent_backend.electoral_log_outbox`: the signed CastVote of an accepted
+//! vote, the CastVoteError of a refused one, and the event naming the ballots
+//! discarded when a Datafix voter is disabled. An event that records a change
+//! in the database is stored in the transaction that makes the change
+//! ([`store_log_event`]), so a committed change always has it. An event that
+//! records something with no transaction to share, such as a refused vote, is
+//! stored in a transaction of its own ([`record_log_event`]). After the
+//! commit the event is published in the background, on a channel the process
+//! shares, and the confirmed rows are deleted in batches; the caller does not
+//! wait for RabbitMQ. Rows left behind, for example because RabbitMQ was unavailable,
 //! the process had no free delivery or stopped, are published again by
 //! `relay_electoral_log_outbox`. The ID is the message's correlation ID, so
 //! the dispatcher's receipts make publishing an event twice harmless.
@@ -271,6 +274,41 @@ pub async fn store_log_event(
         id: row.try_get(0)?,
         input,
     })
+}
+
+/// Stores `input` in the outbox in a transaction of its own and dispatches it
+/// once that commits, for an entry that has no transaction of its change to
+/// share (a refused vote, a change made outside the database). The caller
+/// does not wait for RabbitMQ, and an event that cannot be published then
+/// stays in the outbox for the relay.
+pub async fn record_log_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    input: LogEventInput,
+) -> Result<()> {
+    let tenant_id = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
+    let election_event_id =
+        Uuid::parse_str(election_event_id).context("Invalid election event id")?;
+    let mut client = get_hasura_pool()
+        .await
+        .get()
+        .await
+        .context("Error getting a Hasura client for the electoral log outbox")?;
+    let transaction = client
+        .transaction()
+        .await
+        .context("Error starting the electoral log outbox transaction")?;
+    let event = store_log_event(&transaction, &tenant_id, &election_event_id, input).await?;
+    transaction
+        .commit()
+        .await
+        .context("Error committing the electoral log outbox transaction")?;
+    drop(client);
+    let outbox_id = event.id;
+    if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
+        debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+    }
+    Ok(())
 }
 
 /// The `enqueue_electoral_log_event` Celery message body of an event.

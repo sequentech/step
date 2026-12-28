@@ -216,6 +216,46 @@ confidential or authentic. Dynamic attributes with dots or dashes in their names
 must be read with the Handlebars `lookup` helper; `attributes` is reserved for the
 complete attribute map.
 
+## Writing an electoral-log entry
+
+The electoral log can't be edited or erased, so every entry follows the same
+rules. Code that does not follow them yet is tracked in
+[sequentech/meta#16184](https://github.com/sequentech/meta/issues/16184).
+
+1. **Only after the change succeeds**, never before: an entry for a change
+   that then failed would stay as a false record.
+2. **A change in our database:** store the entry in
+   `sequent_backend.electoral_log_outbox` in the change's own transaction
+   (`store_log_event`), and dispatch it once that commits
+   (`dispatch_log_event`). Both are saved or neither is.
+3. **A change elsewhere** (Keycloak, VoterView, S3), or something with no
+   transaction to share such as a refused vote: store the entry right after
+   the change succeeds, in a transaction of its own (`record_log_event`).
+4. **Nobody waits for the electoral log.** The outbox publishes in the
+   background and keeps entries while RabbitMQ or immudb is down: see
+   [Cast vote events](#cast-vote-events).
+5. **A failed entry doesn't leave the change half-done.** If the entry can't
+   be stored after the change, run the steps the change still owes, then fail
+   the request or task saying the change was made without its entry. Bulk
+   tasks list it with their other failures and go on.
+6. **Exception: secrets.** Showing or writing a secret attribute is logged
+   before it happens, and refused if the entry fails.
+
+The outbox takes only entries signed with the election event's system key, of
+the kinds the dispatcher accepts from internal producers: cast votes, refused
+votes, voter public keys and external API requests (see
+[Electoral log queue](#electoral-log-queue)). Other entries, such as those
+signed by an admin, are still written directly with `ElectoralLog::post`,
+which retries a few times and loses the entry if every retry fails. Until
+they can use the outbox, post them after the change succeeds and handle a
+failure as in rule 5. Don't add other ways to write an entry, such as
+publishing `enqueue_electoral_log_event` and waiting for RabbitMQ.
+
+A change has one entry, written after it. Whether some changes made outside
+the database should also get an "about to" entry before them, which would
+close the gap left when the process stops between the change and its entry,
+is an open decision in meta#16184: don't add such entries meanwhile.
+
 ## Electoral log queue
 
 Keycloak and Windmill publish electoral log events to
@@ -306,7 +346,9 @@ existing boards on their next write; no migration is needed.
 ### Cast vote events
 
 An accepted vote's signed `CastVote` is stored in
-`sequent_backend.electoral_log_outbox` in the vote's own transaction. After the
+`sequent_backend.electoral_log_outbox` in the vote's own transaction. A
+refused vote's `CastVoteError` is stored there in a transaction of its own,
+after the vote was refused, and is delivered the same way. After the
 commit, Harvest publishes it in the background on one confirmed channel per
 process, and the vote's response does not wait for RabbitMQ. Once RabbitMQ
 confirms an event, its row is deleted in a batch with the others confirmed

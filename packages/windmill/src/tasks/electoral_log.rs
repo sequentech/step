@@ -1047,6 +1047,32 @@ mod internal_message_tests {
     }
 
     #[test]
+    fn a_refused_vote_event_is_accepted_by_the_dispatcher() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = ElectoralLog::for_system_with_signing_key("board", &system_sk)
+            .cast_vote_error_event(
+                "tenant-id".to_string(),
+                EVENT_ID.to_string(),
+                Some("election-id".to_string()),
+                PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
+                "error".to_string(),
+                "ip".to_string(),
+                "country".to_string(),
+                "voter-id".to_string(),
+                Some("voter".to_string()),
+                "area-id".to_string(),
+            )?;
+
+        let message = verified_internal_message(&input, &system_pk)?;
+
+        assert_eq!(message.statement_kind, "CastVoteError");
+        assert_eq!(message.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(message.election_id.as_deref(), Some("election-id"));
+        Ok(())
+    }
+
+    #[test]
     fn internal_message_signed_with_another_key_is_rejected() -> anyhow::Result<()> {
         let input = queued_cast_vote(&StrandSignatureSk::r#gen()?)?;
         let event_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
