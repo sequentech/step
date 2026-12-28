@@ -7,6 +7,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::permissions::Permissions;
+use windmill::services::electoral_log::ElectoralLogAdminContext;
 use windmill::services::results_publication::{
     configure_results_website_policy_request, fetch_results_artifact_request,
     refresh_results_publication_index_request,
@@ -55,6 +56,7 @@ pub async fn configure_results_website_policy(
     let output = configure_results_website_policy_request(
         &claims.hasura_claims.tenant_id,
         &body.into_inner(),
+        &ElectoralLogAdminContext::from_claims(&claims),
     )
     .await
     .map_err(map_service_error)?;
@@ -150,6 +152,7 @@ pub async fn refresh_results_publication_index(
     let output = refresh_results_publication_index_request(
         &claims.hasura_claims.tenant_id,
         &body.into_inner(),
+        &ElectoralLogAdminContext::from_claims(&claims),
     )
     .await
     .map_err(map_service_error)?;
