@@ -40,6 +40,7 @@ use windmill::services::{
     ceremonies::tally_ceremony::begin_tally_session_recount,
     database::get_hasura_pool,
     documents::get_document_as_temp_file,
+    electoral_log::ElectoralLogAdminContext,
     ess_xml_converter::{
         convert_ess_enhanced_xml_to_csv_for_reporting_group, ContestVoteConfig,
         DEFAULT_IMPORT_REPORTING_GROUP_ID, ESS_AREA_GROUPING_ANNOTATION_KEY,
@@ -49,10 +50,15 @@ use windmill::services::{
             create_tally_sheet_import as create_tally_sheet_import_service,
             preview_tally_sheet_import as preview_tally_sheet_import_service,
             review_tally_sheet_import as review_tally_sheet_import_service,
+            ReviewedTallySheetImport,
         },
         errors::TallySheetImportError,
         hash::hash_bytes,
         validation::contest_max_marks_per_ballot,
+    },
+    tally_sheet_log::{
+        dispatch_tally_sheet_event, store_tally_sheet_event, LoggedImport,
+        LoggedTallySheet, TallySheetChange,
     },
 };
 use windmill::tasks::execute_tally_session::execute_tally_session;
@@ -60,6 +66,14 @@ use windmill::tasks::execute_tally_session::execute_tally_session;
 /// Maps a tally sheet import service error to its HTTP status, downcasting
 /// to the known `TallySheetImportError` domain variants and defaulting to
 /// 500 for anything unexpected (infra/db failures).
+/// A tally-sheet change is saved only with its electoral-log entry.
+fn log_entry_error(error: anyhow::Error) -> (Status, String) {
+    (
+        Status::InternalServerError,
+        format!("Error recording the electoral-log entry: {error:#}"),
+    )
+}
+
 fn map_tally_sheet_import_error(error: anyhow::Error) -> (Status, String) {
     match error.downcast_ref::<TallySheetImportError>() {
         Some(TallySheetImportError::NotFound(_))
@@ -203,11 +217,25 @@ pub async fn create_new_tally_sheet(
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
+    let log_event = store_tally_sheet_event(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+        Some(&ElectoralLogAdminContext::from_claims(&claims)),
+        &TallySheetChange::TallySheetCreated {
+            sheet: LoggedTallySheet::new(&new_tally_sheet)
+                .map_err(log_entry_error)?,
+        },
+    )
+    .await
+    .map_err(log_entry_error)?;
+
     hasura_transaction
         .commit()
         .await
         .with_context(|| "error committing transaction")
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    dispatch_tally_sheet_event(log_event);
 
     Ok(Json(new_tally_sheet.clone()))
 }
@@ -315,20 +343,37 @@ pub async fn review_tally_sheet(
         }
     };
 
-    if input.new_status == TallySheetStatus::APPROVED {
+    let superseded = if input.new_status == TallySheetStatus::APPROVED {
         tally_sheet::soft_delete_tally_sheet_leftover_versions(
             &hasura_transaction,
             &tally_sheet,
         )
         .await
-        .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
-    }
+        .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?
+    } else {
+        Vec::new()
+    };
+
+    let log_event = store_tally_sheet_event(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+        Some(&ElectoralLogAdminContext::from_claims(&claims)),
+        &TallySheetChange::TallySheetReviewed {
+            sheet: LoggedTallySheet::new(&tally_sheet)
+                .map_err(log_entry_error)?,
+            superseded,
+        },
+    )
+    .await
+    .map_err(log_entry_error)?;
 
     hasura_transaction
         .commit()
         .await
         .with_context(|| "error committing transaction")
         .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
+    dispatch_tally_sheet_event(log_event);
 
     Ok(Json(tally_sheet.clone()))
 }
@@ -459,7 +504,7 @@ pub async fn create_tally_sheet_import(
         serde_json::json!({ ESS_AREA_GROUPING_ANNOTATION_KEY: area_grouping })
     });
 
-    let import = create_tally_sheet_import_service(
+    let (import, sheets) = create_tally_sheet_import_service(
         &hasura_transaction,
         &claims.hasura_claims.tenant_id,
         &input.election_event_id,
@@ -476,11 +521,25 @@ pub async fn create_tally_sheet_import(
     .await
     .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
 
+    let log_event = store_tally_sheet_event(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+        Some(&ElectoralLogAdminContext::from_claims(&claims)),
+        &TallySheetChange::TallySheetImportCreated {
+            import: LoggedImport::from(&import),
+            sheets: LoggedTallySheet::all(&sheets).map_err(log_entry_error)?,
+        },
+    )
+    .await
+    .map_err(log_entry_error)?;
+
     hasura_transaction
         .commit()
         .await
         .with_context(|| "error committing transaction")
         .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
+    dispatch_tally_sheet_event(log_event);
 
     Ok(Json(TallySheetImportOutput {
         import: serde_json::to_value(import)
@@ -524,22 +583,42 @@ pub async fn review_tally_sheet_import(
     )
     .await?;
 
-    let import = review_tally_sheet_import_service(
+    let ReviewedTallySheetImport {
+        import,
+        sheets,
+        superseded,
+    } = review_tally_sheet_import_service(
         &hasura_transaction,
         &claims.hasura_claims.tenant_id,
         &election_event_id,
         &import_id,
-        decision,
+        decision.clone(),
         &claims.hasura_claims.user_id,
     )
     .await
     .map_err(map_tally_sheet_import_error)?;
+
+    let log_event = store_tally_sheet_event(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &election_event_id,
+        Some(&ElectoralLogAdminContext::from_claims(&claims)),
+        &TallySheetChange::TallySheetImportReviewed {
+            import: LoggedImport::from(&import),
+            decision,
+            sheets: LoggedTallySheet::all(&sheets).map_err(log_entry_error)?,
+            superseded,
+        },
+    )
+    .await
+    .map_err(log_entry_error)?;
 
     hasura_transaction
         .commit()
         .await
         .with_context(|| "error committing transaction")
         .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
+    dispatch_tally_sheet_event(log_event);
 
     if should_trigger_recount
         && import.status == TallySheetImportStatus::APPROVED

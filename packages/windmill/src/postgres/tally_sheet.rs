@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::services::tally_sheet_log::SupersededTallySheet;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -301,7 +302,7 @@ pub async fn get_latest_ballot_box_tally_sheet(
 pub async fn soft_delete_tally_sheet_leftover_versions(
     hasura_transaction: &Transaction<'_>,
     tally_sheet: &TallySheet,
-) -> Result<()> {
+) -> Result<Vec<SupersededTallySheet>> {
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -318,6 +319,7 @@ pub async fn soft_delete_tally_sheet_leftover_versions(
             tally_sheet.channel = $6 AND
             tally_sheet.id != $7 AND
             tally_sheet.deleted_at IS NULL
+        RETURNING tally_sheet.id, tally_sheet.version
     "#,
         )
         .await?;
@@ -348,11 +350,17 @@ pub async fn soft_delete_tally_sheet_leftover_versions(
         &tally_sheet_uuid,
     ];
     hasura_transaction
-        .execute(&statement, &params.as_slice())
+        .query(&statement, &params.as_slice())
         .await
-        .map_err(|err| anyhow!("{}", err))?;
-
-    Ok(())
+        .map_err(|err| anyhow!("{}", err))?
+        .into_iter()
+        .map(|row| {
+            Ok(SupersededTallySheet {
+                id: row.try_get::<_, uuid::Uuid>("id")?.to_string(),
+                version: row.try_get("version")?,
+            })
+        })
+        .collect()
 }
 
 /// Outcome of attempting to review a tally sheet, distinguishing a sheet
