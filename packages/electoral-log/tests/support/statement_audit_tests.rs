@@ -81,8 +81,7 @@ fn the_audit_kinds_are_appended() {
         assert_eq!(name.parse::<AuditStatementKind>().unwrap(), kind);
     }
     assert!("CastVote".parse::<AuditStatementKind>().is_err());
-    // 78 is the tie-break records set aside (`TallyTieResolutionsSuperseded`).
-    assert!(borsh::from_slice::<StatementType>(&[79]).is_err());
+    assert!(borsh::from_slice::<StatementType>(&[78]).is_err());
 }
 
 #[test]

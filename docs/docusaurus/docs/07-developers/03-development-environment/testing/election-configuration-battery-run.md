@@ -47,6 +47,29 @@ admin-only, storage-only or missing), and
 `coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
 The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
 
+## Tally cases with a separate product dependency
+
+Two stack cases exercise a saved draw and a later revision to the first of two tied
+seats. Their expected results depend on [Step #5128](https://github.com/sequentech/step/pull/5128).
+The product change is under review in [Meta #16185](https://github.com/sequentech/meta/issues/16185).
+It includes a migration and open policy questions about how a tied seat is resolved.
+The battery keeps its original expectations. A dry run proves only that both cases
+are selected and their keywords resolve.
+
+To check selection, run this from the checkout root.
+
+```bash
+STEP_E2E_CREDENTIAL_ISSUER=test scripts/e2e/run.sh --suite battery --lanes stack --nightly --dry-run-only \
+  --paths tally/random_election_stack.robot \
+  --test "The stack keeps a lot's draw*" --test "The stack revises the first seat*"
+```
+
+To verify the results, use an isolated checkout with the matching reviewed product
+change and the battery together. Rebuild the binaries and images from that tree,
+then repeat the command without `--dry-run-only` on a fresh disposable stack.
+Keep the product revision, battery revision and the two case results with the run.
+Do not reuse a shared database for the draft migration.
+
 ## Rust runner
 
 [robot-rust v0.1.0](https://github.com/Findeton/robot-rust/tree/v0.1.0) provides the parser,

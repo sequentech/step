@@ -85,7 +85,6 @@ pub fn tally(ballots: Vec<(DecodedVoteContest, Weight)>) -> Tally {
         auditable_votes: 1,
         tally_sheet_results: vec![],
         tally_results: vec![],
-        lot: None,
     }
 }
 

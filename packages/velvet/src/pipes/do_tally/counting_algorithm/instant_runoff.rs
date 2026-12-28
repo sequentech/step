@@ -4,11 +4,14 @@
 
 use super::Result;
 use super::{CountingAlgorithm, Error};
-use crate::pipes::do_tally::lot::{Lot, LotRecord, LotSeed};
 use crate::pipes::do_tally::{
     counting_algorithm::utils::*, tally::Tally, BlankVotes, CandidateResult, ContestResult,
     ExtendedMetricsContest, InvalidVotes,
 };
+use rand::prelude::IndexedRandom;
+use rand::seq::SliceRandom;
+use rand::thread_rng;
+use rayon::vec;
 use sequent_core::ballot::{Candidate, Contest, TieBreakingPolicy, Weight};
 use sequent_core::plaintext::{DecodedVoteChoice, DecodedVoteContest};
 use sequent_core::types::ceremonies::{
@@ -19,7 +22,7 @@ use serde_json;
 use std::cmp;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
-use tracing::{error, info, instrument};
+use tracing::{info, instrument};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CandidateReference {
@@ -230,16 +233,6 @@ pub struct RunoffStatus {
     pub tie_breaking_policy: TieBreakingPolicy,
     pub tie_resolutions: Vec<TallySessionResolutionData>,
     pub pending_tie_resolution: Option<TallySessionResolutionData>,
-    /// The lots drawn for full ties, with the seed and stream to redo them
-    /// (`lot.rs`). Absent in results written before lots were recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lot: Option<LotRecord>,
-    /// The stream the lots are drawn from.
-    #[serde(skip)]
-    pub lot_stream: Option<Lot>,
-    /// The contest the lots are drawn for.
-    #[serde(skip)]
-    pub contest_id: String,
 }
 
 impl RunoffStatus {
@@ -261,15 +254,8 @@ impl RunoffStatus {
             max_rounds,
             tie_breaking_policy: contest.get_tie_breaking_policy(),
             tie_resolutions: contest.get_tie_resolutions(),
-            contest_id: contest.id.clone(),
             ..Default::default()
         }
-    }
-
-    /// Draws this count's lots from `lot`; without it a full tie by lot draws
-    /// from a fresh seed of the operating system's.
-    pub fn set_lot(&mut self, lot: Lot) {
-        self.lot_stream = Some(lot);
     }
 
     #[instrument(skip_all)]
@@ -313,8 +299,7 @@ impl RunoffStatus {
         candidates_wins: &CandidatesOutcomes,
         n: u64,
     ) -> Vec<String> {
-        // Sorted by id: the order of a hash map must not reach a result.
-        let mut ids: Vec<String> = candidates_wins
+        candidates_wins
             .iter()
             .filter_map(|(candidate_id, outcome)| {
                 if outcome.wins == n {
@@ -323,9 +308,7 @@ impl RunoffStatus {
                     None
                 }
             })
-            .collect();
-        ids.sort();
-        ids
+            .collect()
     }
 
     /// Calculate vote transferences for each candidate by comparing with previous round
@@ -387,32 +370,10 @@ impl RunoffStatus {
     ) -> Option<(CandidateReference, Vec<CandidateReference>)> {
         // FULL TIE: All active candidates have the same (lowest) number of votes
         // No meaningful elimination possible → winner decided by tiebreak policy
-        let mut tied = candidates_to_eliminate.clone();
-        tied.sort();
-        tied.dedup();
-        let candidates_to_eliminate = &tied;
-        if self.lot_stream.is_none() {
-            match LotSeed::from_os() {
-                Ok(seed) => {
-                    self.lot_stream = Some(seed.stream(format!("contest__{}", self.contest_id)))
-                }
-                Err(message) => {
-                    error!("IRV full tie left undrawn: {message}");
-                    return None;
-                }
-            }
-        }
-        let round = self.round_count + 1;
-        let contest_id = self.contest_id.clone();
-        // Every tied candidate has the same votes.
-        let votes = candidates_to_eliminate
-            .first()
-            .and_then(|id| candidates_wins.get(id))
-            .map_or(0, |outcome| outcome.wins);
-        let winner_id = &self
-            .lot_stream
-            .as_mut()
-            .and_then(|lot| lot.draw(&contest_id, Some(round), votes, candidates_to_eliminate))?;
+        let mut rng = thread_rng();
+        let Some(winner_id) = candidates_to_eliminate.choose(&mut rng) else {
+            return None;
+        };
         let winner_name = self.get_candidate_name(winner_id).unwrap_or_default();
         info!(
             "IRV full tie detected among {} candidates. Selecting winner by lot: {} ({})",
@@ -700,12 +661,7 @@ impl RunoffStatus {
             new_name_references.push(winner);
         }
         for round in self.rounds.iter().rev() {
-            // More votes first, then by id: never the order of a hash map.
-            let mut outcomes: Vec<(&String, &CandidateOutcome)> =
-                round.candidates_wins.iter().collect();
-            outcomes
-                .sort_by(|(a_id, a), (b_id, b)| b.wins.cmp(&a.wins).then_with(|| a_id.cmp(b_id)));
-            for (candidate_id, candidate_outcome) in outcomes {
+            for (candidate_id, candidate_outcome) in &round.candidates_wins {
                 if new_name_references
                     .iter()
                     .find(|c| &c.id == candidate_id)
@@ -730,7 +686,6 @@ impl RunoffStatus {
             iterations += 1;
         }
         self.name_references = self.order_name_references_by_result();
-        self.lot = self.lot_stream.as_ref().map(Lot::record);
     }
 }
 
@@ -764,7 +719,6 @@ impl InstantRunoff {
             TallyOperation::SkipCandidateResults => (vec![], None),
             _ => {
                 let mut runoff = RunoffStatus::initialize_runoff(&contest);
-                runoff.set_lot(self.tally.lot_stream()?);
                 runoff.run(&mut ballots_status);
 
                 let mut vote_count: HashMap<String, u64> = HashMap::new(); // vote_count has only the last round results or it could be left empty because the full results are in runoff_value
@@ -927,7 +881,6 @@ mod tests {
                 auditable_votes: 10,
                 tally_sheet_results: vec![],
                 tally_results: vec![],
-                lot: None,
             },
         }
     }
@@ -1295,7 +1248,6 @@ mod tests {
                 auditable_votes: 0,
                 tally_sheet_results: vec![],
                 tally_results: vec![],
-                lot: None,
             },
         }
     }
