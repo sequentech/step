@@ -54,6 +54,9 @@ use std::str::FromStr;
 use tracing::{event, instrument, Level};
 use uuid::Uuid;
 
+/// The annotation naming the admin who created a tally session.
+pub const EXECUTER_USERNAME_ANNOTATION: &str = "executer_username";
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn find_last_tally_session_execution_and_all_related_data(
     hasura_transaction: &Transaction<'_>,
@@ -393,7 +396,7 @@ pub async fn create_tally_ceremony(
     let tally_session_id: String = Uuid::new_v4().to_string();
 
     let annotations: Value = json!({
-        "executer_username": username,
+        EXECUTER_USERNAME_ANNOTATION: username,
     });
 
     let _tally_session = insert_tally_session(

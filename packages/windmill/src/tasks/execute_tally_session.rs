@@ -28,6 +28,7 @@ use crate::services::ceremonies::serialize_logs::{
     append_tally_finished, append_tally_updated, generate_logs, print_messages, sort_logs,
 };
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
+use crate::services::ceremonies::tally_ceremony::EXECUTER_USERNAME_ANNOTATION;
 use crate::services::ceremonies::tally_ceremony::{
     get_tally_ceremony_status, set_tally_session_completed,
 };
@@ -1248,7 +1249,7 @@ pub async fn execute_tally_session_wrapped(
         let username = tally_session
             .annotations
             .as_ref()
-            .and_then(|annotations| annotations.get("executer_username"))
+            .and_then(|annotations| annotations.get(EXECUTER_USERNAME_ANNOTATION))
             .and_then(|value| value.as_str())
             .map(str::to_string);
         log_events.push(tally_sheet_event(
