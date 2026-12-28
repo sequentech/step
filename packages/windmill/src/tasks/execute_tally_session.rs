@@ -1506,6 +1506,26 @@ pub async fn execute_tally_session_wrapped(
     )
     .await?;
 
+    // The results computed above add the approved sheets of the tallied area
+    // contests to the votes: name them by the hash of what was counted. Stored
+    // before the tie-break check, whose pause saves those results too.
+    let counted = LoggedTallySheet::all(counted_tally_sheets(&tally_sheets, &plaintexts_data))?;
+    if !counted.is_empty() {
+        log_events.push(
+            store_tally_sheet_event(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                tally_executer(tally_session.annotations.as_ref()).as_ref(),
+                &TallySheetChange::TallySheetsCounted {
+                    tally_session_id: &tally_session_id,
+                    sheets: counted,
+                },
+            )
+            .await?,
+        );
+    }
+
     // Check if results contain pending IRV tie-break resolutions.
     // On a re-run after partial resolution the new results_event_id ensures
     // handle_pending_irv_resolutions only returns ties from the freshly-computed
@@ -1587,25 +1607,6 @@ pub async fn execute_tally_session_wrapped(
         TallyRunReason::NORMAL,
     )
     .await?;
-
-    // The results just saved add the approved sheets of the tallied area
-    // contests to the votes: name them by the hash of what was counted.
-    let counted = LoggedTallySheet::all(counted_tally_sheets(&tally_sheets, &plaintexts_data))?;
-    if !counted.is_empty() {
-        log_events.push(
-            store_tally_sheet_event(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                tally_executer(tally_session.annotations.as_ref()).as_ref(),
-                &TallySheetChange::TallySheetsCounted {
-                    tally_session_id: &tally_session_id,
-                    sheets: counted,
-                },
-            )
-            .await?,
-        );
-    }
 
     if is_execution_completed {
         // update tally session to flag it as completed
