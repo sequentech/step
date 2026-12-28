@@ -193,7 +193,7 @@ it never stops the report.
 | Coverage | `coverage/row-states.json` | Every reviewed configuration row with its state, and each level with its state, credit kinds and the cases that cover it; a case opens its test |
 | Enum variants | `coverage/enum-variants.json` | Per enum and each row that maps to it, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
 | Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
-| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one; each case's waits for the idle stack before its calibrations (the stack's cores against the idle bound, the busiest containers of a stack that did not go idle, and the containers no CPU sample said anything of) and the drift of each rate, and the busy calibrations a pull request's run only warned on; **No history: nothing judged** when the run read no recorded runs |
+| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one; each case's waits for the idle stack before its calibrations (the stack's cores against the idle bound, the busiest containers of a stack that did not go idle, and the containers no CPU sample said anything of) and the drift of each rate, and the busy calibrations a run in warning mode reported; **No history: nothing judged** when the run read no recorded runs |
 | Slowest | the lanes | Per lane, the slowest tests and story steps |
 | History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit, in two runs or two attempts of one run (flaky) |
 | On a test | `random-election/<seed>.json` | The generated election the test ran |
@@ -220,10 +220,9 @@ again replaces its entry. The run id and commit default to the lanes' `Run id` a
 is left as it is: the command fails and adds nothing, rather than replace every
 recorded run with this one. In CI the coverage job restores the newest file from the
 Actions cache on every run and adds each full run's attempt to it (`--attempt` from
-`github.run_attempt`, the commit a pull request's head). A full scheduled or dispatched
-run of the base branch saves it under a key of its run and attempt (GitHub fires
-schedules only on the default branch, so on these branches a dispatch with every browser
-case); pull requests never save it. When the run cannot be added, the job says so in its
+`github.run_attempt`, commit from `github.sha`). A full dispatch on the base branch saves
+the history under a key for that run and attempt. Pull-request smoke checks leave
+this history untouched. When the run cannot be added, the job says so in its
 summary and does not save.
 
 Runs recorded before test ids took the `<source file>::<test name>` form keep their
