@@ -154,6 +154,40 @@ pub async fn latest_session_results_event(
     }))
 }
 
+/// Every results event the tally worker recorded for `tally_session_id`,
+/// oldest first; empty for a session with no recorded results (a legacy
+/// one). Never read from the tally session or execution rows.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn session_results_events(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Vec<String>> {
+    let tenant = parse(tenant_id, "tenant_id")?;
+    let event = parse(election_event_id, "election_event_id")?;
+    let session = parse(tally_session_id, "tally_session_id")?;
+    let rows = hasura_transaction
+        .query(
+            r#"
+            SELECT results_event_id
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND tally_session_id = $3
+            ORDER BY created_at, results_event_id
+            "#,
+            &[&tenant, &event, &session],
+        )
+        .await
+        .context("Error reading the tally session's results")?;
+    rows.iter()
+        .map(|row| {
+            let id: Uuid = row.try_get("results_event_id")?;
+            Ok(id.to_string())
+        })
+        .collect()
+}
+
 /// The results event a tally run that created none goes on with (its
 /// SQLite is recorded as that results event's file).
 ///

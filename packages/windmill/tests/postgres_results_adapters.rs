@@ -36,12 +36,12 @@ use windmill::postgres::results_election_area::{
 };
 use windmill::postgres::results_event::{
     get_results_event_by_event_id, get_results_event_by_id, insert_many_results_events,
-    insert_results_event, update_results_event_documents,
+    insert_results_event, set_results_event_lot, update_results_event_documents,
 };
 use windmill::postgres::tally_session_execution::get_event_tally_session_executions;
 use windmill::postgres::tally_session_resolution::{
     create_tally_session_resolution, get_pending_resolutions, get_resolution_by_tally_session,
-    submit_resolution, update_resolution,
+    submit_resolution, supersede_resolutions, update_resolution,
 };
 use windmill::services::export::export_tally::{
     export_results_election, export_results_election_area, export_results_event,
@@ -464,6 +464,56 @@ async fn a_results_event_is_read_by_id_with_its_documents() {
             documents: Some(documents()),
         }
     );
+    transaction.rollback().await.unwrap();
+}
+
+/// The tally's lots are recorded in the results event's annotations beside
+/// what they already hold, replacing an earlier record, and only in the
+/// results event of the tenant and event named.
+#[tokio::test]
+async fn a_results_event_records_its_tally_s_lots_in_its_annotations() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    transaction
+        .execute(
+            "UPDATE sequent_backend.results_event SET annotations = $1
+             WHERE id = $2 AND tenant_id = $3",
+            &[&json!({"note": "recount"}), &uuid(RESULTS), &uuid(TENANT)],
+        )
+        .await
+        .unwrap();
+    let first =
+        json!({"algorithm": "velvet-lot-v1:sha256-chacha20-rejection", "seed": "aa", "ties": []});
+    let second =
+        json!({"algorithm": "velvet-lot-v1:sha256-chacha20-rejection", "seed": "bb", "ties": []});
+    set_results_event_lot(&transaction, TENANT, EVENT, RESULTS, &first)
+        .await
+        .unwrap();
+    set_results_event_lot(&transaction, TENANT, EVENT, RESULTS, &second)
+        .await
+        .unwrap();
+    let stored = get_results_event_by_id(&transaction, TENANT, EVENT, RESULTS)
+        .await
+        .unwrap();
+    assert_eq!(
+        stored.annotations,
+        Some(json!({"note": "recount", "lot": second}))
+    );
+    // A results event without annotations gets an object of its own.
+    set_results_event_lot(&transaction, TENANT, EVENT, OTHER_RESULTS, &first)
+        .await
+        .unwrap();
+    let other = get_results_event_by_id(&transaction, TENANT, EVENT, OTHER_RESULTS)
+        .await
+        .unwrap();
+    assert_eq!(other.annotations, Some(json!({"lot": first})));
+    // Another event's results event of the same id is not this one.
+    let error = set_results_event_lot(&transaction, TENANT, OTHER_EVENT, RESULTS, &first)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("found 0"), "{error}");
     transaction.rollback().await.unwrap();
 }
 
@@ -1554,7 +1604,7 @@ async fn a_created_resolution_is_pending_with_its_tie_break_data() {
         EVENT,
         SESSION,
         CONTEST,
-        TallySessionResolutionType::IrvTieBreak,
+        TallySessionResolutionType::TieBreak,
         tie_break(None),
     )
     .await
@@ -1604,7 +1654,7 @@ async fn a_resolution_for_a_contest_outside_the_event_is_refused() {
         EVENT,
         SESSION,
         "40000000-0000-4000-8000-000000000009",
-        TallySessionResolutionType::IrvTieBreak,
+        TallySessionResolutionType::TieBreak,
         tie_break(None),
     )
     .await
@@ -1719,6 +1769,173 @@ async fn every_resolution_of_a_session_is_listed_oldest_first() {
     transaction.rollback().await.unwrap();
 }
 
+/// Review round 6, findings 1 and 2: records set aside become `superseded`
+/// with a note in their annotations, a superseded record keeps its first
+/// note, and a call for another event touches none.
+#[tokio::test]
+async fn superseded_resolutions_are_set_aside_with_a_note() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    for resolution in [
+        PENDING,
+        Resolution {
+            id: ROW_2,
+            status: "resolved",
+            ..PENDING
+        },
+        Resolution {
+            id: ROW_3,
+            ..PENDING
+        },
+    ] {
+        store_resolution(&transaction, resolution).await;
+    }
+    let ids = [ROW_1, ROW_2].map(str::to_string);
+    // Another event's records are out of reach.
+    let elsewhere = supersede_resolutions(
+        &transaction,
+        TENANT,
+        OTHER_EVENT,
+        &ids,
+        serde_json::json!({"reason": "elsewhere"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(elsewhere, 0);
+    let note = serde_json::json!({"reason": "earlier_decision_changed", "resolution_id": ROW_3});
+    let changed = supersede_resolutions(&transaction, TENANT, EVENT, &ids, note.clone())
+        .await
+        .unwrap();
+    assert_eq!(changed, 2);
+    // Already set aside: nothing changes and the first note stays.
+    let again = supersede_resolutions(
+        &transaction,
+        TENANT,
+        EVENT,
+        &ids,
+        serde_json::json!({"reason": "later"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, 0);
+    let listed: Vec<(
+        String,
+        TallySessionResolutionStatus,
+        Option<serde_json::Value>,
+    )> = get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.id, r.status, r.annotations))
+        .collect();
+    for (id, status, annotations) in listed {
+        if id == ROW_3 {
+            assert_eq!(status, TallySessionResolutionStatus::Pending);
+        } else {
+            assert_eq!(status, TallySessionResolutionStatus::Superseded, "{id}");
+            assert_eq!(annotations.unwrap()["superseded"], note, "{id}");
+        }
+    }
+    assert!(
+        get_pending_resolutions(&transaction, TENANT, EVENT, SESSION)
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.id == ROW_3)
+    );
+    transaction.rollback().await.unwrap();
+}
+
+/// Review round 7, item 1: annotations that are SQL NULL, a JSON null or an
+/// array are replaced by an object holding the note, as the results event's
+/// lots are recorded, instead of failing or nesting the note in an array.
+#[tokio::test]
+async fn superseding_replaces_annotations_that_are_not_an_object() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    let rows = [ROW_1, ROW_2, ROW_3];
+    for id in rows {
+        store_resolution(&transaction, Resolution { id, ..PENDING }).await;
+    }
+    for (id, annotations) in [
+        (ROW_1, None),
+        (ROW_2, Some(json!(null))),
+        (ROW_3, Some(json!(["kept elsewhere"]))),
+    ] {
+        transaction
+            .execute(
+                "UPDATE sequent_backend.tally_session_resolution SET annotations = $1 WHERE id = $2",
+                &[&annotations, &uuid(id)],
+            )
+            .await
+            .unwrap();
+    }
+    let note = json!({"reason": "tie_no_longer_pending"});
+    let ids = rows.map(str::to_string);
+    let changed = supersede_resolutions(&transaction, TENANT, EVENT, &ids, note.clone())
+        .await
+        .unwrap();
+    assert_eq!(changed, 3);
+    for resolution in get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
+        .await
+        .unwrap()
+    {
+        assert_eq!(resolution.status, TallySessionResolutionStatus::Superseded);
+        assert_eq!(
+            resolution.annotations,
+            Some(json!({"superseded": note})),
+            "{}",
+            resolution.id
+        );
+    }
+    transaction.rollback().await.unwrap();
+}
+
+/// Review round 7, item 6: a record whose status this version does not know
+/// (one a later version added, read during a rollout) is skipped by every
+/// listing instead of failing it.
+#[tokio::test]
+async fn a_record_with_an_unknown_status_is_skipped() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    // Only within this transaction, which rolls back: a later version's status.
+    transaction
+        .execute(
+            "ALTER TABLE sequent_backend.tally_session_resolution DROP CONSTRAINT valid_status",
+            &[],
+        )
+        .await
+        .unwrap();
+    store_resolution(&transaction, PENDING).await;
+    store_resolution(
+        &transaction,
+        Resolution {
+            id: ROW_2,
+            status: "archived",
+            ..PENDING
+        },
+    )
+    .await;
+    let listed: Vec<String> = get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(listed, [ROW_1]);
+    let pending: Vec<String> = get_pending_resolutions(&transaction, TENANT, EVENT, SESSION)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(pending, [ROW_1]);
+    transaction.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_listed_resolution_maps_every_column() {
     let mut client = schema::pool().await.get().await.unwrap();
@@ -1775,8 +1992,12 @@ async fn a_listed_resolution_maps_every_column() {
     transaction.rollback().await.unwrap();
 }
 
+/// `cancelled` is allowed by the table (and what `down.sql` of the
+/// superseded migration writes) yet has no variant: such a record is not
+/// applicable and is skipped (review round 7, item 6), where it used to make
+/// the whole session unreadable.
 #[tokio::test]
-async fn a_cancelled_resolution_makes_the_session_resolutions_unreadable() {
+async fn a_cancelled_resolution_is_skipped() {
     let mut client = schema::pool().await.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     home(&transaction).await;
@@ -1791,11 +2012,13 @@ async fn a_cancelled_resolution_makes_the_session_resolutions_unreadable() {
     )
     .await;
 
-    let error = get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
+    let listed: Vec<String> = get_resolution_by_tally_session(&transaction, TENANT, EVENT, SESSION)
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("unknown variant `cancelled`"), "{error}");
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(listed, [ROW_1]);
     let pending = get_pending_resolutions(&transaction, TENANT, EVENT, SESSION)
         .await
         .unwrap();

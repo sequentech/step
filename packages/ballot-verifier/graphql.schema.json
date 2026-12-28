@@ -15409,6 +15409,18 @@
             "deprecationReason": null
           },
           {
+            "name": "resolution_id",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "uuid",
+              "ofType": null
+            },
+            "defaultValue": null,
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "selected_candidate_id",
             "description": null,
             "type": {

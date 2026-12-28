@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use sequent_core::types::hasura::core::{Area, TallySession};
 use sequent_core::types::results::{
     ResultsAreaContest, ResultsAreaContestCandidate, ResultsContest, ResultsContestCandidate,
-    ResultsElection, EXTENDED_METRICS, PROCESS_RESULTS,
+    ResultsElection, EXTENDED_METRICS, PROCESS_RESULTS, TIE_BREAK,
 };
 use serde_json::json;
 use tempfile::{NamedTempFile, TempPath};
@@ -452,6 +452,9 @@ pub async fn save_results(
             annotations[EXTENDED_METRICS] = extended_metrics_value;
             if let Some(process_results) = contest_result.process_results.clone() {
                 annotations[PROCESS_RESULTS] = process_results;
+            }
+            if let Some(tie_break) = &contest_result.tie_break {
+                annotations[TIE_BREAK] = serde_json::to_value(tie_break)?;
             }
 
             if let Some(area) = &contest.area {

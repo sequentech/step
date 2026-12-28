@@ -126,7 +126,13 @@ test("a manual tally ceremony starts once trustees confirm custody and resolves 
         {
             election_event_id: EVENT_ID,
             tally_session_id: TALLY_ID,
-            resolutions: [{contest_id: CONTEST_ID, selected_candidate_id: ALICE_ID}],
+            resolutions: [
+                {
+                    contest_id: CONTEST_ID,
+                    selected_candidate_id: ALICE_ID,
+                    resolution_id: "63000000-0000-4000-8000-000000000001",
+                },
+            ],
         },
     ])
     expect(submitted[0].headers["x-hasura-role"]).toBe("tally-resolution-submit")

@@ -177,13 +177,22 @@ System processes the resolution:
   "resolutions": [
     {
       "contest_id": "uuid",
-      "selected_candidate_id": "uuid"
+      "selected_candidate_id": "uuid",
+      "resolution_id": "uuid"
     }
   ]
 }
 ```
 
 Multiple contests can be resolved in one request by adding more entries to `resolutions`.
+
+`resolution_id` is optional: the `tally_session_resolution` record the decision
+is for. A tie for several seats left to an external procedure has one record per
+seat (the first for all tied candidates, the next for those the first decision
+leaves), so a decision that revises any seat but the most recent one must name
+its record. Without it, the decision goes to the contest's pending record, else
+to its most recent record. A `resolution_id` that is not a tie-break record of
+the same tally session and contest is refused.
 
 **Response (Success):**
 ```json
@@ -198,8 +207,9 @@ Multiple contests can be resolved in one request by adding more entries to `reso
 1. ✅ Tally session must exist
 2. ✅ At least one resolution must be provided
 3. ✅ User must have `tally-resolution-submit` permission
-4. ✅ If the tally is not in `AWAITING_INPUT`, all submitted contests must already have a resolved record (re-submission only)
-5. ✅ Selected candidate must be present in the tied candidates list
+4. ✅ If the tally is not in `AWAITING_INPUT`, all submitted contests must already have a resolved record (re-submission only); a decision that names its record must name a resolved one
+5. ✅ A named record (`resolution_id`) must be a tie-break record of the same tally session and contest
+6. ✅ Selected candidate must be present in the tied candidates list of the record decided
 
 **HTTP Status Codes:**
 - `200` - Success
@@ -210,6 +220,8 @@ Multiple contests can be resolved in one request by adding more entries to `reso
 ### Re-submission
 
 If an admin changes their mind and submits a resolution for a contest that already has a resolved record, the existing `tally_session_resolution` row is updated in place (overwriting `resolution_data`, `resolved_by_user`, and `resolved_at`). The tally session status is reset to `IN_PROGRESS` to trigger re-execution with the new decision.
+
+Without `resolution_id` the most recent record of the contest is updated. To revise an earlier seat of a tie for several seats, name its record: the admin portal lists each seat's record (told apart by its tied candidates) and sends the record of the one the administrator edits. A revised seat can leave a tie that no other record decides; the rerun then pauses again for it.
 
 ---
 
@@ -252,6 +264,16 @@ step-cli submit-tally-resolution \
 | `--election-event-id` | Yes | UUID of the election event |
 | `--tally-id` | Yes | UUID of the tally session |
 | `--resolution` | Yes (repeatable) | `CONTEST_ID:CANDIDATE_ID` pair; repeat for multiple contests |
+| `--resolution-id` | No | The `tally_session_resolution` id the (single) `--resolution` decides; needed to revise any seat of a multi-seat tie but the most recent one |
+
+To revise the first seat of a tie for two seats:
+```bash
+step-cli submit-tally-resolution \
+  --election-event-id <EVENT_ID> \
+  --tally-id <TALLY_SESSION_ID> \
+  --resolution <CONTEST_ID>:<CANDIDATE_ID> \
+  --resolution-id <FIRST_SEAT_RESOLUTION_ID>
+```
 
 ---
 
