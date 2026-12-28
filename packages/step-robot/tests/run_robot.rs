@@ -138,6 +138,14 @@ elif has run "$@" && has --outputdir "$@"; then
         if [[ -z $lane && $previous == --outputdir ]]; then lane=${arg##*/}; fi
         previous=$arg
     done
+    # The mock lane can finish before the background sampler has even started.
+    # Wait for this run's first sample before run.sh stops the sampler.
+    if [[ $mode == sampled && $lane == plurality ]]; then
+        samples=$STEP_E2E_OUTPUT_DIR/benchmarks/memory.tsv
+        end=$((SECONDS + 5))
+        while [[ ! -s $samples ]] && ((SECONDS < end)); do sleep 0.02; done
+        [[ -s $samples ]] || { echo "Sampler did not write $samples" >&2; exit 1; }
+    fi
     # A lane that ends just after its budget: the watchdog's interrupt finds no container.
     [[ $mode != ended ]] || sleep 3
     if [[ $mode == overrun || $mode == overrun-* ]]; then

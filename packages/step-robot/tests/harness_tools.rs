@@ -612,15 +612,15 @@ fn the_plan_job_selects_with_the_dispatch_filters_and_browser_set() {
 }
 
 #[test]
-fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
-    // Release 10.1 runs the whole battery on every pull request and on the schedule: its
+fn full_runs_include_every_browser_case_and_require_strict_coverage() {
+    // Release 10.1 runs the whole battery on the default dispatch and schedule: its
     // coverage is always strict.
     let workflow = workflow();
     assert!(workflow.contains("BROWSER_SET: ${{ inputs.browser_set || 'all' }}"));
     assert!(workflow.contains("if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi"));
     assert!(workflow.contains("coverage --strict --require-integration"));
     assert!(workflow.contains("--require-lanes core,stack,browser --browser-set \"$BROWSER_SET\""));
-    assert!(workflow.contains("schedule:"));
+    assert!(!workflow.contains("\n  schedule:"));
 }
 
 #[test]
@@ -633,16 +633,37 @@ fn a_push_has_a_concurrency_group_no_other_run_cancels() {
     let workflow = workflow();
     let recording = "(github.event_name == 'push' || (github.ref == 'refs/heads/release/10.1' && (inputs.reset_benchmark_history || inputs.accept_benchmark_keys)))";
     assert!(workflow.contains(&format!(
-        "group: robot-election-${{{{ {recording} && 'record' || 'other' }}}}-${{{{ github.event.pull_request.number || github.ref }}}}"
+        "group: robot-election-${{{{ {recording} && 'record' || 'other' }}}}-${{{{ github.ref }}}}"
     )));
     assert!(workflow.contains(&format!("cancel-in-progress: ${{{{ !{recording} }}}}")));
 }
 
 #[test]
-fn the_schedule_is_documented_as_firing_only_on_main() {
+fn the_nightly_dispatch_adds_extra_seeds() {
     let workflow = workflow();
-    assert!(workflow.contains("GitHub fires a schedule only"));
-    assert!(workflow.contains("default branch, main: on release/10.1 it never fires"));
+    assert!(workflow.contains("nightly:\n        description:"));
+    assert!(workflow.contains("inputs.nightly && '100' || '0'"));
+    assert!(workflow.contains("inputs.nightly && '3' || '1'"));
+    assert!(!workflow.contains("github.event_name == 'schedule'"));
+}
+
+#[test]
+fn the_pull_request_smoke_builds_no_private_dependency() {
+    let smoke = read(".github/workflows/robot-election-smoke.yml");
+    assert!(smoke.contains("\n  pull_request:"));
+    assert!(smoke.contains("persist-credentials: false"));
+    assert!(smoke.contains("cargo metadata --frozen --no-deps"));
+    assert!(smoke.contains("node --test"));
+    for forbidden in [
+        "secrets.",
+        "pull_request_target",
+        "cargo fetch",
+        "cargo build",
+        "cargo test",
+        "actions: write",
+    ] {
+        assert!(!smoke.contains(forbidden), "{forbidden}");
+    }
 }
 
 // WorkflowShardTests (the no-Python case is in src/tools/check_harness/tests.rs)
@@ -794,7 +815,8 @@ fn only_image_fetches_retry_and_no_shard_continues_on_error() {
     assert!(!workflow.contains("--rerunfailed"));
     assert!(!workflow.contains("continue-on-error"));
     assert!(battery.contains("STEP_E2E_PULL_ATTEMPTS"));
-    assert!(workflow.contains("pull_request:"));
+    assert!(!workflow.contains("\n  pull_request:"));
+    assert!(workflow.contains("\n  workflow_dispatch:"));
 }
 
 #[test]
@@ -898,11 +920,10 @@ fn the_pull_takes_its_own_bound_and_jitter_while_builds_keep_the_defaults() {
 // BackgroundSeedTests
 
 #[test]
-fn pull_requests_use_a_fixed_seed_and_other_runs_record_theirs() {
+fn scheduled_runs_use_the_run_id_and_dispatches_can_override_the_seed() {
     let workflow = workflow();
-    assert!(workflow.contains(
-        "STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}"
-    ));
+    assert!(workflow
+        .contains("STEP_ROBOT_BACKGROUND_SEED: ${{ inputs.background_seed || github.run_id }}"));
     assert!(workflow
         .contains("for file in bootstrap.json background-seed.json services.txt down.log; do"));
     assert!(workflow.contains("cat \"$seed_file\""));
@@ -1221,8 +1242,10 @@ fn every_lane_runs_step_robot_and_leaves_out_the_other_products_cases() {
 fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     let workflow = workflow();
     let checks = job(&workflow, "checks", "build");
-    assert!(checks.contains("cargo test --locked -p step-robot\n"));
-    assert!(checks.contains("cargo test --locked -p e2e --example step-record-pc08\n"));
+    assert!(checks.contains("cargo test --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target\n"));
+    assert!(
+        checks.contains("(cd packages && cargo test --locked -p e2e --example step-record-pc08)\n")
+    );
     assert!(checks.contains("exclusion=$(\"$robot\" product --exclude)"));
     assert!(checks.contains("for lane in core stack browser; do"));
     assert!(checks.contains("--require-ported"));
@@ -1238,7 +1261,7 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     assert!(!workflow.to_lowercase().contains("python"));
     assert_eq!(
         workflow
-            .matches("cargo test --locked -p step-robot")
+            .matches("cargo test --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target")
             .count(),
         1
     );
@@ -1248,7 +1271,7 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     let step = &step[..step.find("\n      - ").unwrap()];
     assert!(step.contains("STEP_E2E_REQUIRE_TOOLS: \"1\""), "{step}");
     assert!(
-        step.contains("\n          cargo test --locked -p step-robot\n"),
+        step.contains("\n          cargo test --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target\n"),
         "{step}"
     );
 }
@@ -1444,61 +1467,27 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     assert!(overlay.contains("STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}"));
     assert!(overlay
         .contains("STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE: ${STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE:-}"));
-    // Review round 9 (4): a pull request without the repository's variables checks the
-    // generation the newest recording run marked before judging against generation 0.
-    // Review round 10 (5): every same-repository pull request looked it up while the variable
-    // was unset, a fork's was never judged once the base had raised the generation, and a
-    // failed lookup deleted a valid history. Only a fork's or Dependabot's pull request looks;
-    // it judges against the newest recording run's own history when that marked another
-    // generation, and a failed lookup keeps the history, judging nothing.
-    let check = battery
-        .find("name: Check the benchmarks' generation on a pull request from a fork or Dependabot")
-        .unwrap();
+    assert!(!workflow.contains("pull_request"));
+    assert!(!workflow.contains("generation-unknown"));
+    assert!(workflow.contains("STEP_E2E_COMMIT: ${{ github.sha }}"));
+    assert!(workflow.contains("::warning title=Benchmarks::No history"));
     let run = battery.find("name: Run the ").unwrap();
-    assert!(check < run);
-    assert!(battery.contains(
-        "if: contains(matrix.lanes, 'plurality') && github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && vars.BENCHMARK_HISTORY_GENERATION == ''"
-    ));
-    let step = &battery[check..run];
-    assert!(!step.contains("rm -f"), "{step}");
-    // Review round 11 (5, nit): a report of the newest run that failed to download was passed
-    // over for an older run's, of an older generation maybe, and a malformed recorded.json
-    // failed the step under bash -e. The download is tried three times, only an absent report
-    // is passed over, and either failure keeps the history and judges nothing.
-    assert!(!step.contains(">/dev/null 2>&1 || continue"), "{step}");
-    assert!(step.contains("[[ -n $absent ]] && continue"), "{step}");
-    // Review round 12 (nit): the summary said no run said the generation when a download
-    // had failed, and the lookups slept after their last attempt.
-    assert!(step.contains("failed=\"the download of run $run's report failed three times"));
-    assert!(step.contains("|| failed=\"listing the runs on $BASE failed three times\""));
-    assert!(step
-        .contains("the generation of the history is unknown (%s).\\n\\n' \"$failed\" >> \"$GITHUB_STEP_SUMMARY\""));
-    assert!(step.contains("the history's generation is unknown ($failed): nothing is judged"));
     assert_eq!(
         workflow.matches("sleep $((attempt * 5))").count(),
         workflow
             .matches("if (( attempt < 3 )); then sleep $((attempt * 5)); fi")
             .count()
     );
-    assert!(step.contains(
-        "if ! generation=$(jq -er '.generation // \"0\" | tostring' \"$marker\" 2>/dev/null); then"
-    ));
-    assert!(step.contains("if [[ -n $found && $generation == 0"));
-    assert!(step.contains("cp \"$history\" .cache/benchmarks/history.json"));
-    assert!(step.contains("touch .cache/benchmarks/generation-unknown"));
     // Review round 12 (3): a case a busy calibration left nothing to judge fails, and its
     // error is an annotation as the warnings are.
     assert!(battery.contains(
         "jq -r '.cases[]? | .case as $case | (.errors // [])[] | \"\\($case): \\(.)\"' \"$run\" |"
     ));
     assert!(battery.contains("echo \"::error title=Benchmarks (nothing judged)::$error\""));
-    let unknown = battery
-        .find("if [[ -f .cache/benchmarks/generation-unknown ]]; then")
-        .unwrap();
-    let judged = battery.find("elif [[ -f .cache/benchmarks/history.json ]]; then\n            export STEP_ROBOT_BENCHMARK_HISTORY").unwrap();
-    assert!(run < unknown && unknown < judged);
+    let judged = battery.find("if [[ -f .cache/benchmarks/history.json ]]; then\n            export STEP_ROBOT_BENCHMARK_HISTORY").unwrap();
+    assert!(run < judged);
     let checks = job(&workflow, "checks", "build");
-    let build = checks.find("cargo build --locked -p step-robot").unwrap();
+    let build = checks.find("cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --target-dir packages/target").unwrap();
     let explorer = checks
         .find("node --test packages/election-test-explorer/*.test.mjs")
         .unwrap();
@@ -1560,4 +1549,27 @@ fn the_runtime_image_installs_no_python() {
     let compose = read(".devcontainer/docker-compose-robot.yml");
     assert!(compose
         .contains("x-runtime: &runtime ${STEP_E2E_RUNTIME_IMAGE:-step-robot-10-1-cargo:local}"));
+}
+
+#[test]
+fn the_private_engine_is_only_resolved_by_the_test_runner() {
+    let manifest = read("packages/step-robot/Cargo.toml");
+    let parsed: toml::Value = toml::from_str(&manifest).unwrap();
+    let engine = &parsed["dependencies"]["robot-rust"];
+    let revision = engine["rev"].as_str().unwrap();
+    assert!(Regex::new("^[a-f0-9]{40}$").unwrap().is_match(revision));
+    assert!(engine["version"].as_str().unwrap().starts_with('='));
+    assert!(read("packages/step-robot/Cargo.lock").contains(&format!("?rev={revision}#{revision}")));
+    assert!(!read("packages/Cargo.lock").contains("robot-rust"));
+    assert!(!read("scripts/e2e/robot/battery/common/core-tools.txt")
+        .lines()
+        .any(|line| line.starts_with("step-robot ")));
+    assert!(!read("packages/Cargo.toml").contains("\"step-robot\""));
+    let build = read("scripts/e2e/build.sh");
+    assert!(build.contains("cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml"));
+    assert!(build.contains("cargo build --frozen --manifest-path packages/step-robot/Cargo.toml"));
+    assert!(!build.contains("GH_TOKEN"));
+    let workflow = workflow();
+    assert_eq!(workflow.matches("secrets.ROBOT_RUST_READ_TOKEN").count(), 1);
+    assert_eq!(workflow.matches("*fetch-robot-rust").count(), 2);
 }

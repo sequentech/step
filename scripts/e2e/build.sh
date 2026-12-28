@@ -33,6 +33,11 @@ fi
 stage=$(mktemp -d "$STEP_E2E_BIN_DIR/.build-XXXXXX")
 trap 'rm -rf -- "$stage" ${lock:+"$lock"}' EXIT
 
+# Resolve the private runner on the host. Docker only sees a read-only,
+# separate Cargo home with the locked sources, outside the shared CI cache.
+(cd "$root" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml)
+
 # Cargo must run from packages/ so it finds packages/.cargo/config.toml and the
 # release lock file stays exactly as committed.
 docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
@@ -63,7 +68,8 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
         done < "$tools"
         # step-robot runs every lane and the harness tools. Its own Cargo call, so its
         # dependencies do not change the services'"'"' features.
-        cargo build --locked -p step-robot --bin step-robot
+        (cd /workspaces/step && CARGO_HOME=/workspaces/step/.cache/robot-election/runner-cargo \
+            cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --bin step-robot)
         install /target/debug/step-robot /out/step-robot
         $SERVICES || exit 0
         # The PC-08 importer turns the browser lane'"'"'s Voting Portal capture into Explorer data.

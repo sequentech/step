@@ -76,8 +76,8 @@ tally (Alice 1, Bob 0, Carol 0). Each browser suite sets `Test Timeout 10 minute
 Core lane (needs only the `battery_audit_ballot` example binary, found through
 `STEP_BALLOT_AUDIT_BIN`, `$STEP_E2E_BIN_DIR` or `.cache/battery-target/debug/examples`):
 
-    packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
-    (cd packages && cargo test -p step-robot)
+    packages/rust-local-target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
+    cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target
 
 Browser lane: `scripts/e2e/run.sh --lanes browser`. When the browser lane is selected and
 `STEP_E2E_COMPOSE_OVERLAY` names no overlay, run.sh adds
@@ -177,10 +177,8 @@ exactly those stored candidate ids. The DOM carries no candidate id (`Candidate.
 seats for Dan and Eve) for the same voter. The voter opens City council by its title, and the
 challenged ballot is verified against that election's own published ballot style.
 
-Browser case count (dry run of this tree): `ballot-layout.robot` 50, `ballot-behaviour.robot` 21,
-`cast-dialogs.robot` 8 and `matched-companions.robot` 4, so 83 portal cases. Across the battery
-`--include lane-browser` selects 123 (admin 31, event 9, portal 83). Pull requests run all of them: the workflow's
-default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
+The full 10.1 browser lane selects 168 cases with `--nightly`. Local runs without `--nightly`
+select the 18 cases tagged `pr`. The workflow defaults to `browser_set=all`.
 
 | Pair | Field | Screen element compared |
 |---|---|---|

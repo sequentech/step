@@ -8,7 +8,7 @@
 //! host's 127.0.0.1 (host network), then:
 //!
 //! ```text
-//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test -p step-robot --lib admin_portal::fixture_tests -- --ignored
+//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --lib admin_portal::fixture_tests -- --ignored
 //! ```
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

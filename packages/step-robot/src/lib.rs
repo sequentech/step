@@ -10,22 +10,16 @@
 // (`tools::project_lock`).
 #![deny(unsafe_code)]
 
+// Keep keyword libraries and harness tools on the same runtime types.
+pub use robot_rust::{
+    builtin, exec, expr, library, model, names, output, parser, plain_library, select, suite,
+    value, vars,
+};
+
 pub mod browser;
-pub mod builtin;
-pub mod exec;
 pub mod explorer;
-pub mod expr;
 pub mod libraries;
-pub mod library;
-pub mod model;
-pub mod names;
-pub mod output;
-pub mod parser;
 pub mod registry;
-pub mod select;
-pub mod suite;
 #[cfg(test)]
 mod test_support;
 pub mod tools;
-pub mod value;
-pub mod vars;

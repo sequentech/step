@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::exec::Ctx;
 use crate::library::{Failure, KeywordDef, KwFn, KwResult, LibraryDef, Scope};
 use crate::output::Status;
-use crate::registry::Registry;
+use crate::registry;
 
 const CHILD: &str = "STEP_ROBOT_TEST_CHILD";
 
@@ -171,7 +171,7 @@ fn run_robot(text: &str, extra: Vec<LibraryDef>) -> Vec<Outcome> {
     std::fs::write(&suite, text).expect("suite");
     let mut libraries = crate::libraries::all();
     libraries.extend(extra);
-    let registry = Rc::new(Registry::standard(libraries));
+    let registry = Rc::new(registry::standard(libraries));
     let mut errors = crate::suite::BuildErrors::default();
     let mut root =
         crate::suite::build(std::slice::from_ref(&suite), None, &mut errors).expect("suite builds");

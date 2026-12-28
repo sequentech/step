@@ -333,7 +333,7 @@ The tools are subcommands of step-robot (`packages/step-robot/src/tools/`); thei
 step-robot's:
 
 ```bash
-cd packages && cargo test --locked -p step-robot
+cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target
 ```
 
 ## Review dispositions

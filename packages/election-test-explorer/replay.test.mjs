@@ -13,7 +13,7 @@ import {randomElectionReplay, replayCommand, runLane, shellQuote, testPattern} f
 // A built step-robot for the tests that run it: STEP_E2E_STEP_ROBOT, else this checkout's.
 const checkout = fileURLToPath(new URL("../..", import.meta.url))
 function builtStepRobot() {
-    for (const candidate of [process.env.STEP_E2E_STEP_ROBOT, join(checkout, "packages/target/debug/step-robot")]) {
+    for (const candidate of [process.env.STEP_E2E_STEP_ROBOT, join(checkout, "packages/rust-local-target/debug/step-robot")]) {
         try {
             if (candidate) {
                 accessSync(candidate, constants.X_OK)
@@ -31,7 +31,7 @@ function builtStepRobot() {
 const NEEDS_STEP_ROBOT = process.env.STEP_E2E_REQUIRE_TOOLS === "1" ? false : !builtStepRobot() && "needs a built step-robot"
 function requiredStepRobot() {
     const robot = builtStepRobot()
-    assert.ok(robot, "no built step-robot: set STEP_E2E_STEP_ROBOT, or build packages/target/debug/step-robot")
+    assert.ok(robot, "no built step-robot: set STEP_E2E_STEP_ROBOT, or build packages/rust-local-target/debug/step-robot")
     return robot
 }
 

@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Robot election smoke
+
+on:
+  pull_request:
+    branches: [release/10.1]
+    paths:
+      - '.github/workflows/robot-election*.yml'
+      - 'packages/step-robot/**'
+      - 'packages/election-test-explorer/**'
+      - 'packages/Cargo.toml'
+      - 'packages/Cargo.lock'
+      - 'scripts/e2e/**'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robot-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the harness and the locked adapter without downloading the private engine
+        run: |
+          for file in scripts/e2e/run*.sh scripts/e2e/build.sh; do bash -n "$file"; done
+          manifest=packages/step-robot/Cargo.toml
+          cargo metadata --frozen --no-deps --format-version 1 --manifest-path "$manifest" > "$RUNNER_TEMP/runner.json"
+          node --input-type=module - "$RUNNER_TEMP/runner.json" <<'NODE'
+          import assert from "node:assert/strict"
+          import {readFileSync as read} from "node:fs"
+          const adapter = JSON.parse(read(process.argv[2], "utf8")).packages.find(p => p.name === "step-robot")
+          const engine = adapter.dependencies.find(d => d.name === "robot-rust")
+          assert.match(engine.req, /^=\d+\.\d+\.\d+$/)
+          const revision = new URL(engine.source).searchParams.get("rev")
+          assert.match(revision, /^[a-f0-9]{40}$/)
+          const locked = read("packages/step-robot/Cargo.lock", "utf8")
+          assert.ok(locked.includes(`name = "robot-rust"\nversion = "${engine.req.slice(1)}"\nsource = "${engine.source}#${revision}"`))
+          assert.doesNotMatch(read("packages/Cargo.lock", "utf8"), /name = "(?:robot-rust|step-robot)"/)
+          NODE
+          rustup component add rustfmt
+          cargo fmt --manifest-path "$manifest" --all -- --check
+
+      - name: Test Explorer report processing
+        run: node --test packages/election-test-explorer/{diff,history,insights,search,summary}.test.mjs

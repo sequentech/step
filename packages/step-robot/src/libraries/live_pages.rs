@@ -7,7 +7,7 @@
 //! this host's 127.0.0.1 (host network), then:
 //!
 //! ```text
-//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test -p step-robot --lib live_pages -- --ignored
+//! STEP_PWDRIVER_WS=ws://127.0.0.1:39333/ cargo test --locked --manifest-path packages/step-robot/Cargo.toml --target-dir packages/rust-local-target --lib live_pages -- --ignored
 //! ```
 //!
 //! Each test runs a `.robot` suite through the runner, with a fixture library
@@ -30,7 +30,7 @@ use crate::browser::session;
 use crate::exec::{Ctx, RunOptions, Runner};
 use crate::library::{Args, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::output::{Item, Status, SuiteResult};
-use crate::registry::Registry;
+use crate::registry;
 use crate::value::Value;
 
 const VARIABLE: &str = "STEP_PWDRIVER_WS";
@@ -391,7 +391,7 @@ fn run(cases: &str, output: &Path) -> HashMap<String, Case> {
     .unwrap();
     let mut libraries = super::all();
     libraries.push(fixture());
-    let registry = Rc::new(Registry::standard(libraries));
+    let registry = Rc::new(registry::standard(libraries));
     let mut errors = crate::suite::BuildErrors::default();
     let mut root = crate::suite::build(std::slice::from_ref(&suite), None, &mut errors).unwrap();
     let mut runner = Runner::new(

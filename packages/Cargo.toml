@@ -20,7 +20,6 @@ members = [
     "step-cli",
     "e2e/src/mock_server",
     "e2e",
-    "step-robot",
     "orare",
     "orare/doc_renderer",
     "plugins/*",
