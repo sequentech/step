@@ -10,7 +10,7 @@ import {useState, useEffect, useCallback, createContext, useContext} from "react
 import initSqlJs, {Database} from "sql.js"
 import {openDB} from "idb"
 import {useQuery} from "@apollo/client"
-import {FETCH_DOCUMENT} from "@/queries/FetchDocument" // Adjust path if needed
+import {FETCH_DOCUMENT, FETCH_DOCUMENT_OPTIONS} from "@/queries/FetchDocument" // Adjust path if needed
 import {FetchDocumentQuery} from "@/gql/graphql" // Adjust path if needed
 
 // ====================================================================================
@@ -51,72 +51,116 @@ function _useCachedDatabase(
     enabled: boolean = true
 ) {
     // DO NOT return early. All hooks must be called on every render.
-    const [dbData, setDbData] = useState<Uint8Array | null>(null)
-    const [isLoading, setIsLoading] = useState(false)
+    const [loadedDatabase, setLoadedDatabase] = useState<{
+        electionEventId?: string
+        documentId: string
+        data: Uint8Array
+    } | null>(null)
+    // The database the browser holds no copy of, so a link has to be asked for.
+    const [missing, setMissing] = useState<{
+        electionEventId?: string
+        documentId: string
+    } | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const isRequested = enabled && !!electionEventId && !!documentId
 
-    // ✅ The 'enabled' flag is passed to the 'skip' option.
-    // This is the correct way to conditionally run a query.
+    useEffect(() => {
+        setError(null)
+        setMissing(null)
+        if (!isRequested || !documentId) {
+            // If we are not enabled, ensure data is cleared for subsequent runs.
+            if (!enabled) setLoadedDatabase(null)
+            return
+        }
+
+        let active = true
+        const readCache = async () => {
+            try {
+                const db = await initIdb()
+                const data = await db.get(IDB_STORE_NAME, documentId)
+                if (!active) return
+                if (data) setLoadedDatabase({electionEventId, documentId, data})
+                else setMissing({electionEventId, documentId})
+            } catch (err: any) {
+                if (active) {
+                    console.error("[_useCachedDatabase] CRITICAL ERROR:", err)
+                    setError(err.message)
+                }
+            }
+        }
+
+        readCache()
+        return () => {
+            active = false
+        }
+    }, [enabled, isRequested, electionEventId, documentId])
+
+    const isMissing =
+        isRequested &&
+        missing?.documentId === documentId &&
+        missing?.electionEventId === electionEventId
+
+    // Only a database the browser does not hold is downloaded, and only that
+    // asks for a link.
     const {
         loading: isLoadingUrl,
         error: urlError,
         data: documentData,
     } = useQuery<FetchDocumentQuery>(FETCH_DOCUMENT, {
         variables: {electionEventId, documentId},
-        skip: !enabled || !electionEventId || !documentId,
+        skip: !isMissing,
+        ...FETCH_DOCUMENT_OPTIONS,
     })
 
     const remoteUrl = documentData?.fetchDocument?.url
 
     useEffect(() => {
-        // ✅ The condition is now INSIDE the effect. This is allowed.
-        // The useEffect hook itself is always called, but its logic only runs when enabled.
-        if (!enabled || !documentId || !remoteUrl) {
-            // If we are not enabled, ensure data is cleared for subsequent runs.
-            if (!enabled) setDbData(null)
-            return
-        }
+        if (!isMissing || !documentId || !remoteUrl || isLoadingUrl) return
 
-        const loadDatabase = async () => {
-            setError(null)
+        let active = true
+        const download = async () => {
             try {
-                const db = await initIdb()
-                const cachedData = await db.get(IDB_STORE_NAME, documentId)
+                const response = await fetch(remoteUrl)
 
-                if (cachedData) {
-                    setDbData(cachedData)
-                } else {
-                    setIsLoading(true)
-                    const response = await fetch(remoteUrl)
-
-                    if (!response.ok) {
-                        throw new Error(
-                            `Failed to fetch database from URL: ${response.statusText} (status: ${response.status})`
-                        )
-                    }
-
-                    const arrayBuffer = await response.arrayBuffer()
-                    const data = new Uint8Array(arrayBuffer)
-
-                    await db.put(IDB_STORE_NAME, data, documentId)
-                    setDbData(data)
+                if (!response.ok) {
+                    throw new Error(
+                        `Failed to fetch database from URL: ${response.statusText} (status: ${response.status})`
+                    )
                 }
+
+                const arrayBuffer = await response.arrayBuffer()
+                const data = new Uint8Array(arrayBuffer)
+
+                const db = await initIdb()
+                await db.put(IDB_STORE_NAME, data, documentId)
+                if (active) setLoadedDatabase({electionEventId, documentId, data})
             } catch (err: any) {
-                console.error("[_useCachedDatabase] CRITICAL ERROR:", err)
-                setError(err.message)
-            } finally {
-                setIsLoading(false)
+                if (active) {
+                    console.error("[_useCachedDatabase] CRITICAL ERROR:", err)
+                    setError(err.message)
+                }
             }
         }
 
-        loadDatabase()
-        // Add `enabled` to the dependency array
-    }, [enabled, documentId, remoteUrl])
+        download()
+        return () => {
+            active = false
+        }
+    }, [isMissing, electionEventId, documentId, remoteUrl, isLoadingUrl])
+
+    // Never associate an earlier download with the currently selected document.
+    const dbData =
+        loadedDatabase &&
+        enabled &&
+        loadedDatabase.documentId === documentId &&
+        loadedDatabase.electionEventId === electionEventId
+            ? loadedDatabase.data
+            : null
 
     return {
         dbData,
         // The isLoading/error states should only be active if the hook is enabled
-        isLoading: enabled && (isLoadingUrl || isLoading),
+        isLoading: isRequested && !dbData && !error && !urlError,
         error: enabled ? (urlError ? urlError.message : error) : null,
     }
 }

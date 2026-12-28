@@ -2474,3 +2474,30 @@ async fn a_rendered_pdfs_source_is_recorded_only_within_its_event() {
     .await;
     assert!(links.is_empty());
 }
+
+#[rocket::async_test]
+async fn a_download_is_an_entry_naming_the_admin_and_the_document() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let id = document(&services, &event, None).await;
+
+    let (status, body) = fetch(
+        &services,
+        &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD]),
+        &request(&event, &id),
+    )
+    .await;
+
+    assert_eq!(status, Status::Ok, "{body}");
+    let entries = rows::query(
+        &services.hasura,
+        "SELECT user_id FROM sequent_backend.audit_log_outbox
+         WHERE election_event_id = $1::text::uuid
+             AND statement_kind = 'AdminChange' AND details->'object'->>'id' = $2",
+        &[&event.election_event_id, &id],
+    )
+    .await;
+    let users: Vec<Option<String>> =
+        entries.iter().map(|row| row.get(0)).collect();
+    assert_eq!(users, vec![Some("document-reader".to_string())]);
+}

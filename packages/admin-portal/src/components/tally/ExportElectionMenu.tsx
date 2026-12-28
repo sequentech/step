@@ -12,7 +12,7 @@ import {theme} from "@sequentech/ui-essentials"
 import {downloadUrl} from "@sequentech/ui-core"
 import {ALL_AREAS_PREFIX, EExportFormat, IResultDocuments} from "@/types/results"
 import {useQuery} from "@apollo/client"
-import {FETCH_DOCUMENT} from "@/queries/FetchDocument"
+import {FETCH_DOCUMENT, FETCH_DOCUMENT_OPTIONS} from "@/queries/FetchDocument"
 import {MiruExport} from "../MiruExport"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {ETallyType, ETallyTypeCssClass} from "@/types/ceremonies"
@@ -46,6 +46,7 @@ const PerformDownload: React.FC<PerformDownloadProps> = ({
             electionEventId,
             documentId,
         },
+        ...FETCH_DOCUMENT_OPTIONS,
     })
 
     if (!loading && !error && data?.fetchDocument?.url && !downloading) {
