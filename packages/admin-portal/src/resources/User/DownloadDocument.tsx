@@ -57,22 +57,13 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
             console.log(`success downloading doc`)
             const document = data?.sequent_backend_document?.[0]
             if (document) {
-                // Document found, stop polling and trigger the next query
                 console.log("Document found, stopping polling.")
                 stopPolling()
-                if (!linkReceived) {
-                    harvestRefetch()
-                }
             }
         },
     })
 
-    const {
-        loading,
-        error,
-        data,
-        refetch: harvestRefetch,
-    } = useQuery<FetchDocumentQuery>(FETCH_DOCUMENT, {
+    const {loading, error, data} = useQuery<FetchDocumentQuery>(FETCH_DOCUMENT, {
         variables: {
             electionEventId,
             documentId,
@@ -83,7 +74,6 @@ export const DownloadDocument: React.FC<DownloadDocumentProps> = ({
         pollInterval: linkReceived ? 0 : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
         onCompleted: () => {
             console.log(`completed fetching document`)
-            //harvestRefetch()
         },
     })
 
