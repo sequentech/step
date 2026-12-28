@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::future::Future;
 use std::io::{BufReader, BufWriter, Write};
 use tracing::{info, instrument};
 
@@ -563,27 +564,21 @@ async fn process_voter_group<W: Write>(
     {
         Ok(VoterApplyOutcome::Applied) => {
             *applied_voters_count += 1;
-            // Queued right after the voter's Keycloak edit, which the run's
-            // transaction cannot roll back, and before the audit artifact
-            // write that can still end the run: a run that fails later keeps
-            // the entries of the voters it already changed, as it keeps the
-            // changes. A failed entry is a row failure, as a failed edit is:
-            // the run goes on with the next voters and reports it with the
-            // others.
-            let queued = match voter_reconciled(body, &voter_username, &voter_items) {
-                Ok(Some(change)) => task_audit::commit(change).await,
-                Ok(None) => Ok(()),
-                Err(err) => Err(err),
+            let entry = async {
+                match voter_reconciled(body, &voter_username, &voter_items) {
+                    Ok(Some(change)) => task_audit::commit(change).await,
+                    Ok(None) => Ok(()),
+                    Err(err) => Err(err),
+                }
             };
-            if let Err(err) = queued {
-                row_failures.record(
-                    voter_username,
-                    format!("Edited, but its audit entry could not be queued: {err:#}"),
-                );
-            }
-            audit_writer
-                .write_batch(voter_items.iter())
-                .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))?;
+            finish_applied_voter(
+                &voter_username,
+                &voter_items,
+                entry,
+                audit_writer,
+                row_failures,
+            )
+            .await?;
         }
         Ok(VoterApplyOutcome::Failed { reason }) => {
             row_failures.record(voter_username, reason);
@@ -591,6 +586,29 @@ async fn process_voter_group<W: Write>(
         Err(err) => row_failures.record(voter_username, format!("{err:?}")),
     }
     Ok(())
+}
+
+/// What follows one voter's applied Keycloak edit, which the run's transaction
+/// cannot roll back: the electoral-log entry first, then the audit artifact,
+/// whose failed write ends the run. A failed entry is a row failure, as a
+/// failed edit is: the run goes on with the next voters and reports it with the
+/// others.
+async fn finish_applied_voter<W: Write>(
+    voter_username: &str,
+    voter_items: &[DiffItem],
+    record_entry: impl Future<Output = anyhow::Result<()>>,
+    audit_writer: &mut DiffItemArrayWriter<W>,
+    row_failures: &mut RowFailureSummary,
+) -> std::result::Result<(), String> {
+    if let Err(err) = record_entry.await {
+        row_failures.record(
+            voter_username.to_string(),
+            format!("Edited, but its audit entry could not be queued: {err:#}"),
+        );
+    }
+    audit_writer
+        .write_batch(voter_items.iter())
+        .map_err(|err| format!("Error writing reconciliation audit artifact: {err}"))
 }
 
 /// The fields one voter's applied reconciliation items changed, by path.
@@ -694,6 +712,7 @@ async fn flush_voters_added<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::datafix::reconciliation::types::ReconciliationPatchTarget;
 
     #[test]
     fn apply_metadata_ignores_the_large_review_item_array() {
@@ -919,5 +938,56 @@ mod tests {
 
         assert_eq!(tracker.finish(), Some("voter-2".to_string()));
         assert_eq!(VoterGroupTracker::default().finish(), None);
+    }
+
+    /// Takes the opening of the audit artifact, then fails as a full disk does.
+    #[derive(Default)]
+    struct FullDisk {
+        opened: bool,
+    }
+
+    impl Write for FullDisk {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if std::mem::replace(&mut self.opened, true) {
+                return Err(std::io::Error::other("disk full"));
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_audit_artifact_write_keeps_the_edited_voters_entry() {
+        let items = [DiffItem {
+            voter_username: "voter-1".to_string(),
+            voter_id: Some(uuid::Uuid::new_v4()),
+            target: ReconciliationPatchTarget::Sequent(Some(SequentReconciliationField::Enabled(
+                true, false,
+            ))),
+            category: ReconciliationChangeCategory::PROFILE_UPDATE,
+            failure_reason: None,
+        }];
+        let mut audit_writer = DiffItemArrayWriter::start(FullDisk::default()).unwrap();
+        let mut row_failures = RowFailureSummary::default();
+        let mut recorded = false;
+
+        let result = finish_applied_voter(
+            "voter-1",
+            &items,
+            async {
+                recorded = true;
+                Ok(())
+            },
+            &mut audit_writer,
+            &mut row_failures,
+        )
+        .await;
+
+        assert!(result.unwrap_err().contains("audit artifact"));
+        assert!(recorded);
+        assert_eq!(row_failures.total_count, 0);
     }
 }
