@@ -640,9 +640,13 @@ async fn run_datafix_voter_edit(
     let discard_initiator = release_initiator(body, &plan)?;
 
     let edited_user = edit_keycloak_voter(ctx, client).await?;
-    record_voter_edit(body, &current_user, &edited_user)
+    // The edit is in Keycloak whatever happens next, so a failed audit entry
+    // does not stop the password-change entry or the release the edit owes:
+    // it is reported once they have run.
+    let edit_entry_error = record_voter_edit(body, &current_user, &edited_user)
         .await
-        .map_err(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"))?;
+        .err()
+        .map(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"));
 
     if let Some(admin) = password_change_initiator {
         post_voter_password_change(
@@ -655,10 +659,39 @@ async fn run_datafix_voter_edit(
         )
         .await
         .map_err(|err| {
-            format!("Voter password changed, but its electoral-log entry failed: {err:#}")
+            with_entry_error(
+                format!("Voter password changed, but its electoral-log entry failed: {err:#}"),
+                edit_entry_error.as_deref(),
+            )
         })?;
     }
 
+    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
+        .await
+        .map_err(|err| with_entry_error(err, edit_entry_error.as_deref()))?;
+    edit_entry_error.map_or(Ok(()), Err)
+}
+
+/// The error of a step that ran after a voter edit whose audit entry failed,
+/// naming both.
+fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
+    match entry_error {
+        Some(entry_error) => format!("{error}; {entry_error}"),
+        None => error,
+    }
+}
+
+/// The release a Datafix voter edit owes once Keycloak is edited: on a
+/// disable, it discards the voter's ballots, resets the voted channel and
+/// sends `SetNotVoted` when required.
+async fn release_edited_voter(
+    ctx: &DatafixEditCtx<'_>,
+    election_event: ElectionEvent,
+    plan: &VoterReleasePlan,
+    discard_initiator: Option<&ElectoralLogAdminContext>,
+    current_user: &User,
+) -> std::result::Result<(), String> {
+    let body = ctx.body;
     let Some(admin) = discard_initiator else {
         return Ok(());
     };
@@ -1009,6 +1042,19 @@ mod tests {
         let echoed = edit_body(None, internet_voter());
         assert!(
             validate_datafix_immutable_fields(&echoed, &current_user, &internet_voter()).is_ok()
+        );
+    }
+
+    /// A later step's error keeps the failed audit entry of the edit before it.
+    #[test]
+    fn a_later_error_also_names_the_failed_entry() {
+        assert_eq!(
+            with_entry_error("discard failed".into(), Some("entry failed")),
+            "discard failed; entry failed"
+        );
+        assert_eq!(
+            with_entry_error("discard failed".into(), None),
+            "discard failed"
         );
     }
 }
