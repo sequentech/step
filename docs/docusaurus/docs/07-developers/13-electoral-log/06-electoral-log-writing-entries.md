@@ -39,7 +39,7 @@ them yet is tracked in [sequentech/meta#16184](https://github.com/sequentech/met
 | --- | --- | --- |
 | An administrator's change in the database, by Harvest or Windmill | `audit_log::stage` in the change's transaction, or `audit::act_for` on that transaction so the `audit_change` trigger writes it; `kick_audit_log_outbox()` after the commit | [Tenant log](04-electoral-log-tenant-log.md), sections 4, 6 and 6.1 |
 | A change made in Keycloak | `audit::record` right after the call, in a transaction of its own; a failure answers `The change was made, but its audit entry could not be queued` | [Tenant log](04-electoral-log-tenant-log.md), section 6 |
-| A task's change, import or export | `task_audit::record`, one entry per task (`task_audit::bulk` for many rows) | [Tenant log](04-electoral-log-tenant-log.md), section 6 |
+| A task's change, import or export | `task_audit::record` after the change, one entry per task (`task_audit::bulk` for many rows). A reconciliation writes one entry per voter it applies (`task_audit::commit`) | [Tenant log](04-electoral-log-tenant-log.md), section 6 |
 | An entry the administrator must sign (a certificate-authority import or deletion) | `electoral_log_outbox::write_outbox_entry` in the action's transaction, under `lock_scope` | [Task queues](../03-development-environment/task-queues-pgmq.md), "Electoral-log entries waiting for their signer" |
 | A best-effort record made while the log's signer is unavailable (a refused ballot, a ballot-publication failure) | `PendingStatement::queue` | `services/electoral_log_pending.rs` |
 | An accepted ballot | The ballot box's sequencer | [Ballot box](03-electoral-log-ballot-box.md) |
