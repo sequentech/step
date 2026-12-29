@@ -15,11 +15,13 @@ use crate::services::datafix::utils::{
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
-    post_voter_password_change, record_log_events, voter_ballots_discard_event, voter_edit_event,
-    with_entry_error, ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
+    post_voter_password_change, voter_ballots_discard_event, voter_edit_event, with_entry_error,
+    ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
     VoterPasswordChangeSource,
 };
-use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
+use crate::services::electoral_log_outbox::{
+    dispatch_log_event, record_log_event, store_log_event, Dispatch,
+};
 use crate::services::pg_lock::PgLock;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::types::error::{Error, Result};
@@ -272,7 +274,7 @@ async fn record_voter_edit(
         VoterChangeSource::AdminPortal,
         changes,
     )?;
-    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
+    record_log_event(&body.tenant_id, &body.election_event_id, event).await
 }
 
 /// Applies the requested Keycloak fields.

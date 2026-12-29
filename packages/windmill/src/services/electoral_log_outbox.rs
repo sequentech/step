@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex, Semaphore};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, instrument, warn};
 use uuid::Uuid;
 
 /// AMQP delivery mode that makes RabbitMQ store a message on disk.
@@ -281,6 +281,7 @@ pub async fn store_log_event(
 /// share (a refused vote, a change made outside the database). The caller
 /// does not wait for RabbitMQ, and an event that cannot be published then
 /// stays in the outbox for the relay.
+#[instrument(skip(input), err)]
 pub async fn record_log_event(
     tenant_id: &str,
     election_event_id: &str,

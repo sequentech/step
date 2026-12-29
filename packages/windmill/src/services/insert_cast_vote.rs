@@ -510,7 +510,8 @@ pub async fn try_insert_cast_vote(
     // Datafix votes are inserted under a per-voter lease that owns its own
     // connection/lock lifecycle (see `insert_datafix_cast_vote_locked`); ordinary
     // votes reuse this read transaction directly. Either way the connection is
-    // released before the audit below, which only publishes its stored message.
+    // released before the audit below: it dispatches an accepted vote's stored
+    // event, and for a refused vote takes a connection of its own to store one.
     let result = match initial_status {
         CastVoteStatus::InProgress => {
             // Release the read transaction and its connection before locking: the

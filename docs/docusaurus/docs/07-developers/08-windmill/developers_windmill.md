@@ -232,8 +232,10 @@ rules. Code that does not follow them yet is tracked in
    transaction to share such as a refused vote: store the entry right after
    the change succeeds, in a transaction of its own (`record_log_event`).
 4. **Nobody waits for the electoral log.** The outbox publishes in the
-   background and keeps entries while RabbitMQ or immudb is down: see
-   [Cast vote events](#cast-vote-events).
+   background and keeps entries while RabbitMQ is down; while immudb is down,
+   they wait in RabbitMQ's event queue. See
+   [Cast vote events](#cast-vote-events) and
+   [Electoral log queue](#electoral-log-queue).
 5. **A failed entry doesn't leave the change half-done.** If the entry can't
    be stored after the change, run the steps the change still owes, then fail
    the request or task saying the change was made without its entry. Bulk
@@ -253,7 +255,9 @@ signed by an admin, are still written directly with `ElectoralLog::post`,
 which retries a few times and loses the entry if every retry fails. Until
 they can use the outbox, post them after the change succeeds and handle a
 failure as in rule 5. Don't add other ways to write an entry, such as
-publishing `enqueue_electoral_log_event` and waiting for RabbitMQ.
+publishing `enqueue_electoral_log_event` and waiting for RabbitMQ. Datafix API
+request entries (`post_external_api_request`) still do that until meta#16184
+moves them.
 
 A change has one entry, written after it. Whether some changes made outside
 the database should also get an "about to" entry before them, which would

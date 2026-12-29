@@ -10,7 +10,8 @@
 //! ([`crate::services::electoral_log_outbox`]) in the change's own transaction
 //! or right after a change made elsewhere, and nobody waits for it. Entries
 //! the outbox can't take yet, such as those signed by an admin, are still
-//! posted directly with `ElectoralLog::post`, after the change succeeds;
+//! posted directly with `ElectoralLog::post`, some of them before the change
+//! is saved (election open, pause and close, the phone blacklist);
 //! sequentech/meta#16184 moves them to the outbox. Don't add direct writes
 //! for entries the outbox takes.
 //!
@@ -22,7 +23,6 @@ use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log_outbox::record_log_event;
-use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
 use crate::services::insert_cast_vote::hash_voter_id;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
@@ -700,49 +700,6 @@ pub fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
         Some(entry_error) => format!("{error}; {entry_error}"),
         None => error,
     }
-}
-
-/// Stores `events` in the electoral-log outbox in one Hasura transaction and
-/// publishes them after it commits. An event that cannot be published then
-/// stays in the outbox for the relay.
-#[instrument(skip(events), err)]
-pub async fn record_log_events(
-    tenant_id: &str,
-    election_event_id: &str,
-    events: Vec<LogEventInput>,
-) -> Result<()> {
-    if events.is_empty() {
-        return Ok(());
-    }
-    let tenant_uuid = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
-    let election_event_uuid =
-        Uuid::parse_str(election_event_id).context("Invalid election event id")?;
-    let mut client = get_hasura_pool()
-        .await
-        .get()
-        .await
-        .context("Failed to get a Hasura client for the electoral-log outbox")?;
-    let transaction = client
-        .transaction()
-        .await
-        .context("Failed to start the electoral-log outbox transaction")?;
-    let mut pending = Vec::with_capacity(events.len());
-    for event in events {
-        pending
-            .push(store_log_event(&transaction, &tenant_uuid, &election_event_uuid, event).await?);
-    }
-    transaction
-        .commit()
-        .await
-        .context("Failed to commit the electoral-log outbox transaction")?;
-    drop(client);
-    for event in pending {
-        let outbox_id = event.id;
-        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
-            info!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
-        }
-    }
-    Ok(())
 }
 
 /// What an administrator did with one or more secret voter attributes.
@@ -3283,5 +3240,69 @@ mod cast_vote_entry_tests {
         assert_eq!(cast_vote_page(Some(10), Some(20)), (10, 20));
         assert_eq!(cast_vote_page(Some(1_000_000), Some(-5)), (max, 0));
         assert_eq!(cast_vote_page(Some(-1), None), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod refused_vote_outbox_tests {
+    use super::*;
+
+    /// The row is committed, as the code under test commits a transaction of
+    /// its own, and removed as it is read.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_refused_vote_entry_is_stored_in_the_outbox() -> Result<()> {
+        let mut client = get_hasura_pool().await.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(
+                "SELECT pg_advisory_xact_lock(13928);
+                 CREATE SCHEMA IF NOT EXISTS sequent_backend;
+                 CREATE TABLE IF NOT EXISTS sequent_backend.electoral_log_outbox (
+                     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                     tenant_id UUID NOT NULL,
+                     election_event_id UUID NOT NULL,
+                     input JSONB NOT NULL,
+                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                 )",
+            )
+            .await?;
+        transaction.commit().await?;
+
+        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+        let system_sk = StrandSignatureSk::r#gen()?;
+        ElectoralLog::for_system_with_signing_key("board", &system_sk)
+            .post_cast_vote_error(
+                tenant.to_string(),
+                election_event.to_string(),
+                Some("election-id".to_string()),
+                PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
+                "error".to_string(),
+                "ip".to_string(),
+                "country".to_string(),
+                "voter-id".to_string(),
+                Some("voter".to_string()),
+                "area-id".to_string(),
+            )
+            .await?;
+
+        let rows = client
+            .query(
+                "DELETE FROM sequent_backend.electoral_log_outbox
+                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING input",
+                &[&tenant, &election_event],
+            )
+            .await?;
+        let [row] = rows.as_slice() else {
+            panic!("{} outbox rows instead of one", rows.len());
+        };
+        let input: LogEventInput = deserialize_value(row.try_get(0)?)?;
+        assert_eq!(input.user_id.as_deref(), Some("voter-id"));
+        let LogEventBody::Plain(body) = &input.body else {
+            panic!("not a plain body: {:?}", input.body);
+        };
+        let message: ElectoralLogMessage = deserialize_str(body)?;
+        assert_eq!(message.statement_kind, "CastVoteError");
+        Ok(())
     }
 }
