@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {Box, CircularProgress, Menu, MenuItem} from "@mui/material"
-import React, {useCallback, useContext, useState} from "react"
+import {Box, CircularProgress, Menu, MenuItem, PopoverActions} from "@mui/material"
+import React, {useCallback, useContext, useRef, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {EXPORT_FORMATS} from "./constants"
 import {FetchDocumentQuery} from "@/gql/graphql"
@@ -128,11 +128,15 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
     const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
+    const [isShown, setIsShown] = useState(false)
+    const menuActions = useRef<PopoverActions>(null)
+    const updateMenuPosition = useCallback(() => menuActions.current?.updatePosition(), [])
     const [performDownload, setPerformDownload] = useState<IDocumentData | null>(null)
     const handleMenu = (event: React.MouseEvent<HTMLElement>) => {
         event.preventDefault()
         event.stopPropagation()
         setAnchorEl(event.currentTarget)
+        setIsShown(true)
     }
 
     const handleClose = useCallback(() => {
@@ -220,6 +224,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
 
             <Menu
                 id="menu-export-election"
+                action={menuActions}
                 anchorEl={anchorEl}
                 anchorOrigin={{
                     vertical: "bottom",
@@ -233,6 +238,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                 sx={{maxWidth: 620}}
                 open={Boolean(anchorEl)}
                 onClose={handleClose}
+                slotProps={{transition: {onExited: () => setIsShown(false)}}}
             >
                 <StyledAppAtom>
                     {documentsList?.map((documents) => (
@@ -331,7 +337,8 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                             )}
                         </React.Fragment>
                     ))}
-                    {globalSettings?.ACTIVATE_MIRU_EXPORT &&
+                    {isShown &&
+                    globalSettings?.ACTIVATE_MIRU_EXPORT &&
                     tallyType !== ETallyType.INITIALIZATION_REPORT &&
                     onCreateTransmissionPackage &&
                     electionId ? (
@@ -339,6 +346,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                             handleClose={handleClose}
                             electionId={electionId}
                             onCreateTransmissionPackage={onCreateTransmissionPackage}
+                            onAreasShown={updateMenuPosition}
                             loading={miruExportloading}
                         />
                     ) : null}

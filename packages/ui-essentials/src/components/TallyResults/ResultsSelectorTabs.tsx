@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useEffect, useMemo, useState} from "react"
-import {Box, Tab, Tabs, Typography} from "@mui/material"
+import React, {memo, useEffect, useMemo, useState} from "react"
+import {Box, Tab, Tabs, TabsProps, Typography} from "@mui/material"
+import {useEventCallback} from "@mui/material/utils"
 
 export interface ResultsSelectorOption<TData = unknown> {
     id: string
@@ -98,6 +99,18 @@ const selectedTabIndex = <TData,>(
     return index >= 0 ? index : false
 }
 
+// A row can have thousands of tabs, so a selection only redraws those that it changes.
+const RowTab = memo(Tab)
+const ROW_TAB_STYLE = {"&.Mui-selected": {color: "text.primary"}}
+
+const RowTabs: React.FC<TabsProps> = ({onChange, ...props}) => {
+    const handleChange = useEventCallback((event: React.SyntheticEvent, index: number) =>
+        onChange?.(event, index)
+    )
+
+    return <Tabs {...props} onChange={handleChange} />
+}
+
 const TabRow: React.FC<{
     className: string
     label: React.ReactNode
@@ -127,7 +140,7 @@ const TabRow: React.FC<{
         >
             {label}.
         </Typography>
-        <Tabs
+        <RowTabs
             className={`${className}__tabs`}
             value={selectedTabIndex(options, selectedKey)}
             variant="scrollable"
@@ -136,7 +149,7 @@ const TabRow: React.FC<{
             sx={{flex: 1, minWidth: 0}}
         >
             {options.map((option) => (
-                <Tab
+                <RowTab
                     className={[
                         `${className}__tab`,
                         "seq-results-selector__tab",
@@ -151,12 +164,16 @@ const TabRow: React.FC<{
                     key={areaOptionKey(option.id)}
                     label={option.label}
                     disabled={option.disabled}
-                    sx={{"&.Mui-selected": {color: "text.primary"}}}
+                    sx={ROW_TAB_STYLE}
                 />
             ))}
-        </Tabs>
+        </RowTabs>
         {actions ? (
-            <Box className={`${className}__actions`} sx={{ml: 1, flexShrink: 0}}>
+            <Box
+                className={`${className}__actions`}
+                // Actions that draw nothing, or not yet, don't take the margin.
+                sx={{"ml": 1, "flexShrink": 0, "&:empty": {display: "none"}}}
+            >
                 {actions}
             </Box>
         ) : null}

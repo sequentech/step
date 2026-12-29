@@ -22,7 +22,6 @@ export default [
             "src/gql/**",
             "public/tinymce/**",
             "public/intl-tel-input/**",
-            "public/sql-wasm.js",
             "*.config.js",
             "*.config.ts",
             "**/*.mdx",
@@ -79,7 +78,7 @@ export default [
         },
     },
     {
-        files: ["**/*.test.*", "**/test/**/*", "**/nightwatch/**/*"],
+        files: ["**/*.test.*", "**/__mocks__/**/*", "**/test/**/*", "**/nightwatch/**/*"],
         languageOptions: {
             globals: {
                 ...globals.jest,

@@ -4,7 +4,7 @@
 
 // Synthetic data of a tally ceremony: the results that ResultsDataLoader reads
 // from the tally's SQLite export into `tallyQueryData` (JSON columns stay
-// strings there, as sql.js returns them), the tally session and its execution
+// strings there, as SQLite returns them), the tally session and its execution
 // at each workflow step, and the tally screen's context.
 import React, {useContext, useState, type PropsWithChildren} from "react"
 import {createStore, Provider as AtomProvider} from "jotai"
@@ -15,7 +15,9 @@ import type {
     Sequent_Backend_Tally_Session_Execution,
 } from "@/gql/graphql"
 import {tallyQueryData} from "@/atoms/tally-candidates"
+import {DatabaseContext} from "@/hooks/useSQLiteDatabase"
 import {ElectionEventTallyContext} from "@/providers/ElectionEventTallyProvider"
+import type {ResultsDatabase} from "@/services/resultsDatabase/resultsDatabase"
 import {
     ITallyElectionStatus,
     ITallyTrusteeStatus,
@@ -50,6 +52,8 @@ export const TALLY_IDS = {
 /** A results file of the tally, e.g. `documentId(12)`. */
 export const documentId = (index: number) =>
     `d0c00000-0000-4000-8000-${String(index).padStart(12, "0")}`
+
+const SQLITE_DOCUMENT_ID = documentId(90)
 
 /** The files the tally generated at each level of the results. */
 export const RESULT_DOCUMENTS = {
@@ -391,7 +395,7 @@ export function tallyExecution(
         session_ids: [1, 2],
         results_event_id: workflow === EStoryWorkflow.RESULTS ? TALLY_IDS.resultsEvent : null,
         status: executionStatus(workflow),
-        documents: workflow === EStoryWorkflow.RESULTS ? {sqlite: documentId(90)} : null,
+        documents: workflow === EStoryWorkflow.RESULTS ? {sqlite: SQLITE_DOCUMENT_ID} : null,
         created_at: FIXED_TIME,
         last_updated_at: FIXED_TIME,
         annotations: {},
@@ -409,6 +413,34 @@ export const resultsEvent = (
     documents,
     created_at: FIXED_TIME,
     last_updated_at: FIXED_TIME,
+})
+
+/** Answers the queries for the results of an area, which stay in the tally's SQLite export. */
+const areaResultsDatabase = (data: GetTallyDataQuery): ResultsDatabase => ({
+    query: async (sql, params) => {
+        const results = data.sequent_backend_results_area_contest
+        if (sql.includes("DISTINCT area_id")) {
+            return results.filter(({election_id}) => election_id === params[0])
+        }
+
+        const [areaId, contestId, electionId, resultsEventId] = params
+        const rows: Array<
+            Pick<
+                (typeof results)[number],
+                "area_id" | "contest_id" | "election_id" | "results_event_id"
+            >
+        > = sql.includes("results_area_contest_candidate")
+            ? data.sequent_backend_results_area_contest_candidate
+            : results
+        return rows.filter(
+            (row) =>
+                row.area_id === areaId &&
+                row.contest_id === contestId &&
+                row.election_id === electionId &&
+                row.results_event_id === resultsEventId
+        )
+    },
+    close: () => undefined,
 })
 
 export interface TallyContextValues {
@@ -438,9 +470,12 @@ export function TallyStoryContext({
     const context = useContext(ElectionEventTallyContext)
     const [store] = useState(() => {
         const atoms = createStore()
-        atoms.set(tallyQueryData, data)
+        atoms.set(tallyQueryData, data && {...data, sqliteDocumentId: SQLITE_DOCUMENT_ID})
         return atoms
     })
+    const [databases] = useState(
+        () => new Map(data ? [[SQLITE_DOCUMENT_ID, areaResultsDatabase(data)]] : [])
+    )
     const [selectedTally, setSelectedTally] = useState(tallyId)
     const [selectedPackage, setSelectedPackage] = useState(selectedTallySessionData)
     const [miruAreaId, setMiruAreaId] = useState<string | null>(
@@ -469,7 +504,9 @@ export function TallyStoryContext({
                     },
                 }}
             >
-                {children}
+                <DatabaseContext.Provider value={{databases, addDatabase: () => undefined}}>
+                    {children}
+                </DatabaseContext.Provider>
             </ElectionEventTallyContext.Provider>
         </AtomProvider>
     )

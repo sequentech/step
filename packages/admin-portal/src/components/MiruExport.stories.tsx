@@ -92,6 +92,8 @@ export const ResultsNotLoaded: Story = {
     args: {loaded: false},
     play: async ({canvasElement}) => {
         const menu = within(canvasElement).getByRole("menu", {name: "Export results"})
-        expect(within(menu).queryAllByRole("menuitem")).toEqual([])
+        expect(within(menu).getAllByRole("menuitem")).toEqual([
+            within(menu).getByRole("menuitem", {name: i18n.t("loading")}),
+        ])
     },
 }
