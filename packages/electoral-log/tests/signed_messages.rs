@@ -502,6 +502,19 @@ fn key_and_tally_ceremonies_keep_their_distinct_event_kinds_and_resolution_ids()
             )?,
             "TallyTieResolutionUpdated",
         ),
+        (
+            Message::tally_tie_resolutions_superseded(
+                event(),
+                election(),
+                ContestIdString("contest".into()),
+                vec!["later".into()],
+                vec!["resolution".into()],
+                &data,
+                actor(),
+                actor(),
+            )?,
+            "TallyTieResolutionsSuperseded",
+        ),
     ];
     for (message, kind) in cases {
         assert_record(&message, &public, kind, Some(ELECTION))?;
@@ -514,6 +527,13 @@ fn key_and_tally_ceremonies_keep_their_distinct_event_kinds_and_resolution_ids()
             | StatementBody::TallyTieResolutionUpdated(_, contest, ids) => {
                 assert_eq!(contest.0, "contest");
                 assert_eq!(ids.0, vec!["resolution"]);
+                assert_eq!(message.statement.head.event_type.to_string(), "USER");
+            }
+            // The records set aside, then the revision that set them aside.
+            StatementBody::TallyTieResolutionsSuperseded(_, contest, superseded, by) => {
+                assert_eq!(contest.0, "contest");
+                assert_eq!(superseded.0, vec!["later"]);
+                assert_eq!(by.0, vec!["resolution"]);
                 assert_eq!(message.statement.head.event_type.to_string(), "USER");
             }
             _ => {}

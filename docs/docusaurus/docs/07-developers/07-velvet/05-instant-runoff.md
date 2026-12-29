@@ -214,11 +214,30 @@ When multiple candidates are tied for fewest votes and the tie cannot be broken:
 
 #### Winner Tie
 
-If all remaining candidates have equal votes and cannot be separated:
+If all remaining candidates have equal votes and cannot be separated, the
+contest's tie-breaking policy decides
+([Ties and lots](02-pipes.md#ties-and-lots)):
 
-- No eliminations occur
-- The algorithm terminates
-- Winner determination is left to manual tie-breaking procedures
+- `random`: a recorded lot draws the round's winner among the tied
+  candidates (sorted by id) and the others are eliminated; the draw is in
+  `tie_resolutions` (method `Random`) and in `process_results.lot`
+- `external-procedure`: the round has no winner, the tie is recorded in
+  `pending_tie_resolution`, no winner is published and Windmill pauses the
+  tally until an administrator resolves it
+
+The published winner is always the last round's winner; it is never taken
+from the order of names among the tied counts.
+
+A contest with no valid ranking (nobody voted, or every ballot is blank or
+invalid) is a full tie at zero votes in round 1, settled the same way: by a
+recorded lot under `random`, and left pending, with the tally paused, under
+`external-procedure`.
+
+A rerun of the tally session (a recount, the rerun after a resolution) keeps
+the candidate a lot drew for the same tie (the same round, votes and tied
+candidates) and records where the draw came from; a new or changed tie is
+drawn from the rerun's own fresh seed ([Draws carried from an earlier
+run](02-pipes.md#draws-carried-from-an-earlier-run)).
 
 #### Maximum Rounds
 
