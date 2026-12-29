@@ -58,9 +58,8 @@ fn results_portal_redirect_uris(results_portal_url: &str) -> Vec<String> {
     vec![format!("{}/*", results_portal_url.trim_end_matches('/'))]
 }
 
-/// `api-key-client` is for scripts and services, which log in with its secret
-/// and the password grant. It takes no browser logins: the code flow is off
-/// and the realm's own browser flow is never replaced for it.
+/// Keep browser logins out of this confidential API client while preserving
+/// direct access grants, service accounts, credentials and other flow bindings.
 fn restrict_api_key_client(client: &mut ClientRepresentation) {
     client.standard_flow_enabled = Some(false);
     client.implicit_flow_enabled = Some(false);
@@ -648,6 +647,60 @@ impl KeycloakAdminClient {
         Ok(())
     }
 
+    /// Realm PUT ignores nested clients. Update only the live API client,
+    /// even when the imported realm omits it or uses a different internal ID.
+    async fn restrict_existing_api_key_client(
+        &self,
+        realm: &str,
+    ) -> Result<()> {
+        let clients = self
+            .client
+            .realm_clients_get(
+                realm,
+                Some(API_KEY_CLIENT_ID.into()),
+                None,
+                None,
+                None,
+                Some(false),
+                None,
+            )
+            .await
+            .context("Failed to look up api-key-client")?;
+        let Some(mut client) = clients.into_iter().find(|client| {
+            client.client_id.as_deref() == Some(API_KEY_CLIENT_ID)
+        }) else {
+            // Some realms have no API client. Never provision one on update.
+            return Ok(());
+        };
+        let id = client.id.clone().context("Missing api-key-client ID")?;
+        Uuid::parse_str(&id).context("Invalid api-key-client UUID")?;
+
+        let browser = client
+            .authentication_flow_binding_overrides
+            .as_mut()
+            .and_then(|bindings| bindings.get_mut(BROWSER_FLOW_BINDING));
+        if client.standard_flow_enabled == Some(false)
+            && client.implicit_flow_enabled == Some(false)
+            && browser.is_none()
+        {
+            return Ok(());
+        }
+
+        // Client PUT merges bindings. An empty value deletes a binding,
+        // whereas omitting it (as on a new realm import) leaves it in place.
+        if let Some(flow) = browser {
+            flow.clear();
+        }
+        client.standard_flow_enabled = Some(false);
+        client.implicit_flow_enabled = Some(false);
+        // Keep the stored secret, including when the API returns a mask.
+        client.secret = None;
+        self.client
+            .realm_clients_with_client_uuid_put(realm, &id, client)
+            .await
+            .context("Failed to update api-key-client")
+    }
+
     #[instrument(skip(self, json_realm_config), err)]
     pub async fn upsert_realm(
         self,
@@ -824,16 +877,20 @@ impl KeycloakAdminClient {
         );
 
         match realm_get_result {
-            Ok(_) => self
-                .client
-                .realm_put(&board_name, realm)
-                .await
-                .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
-            Err(_) => self
+            Ok(_) => {
+                self.restrict_existing_api_key_client(board_name).await?;
+                realm.clients = None;
+                self.client
+                    .realm_put(board_name, realm)
+                    .await
+                    .map_err(|err| anyhow!("Keycloak error: {:?}", err))
+            }
+            Err(KeycloakError::HttpFailure { status: 404, .. }) => self
                 .client
                 .post(realm)
                 .await
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
+            Err(error) => Err(error.into()),
         }
     }
 }
@@ -907,7 +964,7 @@ mod tests {
     /// Realm templates stored before the client was restricted still turn the
     /// code flow on and replace the browser flow.
     #[test]
-    fn api_key_client_only_uses_the_password_grant() {
+    fn api_key_client_restricts_browser_grants_and_preserves_api_access() {
         let overrides = |bindings: &[(&str, &str)]| {
             Some(
                 bindings
@@ -923,6 +980,7 @@ mod tests {
             secret: Some("kept".to_string()),
             standard_flow_enabled: Some(true),
             implicit_flow_enabled: Some(true),
+            service_accounts_enabled: Some(true),
             direct_access_grants_enabled: Some(true),
             authentication_flow_binding_overrides: overrides(&[
                 ("browser", "flow-id"),
