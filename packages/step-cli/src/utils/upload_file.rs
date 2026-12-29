@@ -68,7 +68,8 @@ fn wait_for_check(
             UploadCheckStatus::ACCEPTED => return Ok(()),
             UploadCheckStatus::CHECKING => sleep(CHECK_INTERVAL),
             UploadCheckStatus::REFUSED => {
-                return Err(format!("The file was refused: {:?}", check.refusal).into())
+                let reason = check.refusal.ok_or("The file was refused")?;
+                return Err(format!("The file was refused: {reason:?}").into());
             }
             UploadCheckStatus::UNAVAILABLE => break,
             UploadCheckStatus::NOT_UPLOADED | UploadCheckStatus::Other(_) => {
