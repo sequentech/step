@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::authorization::authorize;
+use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
 use rocket::serde::json::Json;
@@ -46,35 +47,33 @@ pub struct UploadDocumentOutput {
 pub async fn get_upload_url(
     claims: JwtClaims,
     body: Json<UploadDocumentInput>,
-) -> Result<Json<UploadDocumentOutput>, (Status, String)> {
+) -> Result<Json<UploadDocumentOutput>, JsonError> {
     authorize(
         &claims,
         true,
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::DOCUMENT_UPLOAD],
-    )?;
+    )
+    .map_err(|(status, message)| {
+        ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+    })?;
 
     let inner = body.into_inner();
     if inner.size as u64 > max_upload_bytes() {
-        return Err((
+        return Err(ErrorResponse::new(
             Status::PayloadTooLarge,
-            "The file is over the upload size limit".to_string(),
+            "The file is over the upload size limit",
+            ErrorCode::UploadTooLarge,
         ));
     }
 
     let mut hasura_db_client: DbClient =
         get_hasura_pool().await.get().await.map_err(|err| {
-            (
-                Status::InternalServerError,
-                format!("Error loading hasura db client: {err}"),
-            )
+            internal_error(&format!("Error loading hasura db client: {err}"))
         })?;
     let hasura_transaction =
         hasura_db_client.transaction().await.map_err(|err| {
-            (
-                Status::InternalServerError,
-                format!("Error creating a transaction: {err}"),
-            )
+            internal_error(&format!("Error creating a transaction: {err}"))
         })?;
 
     let (document, url) = documents::get_upload_url(
@@ -89,19 +88,24 @@ pub async fn get_upload_url(
         inner.purpose.unwrap_or_default(),
     )
     .await
-    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    .map_err(|e| internal_error(&format!("{e:?}")))?;
 
     hasura_transaction.commit().await.map_err(|err| {
-        (
-            Status::InternalServerError,
-            format!("Failed to commit Hasura transactionn: {err}"),
-        )
+        internal_error(&format!("Failed to commit Hasura transactionn: {err}"))
     })?;
 
     Ok(Json(UploadDocumentOutput {
         document_id: document.id,
         url,
     }))
+}
+
+fn internal_error(message: &str) -> JsonError {
+    ErrorResponse::new(
+        Status::InternalServerError,
+        message,
+        ErrorCode::InternalServerError,
+    )
 }
 
 #[derive(Deserialize, Debug)]

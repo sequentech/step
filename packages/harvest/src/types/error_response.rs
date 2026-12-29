@@ -54,6 +54,7 @@ pub enum ErrorCode {
     ElectoralLogRecordNotFound,
     InvalidTaskQueuesRequest,
     TaskQueuesUnavailable,
+    UploadTooLarge,
     // Add any other needed error codes
 }
 

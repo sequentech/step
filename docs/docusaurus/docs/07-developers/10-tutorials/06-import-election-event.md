@@ -87,6 +87,7 @@ mutation GetUploadUrl(
     $is_public: Boolean!
     $is_local: Boolean
     $election_event_id: String
+    $purpose: UploadPurpose
 ) {
     get_upload_url(
         name: $name
@@ -95,6 +96,7 @@ mutation GetUploadUrl(
         is_public: $is_public
         is_local: $is_local
         election_event_id: $election_event_id
+        purpose: $purpose
     ) {
         url
         document_id
@@ -112,6 +114,7 @@ mutation GetUploadUrl(
 | `is_public` | Boolean | Yes | Whether file is publicly accessible (use `false` for election imports) |
 | `is_local` | Boolean | No | Set to `true` if using local MinIO instead of S3 |
 | `election_event_id` | String | No | Optional election event ID to associate with the file |
+| `purpose` | UploadPurpose | No | What the file is for, which decides the types accepted: `IMPORT`, `IMAGE`, `SUPPORT_MATERIAL`, `SIGNING_KEY` or `GENERAL` (default) |
 
 ### Response
 
@@ -280,6 +283,29 @@ def upload_file(file_path, upload_url, media_type='application/json'):
 # Usage
 upload_file('election-event.json', upload_url, 'application/json')
 ```
+
+### Check the file
+
+The platform checks the size, the type and, if it is configured, the malware scan of every uploaded file. Ask for the check after the upload:
+
+```graphql
+mutation CheckUploadedDocument($document_id: String!) {
+    check_uploaded_document(document_id: $document_id) {
+        status
+        refusal
+    }
+}
+```
+
+| `status` | Meaning |
+|-----------|---------|
+| `ACCEPTED` | The file can be used |
+| `REFUSED` | The file can't be used, for the reason in `refusal`: `PROGRAM`, `WRONG_TYPE`, `MALWARE`, `TOO_LARGE` or `TOO_LARGE_TO_SCAN` |
+| `CHECKING` | The check isn't finished. Call the mutation again |
+| `UNAVAILABLE` | The file couldn't be checked. Call the mutation again later; there is no need to upload it again |
+| `NOT_UPLOADED` | Nothing was uploaded to the URL |
+
+An import also checks a file that wasn't checked before, so this call is optional for imports. It is required for public files (`is_public: true`), which aren't published without it. See [Check of Uploaded Files](../../05-reference/09-uploaded-files-check.md).
 
 ## 4. Import Election Event (Step 3)
 

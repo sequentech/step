@@ -51,7 +51,8 @@ import {useTranslation} from "react-i18next"
 import {translateSharedValidationError} from "@/resources/TallySheet/utils"
 import ElectionHeader from "@/components/ElectionHeader"
 import {ListActions} from "@/components/ListActions"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {FETCH_DOCUMENT} from "@/queries/FetchDocument"
 import {
     CREATE_TALLY_SHEET_IMPORT,
@@ -64,8 +65,7 @@ import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {
     FetchDocumentQuery,
-    GetUploadUrlMutation,
-    GetUploadUrlMutationVariables,
+    UploadPurpose,
     PreviewTallySheetImportMutationVariables,
     ReviewTallySheetImportMutationVariables,
     Sequent_Backend_Election_Event,
@@ -86,9 +86,6 @@ import {
     ETallySheetImportSourceFormat,
     ETallySheetImportStatus,
 } from "@/types/TallySheets"
-
-type GetUploadUrlData = GetUploadUrlMutation
-type GetUploadUrlVariables = GetUploadUrlMutationVariables
 
 interface TallySheetImportSummary {
     imported_ballot_box_count: number
@@ -332,7 +329,7 @@ export const TallySheetImports: React.FC<TallySheetImportsProps> = ({
         {enabled: canView && !!pendingDetailImportId}
     )
 
-    const [getUploadUrl] = useMutation<GetUploadUrlData, GetUploadUrlVariables>(GET_UPLOAD_URL)
+    const {upload, reset: resetDocumentUpload, state: uploadState} = useDocumentUpload()
     const [previewImport] = useMutation<PreviewTallySheetImportData, TallySheetImportVariables>(
         PREVIEW_TALLY_SHEET_IMPORT
     )
@@ -382,27 +379,31 @@ export const TallySheetImports: React.FC<TallySheetImportsProps> = ({
         setDuplicateSourceImport(null)
         setPreview(null)
         setIsWorking(false)
-    }, [])
+        resetDocumentUpload()
+    }, [resetDocumentUpload])
 
     const closeUpload = useCallback(() => {
         setUploadOpen(false)
         resetUpload()
     }, [resetUpload])
 
-    const handleFiles = useCallback((files: FileList) => {
-        const nextFile = files?.[0] ?? null
-        setFile(nextFile)
-        setUploadedDocumentId(null)
-        setUploadedSourceSha256(null)
-        setDuplicateSourceSha256(null)
-        setDuplicateSourceImport(null)
-        setPreview(null)
-    }, [])
+    const handleFiles = useCallback(
+        (files: FileList) => {
+            const nextFile = files?.[0] ?? null
+            setFile(nextFile)
+            setUploadedDocumentId(null)
+            setUploadedSourceSha256(null)
+            setDuplicateSourceSha256(null)
+            setDuplicateSourceImport(null)
+            setPreview(null)
+            resetDocumentUpload()
+        },
+        [resetDocumentUpload]
+    )
 
-    const uploadSelectedFile = useCallback(async (): Promise<{
-        documentId: string
-        sha256?: string
-    }> => {
+    const uploadSelectedFile = useCallback(async (): Promise<
+        {documentId: string; sha256?: string} | undefined
+    > => {
         if (!file || !electionEvent?.id) {
             throw new Error(t("tallySheetImport.notifications.selectFile"))
         }
@@ -412,32 +413,20 @@ export const TallySheetImports: React.FC<TallySheetImportsProps> = ({
             (sourceFormat === ETallySheetImportSourceFormat.ESS_ENHANCED_XML
                 ? "text/xml"
                 : "text/csv")
-        const {data} = await getUploadUrl({
-            variables: {
-                name: file.name,
-                media_type: mediaType,
-                size: file.size,
-                is_public: false,
-                election_event_id: electionEvent.id,
-            },
+        const documentId = await upload(file, {
+            purpose: UploadPurpose.Import,
+            isPublic: false,
+            electionEventId: electionEvent.id,
+            mediaType,
         })
-        const upload = data?.get_upload_url
-        if (!upload?.url || !upload.document_id) {
-            throw new Error(t("tallySheetImport.notifications.uploadUrlError"))
+        if (!documentId) {
+            return undefined
         }
-        const uploadResponse = await fetch(upload.url, {
-            method: "PUT",
-            headers: {"Content-Type": mediaType},
-            body: file,
-        })
-        if (!uploadResponse.ok) {
-            throw new Error(t("tallySheetImport.notifications.uploadError"))
-        }
-        setUploadedDocumentId(upload.document_id)
+        setUploadedDocumentId(documentId)
         setUploadedSourceSha256(sha256 ?? null)
         setDuplicateSourceSha256(sha256 ?? null)
-        return {documentId: upload.document_id, sha256}
-    }, [electionEvent?.id, file, getUploadUrl, sourceFormat, t])
+        return {documentId, sha256}
+    }, [electionEvent?.id, file, sourceFormat, t, upload])
 
     const handlePreview = useCallback(async () => {
         if (!electionEvent?.id) {
@@ -445,7 +434,11 @@ export const TallySheetImports: React.FC<TallySheetImportsProps> = ({
         }
         setIsWorking(true)
         try {
-            const {documentId, sha256} = await uploadSelectedFile()
+            const uploaded = await uploadSelectedFile()
+            if (!uploaded) {
+                return
+            }
+            const {documentId, sha256} = uploaded
             const {data} = await previewImport({
                 variables: {
                     electionEventId: electionEvent.id,
@@ -738,6 +731,7 @@ export const TallySheetImports: React.FC<TallySheetImportsProps> = ({
                         accept=".xml,.csv,text/xml,application/xml,text/csv"
                         formatLabel={String(t("tallySheetImport.fields.supportedFormats"))}
                     />
+                    <DocumentUploadStatus state={uploadState} />
 
                     {duplicateSourceImport ? (
                         <Alert

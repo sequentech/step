@@ -5,6 +5,21 @@ import {TranslationType} from "./en"
 
 const frenchTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Envoi du fichier...",
+                checking: "Vérification du fichier...",
+            },
+            error: {
+                failed: "Le fichier n'a pas pu être envoyé. Réessayez.",
+                malware: "Fichier refusé : un logiciel malveillant y a été trouvé.",
+                program: "Fichier refusé : c'est un programme ou il contient un script.",
+                tooLarge: "Le fichier dépasse la taille maximale.",
+                tooLargeToScan: "Le fichier est trop volumineux pour l'analyse antivirus.",
+                unavailable: "Le fichier n'a pas pu être vérifié. Réessayez dans quelques minutes.",
+                wrongType: "Ce type de fichier n'est pas accepté ici.",
+            },
+        },
         philippinePassport: "Passeport philippin",
         seamanBook: "Livret de marin",
         philSysID: "Carte d'identité PhilSys",

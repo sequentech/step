@@ -33,7 +33,6 @@ import {
     Typography,
 } from "@mui/material"
 import {
-    GetUploadUrlMutation,
     Sequent_Backend_Template,
     Sequent_Backend_Contest,
     Sequent_Backend_Document,
@@ -75,7 +74,9 @@ import {
 } from "@sequentech/ui-core"
 import {DropFile} from "@sequentech/ui-essentials"
 import FileJsonInput from "../../components/FileJsonInput"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {ITemplateMethod} from "@/types/templates"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
@@ -115,7 +116,7 @@ export const ElectionDataForm: React.FC = () => {
     const [tenantId] = useTenantStore()
     const {t} = useTranslation()
     const getImageUrl = useGetDocumentUrl()
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+    const {upload, state: uploadState} = useDocumentUpload()
     const notify = useNotify()
     const refresh = useRefresh()
     const authContext = useContext(AuthContext)
@@ -423,45 +424,26 @@ export const ElectionDataForm: React.FC = () => {
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
-
-        if (theFile) {
-            let {data} = await getUploadUrl({
-                variables: {
-                    name: theFile.name,
-                    media_type: theFile.type,
-                    size: theFile.size,
-                },
-            })
-            if (data?.get_upload_url?.document_id) {
-                try {
-                    await fetch(data.get_upload_url.url, {
-                        method: "PUT",
-                        headers: {
-                            "Content-Type": "image/*",
-                        },
-                        body: theFile,
-                    })
-                    notify(t("electionScreen.error.fileLoaded"), {type: "success"})
-
-                    updateImage("sequent_backend_election", {
-                        id: record?.id,
-                        data: {
-                            image_document_id: data.get_upload_url.document_id,
-                        },
-                    })
-
-                    refetchImage()
-                    refresh()
-                } catch (e) {
-                    notify(t("electionScreen.error.fileError"), {type: "error"})
-                }
-            } else {
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-            }
+        if (!theFile) {
+            return
         }
+        const documentId = await upload(theFile, {
+            purpose: UploadPurpose.Image,
+            isPublic: true,
+        })
+        if (!documentId) {
+            return
+        }
+        notify(t("electionScreen.common.fileLoaded"), {type: "success"})
+        updateImage("sequent_backend_election", {
+            id: record?.id,
+            data: {
+                image_document_id: documentId,
+            },
+        })
+        refetchImage()
+        refresh()
     }
 
     const gracePeriodPolicyChoices = () => {
@@ -800,6 +782,7 @@ export const ElectionDataForm: React.FC = () => {
                                         <DropFile
                                             handleFiles={async (files) => handleFiles(files)}
                                         />
+                                        <DocumentUploadStatus state={uploadState} />
                                     </Grid>
                                 </Grid>
                             </AccordionDetails>

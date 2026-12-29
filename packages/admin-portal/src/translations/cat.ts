@@ -5,6 +5,23 @@ import {TranslationType} from "./en"
 
 const catalanTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "S'està pujant el fitxer...",
+                checking: "S'està comprovant el fitxer...",
+            },
+            error: {
+                failed: "No s'ha pogut pujar el fitxer. Torneu-ho a provar.",
+                malware: "Fitxer rebutjat: s'hi ha trobat programari maliciós.",
+                program: "Fitxer rebutjat: és un programa o conté un script.",
+                tooLarge: "El fitxer supera el límit de mida.",
+                tooLargeToScan:
+                    "El fitxer és massa gran per analitzar-lo a la recerca de programari maliciós.",
+                unavailable:
+                    "No s'ha pogut comprovar el fitxer. Torneu-ho a provar d'aquí a uns minuts.",
+                wrongType: "Aquest tipus de fitxer no s'accepta aquí.",
+            },
+        },
         philippinePassport: "Passaport filipí",
         seamanBook: "Llibreta de mariner",
         philSysID: "Identificació PhilSys",

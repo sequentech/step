@@ -5,6 +5,22 @@ import {TranslationType} from "./en"
 
 const dutchTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Bestand uploaden...",
+                checking: "Bestand controleren...",
+            },
+            error: {
+                failed: "Het bestand kon niet worden geüpload. Probeer het opnieuw.",
+                malware: "Bestand geweigerd: er is malware in gevonden.",
+                program: "Bestand geweigerd: het is een programma of bevat een script.",
+                tooLarge: "Het bestand overschrijdt de maximale grootte.",
+                tooLargeToScan: "Het bestand is te groot om op malware te scannen.",
+                unavailable:
+                    "Het bestand kon niet worden gecontroleerd. Probeer het over een paar minuten opnieuw.",
+                wrongType: "Dit type bestand wordt hier niet geaccepteerd.",
+            },
+        },
         philippinePassport: "Filipijns Paspoort",
         seamanBook: "Zeemansboek",
         philSysID: "PhilSys ID",

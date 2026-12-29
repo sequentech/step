@@ -8,8 +8,9 @@ export const GET_UPLOAD_URL = gql`
         $name: String!
         $media_type: String!
         $size: Int!
-        $is_public: Boolean! = true
+        $is_public: Boolean!
         $election_event_id: String
+        $purpose: UploadPurpose!
     ) {
         get_upload_url(
             name: $name
@@ -17,6 +18,7 @@ export const GET_UPLOAD_URL = gql`
             size: $size
             is_public: $is_public
             election_event_id: $election_event_id
+            purpose: $purpose
         ) {
             url
             document_id

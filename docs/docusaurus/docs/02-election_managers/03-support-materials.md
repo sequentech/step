@@ -22,6 +22,10 @@ Configure the policy in the Support Materials accordion on the Election Event Da
 
 The policy applies to the whole Election Event; there is no per-election override. Election events created before this policy existed carry only the legacy `presentation.materials.activated` boolean — `Optional` when `true`, `Off` when `false` or absent — until an administrator sets the policy explicitly.
 
+## Accepted files
+
+Images, PDF, audio, video, office documents and plain text. The file is checked when it is uploaded, and it can't be saved as a Support Material if it is refused. See [Check of Uploaded Files](../05-reference/09-uploaded-files-check.md).
+
 ## Voter experience under Mandatory for Voting
 
 When the policy is `Mandatory for Voting` and a voter has not yet acknowledged the materials for this Election Event, the Ballot list shows an instruction banner ("You must read the Support Materials before you can vote.") and disables Start Voting on every ballot. The Support Materials button remains available so the voter can open it.

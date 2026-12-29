@@ -5,6 +5,23 @@ import {TranslationType} from "./en"
 
 const spanishTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Subiendo el archivo...",
+                checking: "Comprobando el archivo...",
+            },
+            error: {
+                failed: "No se ha podido subir el archivo. Inténtelo de nuevo.",
+                malware: "Archivo rechazado: se ha encontrado software malicioso.",
+                program: "Archivo rechazado: es un programa o contiene un script.",
+                tooLarge: "El archivo supera el límite de tamaño.",
+                tooLargeToScan:
+                    "El archivo es demasiado grande para analizarlo en busca de software malicioso.",
+                unavailable:
+                    "No se ha podido comprobar el archivo. Inténtelo de nuevo en unos minutos.",
+                wrongType: "Este tipo de archivo no se acepta aquí.",
+            },
+        },
         philippinePassport: "Pasaporte filipino",
         seamanBook: "Libro de marinero",
         philSysID: "Identificación PhilSys",

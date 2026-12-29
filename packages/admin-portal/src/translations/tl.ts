@@ -5,6 +5,21 @@ import {TranslationType} from "./en"
 
 const tagalogTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Ina-upload ang file...",
+                checking: "Sinusuri ang file...",
+            },
+            error: {
+                failed: "Hindi ma-upload ang file. Subukan muli.",
+                malware: "Tinanggihan ang file: may nakitang malware dito.",
+                program: "Tinanggihan ang file: isa itong programa o may lamang script.",
+                tooLarge: "Lampas sa limitasyon ng laki ang file.",
+                tooLargeToScan: "Masyadong malaki ang file para ma-scan laban sa malware.",
+                unavailable: "Hindi masuri ang file. Subukan muli pagkalipas ng ilang minuto.",
+                wrongType: "Hindi tinatanggap dito ang ganitong uri ng file.",
+            },
+        },
         philSysID: "PhilSys ID",
         iBP: "Integrated Bar of the Philippines (IBP)",
         philippinePassport: "Pasaporte ng Pilipinas",

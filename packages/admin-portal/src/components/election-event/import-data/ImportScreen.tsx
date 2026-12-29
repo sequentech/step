@@ -7,9 +7,9 @@ import {DropFile, Dialog} from "@sequentech/ui-essentials"
 import {FormStyles} from "@/components/styles/FormStyles"
 import React, {useEffect, useRef, memo, useState} from "react"
 import {useTranslation} from "react-i18next"
-import {GetUploadUrlMutation} from "@/gql/graphql"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
-import {useMutation} from "@apollo/client"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {SimpleForm, useNotify} from "react-admin"
 
 interface ImportScreenProps {
@@ -46,9 +46,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const [loading, setLoading] = useState<boolean>(false)
         const [shaField, setShaField] = React.useState<string>("")
         const [showShaDialog, setShowShaDialog] = React.useState<boolean>(false)
-        const [isUploading, setIsUploading] = React.useState<boolean>(false)
         const [documentId, setDocumentId] = React.useState<string | null>(null)
-        const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+        const {upload, reset, state: uploadState, isUploading} = useDocumentUpload()
         const [isEncrypted, setIsEncrypted] = useState<boolean>(false)
         const [passwordDialogOpen, setPasswordDialogOpen] = useState<boolean>(false)
         const passwordInputRef = useRef<HTMLInputElement>(null)
@@ -58,7 +57,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         useEffect(() => {
             setShaField("")
             setDocumentId(null)
-        }, [refresh])
+            reset()
+        }, [refresh, reset])
 
         // Used to autofocus the password input field in the modal dialog. Just
         // using the autofocus property in PasswordInputStyle's inputProps
@@ -69,43 +69,20 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             }
         }, [passwordDialogOpen, passwordInputRef.current])
 
-        const uploadFile = async (url: string, file: File) => {
-            await fetch(url, {
-                method: "PUT",
-                headers: {
-                    "Content-Type": file.type,
-                },
-                body: file,
-            })
-            setIsUploading(false)
-        }
-
         const uploadFileToS3 = async (theFile: File) => {
+            const uploadedId = await upload(theFile, {
+                purpose: UploadPurpose.Import,
+                isPublic: false,
+                mediaType: isEncrypted ? "application/ezip" : undefined,
+            })
+            if (!uploadedId) {
+                return
+            }
+            setDocumentId(uploadedId)
             try {
-                // Get the Upload URL
-                let {data} = await getUploadUrl({
-                    variables: {
-                        name: theFile.name,
-                        media_type: isEncrypted ? "application/ezip" : theFile.type,
-                        size: theFile.size,
-                        is_public: false,
-                    },
-                })
-
-                if (!data?.get_upload_url?.url) {
-                    notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
-                    return
-                }
-
-                await uploadFile(data.get_upload_url.url, theFile)
-                setDocumentId(data.get_upload_url.document_id)
-                if (uploadCallback) {
-                    console.log("uploadCallback call")
-                    await uploadCallback?.(data.get_upload_url.document_id, password, shaField)
-                }
+                await uploadCallback?.(uploadedId, password, shaField)
                 notify(t("electionEventScreen.import.fileUploadSuccess"), {type: "success"})
             } catch (_error) {
-                setIsUploading(false)
                 notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
             }
         }
@@ -113,6 +90,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const handleFiles = async (files: FileList | null) => {
             // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
             setPassword("")
+            setDocumentId(null)
+            reset()
             const theFile = files?.[0]
             setTheFile(theFile)
             const isEncrypted = theFile?.name.endsWith(".ezip") || false
@@ -123,10 +102,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             }
 
             if (theFile) {
-                setIsUploading(true)
                 await uploadFileToS3(theFile)
             } else {
-                setIsUploading(false)
                 notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
             }
         }
@@ -166,8 +143,10 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
 
                 <DropFile handleFiles={async (files) => handleFiles(files)} />
 
+                <DocumentUploadStatus state={uploadState} />
+
                 <FormStyles.StatusBox>
-                    {isWorking() ? <FormStyles.ShowProgress /> : null}
+                    {loading ? <FormStyles.ShowProgress /> : null}
                     {errors ? (
                         <FormStyles.ErrorMessage variant="body2">{errors}</FormStyles.ErrorMessage>
                     ) : null}

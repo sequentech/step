@@ -20,8 +20,8 @@ use sequent_core::services::s3::{self, ObjectDownload};
 use sequent_core::types::hasura::core::{
     Document, DocumentAnnotations, DocumentUpload, UploadPurpose, UploadRefusal, UploadStatus,
 };
-use sequent_core::util::aws::get_max_upload_size;
 use std::collections::HashMap;
+use std::env;
 use std::sync::Mutex;
 use std::time::Duration;
 use tempfile::NamedTempFile;
@@ -30,6 +30,9 @@ use tracing::{error, instrument, warn};
 
 /// Each check holds a copy of the file on disk.
 const MAX_CONCURRENT_CHECKS: usize = 4;
+/// Not `AWS_S3_MAX_UPLOAD_BYTES`, which was never applied and is set lower than
+/// real imports in some deployments.
+const MAX_BYTES_ENV: &str = "DOCUMENT_UPLOAD_MAX_BYTES";
 /// The largest object a presigned upload can create in S3.
 const DEFAULT_MAX_UPLOAD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
@@ -231,9 +234,9 @@ fn outcome(upload: &DocumentUpload) -> UploadCheck {
 }
 
 pub fn max_upload_bytes() -> u64 {
-    get_max_upload_size()
+    env::var(MAX_BYTES_ENV)
         .ok()
-        .and_then(|bytes| u64::try_from(bytes).ok())
+        .and_then(|bytes| bytes.trim().parse().ok())
         .unwrap_or(DEFAULT_MAX_UPLOAD_BYTES)
 }
 

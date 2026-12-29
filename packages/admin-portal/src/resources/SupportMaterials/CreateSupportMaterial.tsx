@@ -20,9 +20,9 @@ import {DropFile} from "@sequentech/ui-essentials"
 import {Box, styled} from "@mui/material"
 import {MaterialLanguageFields} from "./MaterialLanguageFields"
 import {JsonInput} from "react-admin-json-view"
-import {useMutation} from "@apollo/client"
-import {GetUploadUrlMutation} from "@/gql/graphql"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import VideoFileIcon from "@mui/icons-material/VideoFile"
 import AudioFileIcon from "@mui/icons-material/AudioFile"
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf"
@@ -60,7 +60,7 @@ export const CreateSupportMaterial: React.FC<CreateSupportMaterialProps> = (prop
     const [imageId, setImageId] = useState<string | undefined>()
     const pendingUploadRef = useRef<Promise<string | undefined> | undefined>(undefined)
 
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+    const {upload, state: uploadState, isUploading} = useDocumentUpload()
 
     const onSuccess = () => {
         refresh()
@@ -105,50 +105,27 @@ export const CreateSupportMaterial: React.FC<CreateSupportMaterialProps> = (prop
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
 
         if (!theFile) {
             return
         }
 
-        setImageType(theFile.type)
-
-        const uploadPromise = (async (): Promise<string | undefined> => {
-            let {data, errors} = await getUploadUrl({
-                variables: {
-                    name: theFile.name,
-                    media_type: theFile.type,
-                    size: theFile.size,
-                    election_event_id: record?.id,
-                },
-            })
-            if (!data?.get_upload_url?.document_id) {
-                console.log("error :>> ", errors)
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-                return undefined
-            }
-            try {
-                await fetch(data.get_upload_url.url, {
-                    method: "PUT",
-                    headers: {
-                        "Content-Type": theFile.type,
-                    },
-                    body: theFile,
-                })
-                notify(t("electionScreen.common.fileLoaded"), {type: "success"})
-                setImageId(data.get_upload_url.document_id)
-                return data.get_upload_url.document_id
-            } catch (e) {
-                console.log("error :>> ", e)
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-                return undefined
-            }
-        })()
-
+        setImageType(undefined)
+        setImageId(undefined)
+        const uploadPromise = upload(theFile, {
+            purpose: UploadPurpose.SupportMaterial,
+            isPublic: true,
+            electionEventId: record?.id,
+        })
         pendingUploadRef.current = uploadPromise
-        await uploadPromise
+
+        const documentId = await uploadPromise
+        if (documentId) {
+            setImageType(theFile.type)
+            setImageId(documentId)
+            notify(t("electionScreen.common.fileLoaded"), {type: "success"})
+        }
     }
 
     const transform = async (data: Sequent_Backend_Support_Material_Extended) => {
@@ -184,7 +161,7 @@ export const CreateSupportMaterial: React.FC<CreateSupportMaterialProps> = (prop
                     validate={formValidator}
                     toolbar={
                         <Toolbar {...props}>
-                            <SaveButton alwaysEnable />
+                            <SaveButton alwaysEnable={!isUploading} disabled={isUploading} />
                         </Toolbar>
                     }
                 >
@@ -198,6 +175,7 @@ export const CreateSupportMaterial: React.FC<CreateSupportMaterialProps> = (prop
                         label={String(t("materials.fields.isHidden"))}
                     />
                     <DropFile handleFiles={handleFiles} />
+                    <DocumentUploadStatus state={uploadState} />
                     {imageType ? (
                         <Box
                             sx={{

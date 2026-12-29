@@ -5,6 +5,22 @@ import {TranslationType} from "./en"
 
 const galegoTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Subindo o ficheiro...",
+                checking: "Comprobando o ficheiro...",
+            },
+            error: {
+                failed: "Non se puido subir o ficheiro. Ténteo de novo.",
+                malware: "Ficheiro rexeitado: atopouse software malicioso.",
+                program: "Ficheiro rexeitado: é un programa ou contén un script.",
+                tooLarge: "O ficheiro supera o límite de tamaño.",
+                tooLargeToScan:
+                    "O ficheiro é demasiado grande para analizalo na procura de software malicioso.",
+                unavailable: "Non se puido comprobar o ficheiro. Ténteo de novo nuns minutos.",
+                wrongType: "Este tipo de ficheiro non se acepta aquí.",
+            },
+        },
         philippinePassport: "Pasaporte filipino",
         seamanBook: "Libro de marinero",
         philSysID: "Identificación PhilSys",

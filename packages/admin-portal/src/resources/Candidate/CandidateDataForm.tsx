@@ -29,7 +29,6 @@ import {
     CircularProgress,
 } from "@mui/material"
 import {
-    GetUploadUrlMutation,
     Sequent_Backend_Candidate,
     Sequent_Backend_Contest,
     Sequent_Backend_Document,
@@ -52,7 +51,9 @@ import {
 } from "@sequentech/ui-core"
 import {CandidateStyles} from "../../components/styles/CandidateStyles"
 import {CANDIDATE_TYPES} from "./constants"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {cloneDeep} from "lodash"
 import {faTrash} from "@fortawesome/free-solid-svg-icons"
@@ -80,7 +81,7 @@ export const CandidateDataForm: React.FC<{
     record: Sequent_Backend_Candidate
 }> = ({record}) => {
     const {t} = useTranslation()
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+    const {upload, state: uploadState} = useDocumentUpload()
     const [languageConf, setLanguageConf] = useState<Array<string>>(["en"])
     const notify = useNotify()
     const refresh = useRefresh()
@@ -245,54 +246,28 @@ export const CandidateDataForm: React.FC<{
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
-
-        if (theFile) {
-            let name = filterString(theFile.name)
-            let {data, errors} = await getUploadUrl({
-                variables: {
-                    name: name,
-                    media_type: theFile.type,
-                    size: theFile.size,
-                },
-            })
-            if (data?.get_upload_url?.document_id) {
-                try {
-                    await fetch(data.get_upload_url.url, {
-                        method: "PUT",
-                        headers: {
-                            "Content-Type": "image/*",
-                        },
-                        body: theFile,
-                    })
-                    notify(t("electionScreen.common.fileLoaded"), {type: "success"})
-
-                    let presentation = addUrlToPresentation(
-                        record,
-                        data.get_upload_url.document_id,
-                        name
-                    )
-
-                    updateImage("sequent_backend_candidate", {
-                        id: record.id,
-                        data: {
-                            image_document_id: data.get_upload_url.document_id,
-                            presentation: presentation,
-                        },
-                    })
-
-                    refresh()
-                } catch (e) {
-                    console.log("error :>> ", e)
-                    notify(t("electionScreen.error.fileError"), {type: "error"})
-                }
-            } else {
-                console.log("error :>> ", errors)
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-            }
+        if (!theFile) {
+            return
         }
+        const name = filterString(theFile.name)
+        const documentId = await upload(theFile, {
+            purpose: UploadPurpose.Image,
+            isPublic: true,
+            name,
+        })
+        if (!documentId) {
+            return
+        }
+        notify(t("electionScreen.common.fileLoaded"), {type: "success"})
+        updateImage("sequent_backend_candidate", {
+            id: record.id,
+            data: {
+                image_document_id: documentId,
+                presentation: addUrlToPresentation(record, documentId, name),
+            },
+        })
+        refresh()
     }
 
     const removeImage = async (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -504,6 +479,7 @@ export const CandidateDataForm: React.FC<{
                                         <DropFile
                                             handleFiles={async (files) => handleFiles(files)}
                                         />
+                                        <DocumentUploadStatus state={uploadState} />
                                     </Grid>
                                 </Grid>
                             </AccordionDetails>
