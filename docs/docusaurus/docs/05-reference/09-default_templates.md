@@ -51,10 +51,16 @@ The sync records what it wrote in `defaults/.state.json` in the private bucket a
 
 To replace a customized file with the release's version, list it in
 `S3_DEFAULTS_FORCE_PATHS` (comma-separated, as shown in the log, e.g.
-`public/public-assets/electoral_results_system.hbs`). Updating the realm templates
-does not change realms that already exist.
+`public/public-assets/electoral_results_system.hbs`). While the variable is set,
+every restart of the pod replaces those files again, so remove it after the
+replacement. A file that matches a new release's default stays `customized` until it
+is forced. Updating the realm templates does not change realms that already exist.
 
 Access errors stop the sync with a non-zero exit, so an init container keeps the
-service from starting without its templates. Several pods may run it at once: the
-state is written with a conditional write, and the others see the version already
-applied.
+service from starting without its templates. Several pods, of the same or different
+versions, may run it at once: before changing anything a run takes a lease in the
+state with a conditional write, and only that run writes. The others exit with an
+error and their init containers are retried; once the version is applied they find
+it and start. A lease left by a run that died is taken over after 10 minutes, and
+the files it wrote are reconciled. This needs a backend with conditional writes (AWS
+S3, recent MinIO); without them the sync warns, and its runs must not overlap.
