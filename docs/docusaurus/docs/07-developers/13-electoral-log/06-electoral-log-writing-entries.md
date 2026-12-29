@@ -102,7 +102,12 @@ These writes don't go through an outbox, and only these may:
 - the answer to a request ("Tenant activity"), which exists only once it is sent;
 - seals, and the entries of an exported log when its election event is imported.
 
-The `electoral_log_append_coverage` tests list them with the reason for each, and fail on any other.
+Don't send an entry to the event queue yourself either (`enqueue_electoral_log_event`): the sender
+waits for the task queue, and the entry is lost if sending it fails. A refused vote does it because
+[a voter can't wait for the log's lock](#what-a-voter-waits-for), and goes to the outbox when it fails.
+
+The `electoral_log_append_coverage` tests list all these writes with the reason for each, and fail on
+any other.
 
 ## One entry per change
 

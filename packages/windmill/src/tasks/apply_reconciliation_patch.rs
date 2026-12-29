@@ -467,11 +467,16 @@ async fn run_apply_reconciliation_patch(
         .await
         .map_err(|err| format!("Error committing Keycloak transaction: {err}"))?;
 
-    // The voters added to Keycloak stay from here on, whatever becomes of this
-    // commit.
-    commit_or_record_alone(hasura_transaction, body, &envelope, audit_temp.path())
-        .await
-        .map_err(|err| format!("Error committing transaction: {err}"))?;
+    if let Err(commit_err) = hasura_transaction.commit().await {
+        // The voters added to Keycloak stay, so their entry doesn't go with
+        // this transaction.
+        if let Err(err) =
+            record_after_failed_commit(hasura_client, body, &envelope, audit_temp.path()).await
+        {
+            error!("Unable to record the reconciliation applied in Keycloak: {err:#}");
+        }
+        return Err(format!("Error committing transaction: {commit_err}"));
+    }
     Ok((applied_voters_count, row_failures))
 }
 
@@ -501,31 +506,18 @@ async fn record_changes_applied(
         .await
 }
 
-/// Commits `hasura_transaction`, which recorded the run's entry
-/// ([`record_changes_applied`]). If it fails, the entry is recorded on its own:
-/// the voters are already committed in Keycloak. The failed commit is still
-/// the result.
-async fn commit_or_record_alone(
-    hasura_transaction: deadpool_postgres::Transaction<'_>,
-    body: &ApplyReconciliationPatchBody,
-    envelope: &ReconciliationApplyEnvelope,
-    applied_items: &Path,
-) -> std::result::Result<(), tokio_postgres::Error> {
-    let committed = hasura_transaction.commit().await;
-    if committed.is_err() {
-        if let Err(err) = record_changes_applied_alone(body, envelope, applied_items).await {
-            error!("Unable to record the reconciliation applied in Keycloak: {err:#}");
-        }
-    }
-    committed
-}
-
-/// [`record_changes_applied`] in a transaction of its own.
-async fn record_changes_applied_alone(
+/// [`record_changes_applied`] in a transaction of its own, for a run whose
+/// transaction failed to commit after its voters were committed in Keycloak.
+/// `failed` is the connection of that transaction. It goes back to the pool
+/// first, which has no wait limit: runs that each held one while they waited
+/// for another could block each other for good.
+async fn record_after_failed_commit(
+    failed: deadpool_postgres::Client,
     body: &ApplyReconciliationPatchBody,
     envelope: &ReconciliationApplyEnvelope,
     applied_items: &Path,
 ) -> anyhow::Result<()> {
+    drop(failed);
     let mut client = get_hasura_pool().await.get().await?;
     let transaction = client.transaction().await?;
     record_changes_applied(&transaction, body, envelope, applied_items).await?;
@@ -1085,12 +1077,12 @@ mod postgres_wiring_tests {
                 )
                 .await
                 .unwrap();
-            assert!(
-                commit_or_record_alone(transaction, &body, &envelope, applied_items.path())
-                    .await
-                    .is_err()
-            );
+            assert!(transaction.commit().await.is_err());
+            record_after_failed_commit(client, &body, &envelope, applied_items.path())
+                .await
+                .unwrap();
 
+            let client = get_hasura_pool().await.get().await.unwrap();
             let rows = client
                 .query(
                     "DELETE FROM sequent_backend.electoral_log_outbox

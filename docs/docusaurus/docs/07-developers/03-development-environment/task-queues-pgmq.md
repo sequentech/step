@@ -305,12 +305,13 @@ boundary and trusted; nothing here protects against them. The per-install genera
 requirements are implemented: master-key custody in the HSM is later work within
 meta#15035.
 
-An administrator's entry is signed with the administrator's key when it is written: if it
-can't be, the action fails and nothing is saved; if the action rolls back, there is no
-entry. A change already saved elsewhere, such as a password in Keycloak, stays: its task
-fails saying that the entry is missing. The audit-log outbox's beat relays committed entries to the electoral log,
-announcing the administrator's key in the tenant's log first. An entry whose key the
-tenant's log doesn't announce waits (alert class `electoral-log-admin-key-unannounced`)
+An administrator's entry is signed with the administrator's key when it is written. If it
+can't be written, the action fails and its transaction is not saved; if the action rolls
+back, there is no entry. What was already saved outside that transaction stays, such as a
+password in Keycloak: the task then fails saying that the entry is missing. The audit-log
+outbox's beat relays committed entries to the electoral log, announcing the
+administrator's key in the tenant's log first. An entry whose key the tenant's log doesn't
+announce waits (alert class `electoral-log-admin-key-unannounced`)
 and holds its log's direct writes; an operator may cancel it with `cancel_waiting_entry` (naming who and why;
 logged under `electoral-log-entry-cancelled`). An outbox row that keeps failing to be
 relayed is reported under `electoral-log-outbox-stuck`.
