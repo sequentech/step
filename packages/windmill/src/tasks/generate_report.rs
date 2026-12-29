@@ -234,7 +234,7 @@ pub async fn generate_report(
     // A report held for its signatures waits for its request: the task
     // succeeds once the request started, and says which one.
     let mut signing_request = None;
-    if let ReportOutcome::AwaitingSignatures(base, release) = outcome {
+    if let ReportOutcome::AwaitingSignatures(base, release, manifest) = outcome {
         let parse = |value: &str, what: &str| {
             Uuid::parse_str(value).with_context(|| format!("Error parsing the {what}"))
         };
@@ -261,6 +261,9 @@ pub async fn generate_report(
                 .await
                 .map_err(|error| anyhow!("Error starting the report's signing request: {error}"))?,
         );
+        if let Some((manifest, requested_by)) = manifest {
+            manifest.log(&hasura_transaction, &requested_by).await?;
+        }
     }
 
     hasura_transaction

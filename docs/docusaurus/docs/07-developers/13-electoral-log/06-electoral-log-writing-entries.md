@@ -37,7 +37,7 @@ The electoral log can't be edited or erased, so every entry follows the same rul
 
 | What is recorded | How its entry is written | Details |
 | --- | --- | --- |
-| An action on an election event: voting status, ceremonies, tally, publications, reports, imports, reconciliation, password changes, readiness | `ActionLog` in the action's transaction | [Below](#recording-an-action) |
+| An action on an election event: voting status, ceremonies, tally, publications, reports, imports, reconciliation, password changes, readiness | `ActionLog` in the action's transaction; right after the change, in a transaction of its own, when the change is only in Keycloak (a password) | [Below](#recording-an-action) |
 | An administrator's change to a setting or another row, by Harvest or Windmill | `audit_log::stage` in the change's transaction, or `audit::act_for` on that transaction so the `audit_change` trigger writes it; `kick_audit_log_outbox()` after the commit | [Tenant log](04-electoral-log-tenant-log.md), sections 4, 6 and 6.1 |
 | A change made in Keycloak | `audit::record` right after the call, in a transaction of its own; a failure answers `The change was made, but its audit entry could not be queued` | [Tenant log](04-electoral-log-tenant-log.md), section 6 |
 | A task's change, import or export | `task_audit::record` after the change, one entry per task (`task_audit::bulk` for many rows). A reconciliation writes one entry per voter it applies (`task_audit::commit`) | [Tenant log](04-electoral-log-tenant-log.md), section 6 |
@@ -55,15 +55,19 @@ The audit-log outbox posts each log's entries in order, retries a failed one wit
 ## Recording an action
 
 ```rust
-let log = ActionLog::for_admin_user(&tx, tenant_id, event_id, user_id, username, None, None).await?;
-log.tally_open(election_ids, Some(user_id), username).await?;
+let log =
+    ActionLog::for_admin_user(&tx, tenant_id, event_id, user_id, username.clone(), None, None)
+        .await?;
+log.tally_open(election_ids, Some(user_id.to_string()), username).await?;
 tx.commit().await?;
 kick_audit_log_outbox();
 ```
 
 - **Who signs.** `for_admin_user` signs the entry now, with the administrator's key, which it makes
   the first time. `for_the_system` is for what a task does by itself. The batch task adds the log's
-  own signature when it stores the entry, so an action goes on while the log's signer is down.
+  own signature when it stores the entry, so an action goes on while the log's signer is down. Only
+  the first action of each administrator needs a signer, the tenant log's: it signs the announcement
+  of their key, which is then kept in the vault.
 - **Record last**, after the change and all its row locks are taken. The entry takes the log's lock
   until the transaction ends: whoever holds it and then waits for a row that another action holds
   can block both for good. For the same reason, send e-mails and upload files before, not after.

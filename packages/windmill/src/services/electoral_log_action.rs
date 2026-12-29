@@ -10,7 +10,8 @@
 //! ([`crate::services::electoral_log_outbox`]), whose relay hands it to the
 //! batch task once the transaction has committed; the batch task adds the
 //! board's signature and stores it. So recording needs neither the board nor
-//! its signer.
+//! its signer. An administrator's first action does need the signer of the
+//! tenant's log, for the announcement of their key.
 //!
 //! Make the [`ActionLog`] as late in the transaction as possible, once the
 //! change is written: from then until the transaction ends, other writes to the
@@ -21,21 +22,23 @@
 use crate::domain::readiness::ReadinessReport;
 use crate::services::audit_log::AuditActor;
 use crate::services::electoral_log::flatten_election_ids;
-use crate::services::electoral_log_board::ensure_tenant_log;
+use crate::services::electoral_log_board::{ensure_tenant_log, get_board_public_key, tenant_board};
 use crate::services::electoral_log_deferral::scope_key;
 use crate::services::electoral_log_outbox::{
-    admin_key_announcement, insert_outbox_row, lock_scope_to_write,
+    admin_key_announcement, checked_announcement, insert_outbox_row, lock_scope_to_write,
 };
 use crate::services::electoral_log_pending::{PendingOrigin, PendingStatement};
 use crate::services::vault;
 use anyhow::{ensure, Context, Result};
+use base64::engine::general_purpose;
+use base64::Engine;
 use deadpool_postgres::Transaction;
 use electoral_log::messages::draft::MessageDraft;
 use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::*;
 use electoral_log::messages::statement::{StatementEventType, StatementLogType};
 use sequent_core::election_config::manifest::sha256_hex;
-use tracing::instrument;
+use tracing::{instrument, warn};
 use voting_crypto::signing::{SigningKey, VerificationKey};
 
 /// Who signs an action's entries.
@@ -58,6 +61,61 @@ pub struct ActionLog<'a> {
     tenant_id: String,
     election_event_id: String,
     signer: ActionSigner,
+}
+
+/// The announcement of the administrator's `public_key` in the tenant's log. The
+/// tenant log's signer signs it the first time and the vault keeps it, so the
+/// administrator's next actions go on while an external signer is down.
+async fn announcement_of(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    user_id: &str,
+    public_key: &str,
+) -> Result<Vec<u8>> {
+    let name = format!("admin_key_announcement-{tenant_id}-{user_id}-{public_key}");
+    let mut kept = vault::read_secret(hasura_transaction, tenant_id, None, &name).await?;
+    if kept.is_none() {
+        // Only its creators take turns, so one is saved.
+        hasura_transaction
+            .execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                &[&name],
+            )
+            .await
+            .context("Error locking the administrator's key announcement")?;
+        kept = vault::read_secret(hasura_transaction, tenant_id, None, &name).await?;
+    }
+    if let Some(kept) = &kept {
+        // Checked with the log's recorded key, which needs no signer.
+        let board = tenant_board(tenant_id)?;
+        let system_pk = get_board_public_key(hasura_transaction, tenant_id, None, &board).await?;
+        let checked = general_purpose::STANDARD
+            .decode(kept)
+            .context("It is not base64")
+            .and_then(|bytes| {
+                checked_announcement(&bytes, tenant_id, user_id, public_key, &system_pk)
+                    .map(|_| bytes)
+            });
+        match checked {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => {
+                warn!("The kept announcement of {user_id}'s key is signed again: {error:#}")
+            }
+        }
+    }
+    let tenant_log = ensure_tenant_log(hasura_transaction, tenant_id)
+        .await
+        .context("Error getting the tenant log for the administrator's key")?;
+    let announcement =
+        admin_key_announcement(&tenant_log.system, tenant_id, user_id, None, public_key)
+            .context("Error signing the administrator's key announcement")?;
+    if kept.is_none() {
+        let value = general_purpose::STANDARD.encode(&announcement);
+        vault::save_secret(hasura_transaction, tenant_id, None, &name, &value)
+            .await
+            .context("Error keeping the administrator's key announcement")?;
+    }
+    Ok(announcement)
 }
 
 impl<'a> ActionLog<'a> {
@@ -103,17 +161,9 @@ impl<'a> ActionLog<'a> {
         )
         .await
         .context("Error getting the administrator's signing key for the electoral log")?;
-        let tenant_log = ensure_tenant_log(hasura_transaction, tenant_id)
-            .await
-            .context("Error getting the tenant log for the administrator's key")?;
-        let announcement = admin_key_announcement(
-            &tenant_log.system,
-            tenant_id,
-            user_id,
-            None,
-            &VerificationKey::from_sk(&key)?.to_b64_string()?,
-        )
-        .context("Error signing the administrator's key announcement")?;
+        let public_key = VerificationKey::from_sk(&key)?.to_b64_string()?;
+        let announcement =
+            announcement_of(hasura_transaction, tenant_id, user_id, &public_key).await?;
         Ok(ActionLog {
             signer: ActionSigner::Admin {
                 key,

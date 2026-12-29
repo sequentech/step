@@ -382,7 +382,7 @@ pub async fn log_report_manifest(
 /// A stored hash manifest that its transaction still has to record in the
 /// electoral log ([`log_report_manifest`]), once the rest of its work is done.
 #[must_use = "a stored hash manifest is recorded in the electoral log by its own transaction"]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredManifest {
     tenant_id: String,
     election_event_id: String,

@@ -659,6 +659,11 @@ async fn run_datafix_voter_edit(
         .err()
         .map(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"));
 
+    // Before the password entry is recorded: the release writes to the same
+    // log directly, which waits for the entries recorded before.
+    let released =
+        release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user).await;
+
     let password_entry_error = match password_change_initiator {
         Some(admin) => log_voter_password_change(
             &body.tenant_id,
@@ -675,9 +680,7 @@ async fn run_datafix_voter_edit(
     };
     let entry_errors = joined_entry_errors(edit_entry_error, password_entry_error);
 
-    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
-        .await
-        .map_err(|err| with_entry_error(err, entry_errors.as_deref()))?;
+    released.map_err(|err| with_entry_error(err, entry_errors.as_deref()))?;
     entry_errors.map_or(Ok(()), Err)
 }
 

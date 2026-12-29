@@ -26,6 +26,7 @@ use sequent_core::ballot::ElectoralLogSignerPolicy;
 use serde_json::json;
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
+use windmill::services::electoral_log_action::ActionLog;
 use windmill::services::electoral_log_board as boards;
 use windmill::services::electoral_log_signers::{self as signers, BoardKey, BoardOrigin};
 
@@ -42,6 +43,8 @@ struct FakeSigners {
     lie_about: Mutex<HashSet<Board>>,
     /// Boards whose next creation fails (once).
     fail_once: Mutex<HashSet<Board>>,
+    /// Boards it doesn't answer for.
+    down: Mutex<HashSet<Board>>,
 }
 
 impl signers::ExternalLogSigners for FakeSigners {
@@ -83,6 +86,14 @@ impl signers::ExternalLogSigners for FakeSigners {
         board: &str,
         key: &BoardKey,
     ) -> Result<electoral_log::signer::SharedSigner> {
+        if self
+            .down
+            .lock()
+            .unwrap()
+            .contains(&(event.into(), board.into()))
+        {
+            return Err(anyhow!("the signer is unreachable"));
+        }
         let keys = self.keys.lock().unwrap();
         let (key_ref, signing) = keys
             .get(&(tenant.into(), event.into(), board.into()))
@@ -677,6 +688,58 @@ async fn a_tenant_log_made_under_external_is_signed_by_the_installed_signer_only
         assert_eq!(again.system_public_key, log.system_public_key, "{policy}");
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// The announcement of `user`'s key that a tally opened by them in `event_id`
+/// records with its entry.
+async fn recorded_announcement(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant_id: &str,
+    event_id: &str,
+    user: &str,
+) -> Result<Vec<u8>> {
+    ActionLog::for_admin_user(tx, tenant_id, event_id, user, None, None, None)
+        .await?
+        .tally_open(None, Some(user.to_string()), None)
+        .await?;
+    Ok(tx
+        .query_one(
+            "SELECT announcement FROM sequent_backend.electoral_log_outbox
+              WHERE election_event_id = $1::text::uuid",
+            &[&event_id],
+        )
+        .await?
+        .get(0))
+}
+
+#[tokio::test]
+#[ignore = "isolated migrated PostgreSQL and synthetic EnvVarMasterSecret only"]
+async fn an_administrator_who_acted_before_acts_while_the_tenant_logs_signer_is_down() -> Result<()>
+{
+    check_env()?;
+    let fake = fake();
+    let pool = schema::pool().await;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    let tenant_id = tenant(&tx).await?;
+    let log =
+        boards::ensure_tenant_log_as(&tx, &tenant_id, ElectoralLogSignerPolicy::EXTERNAL).await?;
+    let mut events = vec![];
+    for _ in 0..3 {
+        events.push(event(&tx, &tenant_id, external()).await?);
+    }
+
+    let first = recorded_announcement(&tx, &tenant_id, &events[0], "admin").await?;
+    let tenant_board = (String::new(), log.board.clone());
+    fake.down.lock().unwrap().insert(tenant_board.clone());
+    let while_down = recorded_announcement(&tx, &tenant_id, &events[1], "admin").await;
+    let of_another = recorded_announcement(&tx, &tenant_id, &events[2], "another").await;
+    fake.down.lock().unwrap().remove(&tenant_board);
+
+    assert_eq!(while_down?, first);
+    assert!(of_another.is_err());
+    tx.rollback().await?;
     Ok(())
 }
 

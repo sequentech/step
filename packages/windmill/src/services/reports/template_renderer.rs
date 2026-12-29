@@ -8,7 +8,7 @@ use super::document_visibility::{
 use super::generation::{
     attach_report_manifest, bundle, copy_template_data, delivered_manifest, manifest_log,
     report_copies, task_with_log, write_report_manifest, Delivery, GeneratedFile, ReportCopy,
-    ReportRequester,
+    ReportRequester, StoredManifest,
 };
 use super::pdf_copies::merge_pdfs;
 use super::report_variables::{configuration_stamp, platform_template_data, stamp_template_data};
@@ -85,8 +85,14 @@ pub enum ReportOutcome {
     /// Its action needs signatures: kept as a signing document only, to
     /// start a signing request with. The executed request releases the
     /// signed document as `ReportRelease` says (and sends the scheduled
-    /// email it holds).
-    AwaitingSignatures(SigningBase, ReportRelease),
+    /// email it holds). The hash manifest of the document to sign, if any, is
+    /// recorded once that request started, which takes the event's signing
+    /// lock: every other transaction takes it before the electoral log's.
+    AwaitingSignatures(
+        SigningBase,
+        ReportRelease,
+        Option<(StoredManifest, ReportRequester)>,
+    ),
 }
 
 static GLOBAL_RT: Lazy<Runtime> = Lazy::new(|| {
@@ -1272,9 +1278,6 @@ pub trait TemplateRenderer: Debug {
                 )
                 .await
                 .map_err(|err| anyhow!("Error uploading the document to sign: {err:?}"))?;
-                if let Some(stored) = stored_manifest {
-                    stored.log(hasura_transaction, &requester).await?;
-                }
                 info!(
                     "Report {} awaits {action} signatures before its release",
                     self.prefix()
@@ -1327,6 +1330,7 @@ pub trait TemplateRenderer: Debug {
                         sha256: hex::encode(Sha256::digest(&base)),
                     },
                     release,
+                    stored_manifest.map(|stored| (stored, requester)),
                 ));
             }
             (ReportDelivery::AwaitSignatures, None) => {
