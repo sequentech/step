@@ -21,7 +21,6 @@ use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log_outbox::{dispatch_log_events, record_log_event, store_event};
 use crate::services::electoral_log_queue::{sha256_hex, BoardDelivery};
-use crate::services::insert_cast_vote::hash_voter_id;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
 use crate::services::protocol_manager::{create_named_param, get_board_client, get_immudb_client};
@@ -58,7 +57,6 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::time::Duration;
 use strand::backend::ristretto::RistrettoCtx;
-use strand::hash::HashWrapper;
 use strand::hash::STRAND_HASH_LENGTH_BYTES;
 use strand::serialization::StrandDeserialize;
 use strand::signature::{StrandSignaturePk, StrandSignatureSk};
@@ -3528,6 +3526,8 @@ mod queued_entry_tests {
 #[cfg(test)]
 mod outbox_tests {
     use super::*;
+    use crate::services::insert_cast_vote::hash_voter_id;
+    use strand::hash::HashWrapper;
 
     async fn outbox_client() -> Result<deadpool_postgres::Client> {
         let mut client = get_hasura_pool().await.get().await?;
