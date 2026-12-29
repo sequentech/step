@@ -1,0 +1,125 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The plurality lane's benchmarks (scripts/e2e/robot/plurality.robot).
+# Applied after docker-compose-ci.yml by scripts/e2e/run-battery.sh whenever
+# the plurality lane runs.
+#
+# The services the tally runs on get fixed CPU and memory limits: two CPUs for
+# Windmill and one per trustee, a 4-CPU runner's (GitHub's ubuntu-24.04). They
+# are caps, so a bigger host does not make the tally faster. The
+# driver reaches the databases, because step-cli's duplicate-votes fills the
+# ballot box through the ballot box's own code and the benchmarks size the
+# stores, and reads the recorded runs named by STEP_ROBOT_BENCHMARK_HISTORY (a
+# path in the checkout).
+
+services:
+  # Memory: GitHub's standard runner for a public repository (ubuntu-24.04) has
+  # 16 GB, so the limits below add up to at most 12 GiB, leaving the rest to
+  # the services without one (Hasura, the queues, the object store, the
+  # driver) and to the runner. Every service whose peak memory the benchmarks
+  # judge has a fixed limit, so the peak does not depend on the host's memory
+  # (a service without one is only reported), and each limit leaves its
+  # measured peaks well under the 80% the judgement allows
+  # (packages/step-robot/tests/harness_tools.rs checks the sum).
+  windmill:
+    # Two CPUs: with one, a long import starves the task-queue lease renewal and
+    # Windmill stops its own worker mid-task. Judged against this limit only:
+    # peaks of 807 to 998 MiB before it, 1,054 MiB with it.
+    cpus: 2.0
+    mem_limit: 2560m
+    environment:
+      # Windmill's database pools default to two connections per CPU it may use,
+      # too few for the import. Eight is a 4-CPU host's.
+      HASURA_DB__POOL__MAX_SIZE: "8"
+      KEYCLOAK_DB__POOL__MAX_SIZE: "8"
+
+  trustee1:
+    # Peaks of 233 to 264 MiB before these limits, 214 MiB with them.
+    cpus: 1.0
+    mem_limit: 768m
+
+  trustee2:
+    cpus: 1.0
+    mem_limit: 768m
+
+  harvest:
+    # Judged against this limit only: peaks of 115 to 156 MiB before it, 201
+    # MiB with it.
+    mem_limit: 512m
+
+  keycloak:
+    # Judged against this limit only: the JVM's heap grows to its maximum.
+    mem_limit: 3g
+    environment:
+      # kc.sh sizes the heap at 70% of the container's memory (of the host's
+      # without a limit) unless this is set: a fixed heap keeps the JVM's
+      # footprint the same on every host, and its maximum plus the JVM's own
+      # memory under 80% of the limit. A peak of 1,416 MiB with this limit and
+      # heap (1,468 to 1,504 MiB under an earlier 2 GiB limit).
+      JAVA_OPTS_KC_HEAP: -Xms512m -Xmx1536m
+
+  postgres:
+    # Judged against this limit only: its working set is mostly page cache.
+    # Peaks of 922 to 1,637 MiB before this limit, 932 MiB with it.
+    mem_limit: 3g
+
+  postgres-b4v6:
+    # Judged against this limit only: its working set is mostly page cache.
+    # Peaks of 49 to 54 MiB.
+    mem_limit: 512m
+
+  driver:
+    environment:
+      HASURA_PG_HOST: ${HASURA_PG_HOST}
+      HASURA_PG_PORT: ${HASURA_PG_PORT}
+      HASURA_PG_USER: ${HASURA_PG_USER}
+      HASURA_PG_PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_PG_DBNAME: ${HASURA_PG_DBNAME}
+      KC_DB_URL_HOST: ${KC_DB_URL_HOST}
+      KC_DB_URL_PORT: ${KC_DB_URL_PORT}
+      KC_DB_USERNAME: ${KC_DB_USERNAME}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      KC_DB: ${KC_DB}
+      # Windmill's own database settings, which duplicate-votes reads through Windmill.
+      HASURA_DB__USER: ${HASURA_PG_USER}
+      HASURA_DB__PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_DB__HOST: ${HASURA_PG_HOST}
+      HASURA_DB__PORT: ${HASURA_PG_PORT}
+      HASURA_DB__DBNAME: ${HASURA_PG_DBNAME}
+      HASURA_DB__MANAGER__RECYCLING_METHOD: Verified
+      KEYCLOAK_DB__USER: ${KC_DB_USERNAME}
+      KEYCLOAK_DB__PASSWORD: ${KC_DB_PASSWORD}
+      KEYCLOAK_DB__HOST: ${KC_DB_URL_HOST}
+      KEYCLOAK_DB__PORT: ${KC_DB_URL_PORT}
+      KEYCLOAK_DB__DBNAME: ${KC_DB_URL_DATABASE}
+      KEYCLOAK_DB__MANAGER__RECYCLING_METHOD: Verified
+      LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
+      DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
+      DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
+      ELECTORAL_LOG_PG_HOST: ${ELECTORAL_LOG_PG_HOST}
+      ELECTORAL_LOG_PG_PORT: ${ELECTORAL_LOG_PG_PORT}
+      ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
+      ELECTORAL_LOG_PG_PASSWORD: ${ELECTORAL_LOG_PG_PASSWORD}
+      ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
+      ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
+      STEP_ROBOT_BENCHMARK_BUSY: ${STEP_ROBOT_BENCHMARK_BUSY:-}
+      STEP_ROBOT_BENCHMARK_ACCEPT: ${STEP_ROBOT_BENCHMARK_ACCEPT:-}
+      STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE: ${STEP_ROBOT_BENCHMARK_ACCEPT_BEFORE:-}
+      # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box and
+      # the electoral log share each event's electoral-log database, which the base
+      # database's electoral_log_events names; the bulletin board keeps its
+      # rows in postgres-b4v6 and its message bodies in the wbraid-messages bucket.
+      STEP_ROBOT_BALLOT_BOX_PG_URL: postgres://${ELECTORAL_LOG_PG_USER}:${ELECTORAL_LOG_PG_PASSWORD}@${ELECTORAL_LOG_PG_HOST}:${ELECTORAL_LOG_PG_PORT}/${ELECTORAL_LOG_PG_DATABASE}
+      STEP_ROBOT_BALLOT_BOX_PG_EVENT_CATALOG: electoral_log_events
+      STEP_ROBOT_BALLOT_BOX_TABLES: ballot_box_%
+      STEP_ROBOT_ELECTORAL_LOG_PG_URL: postgres://${ELECTORAL_LOG_PG_USER}:${ELECTORAL_LOG_PG_PASSWORD}@${ELECTORAL_LOG_PG_HOST}:${ELECTORAL_LOG_PG_PORT}/${ELECTORAL_LOG_PG_DATABASE}
+      STEP_ROBOT_ELECTORAL_LOG_PG_EVENT_CATALOG: electoral_log_events
+      STEP_ROBOT_ELECTORAL_LOG_TABLES: electoral_log_%,trellis_%
+      STEP_ROBOT_BULLETIN_BOARD_PG_URL: postgres://postgres:${WBRAID_B4_PG_PASSWORD}@postgres-b4v6:5432/b4
+      STEP_ROBOT_BULLETIN_BOARD_S3_URL: http://localstack:4566/wbraid-messages
+      # The development stack's own wbraid storage credentials (docker-compose-base.yml).
+      STEP_ROBOT_BULLETIN_BOARD_S3_ACCESS_KEY: wbraid-dev
+      STEP_ROBOT_BULLETIN_BOARD_S3_SECRET_KEY: wbraid-dev-storage
+      GITHUB_SHA: ${GITHUB_SHA:-}

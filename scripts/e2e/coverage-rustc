@@ -6,7 +6,8 @@
 # Cargo applies it to workspace crates only, so dependencies stay uninstrumented.
 # Build scripts and proc macros only run while compiling. Counter relocation lets
 # a service without a signal handler use LLVM's continuous mode (%c).
+# step-robot is the test runner, not product code: its coverage is not the product's.
 case " $* " in
-*" --crate-name build_script_"* | *" --crate-type proc-macro "*) exec "$@" ;;
+*" --crate-name build_script_"* | *" --crate-type proc-macro "* | *" --crate-name step_robot "*) exec "$@" ;;
 esac
 exec "$@" -C instrument-coverage -C llvm-args=-runtime-counter-relocation

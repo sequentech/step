@@ -13,6 +13,7 @@
     "devcontainer"
   ],
   "forwardPorts": [
+    4178,
     // Browser-only election workbench
     5173,
     // Storybook: shared UI, portals and the Keycloak React catalog
@@ -30,6 +31,7 @@
     3004
   ],
   "portsAttributes": {
+    "4178": { "label": "Election Test Explorer", "onAutoForward": "notify" },
     "3002": {"label": "Admin portal / browser trustees", "requireLocalPort": true},
     "3005": {"label": "Wbraid board", "requireLocalPort": true},
     "4566": {"label": "Wbraid storage", "requireLocalPort": true},

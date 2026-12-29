@@ -1,0 +1,1455 @@
+{
+  "version": 1,
+  "seed": 1284,
+  "product": "ovcs",
+  "factors": {
+    "marks.blank": "warn",
+    "marks.invalid": "allowed-with-exclusive-explicit",
+    "marks.over": "not-allowed-with-msg-and-disable",
+    "marks.under": "warn-and-alert",
+    "ranks.ballots": "exhausted-ranking",
+    "ranks.duplicates": "not-allowed-warn-and-dialog",
+    "ranks.gaps": "allowed-warn-and-dialog",
+    "ranks.tie_breaking": "random",
+    "sheets.latest_status": "DISAPPROVED",
+    "sheets.scope": "parent",
+    "sheets.sheet_channel": "PAPER",
+    "system.algorithm": "plurality-at-large",
+    "system.geography": "parent-and-two-children",
+    "system.paper_sheet": "approved",
+    "system.weight": "area-weighted",
+    "weights.turnout": "all"
+  },
+  "areas": [
+    {
+      "name": "Region",
+      "parent": null,
+      "weight": 1,
+      "abstentions": 0
+    },
+    {
+      "name": "North",
+      "parent": 0,
+      "weight": 1,
+      "abstentions": 0
+    },
+    {
+      "name": "South",
+      "parent": 0,
+      "weight": 5,
+      "abstentions": 0
+    },
+    {
+      "name": "West",
+      "parent": null,
+      "weight": 5,
+      "abstentions": 0
+    }
+  ],
+  "contests": [
+    {
+      "name": "Mayor",
+      "algorithm": "plurality-at-large",
+      "seats": 2,
+      "min_votes": 1,
+      "max_votes": 2,
+      "candidates": [
+        {
+          "name": "Cy",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Bo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Flo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ed",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ada",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Di",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Blank vote",
+          "kind": "explicit-blank"
+        }
+      ],
+      "policies": {
+        "invalid": "allowed-with-exclusive-explicit",
+        "over": "not-allowed-with-msg-and-disable",
+        "under": "warn-and-alert",
+        "blank": "warn",
+        "duplicates": "not-allowed-warn-and-dialog",
+        "gaps": "allowed-warn-and-dialog",
+        "tie_breaking": "random"
+      }
+    },
+    {
+      "name": "Council",
+      "algorithm": "plurality-at-large",
+      "seats": 2,
+      "min_votes": 0,
+      "max_votes": 2,
+      "candidates": [
+        {
+          "name": "Di",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ada",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Bo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Write-in",
+          "kind": "write-in"
+        }
+      ],
+      "policies": {
+        "invalid": "allowed-with-exclusive-explicit",
+        "over": "not-allowed-with-msg-and-disable",
+        "under": "warn-and-alert",
+        "blank": "warn",
+        "duplicates": "not-allowed-warn-and-dialog",
+        "gaps": "allowed-warn-and-dialog",
+        "tie_breaking": "random"
+      }
+    },
+    {
+      "name": "Treasurer",
+      "algorithm": "instant-runoff",
+      "seats": 1,
+      "min_votes": 1,
+      "max_votes": 6,
+      "candidates": [
+        {
+          "name": "Bo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ed",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Di",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Flo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ada",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Cy",
+          "kind": "ordinary"
+        }
+      ],
+      "policies": {
+        "invalid": "allowed-with-exclusive-explicit",
+        "over": "not-allowed-with-msg-and-disable",
+        "under": "warn-and-alert",
+        "blank": "warn",
+        "duplicates": "not-allowed-warn-and-dialog",
+        "gaps": "allowed-warn-and-dialog",
+        "tie_breaking": "random"
+      }
+    }
+  ],
+  "ballots": [
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "HAL"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 4,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 6,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "HAL"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 3,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 1
+            },
+            {
+              "candidate": 2,
+              "position": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 6,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "GUS"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 1
+            },
+            {
+              "candidate": 3,
+              "position": 2
+            },
+            {
+              "candidate": 1,
+              "position": 3
+            },
+            {
+              "candidate": 0,
+              "position": 4
+            },
+            {
+              "candidate": 4,
+              "position": 5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 3,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 6,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "GUS"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 2,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": []
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 4,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 1
+            },
+            {
+              "candidate": 1,
+              "position": 2
+            },
+            {
+              "candidate": 5,
+              "position": 3
+            },
+            {
+              "candidate": 2,
+              "position": 4
+            },
+            {
+              "candidate": 0,
+              "position": 5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 1
+            },
+            {
+              "candidate": 3,
+              "position": 2
+            },
+            {
+              "candidate": 5,
+              "position": 3
+            },
+            {
+              "candidate": 4,
+              "position": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 5,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 1,
+              "position": 2
+            },
+            {
+              "candidate": 3,
+              "position": 3
+            },
+            {
+              "candidate": 5,
+              "position": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": []
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 1
+            },
+            {
+              "candidate": 4,
+              "position": 2
+            },
+            {
+              "candidate": 2,
+              "position": 3
+            },
+            {
+              "candidate": 5,
+              "position": 4
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": []
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "HAL"
+          }
+        },
+        {
+          "explicit_invalid": true,
+          "marks": []
+        }
+      ]
+    },
+    {
+      "area": 2,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 6,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 4,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 5,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 5,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 4,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 4,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 3,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 6,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            },
+            {
+              "candidate": 2,
+              "position": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 0
+            }
+          ],
+          "write_ins": {
+            "3": "IVY"
+          }
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            },
+            {
+              "candidate": 3,
+              "position": 1
+            },
+            {
+              "candidate": 1,
+              "position": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sheets": [
+    {
+      "contest": 0,
+      "area": 0,
+      "channel": "PAPER",
+      "status": "APPROVED",
+      "votes": [
+        4,
+        7,
+        0,
+        10,
+        1,
+        9,
+        0
+      ],
+      "blank": 1,
+      "invalid_explicit": 2,
+      "invalid_implicit": 0
+    },
+    {
+      "contest": 0,
+      "area": 2,
+      "channel": "PAPER",
+      "status": "DISAPPROVED",
+      "votes": [
+        3,
+        9,
+        4,
+        6,
+        2,
+        8,
+        0
+      ],
+      "blank": 0,
+      "invalid_explicit": 1,
+      "invalid_implicit": 2
+    },
+    {
+      "contest": 1,
+      "area": 0,
+      "channel": "PAPER",
+      "status": "APPROVED",
+      "votes": [
+        2,
+        4,
+        2,
+        9
+      ],
+      "blank": 2,
+      "invalid_explicit": 1,
+      "invalid_implicit": 0
+    },
+    {
+      "contest": 1,
+      "area": 3,
+      "channel": "PAPER",
+      "status": "DISAPPROVED",
+      "votes": [
+        3,
+        11,
+        8,
+        4
+      ],
+      "blank": 3,
+      "invalid_explicit": 0,
+      "invalid_implicit": 1
+    }
+  ]
+}

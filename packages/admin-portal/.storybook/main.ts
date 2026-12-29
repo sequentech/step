@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url"
 import config from "../../ui-essentials/.storybook/main.ts"
 import postcssPresetEnv from "postcss-preset-env"
 import {mergeConfig, searchForWorkspaceRoot, type Plugin} from "vite"
+import {adminPreviewSchema} from "../adminPreviewSchema"
 
 // Role stories read the default tenant groups from the Keycloak realm template.
 const realmTemplates = fileURLToPath(
@@ -59,7 +60,10 @@ const adminConfig = {
     previewHead: (head = "") => `${head}<link rel="stylesheet" href="roboto.css" />`,
     viteFinal: async (viteConfig, options) =>
         mergeConfig(await config.viteFinal!(viteConfig, options), {
-            plugins: [adminGraphqlSchema()],
+            // The embed's schema module too: no story imports src/embed/index.tsx, but
+            // the coverage report compiles every source file through this server, and
+            // Vitest reports the failure of the next server it tries instead.
+            plugins: [adminGraphqlSchema(), adminPreviewSchema()],
             // As in webpack.config.cjs: public assets such as /tinymce are served from the root.
             define: {"process.env.MAX_DIFF_LINES": "500", "process.env.PUBLIC_URL": '""'},
             server: {

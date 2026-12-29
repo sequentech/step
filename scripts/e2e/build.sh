@@ -18,8 +18,11 @@
 # STEP_E2E_CARGO_HOME     registry/git cache: a volume name or an absolute host
 #                         path (default volume step-e2e-cargo-home)
 # STEP_E2E_BINARIES       all (default), debug (windmill, beat, harvest,
-#                         messaging-webhooks, step-cli) or release (trustee, b4v6);
-#                         CI builds the two sets on separate runners
+#                         messaging-webhooks, step-cli), release (trustee, b4v6)
+#                         or battery (step-robot and the configuration battery's
+#                         native tools listed in
+#                         scripts/e2e/robot/battery/common/core-tools.txt, dev
+#                         profile); CI builds the sets on separate runners
 # CARGO_BUILD_JOBS        parallel rustc jobs (default: all cores)
 set -euo pipefail
 
@@ -27,8 +30,12 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 IMAGE=${STEP_E2E_RUNTIME_IMAGE:-step-backend-e2e-cargo-packages:local}
 COVERAGE=${STEP_E2E_COVERAGE:-0}
 BINARIES=${STEP_E2E_BINARIES:-all}
-case "$BINARIES" in all | debug | release) ;; *) echo 'STEP_E2E_BINARIES must be all, debug or release' >&2; exit 2 ;; esac
+case "$BINARIES" in all | debug | release | battery) ;; *) echo 'STEP_E2E_BINARIES must be all, debug, release or battery' >&2; exit 2 ;; esac
 [[ "$COVERAGE" == [01] ]] || { echo 'STEP_E2E_COVERAGE must be 0 or 1' >&2; exit 2; }
+if [[ "$BINARIES" == battery && "$COVERAGE" == 1 ]]; then
+    echo 'The battery tools are not instrumented; build them with STEP_E2E_COVERAGE=0' >&2
+    exit 2
+fi
 default_bin=$ROOT/.cache/backend-e2e/bin
 [[ "$COVERAGE" == 1 ]] && default_bin+=-coverage
 BIN_DIR=${STEP_E2E_BIN_DIR:-$default_bin}
@@ -64,6 +71,16 @@ else
 fi
 [[ "$TARGET" == /* ]] && mkdir -p "$TARGET"
 
+# Backend-only and UI journeys do not depend on the pinned runner.
+robot=false
+if [[ $BINARIES == battery || ( $BINARIES != release && ${STEP_E2E_SUITE:-journeys} != journeys ) ]]; then
+    robot=true
+    # Resolve the pinned runner on the host. Docker only sees a read-only,
+    # separate Cargo home with the locked sources, outside the shared CI cache.
+    (cd "$ROOT" && CARGO_HOME="$PWD/.cache/robot-election/runner-cargo" \
+        cargo fetch --locked --manifest-path packages/step-robot/Cargo.toml)
+fi
+
 # The dev profile matches the devcontainer's cargo-watch builds. The trustees
 # and B4 run release builds there too, and so they do here.
 $DOCKER run --rm \
@@ -75,6 +92,7 @@ $DOCKER run --rm \
     --workdir /workspaces/step/packages \
     --env STEP_E2E_COVERAGE="$COVERAGE" \
     --env STEP_E2E_BINARIES="$BINARIES" \
+    --env BUILD_ROBOT="$robot" \
     --env CARGO_INCREMENTAL=0 \
     --env CARGO_PROFILE_DEV_DEBUG=line-tables-only \
     --env CARGO_TERM_COLOR=never \
@@ -96,6 +114,37 @@ $DOCKER run --rm \
             printf "%s\n" "$stamp" > "$CARGO_TARGET_DIR/.wrapper"
         fi
         build() { echo "::group::cargo build $*"; cargo build --locked "$@"; echo "::endgroup::"; }
+        if "$BUILD_ROBOT"; then
+            (cd /workspaces/step && CARGO_HOME=/workspaces/step/.cache/robot-election/runner-cargo \
+                cargo build --frozen --manifest-path packages/step-robot/Cargo.toml --bin step-robot)
+            install -m 0755 "$CARGO_TARGET_DIR/debug/step-robot" /out/step-robot
+        fi
+        if [[ "$STEP_E2E_BINARIES" == battery ]]; then
+            # One line per package: <package> <features or -> <name>[,<name>...];
+            # bin:<name> is a binary of the package, any other name an example.
+            while read -r package features names; do
+                [[ -z "$package" || "$package" == \#* ]] && continue
+                flags=(-p "$package")
+                [[ "$features" == - ]] || flags+=(--features "$features")
+                IFS=, read -r -a listed <<< "$names"
+                for name in "${listed[@]}"; do
+                    if [[ "$name" == bin:* ]]; then flags+=(--bin "${name#bin:}"); else flags+=(--example "$name"); fi
+                done
+                build "${flags[@]}"
+                for name in "${listed[@]}"; do
+                    if [[ "$name" == bin:* ]]; then
+                        install -m 0755 "$CARGO_TARGET_DIR/debug/${name#bin:}" "/out/${name#bin:}"
+                    else
+                        install -m 0755 "$CARGO_TARGET_DIR/debug/examples/$name" "/out/$name"
+                    fi
+                done
+            done < /workspaces/step/scripts/e2e/robot/battery/common/core-tools.txt
+            # The PC-08 importer turns the browser lane'"'"'s Voting Portal capture into Explorer data.
+            build -p e2e --example step-record-pc08
+            install -m 0755 "$CARGO_TARGET_DIR/debug/examples/step-record-pc08" /out/step-record-pc08
+            chown "$OUT_UID:$OUT_GID" /out/*
+            exit 0
+        fi
         if [[ "$STEP_E2E_BINARIES" != release ]]; then
             # One Cargo call: separate package selections unify features
             # differently and recompile the crates the four share.

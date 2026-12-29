@@ -942,6 +942,32 @@ class RepositoryModelTest(unittest.TestCase):
             unknown, [], "add a [[paths]] rule to scripts/dev/affected.toml"
         )
 
+    def test_run_scripts_select_their_cargo_tests(self):
+        # The battery's runner, its project lock and the memory sampler are tested by
+        # step-robot's run-script tests, not by Python.
+        for path in (
+            "scripts/e2e/run-battery.sh",
+            "scripts/e2e/flock-claim.sh",
+            "scripts/e2e/sample-memory.sh",
+            "packages/step-robot/tests/run_battery.rs",
+        ):
+            with self.subTest(path=path):
+                _, chosen = self.select(path)
+                self.assertIn("cargo-test:run-scripts", chosen)
+
+    def test_robot_adapter_selects_its_checks_without_fallback(self):
+        for path in (
+            "packages/step-robot/Cargo.toml",
+            "packages/step-robot/Cargo.lock",
+            "packages/step-robot/src/registry.rs",
+        ):
+            with self.subTest(path=path):
+                selection, chosen = self.select(path)
+                self.assertFalse(selection.fallback)
+                self.assertIn("cargo-test:run-scripts", chosen)
+                self.assertNotIn("backend-e2e", chosen)
+                self.assertNotIn("cargo-test:windmill", chosen)
+
     def test_checks_name_existing_workflows_and_actions(self):
         for check in self.model.checks:
             for workflow in check.workflows:

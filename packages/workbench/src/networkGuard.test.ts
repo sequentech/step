@@ -38,6 +38,14 @@ test.each([
     expect(blocked).toEqual([{method, url}])
 })
 
+test("a data: URL is read from itself, as the single-file build's WASM binary is", async () => {
+    const {target, passed, blocked} = guarded()
+    await target.fetch("data:application/wasm;base64,AGFzbQEAAAA=")
+    expect(passed).toHaveBeenCalledTimes(1)
+    expect(blocked).toEqual([])
+    await expect(target.fetch("data:text/plain,x", {method: "POST"})).rejects.toThrow()
+})
+
 test("a request object's method counts", async () => {
     const {target, blocked} = guarded()
     await expect(target.fetch(new Request(`${origin}/api`, {method: "DELETE"}))).rejects.toThrow()

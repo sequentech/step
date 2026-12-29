@@ -16,6 +16,7 @@ import {
     EmbedMessageType,
     readCallMessage,
     readShowMessage,
+    replyTarget,
     type CallRequest,
     type EmbedReply,
     type ShowRequest,
@@ -149,7 +150,7 @@ export const EmbeddedPreview: React.FC<EmbeddedPreviewProps> = ({
                 setIssues(reasons)
                 host.postMessage(
                     embedMessage({type: EmbedMessageType.FAILED, issues: reasons}),
-                    event.origin || "*"
+                    replyTarget(event.origin)
                 )
             }
         }
@@ -161,7 +162,7 @@ export const EmbeddedPreview: React.FC<EmbeddedPreviewProps> = ({
     const origin = shown?.origin
     const reply = useCallback<Reply>(
         (message) => {
-            if (origin !== undefined) host.postMessage(embedMessage(message), origin || "*")
+            if (origin !== undefined) host.postMessage(embedMessage(message), replyTarget(origin))
         },
         [host, origin]
     )

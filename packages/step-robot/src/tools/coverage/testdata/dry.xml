@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Robot Framework 7.4.2 output of the suite in tests.rs; @DIR@ is the suite's directory. -->
+<robot generator="Robot 7.4.2 (Python 3.11.2 on linux)" generated="2026-12-16T02:20:11.237096" rpa="false" schemaversion="5">
+<suite id="s1" name="Audit" source="@DIR@/audit.robot">
+<test id="s1-t1" name="Audit button shown" line="5">
+<kw name="Checked through">
+<kw name="Run Keyword" owner="BuiltIn">
+<arg>${check}</arg>
+<doc>Executes the given keyword with the given arguments.</doc>
+<status status="PASS" start="2026-12-16T02:20:11.257222" elapsed="0.000160"/>
+</kw>
+<arg>The audit button is shown</arg>
+<status status="PASS" start="2026-12-16T02:20:11.256862" elapsed="0.000571"/>
+</kw>
+<tag>lane-core</tag>
+<status status="PASS" start="2026-12-16T02:20:11.256493" elapsed="0.001008"/>
+</test>
+<test id="s1-t2" name="Audit button not shown" line="9">
+<kw name="Skip" owner="BuiltIn">
+<arg>not reachable here</arg>
+<doc>Skips the rest of the current test.</doc>
+<status status="NOT RUN" start="2026-12-16T02:20:11.257729" elapsed="0.000130"/>
+</kw>
+<tag>lane-core</tag>
+<status status="PASS" start="2026-12-16T02:20:11.257575" elapsed="0.000373"/>
+</test>
+<test id="s1-t3" name="Audit button in help" line="12">
+<kw name="Fail" owner="BuiltIn">
+<arg>the help dialog has no button</arg>
+<doc>Fails the test with the given message and optionally alters its tags.</doc>
+<status status="NOT RUN" start="2026-12-16T02:20:11.258166" elapsed="0.000151"/>
+</kw>
+<tag>lane-core</tag>
+<status status="PASS" start="2026-12-16T02:20:11.258021" elapsed="0.000369"/>
+</test>
+<status status="PASS" start="2026-12-16T02:20:11.237668" elapsed="0.020904"/>
+</suite>
+<statistics>
+<total>
+<stat pass="3" fail="0" skip="0">All Tests</stat>
+</total>
+<tag>
+<stat pass="3" fail="0" skip="0">lane-core</stat>
+</tag>
+<suite>
+<stat name="Audit" id="s1" pass="3" fail="0" skip="0">Audit</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

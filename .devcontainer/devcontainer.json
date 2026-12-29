@@ -7,6 +7,7 @@
   "dockerComposeFile": "docker-compose.yml",
   "service": "devcontainer",
   "forwardPorts": [
+    4178,
     // Admin portal, including the browser trustee dashboard and WASM workers
     3002,
     // Election Architect (start.architect / start.build.architect)
@@ -30,6 +31,7 @@
     "b4v6:3005"
   ],
   "portsAttributes": {
+    "4178": { "label": "Election Test Explorer", "onAutoForward": "notify" },
     "3002": {"label": "Admin portal / browser trustees", "requireLocalPort": true},
     "3005": {"label": "Wbraid board", "requireLocalPort": true},
     "4566": {"label": "Wbraid storage", "requireLocalPort": true},

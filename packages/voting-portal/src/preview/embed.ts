@@ -148,6 +148,14 @@ export const embedMessage = <M extends EmbedReply | EmbedRequest>(message: M) =>
     ...message,
 })
 
+/**
+ * Where a reply to a message from `origin` is posted: that origin, or any when it has none
+ * to name. A page opened from `file://`, such as an Election Test Explorer report, or a
+ * sandboxed frame has an opaque origin, which `MessageEvent.origin` gives as `"null"` and
+ * `postMessage` refuses as a target; the reply still goes only to the framing window.
+ */
+export const replyTarget = (origin: string) => (origin && origin !== "null" ? origin : "*")
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value)
 

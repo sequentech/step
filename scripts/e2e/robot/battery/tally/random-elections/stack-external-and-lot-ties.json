@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "seed": 0,
+  "product": "ovcs",
+  "factors": {
+    "system.algorithm": "plurality-at-large",
+    "system.paper_sheet": "none",
+    "system.weight": "unweighted",
+    "ranks.tie_breaking": "external-procedure"
+  },
+  "areas": [
+    {
+      "name": "City",
+      "parent": null,
+      "weight": null,
+      "abstentions": 0
+    },
+    {
+      "name": "Harbour",
+      "parent": null,
+      "weight": null,
+      "abstentions": 0
+    }
+  ],
+  "contests": [
+    {
+      "name": "Mayor",
+      "algorithm": "plurality-at-large",
+      "seats": 1,
+      "min_votes": 0,
+      "max_votes": 1,
+      "candidates": [
+        {
+          "name": "Ada",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Bo",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Cy",
+          "kind": "ordinary"
+        }
+      ],
+      "policies": {
+        "invalid": "allowed-with-exclusive-explicit",
+        "over": "not-allowed-with-msg-and-disable",
+        "under": "warn-and-alert",
+        "blank": "warn",
+        "duplicates": "not-allowed-warn-and-dialog",
+        "gaps": "allowed-warn-and-dialog",
+        "tie_breaking": "external-procedure"
+      }
+    },
+    {
+      "name": "Council",
+      "algorithm": "plurality-at-large",
+      "seats": 1,
+      "min_votes": 0,
+      "max_votes": 1,
+      "candidates": [
+        {
+          "name": "Di",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Ed",
+          "kind": "ordinary"
+        },
+        {
+          "name": "Flo",
+          "kind": "ordinary"
+        }
+      ],
+      "policies": {
+        "invalid": "allowed-with-exclusive-explicit",
+        "over": "not-allowed-with-msg-and-disable",
+        "under": "warn-and-alert",
+        "blank": "warn",
+        "duplicates": "not-allowed-warn-and-dialog",
+        "gaps": "allowed-warn-and-dialog",
+        "tie_breaking": "random"
+      }
+    }
+  ],
+  "ballots": [
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 0,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 0,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 1,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "area": 1,
+      "votes": [
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        },
+        {
+          "explicit_invalid": false,
+          "marks": [
+            {
+              "candidate": 2,
+              "position": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sheets": []
+}
