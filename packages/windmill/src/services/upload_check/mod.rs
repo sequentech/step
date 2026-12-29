@@ -84,6 +84,15 @@ pub async fn check_type(path: &Path, purpose: UploadPurpose) -> Result<&'static 
     .map_err(|error| CheckError::Unavailable(error.into()))?
 }
 
+/// The media type a checked file is stored with. A browser acts on the one a
+/// public file is served with, so that is the type found and not the claimed.
+pub fn stored_media_type<'a>(is_public: bool, claimed: Option<&'a str>, found: &'a str) -> &'a str {
+    match claimed {
+        Some(claimed) if !is_public && !claimed.is_empty() => claimed,
+        _ => found,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +155,24 @@ mod tests {
             check_file_with(None, program.path(), UploadPurpose::Import).await,
             Err(CheckError::Refused(UploadRefusal::Program))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_public_page_taken_for_text_is_not_served_as_a_page() {
+        // Too little for the model to be sure of, and yet a page to a browser.
+        let page = file(b"hello <b>there</b> <img src=x onerror=alert(1)>");
+        let found = check_type(page.path(), UploadPurpose::SupportMaterial)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_media_type(true, Some("text/html"), found),
+            "text/plain"
+        );
+        assert_eq!(
+            stored_media_type(false, Some("text/csv"), found),
+            "text/csv"
+        );
+        assert_eq!(stored_media_type(false, Some(""), found), found);
     }
 
     #[tokio::test]

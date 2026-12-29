@@ -12,7 +12,7 @@
 
 use crate::postgres::document::{finish_document_upload, get_document};
 use crate::services::database::get_hasura_pool;
-use crate::services::upload_check::{check_file, CheckError};
+use crate::services::upload_check::{check_file, stored_media_type, CheckError};
 use anyhow::{anyhow, Context, Result};
 use futures::future::{BoxFuture, FutureExt, Shared};
 use once_cell::sync::Lazy;
@@ -284,17 +284,12 @@ async fn accept(
     } else {
         s3::get_private_bucket()?
     };
-    // A browser acts on the type a public file is served with, so it is the one
-    // found, not the one claimed.
-    let media_type = match &document.media_type {
-        Some(claimed) if !is_public && !claimed.is_empty() => claimed.clone(),
-        _ => mime_type.to_string(),
-    };
+    let media_type = stored_media_type(is_public, document.media_type.as_deref(), mime_type);
     s3::upload_file_to_s3(
         final_key(tenant_id, document, purpose),
         /* is_public: always false because the server uploads the file */ false,
         bucket,
-        media_type,
+        media_type.to_string(),
         file.path().to_string_lossy().to_string(),
         /* cache_control_policy */ None,
         /* download_filename */ None,

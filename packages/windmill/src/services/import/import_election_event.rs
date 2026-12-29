@@ -104,7 +104,7 @@ use crate::services::protocol_manager::get_protocol_manager_secret_path;
 use crate::services::protocol_manager::{
     create_protocol_manager_keys, get_b3_pgsql_client, get_event_databases,
 };
-use crate::services::upload_check::{check_file, check_type};
+use crate::services::upload_check::{check_file, check_type, stored_media_type};
 use crate::tasks::import_election_event::ImportElectionEventBody;
 use crate::types::documents::EDocuments;
 use electoral_log::ports::ElectoralLogStore;
@@ -1113,9 +1113,10 @@ pub async fn process_s3_file(
     } else {
         UploadPurpose::General
     };
-    check_type(temp_file_path.path(), purpose)
+    let found_type = check_type(temp_file_path.path(), purpose)
         .await
         .with_context(|| format!("The archive holds a file that is not accepted: {file_name}"))?;
+    let document_type = stored_media_type(is_public, Some(document_type), found_type);
 
     let document_uuid = extract_document_uuid(file_name)
         .await
@@ -1137,7 +1138,7 @@ pub async fn process_s3_file(
         hasura_transaction,
         &file_path_string.clone(),
         file_size,
-        &document_type,
+        document_type,
         &tenant_id,
         election_event_id,
         &new_file_name,
