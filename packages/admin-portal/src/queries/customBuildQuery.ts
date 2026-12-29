@@ -3,13 +3,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {buildQuery, buildVariables} from "ra-data-hasura"
-import {IntrospectionObjectType, IntrospectionOutputTypeRef} from "graphql"
+import {
+    ArgumentNode,
+    IntrospectionObjectType,
+    IntrospectionOutputTypeRef,
+    Kind,
+    visit,
+} from "graphql"
 import {getPgauditVariables, getPgAudit} from "./ListPgAudit"
 import {getElectoralLogVariables, getElectoralLog} from "./ListElectoralLog"
 import {LIST_USERS, customBuildGetUsersVariables} from "./GetUsers"
 import {getPermissions} from "./GetPermissions"
 import {getRoles} from "./GetRoles"
 import {isString} from "lodash"
+import type {Sequent_Backend_Tally_Session_Execution} from "@/gql/graphql"
 import {COLUMNS_MAP} from "@/types/query"
 import {GetCastVotesByIp} from "./GetCastVotesByIp"
 import {GET_ELECTIONS_BY_EXTERNAL_ID} from "./GetElectionsByExternalID"
@@ -99,6 +106,40 @@ function applyIntFilters(
         })
     )
 }
+
+const COMPLETE_ELECTIONS_PATH: ArgumentNode = {
+    kind: Kind.ARGUMENT,
+    name: {kind: Kind.NAME, value: "path"},
+    value: {kind: Kind.STRING, value: "result_readiness.complete_election_ids"},
+}
+
+/**
+ * The annotations of an execution also list every area and contest that has to
+ * have results, which is many megabytes in a large event. The lists of
+ * executions are polled, so they only ask for the elections that are complete.
+ */
+const readOnlyCompleteElections = (
+    listQuery: ReturnType<ReturnType<typeof buildQuery>>
+): ReturnType<ReturnType<typeof buildQuery>> => ({
+    ...listQuery,
+    query: visit(listQuery.query, {
+        Field: (field) =>
+            field.name.value === "annotations"
+                ? {...field, arguments: [COMPLETE_ELECTIONS_PATH]}
+                : undefined,
+    }),
+    parseResponse: (response) => {
+        const list = listQuery.parseResponse(response)
+        const executions: Sequent_Backend_Tally_Session_Execution[] = list.data
+        return {
+            ...list,
+            data: executions.map((execution) => ({
+                ...execution,
+                annotations: {result_readiness: {complete_election_ids: execution.annotations}},
+            })),
+        }
+    },
+})
 
 export const customBuildQuery =
     (introspectionResults: any) => (raFetchType: any, resourceName: any, params: any) => {
@@ -457,22 +498,23 @@ export const customBuildQuery =
             }
         } else if (
             resourceName === "sequent_backend_tally_session_execution" &&
-            raFetchType === "GET_LIST" &&
-            params?.meta?.latestPerTallySession
+            raFetchType === "GET_LIST"
         ) {
-            params.filter = {
-                ...params.filter,
-                distinct_on: ["tally_session_id"],
+            if (params?.meta?.latestPerTallySession) {
+                params.filter = {
+                    ...params.filter,
+                    distinct_on: ["tally_session_id"],
+                }
             }
             const ret = buildQuery(introspectionResults)(raFetchType, resourceName, params)
-            if (ret?.variables?.order_by) {
+            if (params?.meta?.latestPerTallySession && ret?.variables?.order_by) {
                 ret.variables.order_by = [
                     {tally_session_id: "asc"},
                     {created_at: "desc_nulls_last"},
                     {id: "desc"},
                 ]
             }
-            return ret
+            return readOnlyCompleteElections(ret)
         } else if (resourceName === "sequent_backend_tally_sheet" && raFetchType === "GET_LIST") {
             applyJsonbTextSearchFilter(params.filter, "labels")
             applyJsonbTextSearchFilter(params.filter, "annotations")
