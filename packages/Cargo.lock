@@ -7843,6 +7843,7 @@ dependencies = [
  "tracing-log 0.1.4",
  "tracing-subscriber",
  "tracing-tree",
+ "urlencoding",
  "uuid",
  "warp",
  "wasm-bindgen",

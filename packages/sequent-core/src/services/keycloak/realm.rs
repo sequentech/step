@@ -170,6 +170,19 @@ fn restrict_api_key_client(client: &mut ClientRepresentation) {
     }
 }
 
+fn has_browser_override(client: &ClientRepresentation) -> bool {
+    client
+        .authentication_flow_binding_overrides
+        .as_ref()
+        .is_some_and(|overrides| overrides.contains_key(BROWSER_FLOW_BINDING))
+}
+
+fn api_key_client_is_restricted(client: &ClientRepresentation) -> bool {
+    client.standard_flow_enabled == Some(false)
+        && client.implicit_flow_enabled == Some(false)
+        && !has_browser_override(client)
+}
+
 /// Adds to `cli` the protocol mappers of `admin_portal` it lacks, so a CLI
 /// token carries the same Hasura claims as an admin portal one. The default
 /// role is overwritten too: requests that name no role run as it, and Hasura
@@ -743,37 +756,66 @@ impl KeycloakAdminClient {
             )
             .await
             .context("Failed to look up api-key-client")?;
-        let Some(mut client) = clients.into_iter().find(|client| {
+        let Some(client) = clients.into_iter().find(|client| {
             client.client_id.as_deref() == Some(API_KEY_CLIENT_ID)
         }) else {
             // Some realms have no API client. Never provision one on update.
             return Ok(());
         };
-        let id = client.id.clone().context("Missing api-key-client ID")?;
-        validate_keycloak_path_segment(&id)?;
-
-        let browser = client
-            .authentication_flow_binding_overrides
-            .as_mut()
-            .and_then(|bindings| bindings.get_mut(BROWSER_FLOW_BINDING));
-        if client.standard_flow_enabled == Some(false)
-            && client.implicit_flow_enabled == Some(false)
-            && browser.is_none()
-        {
+        let id = client.id.as_deref().context("Missing api-key-client ID")?;
+        anyhow::ensure!(
+            !id.trim().is_empty()
+                && !matches!(id, "." | "..")
+                && !id.chars().any(char::is_control),
+            "Invalid api-key-client ID"
+        );
+        if api_key_client_is_restricted(&client) {
             return Ok(());
         }
 
-        // Client PUT merges bindings. An empty value deletes a binding,
-        // whereas omitting it (as on a new realm import) leaves it in place.
-        if let Some(flow) = browser {
-            flow.clear();
+        // Imported IDs need not be UUIDs. The SDK inserts this segment
+        // verbatim, and URL parsers normalize standalone dot segments.
+        let segment = urlencoding::encode(id);
+        let current = self
+            .client
+            .realm_clients_with_client_uuid_get(realm, &segment)
+            .await
+            .context("Failed to read api-key-client")?;
+        anyhow::ensure!(
+            current.id.as_deref() == Some(id)
+                && current.client_id.as_deref() == Some(API_KEY_CLIENT_ID),
+            "Stored api-key-client identity changed"
+        );
+        if api_key_client_is_restricted(&current) {
+            return Ok(());
         }
-        client.standard_flow_enabled = Some(false);
-        client.implicit_flow_enabled = Some(false);
-        // Keep the stored secret, including when the API returns a mask.
-        client.secret = None;
+
+        // Never replay enabled, redirects, credentials or other unrelated
+        // settings. Keycloak can remove service users or authorization on
+        // omission, and 26 can derive empty origins from redirects. The
+        // fresh GET limits races on these fields but PUT is unconditional.
+        let update = ClientRepresentation {
+            id: current.id.clone(),
+            client_id: current.client_id.clone(),
+            standard_flow_enabled: Some(false),
+            implicit_flow_enabled: Some(false),
+            service_accounts_enabled: current.service_accounts_enabled,
+            authorization_services_enabled: current
+                .authorization_services_enabled,
+            // PUT merges bindings. Only an empty value removes the browser binding.
+            authentication_flow_binding_overrides: has_browser_override(
+                &current,
+            )
+            .then(|| {
+                HashMap::from([(BROWSER_FLOW_BINDING.into(), String::new())])
+            }),
+            web_origins: current
+                .web_origins
+                .filter(|origins| origins.is_empty()),
+            ..Default::default()
+        };
         self.client
-            .realm_clients_with_client_uuid_put(realm, &id, client)
+            .realm_clients_with_client_uuid_put(realm, &segment, update)
             .await
             .context("Failed to update api-key-client")
     }
