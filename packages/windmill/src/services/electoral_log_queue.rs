@@ -164,8 +164,14 @@ pub struct DrainReport {
 
 /// What became of one queued event before it is written to its board.
 pub enum LogEventPreparation<M> {
-    /// The event resolved to these entries on this board.
-    Ready { board: String, messages: Vec<M> },
+    /// The event resolved to these entries on this board. An entry signed by
+    /// an admin comes with the delivery that announces the admin's key, which
+    /// is written ahead of it unless the board already has it.
+    Ready {
+        board: String,
+        key_announcement: Option<BoardDelivery<M>>,
+        messages: Vec<M>,
+    },
     /// The event can never be written, for example because its election
     /// event no longer exists.
     Rejected(anyhow::Error),
@@ -183,11 +189,16 @@ pub struct IdentifiedLogEvent {
 }
 
 /// The entries of one event, bound for one board under its identity.
+#[derive(Debug)]
 pub struct BoardDelivery<M> {
     pub delivery_id: String,
     pub payload_hash: String,
     pub messages: Vec<M>,
 }
+
+/// The deliveries bound for one board, each with the index of its event. A
+/// key announcement comes from no event.
+type BoardBatch<M> = (Vec<Option<usize>>, Vec<BoardDelivery<M>>);
 
 /// What became of one event after a write attempt.
 #[derive(Debug)]
@@ -254,7 +265,7 @@ pub trait LogEventStore {
     ) -> Result<Vec<DeliveryReceipt>>;
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -355,8 +366,8 @@ where
     };
 
     let mut outcomes: Vec<Option<EventOutcome>> = Vec::with_capacity(events.len());
-    let mut by_board: HashMap<String, (Vec<usize>, Vec<BoardDelivery<S::Message>>)> =
-        HashMap::new();
+    let mut by_board: HashMap<String, BoardBatch<S::Message>> = HashMap::new();
+    let mut announced: HashSet<(String, String)> = HashSet::new();
     // Copies of one message read in the same batch share its write, so a
     // board transaction never holds one receipt twice. Like receipts, copies
     // are matched within a board.
@@ -364,7 +375,11 @@ where
     let mut copies: Vec<(usize, usize)> = Vec::new();
     for (index, (event, preparation)) in events.into_iter().zip(preparations).enumerate() {
         match preparation {
-            LogEventPreparation::Ready { board, messages } => {
+            LogEventPreparation::Ready {
+                board,
+                key_announcement,
+                messages,
+            } => {
                 let key = (board.clone(), event.delivery_id.clone());
                 if let Some((first, payload_hash)) = first_copies.get(&key) {
                     outcomes.push(Some(if *payload_hash == event.payload_hash {
@@ -379,8 +394,15 @@ where
                     continue;
                 }
                 first_copies.insert(key, (index, event.payload_hash.clone()));
+                let announcement = key_announcement.filter(|announcement| {
+                    announced.insert((board.clone(), announcement.delivery_id.clone()))
+                });
                 let (indexes, deliveries) = by_board.entry(board).or_default();
-                indexes.push(index);
+                if let Some(announcement) = announcement {
+                    indexes.push(None);
+                    deliveries.push(announcement);
+                }
+                indexes.push(Some(index));
                 deliveries.push(BoardDelivery {
                     delivery_id: event.delivery_id,
                     payload_hash: event.payload_hash,
@@ -418,12 +440,13 @@ where
             }
         };
         if receipts.is_empty() {
-            for index in indexes {
+            for index in indexes.into_iter().flatten() {
                 outcomes[index] = Some(EventOutcome::Retained);
             }
             continue;
         }
         for ((index, receipt), delivery_id) in indexes.into_iter().zip(receipts).zip(delivery_ids) {
+            let Some(index) = index else { continue };
             outcomes[index] = Some(match receipt {
                 DeliveryReceipt::Stored | DeliveryReceipt::AlreadyStored => EventOutcome::Stored,
                 DeliveryReceipt::Conflicting => EventOutcome::Rejected(anyhow!(
@@ -1014,6 +1037,21 @@ mod tests {
         stalled: bool,
     }
 
+    /// An event whose body starts with this is signed by an admin.
+    const ADMIN_ENTRY: &str = "admin entry";
+
+    fn key_announcement(event: &LogEventInput) -> Option<BoardDelivery<String>> {
+        event
+            .body
+            .as_raw()
+            .starts_with(ADMIN_ENTRY)
+            .then(|| BoardDelivery {
+                delivery_id: "admin key".to_string(),
+                payload_hash: "admin key".to_string(),
+                messages: vec!["admin key".to_string()],
+            })
+    }
+
     fn board_of(election_event_id: &str) -> String {
         format!("board-{election_event_id}")
     }
@@ -1040,6 +1078,7 @@ mod tests {
                     } else {
                         LogEventPreparation::Ready {
                             board: board_of(&event.election_event_id),
+                            key_announcement: key_announcement(event),
                             messages: vec![event.body.as_raw()],
                         }
                     }
@@ -1087,6 +1126,7 @@ mod tests {
             username: None,
             tenant_id: "tenant".to_string(),
             body: LogEventBody::Plain(body.to_string()),
+            admin_signer: None,
         }
     }
 
@@ -1581,6 +1621,54 @@ mod tests {
         assert_eq!(store.persisted, vec!["a"]);
         assert_eq!(queue.acked, vec![1, 2]);
         assert!(queue.dead_lettered.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_admins_key_is_announced_once_per_board_ahead_of_their_entries() {
+        let mut store = FakeStore::default();
+        for batch in [
+            vec![
+                ("1", event("a", "vote")),
+                ("2", event("a", "admin entry 1")),
+                ("3", event("a", "admin entry 2")),
+            ],
+            vec![("4", event("a", "admin entry 3"))],
+            vec![("5", event("b", "admin entry 4"))],
+        ] {
+            let mut queue = deliveries(batch);
+            drain_log_event_queue(&mut queue, &mut store, 10)
+                .await
+                .unwrap();
+            assert!(queue.unacked.is_empty());
+        }
+
+        assert_eq!(
+            store.persisted,
+            vec![
+                "vote",
+                "admin key",
+                "admin entry 1",
+                "admin entry 2",
+                "admin entry 3",
+                "admin key",
+                "admin entry 4",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_announcement_whose_board_fails_leaves_its_entry_to_be_retried() {
+        let mut queue = deliveries(vec![("1", event("a", "admin entry"))]);
+        let mut store = FakeStore {
+            unavailable_boards: HashSet::from([board_of("a")]),
+            ..Default::default()
+        };
+
+        let failed = drain_log_event_queue(&mut queue, &mut store, 10).await;
+
+        assert!(failed.is_err());
+        assert!(store.persisted.is_empty());
+        assert!(queue.acked.is_empty());
     }
 
     #[test]

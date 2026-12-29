@@ -10,17 +10,17 @@ use crate::services::database::get_hasura_pool;
 use crate::services::datafix;
 use crate::services::datafix::types::{SoapRequest, SoapRequestResponse, SoapRequestResult};
 use crate::services::datafix::utils::{
-    datafix_voter_lock_key, post_operation_result_to_electoral_log, voted_via_internet,
+    datafix_voter_lock_key, record_operation_result, voted_via_internet,
     voted_via_not_internet_channel, DATAFIX_VOTER_LOCK_SECS,
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
-    post_voter_password_change, voter_ballots_discard_event, voter_edit_event, with_entry_error,
+    record_voter_password_change, voter_ballots_discard_event, voter_edit_event, with_entry_error,
     ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
     VoterPasswordChangeSource,
 };
 use crate::services::electoral_log_outbox::{
-    dispatch_log_event, record_log_event, store_log_event, Dispatch,
+    dispatch_log_events, record_log_event, store_log_event,
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::tasks_execution::{update_complete, update_fail};
@@ -29,7 +29,6 @@ use anyhow::Context;
 use celery::error::TaskError;
 use chrono::Duration;
 use deadpool_postgres::Client as DbClient;
-use electoral_log::messages::newtypes::ExtApiRequestDirection;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -342,12 +341,7 @@ async fn discard_voter_ballots(
     transaction.commit().await?;
     drop(client);
     info!(?discarded, "Discarded active Datafix cast votes");
-    if let Some(pending_log) = pending_log {
-        let outbox_id = pending_log.id;
-        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(pending_log) {
-            info!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
-        }
-    }
+    dispatch_log_events(pending_log);
     Ok(())
 }
 
@@ -386,7 +380,6 @@ async fn clear_voted_channel(ctx: &DatafixEditCtx<'_>) -> anyhow::Result<()> {
 }
 
 /// Records the outcome of a disabled-voter release in the electoral log.
-/// Failures are logged and swallowed so auditing never fails the user edit.
 #[instrument(skip(ctx))]
 async fn audit_datafix_user_operation(
     ctx: &DatafixEditCtx<'_>,
@@ -394,28 +387,15 @@ async fn audit_datafix_user_operation(
     area_id: Option<&str>,
     operation: String,
 ) {
-    let Ok(mut client) = get_hasura_pool().await.get().await else {
-        error!("Unable to get a DB connection for the Datafix audit entry");
-        return;
-    };
-    let Ok(transaction) = client.transaction().await else {
-        error!("Unable to start a transaction for the Datafix audit entry");
-        return;
-    };
-    if let Err(err) = post_operation_result_to_electoral_log(
-        &transaction,
+    record_operation_result(
         &ctx.body.tenant_id,
         &ctx.body.election_event_id,
         Some(ctx.body.user_id.as_str()),
         Some(username),
         area_id,
-        ExtApiRequestDirection::Outbound,
         operation,
     )
-    .await
-    {
-        error!("Unable to record the Datafix audit entry: {err}");
-    }
+    .await;
 }
 
 /// Whether a `SetNotVoted` response means VoterView agrees the voter has not
@@ -568,7 +548,7 @@ async fn run_datafix_voter_edit(
     };
 
     let password_entry_error = match password_change_initiator {
-        Some(admin) => post_voter_password_change(
+        Some(admin) => record_voter_password_change(
             &body.tenant_id,
             &body.election_event_id,
             &body.user_id,

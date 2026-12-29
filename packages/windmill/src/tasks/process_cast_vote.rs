@@ -11,8 +11,8 @@ use crate::services::database::get_hasura_pool;
 use crate::services::datafix;
 use crate::services::datafix::types::{SoapRequest, SoapRequestResponse};
 use crate::services::datafix::utils::{
-    datafix_annotations, datafix_voter_lock_key, post_operation_result_to_electoral_log,
-    voted_via_internet, voted_via_not_internet_channel, DATAFIX_VOTER_LOCK_SECS,
+    datafix_annotations, datafix_voter_lock_key, record_operation_result, voted_via_internet,
+    voted_via_not_internet_channel, DATAFIX_VOTER_LOCK_SECS,
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::pg_lock::PgLock;
@@ -20,7 +20,6 @@ use crate::types::error::Result;
 use celery::error::TaskError;
 use chrono::Duration;
 use deadpool_postgres::Client as DbClient;
-use electoral_log::messages::newtypes::ExtApiRequestDirection;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use sequent_core::types::hasura::core::ElectionEvent;
@@ -417,33 +416,20 @@ async fn transition_cast_vote_and_mark_internet(
     Ok(changed)
 }
 
-/// Records the outcome of an outbound Datafix operation in the electoral log.
-/// Failures are logged and swallowed so auditing never fails the vote itself.
+/// Records the outcome of an outbound Datafix operation of a vote in the
+/// electoral log.
 #[instrument(skip(cast_vote), fields(cast_vote_id = %cast_vote.id))]
 async fn audit_operation(cast_vote: &CastVote, voter_id: &str, username: &str, operation: String) {
     let operation = format!("cast_vote_id={}; {operation}", cast_vote.id);
-    let Ok(mut client) = get_hasura_pool().await.get().await else {
-        error!("Unable to get a DB connection for the Datafix audit entry");
-        return;
-    };
-    let Ok(transaction) = client.transaction().await else {
-        error!("Unable to start a transaction for the Datafix audit entry");
-        return;
-    };
-    if let Err(err) = post_operation_result_to_electoral_log(
-        &transaction,
+    record_operation_result(
         &cast_vote.tenant_id,
         &cast_vote.election_event_id,
         Some(voter_id),
         Some(username),
         cast_vote.area_id.as_deref(),
-        ExtApiRequestDirection::Outbound,
         operation,
     )
-    .await
-    {
-        error!("Unable to record the Datafix audit entry: {err}");
-    }
+    .await;
 }
 
 #[instrument(err)]

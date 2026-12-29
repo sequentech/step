@@ -7,11 +7,13 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::election_event::update_election_event_annotations;
 use crate::postgres::election_event::{get_all_tenant_election_events, ElectionEventDatafix};
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
+use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{dispatch_log_events, store_event, PendingLogEvent};
 use crate::services::protocol_manager::get_event_board;
 use crate::services::users::get_users_by_username;
 use anyhow::{anyhow, Result};
-use deadpool_postgres::Transaction;
+use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::messages::newtypes::{ExtApiName, ExtApiRequestDirection};
 use sequent_core::ballot::Annotations;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -404,8 +406,10 @@ pub async fn set_datafix_reconciliation_state(
     .await
 }
 
+/// Stores the electoral-log entry of a Datafix operation in the caller's
+/// transaction. The caller dispatches it once that commits.
 #[instrument(skip_all, fields(direction = %direction), err)]
-pub async fn post_operation_result_to_electoral_log(
+pub async fn store_operation_result_entry(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
@@ -414,7 +418,7 @@ pub async fn post_operation_result_to_electoral_log(
     area_id: Option<&str>,
     direction: ExtApiRequestDirection,
     operation: String,
-) -> Result<()> {
+) -> Result<PendingLogEvent> {
     let slug = std::env::var("ENV_SLUG").map_err(|err| anyhow!("Missing ENV_SLUG: {err}"))?;
     let board_name = get_event_board(tenant_id, election_event_id, &slug);
     let electoral_log = ElectoralLog::new(
@@ -425,19 +429,54 @@ pub async fn post_operation_result_to_electoral_log(
     )
     .await?;
 
-    electoral_log
-        .post_external_api_request(
-            tenant_id.to_string(),
-            election_event_id.to_string(),
-            None,
-            user_id.map(str::to_string),
-            username.map(str::to_string),
-            area_id.map(str::to_string),
-            direction,
-            ExtApiName::Datafix,
+    let event = electoral_log.external_api_request_event(
+        tenant_id,
+        election_event_id.to_string(),
+        None,
+        user_id.map(str::to_string),
+        username.map(str::to_string),
+        area_id.map(str::to_string),
+        direction,
+        ExtApiName::Datafix,
+        operation,
+    )?;
+    store_event(hasura_transaction, event).await
+}
+
+/// Records the outcome of an outbound Datafix operation in the electoral log.
+/// A failure is logged and swallowed, so auditing never fails the vote or the
+/// voter edit that made the request.
+#[instrument(skip_all)]
+pub async fn record_operation_result(
+    tenant_id: &str,
+    election_event_id: &str,
+    user_id: Option<&str>,
+    username: Option<&str>,
+    area_id: Option<&str>,
+    operation: String,
+) {
+    let recorded = async {
+        let mut client: DbClient = get_hasura_pool().await.get().await?;
+        let transaction = client.transaction().await?;
+        let entry = store_operation_result_entry(
+            &transaction,
+            tenant_id,
+            election_event_id,
+            user_id,
+            username,
+            area_id,
+            ExtApiRequestDirection::Outbound,
             operation,
         )
-        .await
+        .await?;
+        transaction.commit().await?;
+        dispatch_log_events([entry]);
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(err) = recorded {
+        error!("Unable to record the Datafix audit entry: {err:#}");
+    }
 }
 
 #[cfg(test)]

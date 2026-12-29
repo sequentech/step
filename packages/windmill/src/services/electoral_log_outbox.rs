@@ -3,16 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Delivery of electoral log events through
-//! `sequent_backend.electoral_log_outbox`: the signed CastVote of an accepted
-//! vote, the CastVoteError of a refused one, and the event naming the ballots
-//! discarded when a Datafix voter is disabled. An event that records a change
-//! in the database is stored in the transaction that makes the change
-//! ([`store_log_event`]), so a committed change always has it. An event that
-//! records something with no transaction to share, such as a refused vote, is
-//! stored in a transaction of its own ([`record_log_event`]). After the
-//! commit the event is published in the background, on a channel the process
-//! shares, and the confirmed rows are deleted in batches; the caller does not
-//! wait for RabbitMQ. Rows left behind, for example because RabbitMQ was unavailable,
+//! `sequent_backend.electoral_log_outbox`. An event that records a change in
+//! the database is stored in the transaction that makes the change
+//! ([`store_event`]), so a committed change always has it and a rolled-back
+//! one never does. An event that records something with no transaction to
+//! share, such as a refused vote or a change made in Keycloak, is stored in a
+//! transaction of its own ([`record_log_event`]). After the commit the event is
+//! published in the background, on a channel the process shares, and the
+//! confirmed rows are deleted in batches; the caller does not wait for
+//! RabbitMQ. Rows left behind, for example because RabbitMQ was unavailable,
 //! the process had no free delivery or stopped, are published again by
 //! `relay_electoral_log_outbox`. The ID is the message's correlation ID, so
 //! the dispatcher's receipts make publishing an event twice harmless.
@@ -248,8 +247,10 @@ impl RelaySettings {
     }
 }
 
-/// An event stored in the outbox, waiting to be published.
+/// An event stored in the outbox, waiting to be published. Whoever commits
+/// the transaction that stored it dispatches it ([`dispatch_log_events`]).
 #[derive(Debug, Clone)]
+#[must_use = "dispatch the event once its transaction commits"]
 pub struct PendingLogEvent {
     pub id: Uuid,
     pub input: LogEventInput,
@@ -274,6 +275,29 @@ pub async fn store_log_event(
         id: row.try_get(0)?,
         input,
     })
+}
+
+/// Stores an event in the outbox, in the caller's transaction, under the
+/// tenant and election event it names.
+pub async fn store_event(
+    transaction: &Transaction<'_>,
+    input: LogEventInput,
+) -> Result<PendingLogEvent> {
+    let tenant_id = Uuid::parse_str(&input.tenant_id).context("Invalid tenant id")?;
+    let election_event_id =
+        Uuid::parse_str(&input.election_event_id).context("Invalid election event id")?;
+    store_log_event(transaction, &tenant_id, &election_event_id, input).await
+}
+
+/// Dispatches the events a transaction stored in the outbox, once it commits.
+/// An event that cannot be published now stays there for the relay.
+pub fn dispatch_log_events(events: impl IntoIterator<Item = PendingLogEvent>) {
+    for event in events {
+        let outbox_id = event.id;
+        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
+            debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+        }
+    }
 }
 
 /// Stores `input` in the outbox in a transaction of its own and dispatches it
@@ -305,10 +329,7 @@ pub async fn record_log_event(
         .await
         .context("Error committing the electoral log outbox transaction")?;
     drop(client);
-    let outbox_id = event.id;
-    if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
-        debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
-    }
+    dispatch_log_events([event]);
     Ok(())
 }
 

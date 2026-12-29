@@ -6,6 +6,7 @@ use crate::postgres::election_event::update_election_event_status;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status;
 use crate::services::electoral_log::*;
+use crate::services::electoral_log_outbox::{store_event, PendingLogEvent};
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::VotingChannelString;
@@ -46,7 +47,7 @@ pub async fn update_election_status(
     election_id: &str,
     voting_status: &VotingStatus,
     voting_channels: &Option<Vec<VotingStatusChannel>>,
-) -> Result<()> {
+) -> Result<Vec<PendingLogEvent>> {
     let election_event =
         get_election_event_by_id(&hasura_transaction, &tenant_id, election_event_id)
             .await
@@ -104,8 +105,9 @@ pub async fn update_election_status(
         ]
     };
 
+    let mut log_entries = Vec::new();
     for voting_channel in voting_channels {
-        election_event_status::update_election_voting_status_impl(
+        let election_entry = election_event_status::update_election_voting_status_impl(
             tenant_id.clone(),
             user_id,
             username,
@@ -117,6 +119,7 @@ pub async fn update_election_status(
             &hasura_transaction,
         )
         .await?;
+        log_entries.extend(election_entry);
         let current_event_status = event_status.status_by_channel(voting_channel);
 
         info!("current_voting_status={current_event_status:?} next_voting_status={voting_status:?}, voting_channel={voting_channel:?}");
@@ -129,7 +132,7 @@ pub async fn update_election_status(
                 .close_early_voting_if_online_status_change(voting_channel, VotingStatus::OPEN);
             event_status.set_status_by_channel(voting_channel, VotingStatus::OPEN);
 
-            update_board_on_status_change(
+            let event_entry = store_status_change_entry(
                 &hasura_transaction,
                 &tenant_id,
                 user_id,
@@ -142,6 +145,7 @@ pub async fn update_election_status(
                 Some(vec![election_id.to_string()]),
             )
             .await?;
+            log_entries.extend(event_entry);
         }
     }
     update_election_event_status(
@@ -153,11 +157,14 @@ pub async fn update_election_status(
     .await
     .with_context(|| "Error updating election event status")?;
 
-    Ok(())
+    Ok(log_entries)
 }
 
+/// Stores the electoral-log entry of a voting period opened, paused or closed
+/// in the transaction that changes its status. The caller dispatches it once
+/// that commits.
 #[instrument(err)]
-pub async fn update_board_on_status_change(
+pub async fn store_status_change_entry(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     user_id: Option<&str>,
@@ -168,13 +175,9 @@ pub async fn update_board_on_status_change(
     voting_channel: VotingStatusChannel,
     election_id: Option<String>,
     elections_ids: Option<Vec<String>>,
-) -> Result<()> {
+) -> Result<Option<PendingLogEvent>> {
     let board_name =
         get_election_event_board(board_reference).with_context(|| "missing bulletin board")?;
-    let elections_ids_vec = match election_id.clone() {
-        Some(election_id) => Some(vec![election_id]),
-        None => elections_ids.clone(),
-    };
 
     let electoral_log = if let Some(user_id) = user_id {
         ElectoralLog::for_admin_user(
@@ -184,8 +187,6 @@ pub async fn update_board_on_status_change(
             &election_event_id,
             user_id,
             username.map(|val| val.to_string()),
-            elections_ids_vec,
-            None,
         )
         .await?
     } else {
@@ -198,54 +199,40 @@ pub async fn update_board_on_status_change(
         .await?
     };
 
-    let maybe_election_id = match election_id {
-        Some(election_id) => Some(election_id),
-        None => None,
-    };
-    match voting_status {
-        VotingStatus::NOT_STARTED => {
-            // Nothing to do?
-        }
-        VotingStatus::OPEN => {
-            electoral_log
-                .post_election_open(
-                    election_event_id,
-                    maybe_election_id,
-                    elections_ids,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-        VotingStatus::PAUSED => {
-            electoral_log
-                .post_election_pause(
-                    election_event_id,
-                    maybe_election_id,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-        VotingStatus::CLOSED => {
-            electoral_log
-                .post_election_close(
-                    election_event_id,
-                    maybe_election_id,
-                    elections_ids,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-    };
-    Ok(())
+    let voting_channel = VotingChannelString(voting_channel.to_string());
+    let user_id = user_id.map(|id| id.to_string());
+    let username = username.map(|username| username.to_string());
+    let event = match voting_status {
+        VotingStatus::NOT_STARTED => return Ok(None),
+        VotingStatus::OPEN => electoral_log.election_open_event(
+            tenant_id,
+            election_event_id,
+            election_id,
+            elections_ids,
+            voting_channel,
+            user_id,
+            username,
+        ),
+        VotingStatus::PAUSED => electoral_log.election_pause_event(
+            tenant_id,
+            election_event_id,
+            election_id,
+            voting_channel,
+            user_id,
+            username,
+        ),
+        VotingStatus::CLOSED => electoral_log.election_close_event(
+            tenant_id,
+            election_event_id,
+            election_id,
+            elections_ids,
+            voting_channel,
+            user_id,
+            username,
+        ),
+    }
+    .with_context(|| "Error building the electoral log entry")?;
+    Ok(Some(store_event(hasura_transaction, event).await?))
 }
 
 #[derive(Debug)]
