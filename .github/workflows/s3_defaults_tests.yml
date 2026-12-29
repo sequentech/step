@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: s3-defaults tests
+
+on:
+  pull_request:
+    paths:
+      - 'packages/s3-defaults/**'
+      - '.github/workflows/s3_defaults_tests.yml'
+  push:
+    branches: [release/10.1]
+    paths:
+      - 'packages/s3-defaults/**'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: packages/s3-defaults
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements-test.txt
+      - run: python -m unittest -v
