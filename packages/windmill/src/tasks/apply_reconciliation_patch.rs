@@ -29,7 +29,7 @@ use crate::services::electoral_log::{
     voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
 };
 use crate::services::electoral_log_outbox::{
-    commit_or_record_alone, record_log_event, store_event,
+    dispatch_log_events, record_after_failed_commit, record_log_event, store_event,
 };
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
@@ -480,11 +480,13 @@ async fn run_apply_reconciliation_patch(
         .await
         .map_err(|err| format!("Error committing Keycloak transaction: {err}"))?;
 
-    // The voters added to Keycloak stay from here on, whatever becomes of this
-    // commit.
-    commit_or_record_alone(hasura_transaction, log_entry)
-        .await
-        .map_err(|err| format!("Error committing transaction: {err:#}"))?;
+    if let Err(err) = hasura_transaction.commit().await {
+        // The voters added to Keycloak stay, so their entry doesn't go with
+        // this transaction.
+        record_after_failed_commit(hasura_client, log_entry).await;
+        return Err(format!("Error committing transaction: {err}"));
+    }
+    dispatch_log_events([log_entry]);
 
     Ok((applied_voters_count, row_failures))
 }

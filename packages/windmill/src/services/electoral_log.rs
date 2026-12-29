@@ -3526,7 +3526,7 @@ mod queued_entry_tests {
 #[cfg(test)]
 mod outbox_tests {
     use super::*;
-    use crate::services::electoral_log_outbox::commit_or_record_alone;
+    use crate::services::electoral_log_outbox::record_after_failed_commit;
     use crate::services::insert_cast_vote::hash_voter_id;
     use strand::hash::HashWrapper;
 
@@ -3614,11 +3614,11 @@ mod outbox_tests {
                  INSERT INTO twin VALUES (1, 2)",
             )
             .await?;
-        assert!(commit_or_record_alone(transaction, entry.clone())
-            .await
-            .is_err());
+        assert!(transaction.commit().await.is_err());
+        record_after_failed_commit(client, entry.clone()).await;
 
-        let rows = client
+        let rows = outbox_client()
+            .await?
             .query(
                 "DELETE FROM sequent_backend.electoral_log_outbox
                  WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id, input",
