@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
+use crate::services::audit_log::{AdminChange, AuditActor};
 use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
-use crate::services::database::{get_hasura_pool, get_keycloak_pool};
+use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log::{
     post_voter_password_change, ElectoralLog, ElectoralLogAdminContext, ScopeAdmission,
     VoterPasswordChangeSource,
@@ -21,8 +22,9 @@ use crate::services::external::utils::{
 };
 use crate::services::external::voterview_requests::SoapSendError;
 use crate::services::pg_lock::PgLock;
+use crate::services::task_audit;
 use crate::services::tasks_execution::{update_complete, update_fail};
-use crate::services::users::census_edit_refusal;
+use crate::services::voter_secret_attributes::redact_user;
 use crate::types::error::{Error, Result};
 use anyhow::Context;
 use celery::error::TaskError;
@@ -41,7 +43,7 @@ use sequent_core::types::keycloak::{
 };
 use sequent_core::types::secret::SecretString;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio_postgres::IsolationLevel;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
@@ -66,6 +68,13 @@ pub struct EditUserTaskBody {
     /// it only for a password change, as `password_change_initiator`.
     #[serde(default, alias = "password_change_initiator")]
     pub initiator: Option<ElectoralLogAdminContext>,
+    /// The admin who requested the edit, for its audit entry. A task queued
+    /// before this field existed records the entry without an actor.
+    #[serde(default)]
+    pub audit_actor: Option<AuditActor>,
+    /// The voter's secret attributes, redacted in the edit's audit entry.
+    #[serde(default)]
+    pub redacted_attribute_names: Vec<String>,
 }
 
 /// Response of the `/edit-user` route. For Datafix election events the edit is
@@ -247,55 +256,46 @@ async fn voter_cast_vote_state(
     get_voter_ballot_state(&transaction, tenant_id, election_event_id, voter_id).await
 }
 
-/// Refuses an edit that changes a census attribute counting a valid or
-/// in-progress ballot. A disable is not checked here: it releases the voter,
-/// discarding those ballots.
+/// Queues the audit entry of the edit, from the voter before and after it.
 #[instrument(skip_all, err)]
-async fn ensure_census_edit_keeps_ballots(
+async fn record_voter_edit(
     body: &EditUserTaskBody,
-    current_user: &User,
-) -> std::result::Result<(), String> {
-    let mut hasura_db_client: DbClient = get_hasura_pool()
-        .await
-        .get()
-        .await
-        .map_err(|err| format!("Error acquiring hasura db client from pool: {err}"))?;
-    let hasura_transaction = hasura_db_client
-        .transaction()
-        .await
-        .map_err(|err| format!("Error acquiring hasura transaction: {err}"))?;
-    let mut keycloak_db_client: DbClient = get_keycloak_pool()
-        .await
-        .get()
-        .await
-        .map_err(|err| format!("Error acquiring keycloak db client from pool: {err}"))?;
-    let keycloak_transaction = keycloak_db_client
-        .transaction()
-        .await
-        .map_err(|err| format!("Error acquiring keycloak transaction: {err}"))?;
-    let refusal = census_edit_refusal(
-        &hasura_transaction,
-        &keycloak_transaction,
-        &body.tenant_id,
-        &body.election_event_id,
-        current_user,
-        None,
-        &body.attributes,
-    )
-    .await
-    .map_err(|err| format!("Error checking the ballots the edit affects: {err:?}"))?;
-    match refusal {
-        Some(reason) => Err(reason),
+    before: &User,
+    after: &User,
+) -> anyhow::Result<()> {
+    match voter_edit_entry(body, before, after)? {
+        Some(change) => task_audit::record(change).await,
         None => Ok(()),
     }
 }
 
-/// Applies the requested Keycloak fields.
+/// The audit entry of the edit, with the voter's secret attributes redacted
+/// on both sides. `None` when the edit changed nothing.
+fn voter_edit_entry(
+    body: &EditUserTaskBody,
+    before: &User,
+    after: &User,
+) -> anyhow::Result<Option<AdminChange>> {
+    let secret_names: HashSet<String> = body.redacted_attribute_names.iter().cloned().collect();
+    let (mut before, mut after) = (before.clone(), after.clone());
+    redact_user(&mut before, &secret_names);
+    redact_user(&mut after, &secret_names);
+    let change = task_audit::voter_edited(
+        body.audit_actor.clone(),
+        &body.tenant_id,
+        &body.election_event_id,
+        &before,
+        &after,
+    )?;
+    Ok((!change.changes.is_empty()).then_some(change))
+}
+
+/// Applies the requested Keycloak fields and returns the edited voter.
 #[instrument(skip(ctx, client), err)]
 async fn edit_keycloak_voter(
     ctx: &DatafixEditCtx<'_>,
     client: KeycloakAdminClient,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<User, String> {
     let body = ctx.body;
     client
         .edit_user(
@@ -313,7 +313,6 @@ async fn edit_keycloak_voter(
             body.temporary,
         )
         .await
-        .map(|_| ())
         .map_err(|err| format!("Error editing Datafix voter in Keycloak: {err:?}"))
 }
 
@@ -621,7 +620,6 @@ async fn run_datafix_voter_edit(
         .map_err(|err| format!("{err:?}"))?;
     let current_attributes = current_user.attributes.clone().unwrap_or_default();
     validate_datafix_immutable_fields(body, &current_user, &current_attributes)?;
-    ensure_census_edit_keeps_ballots(body, &current_user).await?;
 
     let needs_cast_vote_state =
         body.enabled == Some(false) || is_reenable_transition(current_user.enabled, body.enabled);
@@ -654,10 +652,17 @@ async fn run_datafix_voter_edit(
     };
     let discard_initiator = release_initiator(body, &plan)?;
 
-    edit_keycloak_voter(ctx, client).await?;
+    let edited_user = edit_keycloak_voter(ctx, client).await?;
+    // The edit is in Keycloak whatever happens next, so no failed entry, of
+    // the voter edit or of the password change, stops the release the edit
+    // owes: the failed entries are reported once it has run.
+    let edit_entry_error = record_voter_edit(body, &current_user, &edited_user)
+        .await
+        .err()
+        .map(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"));
 
-    if let Some(admin) = password_change_initiator {
-        post_voter_password_change(
+    let password_entry_error = match password_change_initiator {
+        Some(admin) => post_voter_password_change(
             &body.tenant_id,
             &body.election_event_id,
             &body.user_id,
@@ -666,11 +671,50 @@ async fn run_datafix_voter_edit(
             VoterPasswordChangeSource::AdminPortal,
         )
         .await
-        .map_err(|err| {
-            format!("Voter password changed, but its electoral-log entry failed: {err:#}")
-        })?;
-    }
+        .err()
+        .map(|err| format!("Voter password changed, but its electoral-log entry failed: {err:#}")),
+        None => None,
+    };
+    let entry_errors = joined_entry_errors(edit_entry_error, password_entry_error);
 
+    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
+        .await
+        .map_err(|err| with_entry_error(err, entry_errors.as_deref()))?;
+    entry_errors.map_or(Ok(()), Err)
+}
+
+/// The failed entries of a voter edit as one error, the voter-edit entry's
+/// first. `None` when every entry was stored.
+fn joined_entry_errors(
+    edit_entry_error: Option<String>,
+    password_entry_error: Option<String>,
+) -> Option<String> {
+    match (edit_entry_error, password_entry_error) {
+        (Some(edit), Some(password)) => Some(with_entry_error(edit, Some(&password))),
+        (edit, password) => edit.or(password),
+    }
+}
+
+/// The error of a step that ran after a voter edit whose audit entry failed,
+/// naming both.
+fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
+    match entry_error {
+        Some(entry_error) => format!("{error}; {entry_error}"),
+        None => error,
+    }
+}
+
+/// The release a Datafix voter edit owes once Keycloak is edited: on a
+/// disable, it discards the voter's ballots, resets the voted channel and
+/// sends `SetNotVoted` when required.
+async fn release_edited_voter(
+    ctx: &DatafixEditCtx<'_>,
+    election_event: ElectionEvent,
+    plan: &VoterReleasePlan,
+    discard_initiator: Option<&ElectoralLogAdminContext>,
+    current_user: &User,
+) -> std::result::Result<(), String> {
+    let body = ctx.body;
     let Some(admin) = discard_initiator else {
         return Ok(());
     };
@@ -753,6 +797,24 @@ async fn apply_datafix_voter_edit(body: &EditUserTaskBody) -> std::result::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_entries_are_joined_with_the_voter_edit_entry_first() {
+        let some = |error: &str| Some(error.to_string());
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), some("password failed")).as_deref(),
+            Some("edit failed; password failed")
+        );
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), None).as_deref(),
+            Some("edit failed")
+        );
+        assert_eq!(
+            joined_entry_errors(None, some("password failed")).as_deref(),
+            Some("password failed")
+        );
+        assert_eq!(joined_entry_errors(None, None), None);
+    }
 
     #[test]
     fn disable_requires_an_enabled_to_disabled_transition() {
@@ -907,6 +969,8 @@ mod tests {
             password: None,
             temporary: None,
             initiator: None,
+            audit_actor: None,
+            redacted_attribute_names: vec![],
         }
     }
 
@@ -917,6 +981,76 @@ mod tests {
             authorized_election_ids: None,
             area_id: None,
         }
+    }
+
+    const AUDIT_TENANT_ID: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+    const AUDIT_EVENT_ID: &str = "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43";
+
+    fn audited_body(redacted: &[&str]) -> EditUserTaskBody {
+        EditUserTaskBody {
+            tenant_id: AUDIT_TENANT_ID.to_string(),
+            election_event_id: AUDIT_EVENT_ID.to_string(),
+            audit_actor: Some(AuditActor {
+                user_id: Some("admin-id".to_string()),
+                username: Some("admin".to_string()),
+                role: None,
+            }),
+            redacted_attribute_names: redacted.iter().map(|name| name.to_string()).collect(),
+            ..edit_body(None, HashMap::new())
+        }
+    }
+
+    fn voter_with(attributes: &[(&str, &str)]) -> User {
+        User {
+            id: Some("voter-id".to_string()),
+            username: Some("voter".to_string()),
+            enabled: Some(true),
+            attributes: Some(
+                attributes
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), vec![value.to_string()]))
+                    .collect(),
+            ),
+            ..User::default()
+        }
+    }
+
+    #[test]
+    fn a_voter_edit_entry_names_the_admin_and_never_carries_a_secret_value() {
+        let change = voter_edit_entry(
+            &audited_body(&["id-card"]),
+            &voter_with(&[("area-id", "area-a")]),
+            &voter_with(&[("area-id", "area-b"), ("id-card", "B456")]),
+        )
+        .unwrap()
+        .expect("an entry for an edit that changed the voter");
+
+        assert_eq!(change.actor.user_id.as_deref(), Some("admin-id"));
+        let secret = change
+            .changes
+            .iter()
+            .find(|field| field.path == "attributes.id-card")
+            .expect("the secret attribute is named");
+        assert_eq!(
+            secret.new,
+            Some(serde_json::json!([
+                crate::services::voter_secret_attributes::REDACTED_SECRET_VALUE
+            ]))
+        );
+        assert!(change
+            .changes
+            .iter()
+            .any(|field| field.path == "attributes.area-id"));
+        assert!(!format!("{change:?}").contains("B456"));
+    }
+
+    #[test]
+    fn a_voter_edit_that_changed_nothing_has_no_entry() {
+        let voter = voter_with(&[("area-id", "area-a")]);
+
+        assert!(voter_edit_entry(&audited_body(&[]), &voter, &voter)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1019,6 +1153,19 @@ mod tests {
         let echoed = edit_body(None, internet_voter());
         assert!(
             validate_datafix_immutable_fields(&echoed, &current_user, &internet_voter()).is_ok()
+        );
+    }
+
+    /// A later step's error keeps the failed audit entry of the edit before it.
+    #[test]
+    fn a_later_error_also_names_the_failed_entry() {
+        assert_eq!(
+            with_entry_error("discard failed".into(), Some("entry failed")),
+            "discard failed; entry failed"
+        );
+        assert_eq!(
+            with_entry_error("discard failed".into(), None),
+            "discard failed"
         );
     }
 }
