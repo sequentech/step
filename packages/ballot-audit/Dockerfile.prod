@@ -78,6 +78,12 @@ RUN case "${TARGETARCH:-amd64}" in \
 # dumps of older versions.
 FROM postgres:18-bookworm
 
+# glibc is named so that apt upgrades it: the base image can be older than
+# Debian's fix for CVE-2026-136270. The build stops if it still is.
+RUN apt-get update && apt-get install -y --no-install-recommends libc6 libc-bin \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.36-9+deb12u15 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=immudb /immudb/immudb /immudb/immuadmin /immudb/immuclient /usr/local/bin/
 # audit-tally runs the other commands and verify from its own directory.
 COPY --from=builder \
