@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
-      max-parallel: 13
+      max-parallel: 14
       matrix:
         include:
           - service: keycloak
@@ -73,6 +73,12 @@ jobs:
             context: packages
             file: packages/Dockerfile.immudb
 
+          # The tag's default templates and their manifest (meta#16189). The manifest
+          # step below needs the full history and tags.
+          - service: s3-defaults
+            context: packages/s3-defaults
+            file: packages/s3-defaults/Dockerfile
+
           # - service: mock_server
           #   context: packages/e2e/src/mock_server
           #   file: packages/e2e/src/mock_server/Dockerfile.prod
@@ -82,6 +88,14 @@ jobs:
     steps:
     - name: Check Out Repo
       uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ matrix.service == 's3-defaults' && '0' || '1' }}
+
+    - name: Build the s3-defaults manifest
+      if: matrix.service == 's3-defaults'
+      env:
+        VERSION: ${{ inputs.tag || github.sha }}
+      run: python3 packages/s3-defaults/build_manifest.py --repo . --ref HEAD --version "$VERSION" --out packages/s3-defaults/build
 
     - name: Set short SHA
       run: echo "SHORT_SHA=$(echo $GITHUB_SHA | cut -c 1-7)" >> $GITHUB_ENV
