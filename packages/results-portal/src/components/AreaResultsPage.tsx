@@ -44,37 +44,52 @@ interface ChoicesProps {
     onChoose: (id: string) => void
 }
 
-const Choices: React.FC<ChoicesProps> = ({className, label, options, chosenId, onChoose}) => (
-    <Box
-        className={`seq-results-choices ${className}`}
-        role="group"
-        aria-label={label}
-        sx={{
-            display: "flex",
-            flexWrap: {md: "wrap"},
-            gap: 1,
-            overflowX: "auto",
-            // On phones they scroll up to the edges of the screen.
-            mx: {xs: -2, md: -0.5},
-            px: {xs: 2, md: 0.5},
-            py: 0.5,
-        }}
-    >
-        {options.map((option) => (
-            <Button
-                key={option.id}
-                className={`seq-results-choice ${option.id === chosenId ? "seq-results-choice--chosen" : ""}`}
-                variant={option.id === chosenId ? "contained" : "secondary"}
-                aria-pressed={option.id === chosenId}
-                disabled={option.isDisabled}
-                onClick={() => onChoose(option.id)}
-                sx={{"flexShrink": 0, "borderRadius": 1, "&.Mui-disabled": {opacity: 0.5}}}
-            >
-                {option.label}
-            </Button>
-        ))}
-    </Box>
-)
+const Choices: React.FC<ChoicesProps> = ({className, label, options, chosenId, onChoose}) => {
+    const row = useRef<HTMLDivElement>(null)
+
+    // On phones, one chosen by the page's address can be further along than the screen shows.
+    useEffect(() => {
+        const visible = row.current?.getBoundingClientRect()
+        const chosen = row.current?.querySelector('[aria-pressed="true"]')?.getBoundingClientRect()
+        if (row.current && visible && chosen) {
+            row.current.scrollLeft =
+                chosen.left + chosen.width / 2 - (visible.left + visible.width / 2)
+        }
+    }, [])
+
+    return (
+        <Box
+            ref={row}
+            className={`seq-results-choices ${className}`}
+            role="group"
+            aria-label={label}
+            sx={{
+                display: "flex",
+                flexWrap: {md: "wrap"},
+                gap: 1,
+                overflowX: "auto",
+                // On phones they scroll up to the edges of the screen.
+                mx: {xs: -2, md: -0.5},
+                px: {xs: 2, md: 0.5},
+                py: 0.5,
+            }}
+        >
+            {options.map((option) => (
+                <Button
+                    key={option.id}
+                    className={`seq-results-choice ${option.id === chosenId ? "seq-results-choice--chosen" : ""}`}
+                    variant={option.id === chosenId ? "contained" : "secondary"}
+                    aria-pressed={option.id === chosenId}
+                    disabled={option.isDisabled}
+                    onClick={() => onChoose(option.id)}
+                    sx={{"flexShrink": 0, "borderRadius": 1, "&.Mui-disabled": {opacity: 0.5}}}
+                >
+                    {option.label}
+                </Button>
+            ))}
+        </Box>
+    )
+}
 
 interface AreaResultsPageProps {
     manifest: ResultsManifest
