@@ -55,8 +55,8 @@ The audit-log outbox posts each log's entries in order, retries a failed one wit
 Some actions still append their entry directly and wait for it: opening, pausing, closing and
 publishing an election, key ceremonies, tally steps, password changes and others
 ([Design](01-electoral-log-design.md), sections 6.1 and 6.5). Some of them post before they finish.
-meta#16184 moves them to an outbox. Don't add new direct posts: write new entries through one of the
-ways above. The `electoral_log_append_coverage` test catches a new append path, but not a new direct
+They move to an outbox in phase 5 of meta#16184. Don't add new direct posts: write new entries
+through one of the ways above. The `electoral_log_append_coverage` test catches a new append path, but not a new direct
 post made through the existing helpers (`post_built*`).
 
 Queueing an entry with `enqueue_electoral_log_event`, as a refused ballot does while the signer is

@@ -10,8 +10,8 @@
 //! log's, [`crate::services::audit_log::stage`], or
 //! [`crate::services::electoral_log_outbox`]) in the change's own transaction
 //! or right after a change made elsewhere, and nobody waits for it. The direct
-//! posts here are older code that sequentech/meta#16184 moves to an outbox:
-//! don't add new ones.
+//! posts here are older code, which phase 5 of sequentech/meta#16184 moves to
+//! an outbox: don't add new ones.
 //!
 //! The exception is secrets: showing or writing a secret attribute is logged
 //! first, and refused if the entry fails.
