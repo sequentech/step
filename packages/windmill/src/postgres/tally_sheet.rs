@@ -350,7 +350,7 @@ pub async fn soft_delete_tally_sheet_leftover_versions(
         &tally_sheet_uuid,
     ];
     hasura_transaction
-        .query(&statement, &params.as_slice())
+        .query(&statement, params.as_slice())
         .await
         .map_err(|err| anyhow!("{}", err))?
         .into_iter()
