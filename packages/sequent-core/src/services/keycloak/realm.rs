@@ -8,8 +8,8 @@ use crate::services::{
 use crate::types::keycloak::{Role, TENANT_ID_ATTR_NAME};
 use anyhow::{anyhow, Context, Result};
 use keycloak::types::{
-    AuthenticationExecutionInfoRepresentation, GroupRepresentation,
-    RealmRepresentation, RoleRepresentation,
+    AuthenticationExecutionInfoRepresentation, ClientRepresentation,
+    GroupRepresentation, RealmRepresentation, RoleRepresentation,
 };
 use keycloak::{
     KeycloakAdmin, KeycloakAdminToken, KeycloakError, KeycloakTokenSupplier,
@@ -30,6 +30,9 @@ const VOTING_PORTAL_CLIENT_ID: &str = "voting-portal";
 const KIOSK_VOTING_PORTAL_CLIENT_ID: &str = "voting-portal-kiosk";
 const ONSITE_VOTING_PORTAL_CLIENT_ID: &str = "onsite-voting-portal";
 const RESULTS_PORTAL_CLIENT_ID: &str = "results-portal";
+const API_KEY_CLIENT_ID: &str = "api-key-client";
+/// Key of the browser flow in a client's authentication flow overrides.
+const BROWSER_FLOW_BINDING: &str = "browser";
 const CONDITIONAL_CLIENT_ID: &str = "conditional-client";
 
 fn kiosk_voting_portal_url(
@@ -53,6 +56,41 @@ fn voting_portal_redirect_uris(ballot_verifier_url: &str) -> Vec<String> {
 
 fn results_portal_redirect_uris(results_portal_url: &str) -> Vec<String> {
     vec![format!("{}/*", results_portal_url.trim_end_matches('/'))]
+}
+
+/// Keep browser logins out of this confidential API client while preserving
+/// direct access grants, service accounts, credentials and other flow bindings.
+fn restrict_api_key_client(client: &mut ClientRepresentation) {
+    client.standard_flow_enabled = Some(false);
+    client.implicit_flow_enabled = Some(false);
+    if let Some(overrides) =
+        client.authentication_flow_binding_overrides.as_mut()
+    {
+        overrides.remove(BROWSER_FLOW_BINDING);
+    }
+}
+
+fn has_browser_override(client: &ClientRepresentation) -> bool {
+    client
+        .authentication_flow_binding_overrides
+        .as_ref()
+        .is_some_and(|overrides| overrides.contains_key(BROWSER_FLOW_BINDING))
+}
+
+fn api_key_client_is_restricted(client: &ClientRepresentation) -> bool {
+    client.standard_flow_enabled == Some(false)
+        && client.implicit_flow_enabled == Some(false)
+        && !has_browser_override(client)
+}
+
+/// Applies [`restrict_api_key_client`] wherever a realm has that client, so
+/// realms made from an older stored template get it too.
+fn harden_realm_clients(clients: &mut [ClientRepresentation]) {
+    for client in clients {
+        if client.client_id.as_deref() == Some(API_KEY_CLIENT_ID) {
+            restrict_api_key_client(client);
+        }
+    }
 }
 
 fn include_results_portal_in_client_condition(value: &str) -> String {
@@ -622,6 +660,89 @@ impl KeycloakAdminClient {
         Ok(())
     }
 
+    /// Realm PUT ignores nested clients. Update only the live API client,
+    /// even when the imported realm omits it or uses a different internal ID.
+    async fn restrict_existing_api_key_client(
+        &self,
+        realm: &str,
+    ) -> Result<()> {
+        let clients = self
+            .client
+            .realm_clients_get(
+                realm,
+                Some(API_KEY_CLIENT_ID.into()),
+                None,
+                None,
+                None,
+                Some(false),
+                None,
+            )
+            .await
+            .context("Failed to look up api-key-client")?;
+        let Some(client) = clients.into_iter().find(|client| {
+            client.client_id.as_deref() == Some(API_KEY_CLIENT_ID)
+        }) else {
+            // Some realms have no API client. Never provision one on update.
+            return Ok(());
+        };
+        let id = client.id.as_deref().context("Missing api-key-client ID")?;
+        anyhow::ensure!(
+            !id.trim().is_empty()
+                && !matches!(id, "." | "..")
+                && !id.chars().any(char::is_control),
+            "Invalid api-key-client ID"
+        );
+        if api_key_client_is_restricted(&client) {
+            return Ok(());
+        }
+
+        // Imported IDs need not be UUIDs. The SDK inserts this segment
+        // verbatim, and URL parsers normalize standalone dot segments.
+        let segment = urlencoding::encode(id);
+        let current = self
+            .client
+            .realm_clients_with_client_uuid_get(realm, &segment)
+            .await
+            .context("Failed to read api-key-client")?;
+        anyhow::ensure!(
+            current.id.as_deref() == Some(id)
+                && current.client_id.as_deref() == Some(API_KEY_CLIENT_ID),
+            "Stored api-key-client identity changed"
+        );
+        if api_key_client_is_restricted(&current) {
+            return Ok(());
+        }
+
+        // Never replay enabled, redirects, credentials or other unrelated
+        // settings. Keycloak can remove service users or authorization on
+        // omission, and 26 can derive empty origins from redirects. The
+        // fresh GET limits races on these fields but PUT is unconditional.
+        let update = ClientRepresentation {
+            id: current.id.clone(),
+            client_id: current.client_id.clone(),
+            standard_flow_enabled: Some(false),
+            implicit_flow_enabled: Some(false),
+            service_accounts_enabled: current.service_accounts_enabled,
+            authorization_services_enabled: current
+                .authorization_services_enabled,
+            // PUT merges bindings. Only an empty value removes the browser binding.
+            authentication_flow_binding_overrides: has_browser_override(
+                &current,
+            )
+            .then(|| {
+                HashMap::from([(BROWSER_FLOW_BINDING.into(), String::new())])
+            }),
+            web_origins: current
+                .web_origins
+                .filter(|origins| origins.is_empty()),
+            ..Default::default()
+        };
+        self.client
+            .realm_clients_with_client_uuid_put(realm, &segment, update)
+            .await
+            .context("Failed to update api-key-client")
+    }
+
     #[instrument(skip(self, json_realm_config), err)]
     pub async fn upsert_realm(
         self,
@@ -772,6 +893,7 @@ impl KeycloakAdminClient {
                 }
             }
         }
+        harden_realm_clients(&mut clients);
         realm.clients = Some(clients);
 
         // set tenant id attribute on all users
@@ -797,16 +919,20 @@ impl KeycloakAdminClient {
         );
 
         match realm_get_result {
-            Ok(_) => self
-                .client
-                .realm_put(&board_name, realm)
-                .await
-                .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
-            Err(_) => self
+            Ok(_) => {
+                self.restrict_existing_api_key_client(board_name).await?;
+                realm.clients = None;
+                self.client
+                    .realm_put(board_name, realm)
+                    .await
+                    .map_err(|err| anyhow!("Keycloak error: {:?}", err))
+            }
+            Err(KeycloakError::HttpFailure { status: 404, .. }) => self
                 .client
                 .post(realm)
                 .await
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
+            Err(error) => Err(error.into()),
         }
     }
 }
@@ -814,9 +940,16 @@ impl KeycloakAdminClient {
 #[cfg(test)]
 mod tests {
     use super::{
-        include_results_portal_in_client_condition, kiosk_voting_portal_url,
-        results_portal_redirect_uris, voting_portal_redirect_uris,
+        harden_realm_clients, include_results_portal_in_client_condition,
+        kiosk_voting_portal_url, results_portal_redirect_uris,
+        voting_portal_redirect_uris,
     };
+    use crate::serialization::deserialize_with_path::deserialize_str;
+    use keycloak::types::{ClientRepresentation, RealmRepresentation};
+
+    const TENANT_REALM_TEMPLATE: &str = include_str!(
+        "../../../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5.json"
+    );
 
     #[test]
     fn voting_portal_redirect_uris_exclude_the_results_portal() {
@@ -868,5 +1001,70 @@ mod tests {
             ),
             "voting-portal,results-portal"
         );
+    }
+
+    /// Realm templates stored before the client was restricted still turn the
+    /// code flow on and replace the browser flow.
+    #[test]
+    fn api_key_client_restricts_browser_grants_and_preserves_api_access() {
+        let overrides = |bindings: &[(&str, &str)]| {
+            Some(
+                bindings
+                    .iter()
+                    .map(|(name, flow)| (name.to_string(), flow.to_string()))
+                    .collect(),
+            )
+        };
+        let stored = ClientRepresentation {
+            client_id: Some("api-key-client".to_string()),
+            enabled: Some(true),
+            public_client: Some(false),
+            secret: Some("kept".to_string()),
+            standard_flow_enabled: Some(true),
+            implicit_flow_enabled: Some(true),
+            service_accounts_enabled: Some(true),
+            direct_access_grants_enabled: Some(true),
+            authentication_flow_binding_overrides: overrides(&[
+                ("browser", "flow-id"),
+                ("direct_grant", "flow-id"),
+            ]),
+            ..Default::default()
+        };
+        let mut clients = vec![stored.clone()];
+        harden_realm_clients(&mut clients);
+        assert_eq!(
+            clients,
+            vec![ClientRepresentation {
+                standard_flow_enabled: Some(false),
+                implicit_flow_enabled: Some(false),
+                authentication_flow_binding_overrides: overrides(&[(
+                    "direct_grant",
+                    "flow-id"
+                )]),
+                ..stored
+            }]
+        );
+    }
+
+    #[test]
+    fn development_tenant_template_restricts_the_api_key_client() {
+        let realm: RealmRepresentation =
+            deserialize_str(TENANT_REALM_TEMPLATE).expect("tenant template");
+        let clients = realm.clients.unwrap_or_default();
+        let client = clients
+            .iter()
+            .find(|client| {
+                client.client_id.as_deref() == Some("api-key-client")
+            })
+            .expect("api-key-client");
+        let overrides = client
+            .authentication_flow_binding_overrides
+            .clone()
+            .unwrap_or_default();
+
+        assert_eq!(client.standard_flow_enabled, Some(false));
+        assert_eq!(client.direct_access_grants_enabled, Some(true));
+        assert!(!overrides.contains_key("browser"));
+        assert!(overrides.contains_key("direct_grant"));
     }
 }
