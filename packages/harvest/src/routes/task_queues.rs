@@ -465,4 +465,14 @@ mod tests {
         assert_eq!(status(check_query(&long)), Status::BadRequest);
         assert!(check_query(&"é".repeat(QUERY_MAX_CHARACTERS)).is_ok());
     }
+
+    #[test]
+    fn a_bad_queue_name_or_range_is_the_callers_mistake() {
+        for error in [
+            InspectError::InvalidQueueName("bad name".to_string()),
+            InspectError::InvalidRange("bad range"),
+        ] {
+            assert_eq!(inspect_error(error).0, Status::BadRequest);
+        }
+    }
 }
