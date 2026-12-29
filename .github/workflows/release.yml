@@ -75,8 +75,10 @@ jobs:
             echo "Error: version cannot be set when creating a release branch"
             exit 1
           fi
-          if ! [[ "$version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "Error: version must look like 10.0.1 or 10.0.1-rc.3, got '$REQUESTED_VERSION'"
+          # X.Y.Z-meta<ticket>.<n>: a test pre-release from a PR branch; squash merges
+          # keep its tag off the release branch, so it never feeds the rc numbering.
+          if ! [[ "$version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+(-rc\.[0-9]+|-meta[0-9]+\.[0-9]+)?$ ]]; then
+            echo "Error: version must look like 10.0.1, 10.0.1-rc.3 or 10.0.1-meta12345.1, got '$REQUESTED_VERSION'"
             exit 1
           fi
           versionMajorMinor="${BASH_REMATCH[1]}"
@@ -84,7 +86,7 @@ jobs:
             echo "Error: version $version does not belong to branch ${{ github.ref_name }}"
             exit 1
           fi
-          if [ "${{ github.event.inputs.preRelease }}" = "true" ] && [[ "$version" != *-rc.* ]]; then
+          if [ "${{ github.event.inputs.preRelease }}" = "true" ] && [[ "$version" != *-* ]]; then
             echo "Error: preRelease is true but version $version is not a pre-release (e.g. $version-rc.0)"
             exit 1
           fi
