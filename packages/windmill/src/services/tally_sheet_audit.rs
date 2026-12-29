@@ -83,8 +83,11 @@ pub fn counted_sheets_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequent_core::ballot::Contest;
+    use sequent_core::types::hasura::core::Area;
     use sequent_core::types::tally_sheets::TallySheetStatus;
     use uuid::Uuid;
+    use velvet::fixtures::ballot_styles::get_ballot_style_1;
 
     #[test]
     fn the_entry_names_the_admin_and_each_sheet_by_its_counts() {
@@ -133,5 +136,69 @@ mod tests {
             logged["content_sha256"],
             hash_area_contest_results(sheet.content.as_ref().unwrap()).unwrap()
         );
+    }
+
+    /// The tally writes no sheet of an acclaimed contest, so the entry must not
+    /// name one as counted.
+    #[test]
+    fn an_acclaimed_contest_counts_no_tally_sheet() {
+        let tenant_id = Uuid::new_v4();
+        let election_event_id = Uuid::new_v4();
+        let area_id = Uuid::new_v4();
+        let ballot_style =
+            get_ballot_style_1(&tenant_id, &election_event_id, &Uuid::new_v4(), &area_id);
+        let contest = ballot_style.contests[0].clone();
+        let area = Area {
+            id: area_id.to_string(),
+            tenant_id: tenant_id.to_string(),
+            election_event_id: election_event_id.to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            name: None,
+            description: None,
+            r#type: None,
+            parent_id: None,
+            presentation: None,
+        };
+        let sheets = [TallySheet {
+            id: "sheet".to_string(),
+            tenant_id: area.tenant_id.clone(),
+            election_event_id: area.election_event_id.clone(),
+            election_id: contest.election_id.clone(),
+            contest_id: contest.id.clone(),
+            area_id: area.id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content: None,
+            channel: None,
+            deleted_at: None,
+            created_by_user_id: "creator".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        }];
+        let tallied = |is_acclaimed| {
+            [AreaContestDataType {
+                plaintexts: vec![],
+                contest: Contest {
+                    is_acclaimed: Some(is_acclaimed),
+                    ..contest.clone()
+                },
+                ballot_style: ballot_style.clone(),
+                eligible_voters: 0,
+                area: area.clone(),
+                auditable_votes: 0,
+                votes_by_channel: None,
+            }]
+        };
+
+        assert_eq!(counted_tally_sheets(&sheets, &tallied(false)).len(), 1);
+        assert!(counted_tally_sheets(&sheets, &tallied(true)).is_empty());
     }
 }
