@@ -26,9 +26,9 @@ use crate::services::datafix::reconciliation::types::{
 use crate::services::datafix::utils::set_datafix_reconciliation_state;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::{
-    record_log_events, voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource,
-    VoterChanges,
+    voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
 };
+use crate::services::electoral_log_outbox::record_log_event;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
@@ -642,7 +642,7 @@ async fn record_voter_edit_entry(
         VoterChangeSource::Reconciliation,
         &changes,
     )?;
-    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
+    record_log_event(&body.tenant_id, &body.election_event_id, event).await
 }
 
 #[allow(clippy::too_many_arguments)]
