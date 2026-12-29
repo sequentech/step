@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5121/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5121/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.7d971ec2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.14e02412.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5121/assets/js/main.6dcb4346.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -165,8 +165,10 @@ that then failed would stay as a false record.</li>
 transaction to share such as a refused vote: store the entry right after
 the change succeeds, in a transaction of its own (<code>record_log_event</code>).</li>
 <li class=""><strong>Nobody waits for the electoral log.</strong> The outbox publishes in the
-background and keeps entries while RabbitMQ or immudb is down: see
-<a href="#cast-vote-events" class="">Cast vote events</a>.</li>
+background and keeps entries while RabbitMQ is down; while immudb is down,
+they wait in RabbitMQ&#x27;s event queue. See
+<a href="#cast-vote-events" class="">Cast vote events</a> and
+<a href="#electoral-log-queue" class="">Electoral log queue</a>.</li>
 <li class=""><strong>A failed entry doesn&#x27;t leave the change half-done.</strong> If the entry can&#x27;t
 be stored after the change, run the steps the change still owes, then fail
 the request or task saying the change was made without its entry. Bulk
@@ -186,7 +188,9 @@ signed by an admin, are still written directly with <code>ElectoralLog::post</co
 which retries a few times and loses the entry if every retry fails. Until
 they can use the outbox, post them after the change succeeds and handle a
 failure as in rule 5. Don&#x27;t add other ways to write an entry, such as
-publishing <code>enqueue_electoral_log_event</code> and waiting for RabbitMQ.</p>
+publishing <code>enqueue_electoral_log_event</code> and waiting for RabbitMQ. Datafix API
+request entries (<code>post_external_api_request</code>) still do that until meta#16184
+moves them.</p>
 <p>A change has one entry, written after it. Whether some changes made outside
 the database should also get an &quot;about to&quot; entry before them, which would
 close the gap left when the process stops between the change and its entry,
