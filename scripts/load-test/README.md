@@ -19,7 +19,7 @@ The steps run on up to three machines. One machine can play all roles; otherwise
 
 | Machine | Needs | Runs |
 | --- | --- | --- |
-| Load | This repo, Python 3.8+, the devcontainer (it encrypts the ballots) | `smoke` `prepare` `seed` `warm` `vote` `report` `compare` |
+| Load | This repo, Python 3.8+, the devcontainer (it encrypts the ballots) | `smoke` `prepare` `seed` `vote` `report` `compare`, optional `warm` |
 | Cluster | `kubectl` logged in to the cluster | `check` `record` |
 | AWS | `aws` CLI logged in | `rds` |
 
@@ -54,28 +54,31 @@ export LOADTEST_ENV=environments/<name>.env
 | --- | --- | --- | --- | --- |
 | 1 | Load | `./run.sh smoke <run>` | 30 voters log in and vote | It says the smoke test passed |
 | 2 | Load | `./run.sh prepare <run>` | One login per area to read its ballot, then encrypts the ballots of every step | `ballot set ready` |
-| 3 | Cluster | `./run.sh check` | Checks pods, images, memory kills, log queue, disks | `ready`, or you understand every `WARN` |
-| 4 | Cluster | `./run.sh record <run>` | Records the cluster. Leave it running | It prints its first line of numbers |
-| 5 | Load | `./run.sh seed <run>` | Logs in the 40% returning voters; Keycloak scales up | It ends without failures |
-| 6 | Load | `./run.sh warm <run>` | Repeats status queries for 4 minutes; Hasura and harvest scale up. Casts no votes | It ends |
-| 7 | Load | `./run.sh vote <run>` | The voting steps, 400 to 1,600 voters in flight | All steps are done |
-| 8 | Cluster | Ctrl-C in `record` | Exports the Prometheus data | **The electoral log queue is back to 0** (`./run.sh check`) |
-| 9 | AWS | `./run.sh rds <run> <from> <to>` | Exports the database metrics. Wait 15 minutes after the last step | It lists every metric |
-| 10 | Load | `./run.sh report <run>` | Writes `report.md` and `summary.json` | |
-| 11 | Load | `./run.sh compare <old run> <run>` | Shows what changed | |
+| 3 | Load | `./run.sh seed <run>` | Logs in the 40% returning voters, 100 at a time | It ends without failures |
+| 4 | Cluster | `./run.sh check` | Checks pods, images, memory kills, log queue, disks | `ready`, or you understand every `WARN` |
+| 5 | Cluster | `./run.sh record <run>` | Records the cluster. Leave it running | It prints its first line of numbers |
+| 6 | Load | `./run.sh vote <run>` | The voting steps, 400 to 1,600 voters in flight | All steps are done |
+| 7 | Cluster | Ctrl-C in `record` | Exports the Prometheus data | **The electoral log queue is back to 0** (`./run.sh check`) |
+| 8 | AWS | `./run.sh rds <run> <from> <to>` | Exports the database metrics. Wait 15 minutes after the last step | It lists every metric |
+| 9 | Load | `./run.sh report <run>` | Writes `report.md` and `summary.json` | |
+| 10 | Load | `./run.sh compare <old run> <run>` | Shows what changed | |
 
-- **Run 5, 6 and 7 right after each other.** The pods scale back down within minutes, and a first step that starts with cold pods reads far too low.
-- **Run 2 again for the same event** with `--from <old run>`. It copies the areas' ballots and needs only one login per election. It refuses if the event was published again in between.
-- **After step 7 stops early:** find the cause first. `./run.sh vote <run> 3` then continues from the third step.
-- **Before step 10,** copy the files that steps 8 and 9 wrote on other machines into `data/<event>/k8s-metrics/` on the load machine. The report finds the right ones by their time.
+- **Vote within a few minutes of step 3.** The pods scale back down after that. The first voting step usually still runs while pods are being added, so its number reads low; the report says so.
+- **For another run on the same event,** do step 2 with `--from <old run>`. It copies the areas' ballots and needs only one login per election. It refuses if the event was published again in between.
+- **If step 6 stops early,** find the cause first. `./run.sh vote <run> 3` then continues from the third step.
+- **Before step 9,** copy the files that steps 7 and 8 wrote on other machines into `data/<event>/k8s-metrics/` on the load machine. The report finds the right ones by their time.
 - **To finish,** post `report.md` in the ticket and attach `summary.json`. `report.py compare` accepts that file too, so the run stays comparable after its data is deleted.
 
 `run.sh` prints each command before running it, and asks you to type the target's host name before it sends anything to a deployed environment.
 
+### Optional: warm-up
+
+`./run.sh warm <run>`, just before `vote`, repeats status queries for 4 minutes so that Hasura and harvest scale up first. It casts no votes, and needs the run's smoke test. It is not part of the standard run: the first voting step then reads higher, so compare it only with runs that were also warmed up.
+
 ## Rules that keep runs comparable
 
 - **Change one thing between two runs.** `compare` lists what differs, but it can't tell you which of two changes helped.
-- **Leave the constants at the top of `run.sh` alone.** They define the ramp, the share of returning voters and the warm-up. If one has to change, commit it separately and measure a new baseline.
+- **Leave the constants at the top of `run.sh` alone.** They define the ramp and the returning voters. If one has to change, commit it separately and measure a new baseline.
 - **Keep `LOADTEST_STEPS` and `LOADTEST_BATCH_SIZE` the same** between runs you want to compare.
 - **Set `LOADTEST_BATCH_SIZE` to at least the number of areas.** With fewer, the last areas get no votes, the database keeps the rest in memory, and the result looks better than it is.
 - **Never run two load tests at once,** and avoid the times of the backups that `check` lists.

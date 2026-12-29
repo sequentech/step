@@ -186,7 +186,7 @@ sys.exit(1 if "-c 800" in " ".join(sys.argv) else 0)
         cluster = "-n my-apps --context my-cluster"
         expected = {
             ("seed", "r1"): "loadtest.py run-login saml --ballots my-event/ballots/r1 --batches all --fraction 0.4 "
-                            f"-c 400 --ramp 30 --max-failed 50 {confirm}",
+                            f"-c 100 --ramp 30 --max-failed 50 {confirm}",
             ("warm", "r1"): "loadtest.py warm saml --ballots my-event/ballots/r1-smoke --batches 0 -c 30 --seconds 240 "
                             + confirm,
             ("check",): f"k8smon.py preflight {cluster}",

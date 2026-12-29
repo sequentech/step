@@ -11,9 +11,9 @@ set -euo pipefail
 # incomparable with the earlier ones: do it here, in a commit of its own.
 RAMP=30               # seconds over which a step's voters start
 RETURNING=0.4         # share of voters that logged in before, created by `seed`
-SEED_CONCURRENCY=400  # high enough to scale Keycloak up before the first voting step
+SEED_CONCURRENCY=100  # returning voters in flight while `seed` logs them in
 SMOKE_VOTERS=30
-WARM_SECONDS=240      # keeps Hasura and harvest busy until they have scaled up
+WARM_SECONDS=240      # optional `warm` only
 MAX_FAILED=50         # `vote` stops after a step with more failures than this
 
 usage() {
@@ -25,18 +25,20 @@ usage: LOADTEST_ENV=environments/<name>.env ./run.sh <step> <run> [...]
   load machine
     smoke   <run>                   30 voters log in and vote: does everything work?
     prepare <run> [--from <old>]    encrypt the ballots (--from: reuse the areas of an earlier run)
+    seed    <run>                   log in the returning voters
   cluster machine
     check                           is the cluster ready?
     record  <run>                   record the cluster until Ctrl-C; keep it running
   load machine
-    seed    <run>                   log in the returning voters; also scales Keycloak up
-    warm    <run>                   status queries only; scales Hasura and harvest up
     vote    <run> [<first step>]    the voting steps, one after the other
   AWS machine
     rds     <run> <from> <to>       export the database metrics (UTC, e.g. 2026-01-31T17:00Z)
   load machine
     report  <run> [--timeline]      results of the run
     compare <old run> <new run>     what changed between two runs
+
+Optional, not part of the standard run:
+    warm    <run>                   status queries only; scales Hasura and harvest up before vote
 TEXT
 }
 
