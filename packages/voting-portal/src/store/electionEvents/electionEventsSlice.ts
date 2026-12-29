@@ -60,8 +60,12 @@ export const electionEventSlice = createSlice({
             state: ElectionEventState,
             action: PayloadAction<IElectionEvent>
         ): ElectionEventState => {
-            if (!state[action.payload.id]) {
+            const stored = state[action.payload.id]
+            if (!stored) {
                 state[action.payload.id] = action.payload
+            } else if (!stored.presentation) {
+                // The record of a voter without published ballots may come first.
+                stored.presentation = action.payload.presentation
             }
             return state
         },
