@@ -37,7 +37,7 @@ state (its version, a run id, the start time and the hash of each file it will
 write) with a conditional write (`If-Match`, or `If-None-Match` for the first one).
 Only the lease holder changes objects, and it writes the final state, without
 `pending`, last. A run that loses the race reads the state again and succeeds if it
-already holds this version, else exits non-zero. A run that finds a lease younger
+already holds this version, else exits non-zero, naming the run that holds the lease. A run that finds a lease younger
 than 10 minutes exits non-zero, so its init container is retried. An older lease is
 from a run that died: the next run takes it over, and its listed files count as
 written by the sync, so going back to an older image after a failed upgrade restores
@@ -45,7 +45,8 @@ them. All of this needs conditional writes: on a backend without them the sync
 warns and writes the state unconditionally, and runs must not overlap.
 
 With the same version, manifest and targets already applied and no lease, the sync
-only checks `certs.json` and exits. Going back to an older image follows the same
+checks `certs.json`, lists the two targets once and exits. If a file of the state is
+no longer there (deleted by hand), it runs as above and uploads it again, `managed`. Going back to an older image follows the same
 rules. `certs.json` is created with `If-None-Match` and never tracked: Keycloak
 publishes the real keys there.
 
