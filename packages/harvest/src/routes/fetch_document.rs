@@ -13,7 +13,10 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::postgres::document::get_document;
-use windmill::services::{database::get_hasura_pool, documents};
+use windmill::services::{
+    database::get_hasura_pool, documents,
+    uploaded_document::ensure_downloadable,
+};
 
 #[derive(Deserialize, Debug)]
 pub struct GetDocumentUrlBody {
@@ -72,6 +75,8 @@ pub async fn fetch_document(
         )
     })?
     .ok_or_else(|| (Status::NotFound, "Document not found".to_string()))?;
+    ensure_downloadable(&document)
+        .map_err(|error| (Status::Conflict, error.to_string()))?;
     let requires_secret_read = document
         .annotations
         .map(serde_json::from_value::<DocumentAnnotations>)

@@ -69,6 +69,8 @@ pub mod tasks_semaphore;
 pub mod temp_path;
 pub mod to_result;
 pub mod transmission;
+pub mod upload_check;
+pub mod uploaded_document;
 pub mod users;
 pub mod vault;
 pub mod voter_secret_attributes;

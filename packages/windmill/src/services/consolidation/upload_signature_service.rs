@@ -33,7 +33,9 @@ use crate::{
     },
     services::{
         database::get_hasura_pool,
-        documents::{get_document_as_temp_file, upload_and_return_document},
+        documents::{
+            get_document_as_temp_file, get_signing_key_as_temp_file, upload_and_return_document,
+        },
     },
     types::miru_plugin::{
         MiruCcsServer, MiruServerDocument, MiruTallySessionData, MiruTransmissionPackageData,
@@ -364,7 +366,7 @@ pub async fn upload_transmission_package_signature_service(
     .await?
     .ok_or_else(|| anyhow!("Can't find document {}", document_id))?;
     let mut private_key_temp_file =
-        get_document_as_temp_file(tenant_id, &private_key_document).await?;
+        get_signing_key_as_temp_file(tenant_id, &private_key_document).await?;
 
     // download er file
     let document = get_document(

@@ -562,7 +562,12 @@ type Mutation {
         is_public: Boolean!
         is_local: Boolean
         election_event_id: String
+        purpose: UploadPurpose
     ): GetUploadUrlOutput
+}
+
+type Mutation {
+    check_uploaded_document(document_id: String!): CheckUploadedDocumentOutput
 }
 
 type Mutation {
@@ -1449,6 +1454,35 @@ type KeycloakRole {
 type GetUploadUrlOutput {
     url: String!
     document_id: String!
+}
+
+enum UploadPurpose {
+    GENERAL
+    IMPORT
+    IMAGE
+    SUPPORT_MATERIAL
+    SIGNING_KEY
+}
+
+enum UploadCheckStatus {
+    ACCEPTED
+    REFUSED
+    CHECKING
+    UNAVAILABLE
+    NOT_UPLOADED
+}
+
+enum UploadRefusal {
+    PROGRAM
+    WRONG_TYPE
+    MALWARE
+    TOO_LARGE
+    TOO_LARGE_TO_SCAN
+}
+
+type CheckUploadedDocumentOutput {
+    status: UploadCheckStatus!
+    refusal: UploadRefusal
 }
 
 type DeleteUserOutput {

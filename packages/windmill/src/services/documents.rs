@@ -4,12 +4,15 @@
 
 use crate::postgres::document::{insert_document, insert_document_with_annotations};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
+use crate::services::uploaded_document::{document_upload, ensure_checked, ensure_downloadable};
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use deadpool_postgres::Transaction;
 use deadpool_postgres::{Client as DbClient, Transaction as _};
 
 use sequent_core::services::connection;
-use sequent_core::types::hasura::core::{Document, DocumentAnnotations};
+use sequent_core::types::hasura::core::{
+    Document, DocumentAnnotations, DocumentUpload, UploadPurpose, UploadStatus,
+};
 use tempfile::NamedTempFile;
 use tracing::{info, instrument};
 
@@ -178,6 +181,9 @@ pub async fn upload_and_return_public_event_document(
     Ok(document)
 }
 
+/// Registers an upload and returns the URL to send the file to. The file goes
+/// to a pending key of the private bucket, whatever it is for, and
+/// `check_uploaded_document` moves it to its final key.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_upload_url(
     hasura_transaction: &Transaction<'_>,
@@ -188,30 +194,30 @@ pub async fn get_upload_url(
     is_public: bool,
     is_local: Option<bool>,
     election_event_id: Option<String>,
+    purpose: UploadPurpose,
 ) -> Result<(Document, String)> {
-    let document = insert_document(
+    let document = insert_document_with_annotations(
         &hasura_transaction,
         &tenant_id,
-        election_event_id.clone(),
+        election_event_id,
         &name,
         &media_type,
         size.try_into()?,
         is_public,
         None,
+        Some(&DocumentAnnotations::uploaded(DocumentUpload::pending(
+            purpose,
+        ))),
     )
     .await
     .map_err(|err| format!("Error inserting document: {:?}", err))?;
 
-    let path = match is_public {
-        true => s3::get_public_document_key(&tenant_id, &document.id, &name),
-        false => s3::get_document_key(
-            &tenant_id.to_string(),
-            election_event_id.clone().as_deref(),
-            &document.id,
-            &name.to_string(),
-        ),
-    };
-    let url = s3::get_upload_url(path.to_string(), is_public, is_local.unwrap_or(false)).await?;
+    let url = s3::get_upload_url(
+        s3::get_pending_upload_key(tenant_id, &document.id),
+        /* is_public */ false,
+        is_local.unwrap_or(false),
+    )
+    .await?;
 
     Ok((document, url))
 }
@@ -235,6 +241,7 @@ pub async fn get_document_url(
         info!("document is None");
         return Ok(None);
     };
+    ensure_downloadable(&document)?;
 
     let document_s3_key = if document.is_public.unwrap_or(false) {
         s3::get_public_document_key(
@@ -262,11 +269,20 @@ pub async fn get_document_url(
     Ok(Some(url))
 }
 
+/// Reads a document of the platform or one uploaded by a user, which is checked
+/// first if it was not yet, as by API clients that do not ask for the check.
 #[instrument(err)]
 pub async fn get_document_as_temp_file(
     tenant_id: &str,
     document: &Document,
 ) -> anyhow::Result<NamedTempFile> {
+    if let Some(upload) = document_upload(document)? {
+        if upload.purpose == UploadPurpose::SigningKey {
+            return Err(anyhow!("A signing key is not readable as a document"));
+        }
+        ensure_checked(tenant_id, &document.id, None).await?;
+    }
+
     let s3_bucket = match document.is_public {
         Some(true) => s3::get_public_bucket()?,
         _ => s3::get_private_bucket()?,
@@ -294,4 +310,31 @@ pub async fn get_document_as_temp_file(
 
     // Return the temporary file and the separator as a tuple
     Ok(file)
+}
+
+/// Reads a private key uploaded for one signature. Whatever its upload says it
+/// is for, it is never sent to the malware scanner.
+#[instrument(err, skip(document))]
+pub async fn get_signing_key_as_temp_file(
+    tenant_id: &str,
+    document: &Document,
+) -> anyhow::Result<NamedTempFile> {
+    let key = match document_upload(document)? {
+        Some(upload)
+            if upload.status == UploadStatus::Accepted
+                && upload.purpose != UploadPurpose::SigningKey =>
+        {
+            return get_document_as_temp_file(tenant_id, document).await;
+        }
+        Some(_) => {
+            ensure_checked(tenant_id, &document.id, Some(UploadPurpose::SigningKey)).await?;
+            s3::get_signing_key_key(
+                tenant_id,
+                document.election_event_id.as_deref(),
+                &document.id,
+            )
+        }
+        None => return get_document_as_temp_file(tenant_id, document).await,
+    };
+    s3::get_object_into_temp_file(&s3::get_private_bucket()?, &key, "signing-key-", ".tmp").await
 }
