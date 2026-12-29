@@ -43,6 +43,8 @@ them yet is tracked in [sequentech/meta#16184](https://github.com/sequentech/met
 | An entry the administrator must sign (a certificate-authority import or deletion) | `electoral_log_outbox::write_outbox_entry` in the action's transaction, under `lock_scope` | [Task queues](../03-development-environment/task-queues-pgmq.md), "Electoral-log entries waiting for their signer" |
 | A best-effort record made while the log's signer is unavailable (a refused ballot, a ballot-publication failure) | `PendingStatement::queue` | `services/electoral_log_pending.rs` |
 | An accepted ballot | The ballot box's sequencer | [Ballot box](03-electoral-log-ballot-box.md) |
+| A change a person makes through Hasura | The `audit_change` trigger, in the change's transaction; a new table that people can write needs it | [Tenant log](04-electoral-log-tenant-log.md), sections 5 and 5.2 |
+| A step of signing a protected action | `signing::log::stage` in the step's transaction; `kick_signing_log_outbox()` after the commit | [Design](01-electoral-log-design.md), section 6.1 |
 
 The audit-log outbox posts each log's entries in order, retries a failed one with a backoff of up to
 10 minutes for as long as it takes, and alerts from the fifth failed attempt
@@ -56,6 +58,10 @@ publishing an election, key ceremonies, tally steps, password changes and others
 meta#16184 moves them to an outbox. Don't add new direct posts: write new entries through one of the
 ways above. The `electoral_log_append_coverage` test catches a new append path, but not a new direct
 post made through the existing helpers (`post_built*`).
+
+Queueing an entry with `enqueue_electoral_log_event`, as a refused ballot does while the signer is
+up, is older code too: publishing waits for the task queue, and the entry is lost if it fails
+([Design](01-electoral-log-design.md), section 6.1). Don't add new producers.
 
 ## Open decision: two entries per change
 
