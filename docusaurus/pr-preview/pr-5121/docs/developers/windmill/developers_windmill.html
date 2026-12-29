@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5121/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5121/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.11f01b35.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.b3d3d043.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5121/assets/js/main.6dcb4346.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -152,14 +152,14 @@ must be read with the Handlebars <code>lookup</code> helper; <code>attributes</c
 complete attribute map.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="writing-an-electoral-log-entry">Writing an electoral-log entry<a href="#writing-an-electoral-log-entry" class="hash-link" aria-label="Direct link to Writing an electoral-log entry" title="Direct link to Writing an electoral-log entry" translate="no">​</a></h2>
 <p>The electoral log can&#x27;t be edited or erased, so every entry follows the same
-rules. Some older code does not follow them: don&#x27;t copy it.</p>
+rules.</p>
 <ol>
 <li class=""><strong>Only after the change succeeds</strong>, never before: an entry for a change
 that then failed would stay as a false record.</li>
 <li class=""><strong>A change in our database:</strong> store the entry in
 <code>sequent_backend.electoral_log_outbox</code> in the change&#x27;s own transaction
-(<code>store_log_event</code>), and dispatch it once that commits
-(<code>dispatch_log_event</code>). Both are saved or neither is.</li>
+(<code>store_event</code>), and dispatch it once that commits
+(<code>dispatch_log_events</code>). Both are saved or neither is.</li>
 <li class=""><strong>A change elsewhere</strong> (Keycloak, VoterView, S3), or something with no
 transaction to share such as a refused vote: store the entry right after
 the change succeeds, in a transaction of its own (<code>record_log_event</code>).</li>
@@ -172,23 +172,34 @@ they wait in RabbitMQ&#x27;s event queue. See
 be stored after the change, run the steps the change still owes, then fail
 the request or task saying the change was made without its entry. Bulk
 tasks list it with their other failures and go on.
-A refused vote is the exception: if its entry can&#x27;t be stored, that is
-logged and the voter still gets the refusal.</li>
+A refused vote and a Datafix request are the exceptions: if the entry can&#x27;t
+be stored, that is logged, and the voter still gets the refusal and Datafix
+its answer.</li>
 <li class=""><strong>Exception: secrets.</strong> Showing or writing a secret attribute is logged
 before it happens, and refused if the entry fails.</li>
 </ol>
-<p>The outbox takes entries already signed with the election event&#x27;s system key,
-of the kinds the dispatcher accepts from internal producers: cast votes,
-refused votes, voter public keys and external API requests (see
-<a href="#electoral-log-queue" class="">Electoral log queue</a>). It also takes events that the
-dispatcher builds and signs itself, such as the one naming the ballots
-discarded when a Datafix voter is disabled. Other entries, such as those
-signed by an admin, are still written directly with <code>ElectoralLog::post</code>,
-which retries a few times and loses the entry if every retry fails. Post them
-after the change succeeds and handle a failure as in rule 5. Don&#x27;t add other ways to write an entry, such as
-publishing <code>enqueue_electoral_log_event</code> and waiting for RabbitMQ. Datafix API
-request entries (<code>post_external_api_request</code>) are older code that still does
-that.</p>
+<p>The <code>*_event</code> methods of <code>ElectoralLog</code> sign an entry and return the event to
+store. <code>ElectoralLog::new</code> signs with the election event&#x27;s system key, and
+<code>ElectoralLog::for_admin_user</code> with the admin&#x27;s own key, which it generates the
+first time, in the transaction it is given. Commit that key with the entry: the
+dispatcher refuses an entry whose admin has no key. For some entries, such as
+the edit of a voter, the event carries only the details, and the dispatcher
+builds the entry and signs it with the system key.</p>
+<p>A caller that already holds a database connection stores the entry through it.
+The pool has no wait limit, so requests that each hold one connection while they
+wait for another can block each other for good.</p>
+<p>Three kinds of entry are written straight to the board instead, and their
+writer waits for them:</p>
+<ul>
+<li class="">secret attributes, as rule 6 asks;</li>
+<li class="">the import and deletion of certificate authorities, after their commit. If
+the entry fails, that is logged and the change stays;</li>
+<li class="">the entries of an exported log, when its election event is imported. They are
+already signed.</li>
+</ul>
+<p>The <code>electoral_log_append_coverage</code> test lists these writes and fails on any
+other. Don&#x27;t publish <code>enqueue_electoral_log_event</code> yourself either: an event
+that was not stored first is lost while RabbitMQ is down.</p>
 <p>A change has one entry, written after it. If the process stops between a
 change made outside the database and its entry, the change is left without
 one. Don&#x27;t add an &quot;about to&quot; entry before a change to cover this.</p>
@@ -230,15 +241,30 @@ receipt is one entry, and immudb accepts at most 1,024 per transaction.</p>
 deliveries read, acknowledged, dead-lettered and retained, its duration and
 its rate.</p>
 <p>Windmill queues its own entries (&quot;internal&quot; events) already signed. One is
-stored only if both of its signatures verify, the system one with the election
-event&#x27;s protocol-manager key, it was sent by that key, its statement belongs to
-the election event the queue entry names, and its <code>user_id</code> matches the voter
-pseudonym in the statement. Its <code>election_id</code> and <code>ballot_id</code> are taken from the
-statement.</p>
+stored only if:</p>
+<ul>
+<li class="">both of its signatures verify, the system one with the election event&#x27;s
+protocol-manager key;</li>
+<li class="">its sender is that same key or, when the event names an admin as its signer
+(<code>admin_signer</code>), the key the vault holds for that admin;</li>
+<li class="">its statement belongs to the election event the queue entry names;</li>
+<li class="">its kind is one that its sender may sign. An admin signs what admins do:
+publishing ballots or results, key and tally ceremonies, tie decisions, the
+phone blacklist, messages to voters and changes to voters. The system signs
+votes, API requests and what a task does by itself. Either may open, pause or
+close voting;</li>
+<li class="">its <code>user_id</code> is the one its statement or its signer says, where the
+statement or the signer says one.</li>
+</ul>
+<p>Its <code>election_id</code> and <code>ballot_id</code> are taken from the statement.</p>
 <p>Known limit: the signatures cover the statement only, so an internal entry&#x27;s
-<code>username</code> and <code>area_id</code> are stored as queued, unverified. Its <code>user_id</code> is
-checked against the signed pseudonym, so a changed username or area shows up
-against the voter&#x27;s account.</p>
+<code>username</code> and <code>area_id</code> are stored as queued, unverified. So is the <code>user_id</code>
+of a message to a voter, and of the entries the system signs for a tally, a
+reconciliation or a failed publication.</p>
+<p>An admin&#x27;s public key is announced in each election event&#x27;s log ahead of their
+first entry there, in an <code>AdminPublicKey</code> entry signed by the system. The
+dispatcher writes it, with a delivery ID made from the tenant, the admin and the
+key, so each log has it once.</p>
 <p>An event that can never be written is copied to the durable
 <code>&lt;ENV_SLUG&gt;_electoral_log_dead_letter_queue</code> and removed from the event queue.
 This covers messages that cannot be decoded, internal entries that do not
@@ -273,9 +299,9 @@ commit, Harvest publishes it in the background on one confirmed channel per
 process, and the vote&#x27;s response does not wait for RabbitMQ. Once RabbitMQ
 confirms an event, its row is deleted in a batch with the others confirmed
 around the same time. The outbox row&#x27;s ID is the message&#x27;s correlation ID, so
-an event published twice is written to the board once. Windmill delivers the
-event naming the ballots discarded when a Datafix voter is disabled the same
-way, and reads the same variables.</p>
+an event published twice is written to the board once. Harvest and Windmill
+deliver every other entry of the outbox the same way, and read the same
+variables.</p>
 <p>An event that is not confirmed is left in the outbox. That happens when
 RabbitMQ is down, rejects it or does not confirm it in time, when the process
 already has as many deliveries in flight as allowed, or when it stops before
