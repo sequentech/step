@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Default Templates in Object Storage | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5142/docs/reference/default_templates"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Default Templates in Object Storage | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5142/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5142/docs/reference/default_templates"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5142/docs/reference/default_templates" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5142/docs/reference/default_templates" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Default Templates in Object Storage","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5142/docs/reference/default_templates"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5142/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/pr-preview/pr-5142/assets/js/runtime~main.ddd03b58.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5142/assets/js/runtime~main.840d643c.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5142/assets/js/main.4c7b2d71.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -31,7 +31,8 @@ of the pod or container.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="what-the-sync-changes">What the sync changes<a href="#what-the-sync-changes" class="hash-link" aria-label="Direct link to What the sync changes" title="Direct link to What the sync changes" translate="no">​</a></h2>
 <p>The sync records what it wrote in <code>defaults/.state.json</code> in the private bucket and:</p>
 <ul>
-<li class="">uploads missing files and replaces the ones it wrote before, if nobody changed them;</li>
+<li class="">uploads missing files and replaces the ones it wrote before, if nobody changed them;
+a restart on the same version also puts back a file deleted from the bucket;</li>
 <li class="">on its first run, replaces a file only if it matches the file of an earlier release;</li>
 <li class="">keeps any file edited by hand and lists it as <code>customized</code> in its log and in the state;</li>
 <li class="">deletes a file a release removed only if it is still the one it wrote;</li>
