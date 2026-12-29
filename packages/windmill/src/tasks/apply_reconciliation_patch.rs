@@ -453,7 +453,6 @@ async fn run_apply_reconciliation_patch(
             envelope.generated_at,
             envelope.source_sha256.clone(),
             None,
-            None, // Avoid unexpected behavior when artifacts become too large
             Some(body.applied_by_user_id.clone()),
             body.applied_by_username.clone(),
         )
