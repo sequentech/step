@@ -351,7 +351,7 @@ impl TemplateRenderer for TransmissionReport {
             if election_areas.is_empty() && !all_posts {
                 return Err(anyhow!("No areas found for the given election"));
             }
-            let election_dates = get_election_dates(election, scheduled_events.clone())
+            let election_dates = get_election_dates(election, &scheduled_events)
                 .map_err(|e| anyhow!("Error getting election dates {e}"))?;
 
             let mut areas = Vec::with_capacity(election_areas.len());

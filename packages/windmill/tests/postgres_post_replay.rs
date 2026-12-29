@@ -206,7 +206,7 @@ async fn assert_every_post_opens_locally_and_closes_together(
             .iter()
             .find(|election| election.id == election_id.to_string())
             .unwrap();
-        let dates = get_election_dates(election, scheduled.clone()).unwrap();
+        let dates = get_election_dates(election, &scheduled).unwrap();
         let dates = dates.scheduled_event_dates.unwrap();
         let start = &dates[&EventProcessors::START_VOTING_PERIOD.to_string()];
         let end = &dates[&EventProcessors::END_VOTING_PERIOD.to_string()];

@@ -10,3 +10,4 @@ pub mod publication_archive;
 pub mod publication_files;
 pub mod runtime_baseline;
 pub mod slates;
+pub mod style_reader;

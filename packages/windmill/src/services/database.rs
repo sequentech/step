@@ -333,10 +333,10 @@ pub async fn get_hasura_pool() -> Arc<Pool> {
         .clone()
 }
 
-/// A pool for the PostgreSQL server that `HASURA_DB__*` names, for the tests
-/// that need one. It reads no other variable, unlike `PgConfig::from_env`.
+/// The PostgreSQL server that `HASURA_DB__*` names, for the tests that need
+/// one. It reads no other variable, unlike `PgConfig::from_env`.
 #[cfg(test)]
-pub(crate) fn hasura_test_pool() -> Pool {
+fn hasura_test_config() -> deadpool_postgres::Config {
     #[derive(Deserialize)]
     struct HasuraDb {
         hasura_db: deadpool_postgres::Config,
@@ -347,6 +347,57 @@ pub(crate) fn hasura_test_pool() -> Pool {
         .and_then(|config| config.try_deserialize::<HasuraDb>())
         .expect("HASURA_DB__* names a PostgreSQL server")
         .hasura_db
+}
+
+#[cfg(test)]
+pub(crate) fn hasura_test_pool() -> Pool {
+    hasura_test_config()
         .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
         .expect("a database pool")
+}
+
+/// An empty database for one test, on the server that `HASURA_DB__*` names.
+/// The test can create the tables it needs without touching the database that
+/// other tests share. Dropping the value, also when the test fails, drops it.
+#[cfg(test)]
+pub(crate) struct ThrowawayDatabase {
+    pub(crate) name: String,
+    pub(crate) pool: Pool,
+}
+
+#[cfg(test)]
+impl ThrowawayDatabase {
+    pub(crate) async fn create() -> anyhow::Result<Self> {
+        let name = format!("windmill_throwaway_{}", uuid::Uuid::new_v4().simple());
+        hasura_test_pool()
+            .get()
+            .await?
+            .batch_execute(&format!("CREATE DATABASE {name}"))
+            .await?;
+        let mut config = hasura_test_config();
+        config.dbname = Some(name.clone());
+        let pool = config.create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)?;
+        Ok(Self { name, pool })
+    }
+}
+
+#[cfg(test)]
+impl Drop for ThrowawayDatabase {
+    fn drop(&mut self) {
+        let statement = format!("DROP DATABASE {} WITH (FORCE)", self.name);
+        // The test's runtime can't be blocked on from here.
+        let dropped = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    let server = hasura_test_pool().get().await?;
+                    anyhow::Ok(server.batch_execute(&statement).await?)
+                })
+        })
+        .join();
+        if !matches!(dropped, Ok(Ok(()))) {
+            eprintln!("{} was left behind: {dropped:?}", self.name);
+        }
+    }
 }

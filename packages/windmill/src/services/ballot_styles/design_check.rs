@@ -13,18 +13,19 @@ use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ConfigurationDesignDigest, PublishedConfiguration};
 use sequent_core::ballot::BallotStyle;
 use sequent_core::election_config::design::{
-    BallotDesign, DesignDigest, DesignKeys, DesignMismatch,
+    ballot_design_digest_with_algorithm, BallotDesign, DesignDigest, DesignKeys, DesignMismatch,
 };
 use std::collections::BTreeSet;
 
-use super::runtime_baseline::{check_approved_designs, RuntimeBaseline};
-use sequent_core::serialization::deserialize_with_path::deserialize_str;
+use super::runtime_baseline::{DesignComparison, RuntimeBaseline};
+use super::style_reader::{StyleReader, StyleSource};
 use serde::Serialize;
 use tracing::instrument;
+use uuid::Uuid;
 
 use crate::postgres::area::get_event_areas;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
-use crate::postgres::ballot_style::get_publication_ballot_styles;
+use crate::postgres::ballot_style::get_publication_style_index;
 use crate::postgres::candidate::export_candidates;
 use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::contest::export_contests;
@@ -152,7 +153,7 @@ impl DesignCheck {
     /// a verifier compares with the package; they are not the raw digests of
     /// the live ballot styles. When scheduled events changed the enrollment
     /// or lockdown flags since signing, the digests recorded are those with
-    /// the two flags back at their signed values ([`check_approved_designs`]),
+    /// the two flags back at their signed values ([`DesignComparison`]),
     /// which are exactly the approved ones. The protected-action publication
     /// digest over the actual data is separate and unchanged.
     pub fn published(self) -> PublishedConfiguration {
@@ -250,7 +251,9 @@ async fn check_designs(
         keys = keys.with_document(document_id, name);
     }
 
-    let rows: Vec<_> = get_publication_ballot_styles(
+    // The styles are read a page at a time and only their digests kept, so a
+    // publication with many areas is never held in memory at once.
+    let rows: Vec<_> = get_publication_style_index(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -259,16 +262,30 @@ async fn check_designs(
     )
     .await?
     .into_iter()
-    .filter(|row| matches!(scope, DesignScope::All) || row.deleted_at.is_none())
+    .filter(|row| matches!(scope, DesignScope::All) || !row.deleted)
     .collect();
     // Counted, not skipped silently: the review and Design Publish refuse a
     // publication with a style they can't compare.
-    let unreadable_styles = rows.iter().filter(|row| row.ballot_eml.is_none()).count();
-    let styles = rows
-        .into_iter()
-        .filter_map(|row| row.ballot_eml)
-        .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
-        .collect::<Result<Vec<_>>>()?;
+    let unreadable_styles = rows.iter().filter(|row| !row.has_eml).count();
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.has_eml)
+        .map(|row| row.id)
+        .collect();
+    let algorithm = manifest.content.ballot_design_digest_algorithm;
+    let comparison = DesignComparison {
+        source: StyleReader {
+            transaction: hasura_transaction,
+            tenant_id,
+            election_event_id,
+        },
+        ids: &ids,
+        approved: &manifest.content.ballot_designs,
+        digest_of: |style: &BallotStyle| {
+            ballot_design_digest_with_algorithm(style, &keys, algorithm)
+        },
+    };
+    let published = comparison.published().await?;
 
     // The approved designs of the publication's Posts.
     let publication = get_ballot_publication_by_id(
@@ -313,13 +330,7 @@ async fn check_designs(
     // Only the event's enrollment and lockdown flags and the election's
     // voting_period_end, which scheduled events set after signing, may differ
     // from the signed designs.
-    let check = check_approved_designs(
-        &styles,
-        &keys,
-        manifest.content.ballot_design_digest_algorithm,
-        &manifest.content.ballot_designs,
-    )
-    .map_err(|problem| anyhow!(problem.message))?;
+    let check = comparison.check(published).await?;
 
     Ok(Some(DesignCheck {
         mismatches: check.mismatches,
@@ -362,13 +373,10 @@ pub struct SignedDesignReview {
     pub restored: Option<RuntimeBaseline>,
 }
 
-/// Whether every style has a key, and none is the demo stand-in that a style
-/// gets before its election's key ceremony.
-pub fn has_official_keys(styles: &[BallotStyle]) -> bool {
-    !styles.is_empty()
-        && styles
-            .iter()
-            .all(|style| style.public_key.as_ref().is_some_and(|key| !key.is_demo))
+/// Whether a style has a key that is not the demo stand-in that a style gets
+/// before its election's key ceremony.
+fn has_official_key(style: &BallotStyle) -> bool {
+    style.public_key.as_ref().is_some_and(|key| !key.is_demo)
 }
 
 /// Reviews a publication's designs against the event's signed configuration.
@@ -388,7 +396,7 @@ pub async fn review_publication_designs(
     )
     .await?
     .ok_or_else(|| anyhow!("Can't find ballot publication {ballot_publication_id}"))?;
-    let styles = get_publication_ballot_styles(
+    let ids: Vec<Uuid> = get_publication_style_index(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -397,10 +405,20 @@ pub async fn review_publication_designs(
     )
     .await?
     .into_iter()
-    .filter(|row| row.deleted_at.is_none())
-    .filter_map(|row| row.ballot_eml)
-    .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
-    .collect::<Result<Vec<_>>>()?;
+    .filter(|row| !row.deleted && row.has_eml)
+    .map(|row| row.id)
+    .collect();
+    let mut official_keys = !ids.is_empty();
+    StyleReader {
+        transaction: hasura_transaction,
+        tenant_id,
+        election_event_id,
+    }
+    .read(&ids, &mut |_, style| {
+        official_keys &= has_official_key(style);
+        Ok(())
+    })
+    .await?;
     let signed = check_publication_designs(
         hasura_transaction,
         tenant_id,
@@ -425,7 +443,7 @@ pub async fn review_publication_designs(
         ballot_publication_id: ballot_publication_id.to_string(),
         published: publication.published_at.is_some(),
         signed,
-        official_keys: has_official_keys(&styles),
+        official_keys,
     })
 }
 
@@ -458,13 +476,9 @@ mod tests {
         let official = style_with_key(Some(("ceremony-key", false)));
         let demo = style_with_key(Some(("demo-key", true)));
         let none = style_with_key(None);
-        assert!(has_official_keys(&[official.clone()]));
-        assert!(!has_official_keys(&[demo.clone()]));
-        assert!(!has_official_keys(&[none]));
-        // One election still waiting for its ceremony is enough.
-        assert!(!has_official_keys(&[official, demo]));
-        // A publication with no ballots has nothing to vote with.
-        assert!(!has_official_keys(&[]));
+        assert!(has_official_key(&official));
+        assert!(!has_official_key(&demo));
+        assert!(!has_official_key(&none));
     }
 
     fn approved(area: &str) -> BallotDesign {

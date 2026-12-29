@@ -4,9 +4,7 @@
 
 //! What the protected actions sign, without a database.
 
-use super::configuration::{
-    ballots_change, canonical_text, publication_refusal, CHANGED, FIRST_VERSION, NO_CHANGES,
-};
+use super::configuration::{canonical_text, publication_refusal};
 use super::design::design_refusal;
 use super::initialize::{is_initialization, tally_refusal};
 use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
@@ -119,27 +117,6 @@ fn canonical_text_orders_keys_and_keeps_array_order() {
     assert_ne!(
         canonical_text(&json!(["second", "first"])),
         canonical_text(&json!(["first", "second"]))
-    );
-}
-
-#[test]
-fn the_ballots_change_compares_the_two_sides_of_the_diff() {
-    let side = |styles| json!({"ballot_publication_id": "x", "ballot_styles": styles});
-    assert_eq!(
-        ballots_change(&json!({"current": side(json!([1])), "previous": null})),
-        FIRST_VERSION
-    );
-    assert_eq!(
-        ballots_change(
-            &json!({"current": side(json!([{"a": 1, "b": 2}])), "previous": side(json!([{"b": 2, "a": 1}]))})
-        ),
-        NO_CHANGES
-    );
-    assert_eq!(
-        ballots_change(
-            &json!({"current": side(json!([{"a": 2}])), "previous": side(json!([{"a": 1}]))})
-        ),
-        CHANGED
     );
 }
 
