@@ -80,7 +80,7 @@ describe("CandidateResultsChart", () => {
             expect(nodes).toHaveLength(2)
             return nodes
         })
-        const legend = [...container.querySelectorAll(".seq-tally-results-chart-legend li")]
+        const legend = Array.from(container.querySelectorAll(".seq-tally-results-chart-legend li"))
         expect(legend.map(({textContent}) => textContent)).toEqual([MARKUP_NAME, "Plain name"])
 
         fireEvent.mouseMove(slices[0])
@@ -108,7 +108,8 @@ describe("CandidateResultsChart", () => {
             />
         )
         const markerColors = () =>
-            [...container.querySelectorAll(".seq-tally-results-chart-legend span")].map(
+            Array.from(
+                container.querySelectorAll(".seq-tally-results-chart-legend span"),
                 (marker) => getComputedStyle(marker).backgroundColor
             )
         const [, secondColor] = markerColors()
