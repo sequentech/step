@@ -12,8 +12,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Writing an electoral-log entry
 
 The electoral log can't be edited or erased, so every entry follows the same rules, on every
-release. This page states them and says which ovcs code applies them. Code that does not follow
-them yet is tracked in [sequentech/meta#16184](https://github.com/sequentech/meta/issues/16184).
+release. This page states them and says which ovcs code applies them. Some older code does not
+follow them: don't copy it.
 
 ## Rules
 
@@ -55,16 +55,15 @@ The audit-log outbox posts each log's entries in order, retries a failed one wit
 Some actions still append their entry directly and wait for it: opening, pausing, closing and
 publishing an election, key ceremonies, tally steps, password changes and others
 ([Design](01-electoral-log-design.md), sections 6.1 and 6.5). Some of them post before they finish.
-They move to an outbox in phase 5 of meta#16184. Don't add new direct posts: write new entries
-through one of the ways above. The `electoral_log_append_coverage` test catches a new append path, but not a new direct
+These are older code. Don't add new direct posts: write new entries through one of the ways above. The `electoral_log_append_coverage` test catches a new append path, but not a new direct
 post made through the existing helpers (`post_built*`).
 
 Queueing an entry with `enqueue_electoral_log_event`, as a refused ballot does while the signer is
 up, is older code too: publishing waits for the task queue, and the entry is lost if it fails
 ([Design](01-electoral-log-design.md), section 6.1). Don't add new producers.
 
-## Open decision: two entries per change
+## One entry per change
 
-A change has one entry, written after it. Whether some changes made outside the database should also
-get an "about to" entry before them, which would close the gap left when the process stops between
-the change and its entry, is an open decision in meta#16184: don't add such entries meanwhile.
+A change has one entry, written after it. If the process stops between a change made outside the
+database and its entry, the change is left without one. Don't add an "about to" entry before a
+change to cover this.
