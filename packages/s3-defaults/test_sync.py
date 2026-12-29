@@ -148,6 +148,35 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(result.up_to_date)
         self.assertEqual(self.s3.head_object(Bucket=BUCKET, Key=STATE_KEY)["ETag"], etag)
 
+    def test_restart_restores_a_managed_file_deleted_by_hand(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1",
+                                     "public/public-assets/b.hbs": b"B1"})
+        self.run_sync(img)
+        self.s3.delete_object(Bucket=BUCKET, Key="public/public-assets/a.hbs")
+        result = self.run_sync(img)
+        self.assertFalse(result.up_to_date)
+        self.assertEqual(result.uploaded, ["public/public-assets/a.hbs"])
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+        self.assertEqual(self.state()["step_version"], "v10.0.1")
+        self.assertNotIn("pending", self.state())
+
+    def test_restart_gives_a_deleted_customized_file_the_default_back(self):
+        self.put("public/public-assets/a.hbs", b"edited by hand")
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(img)
+        self.s3.delete_object(Bucket=BUCKET, Key="public/public-assets/a.hbs")
+        self.run_sync(img)
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+        self.assertEqual(self.state()["files"]["public/public-assets/a.hbs"]["status"], "managed")
+
+    def test_restart_with_every_file_present_reads_no_object(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(img)
+        original = sync.object_hash
+        self.addCleanup(setattr, sync, "object_hash", original)
+        sync.object_hash = lambda *a: self.fail("the same-version path read an object")
+        self.assertTrue(self.run_sync(img).up_to_date)
+
     def test_force_paths_replace_a_customized_file(self):
         self.put("public/public-assets/b.hbs", b"edited by hand")
         self.run_sync(self.image("v10.0.1", {"public/public-assets/b.hbs": b"B1"}),
@@ -188,6 +217,20 @@ class SyncTest(unittest.TestCase):
             self.run_sync(older)
         self.assertEqual(self.get("public/public-assets/a.hbs"), b"A2")
         self.assertEqual(self.state()["step_version"], "v10.0.2")
+
+    def test_lost_race_to_a_lease_says_another_run_is_applying(self):
+        self.run_sync(self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"}))
+
+        def take_lease():
+            state = self.state()
+            state["pending"] = {"step_version": "v10.0.2", "run_id": "other",
+                                "started_at": sync.now().isoformat(), "files": {}}
+            self.put(STATE_KEY, json.dumps(state).encode())
+
+        self.race(take_lease)
+        with self.assertRaisesRegex(sync.SyncError, "another run is applying v10.0.2"):
+            self.run_sync(self.image("v10.0.3", {"public/public-assets/a.hbs": b"A3"}))
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
 
     def test_fresh_lease_of_another_run_blocks_without_writing(self):
         self.run_sync(self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"}))

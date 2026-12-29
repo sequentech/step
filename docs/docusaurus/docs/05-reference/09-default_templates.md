@@ -43,6 +43,7 @@ of the pod or container.
 The sync records what it wrote in `defaults/.state.json` in the private bucket and:
 
 - uploads missing files and replaces the ones it wrote before, if nobody changed them;
+  a restart on the same version also puts back a file deleted from the bucket;
 - on its first run, replaces a file only if it matches the file of an earlier release;
 - keeps any file edited by hand and lists it as `customized` in its log and in the state;
 - deletes a file a release removed only if it is still the one it wrote;
