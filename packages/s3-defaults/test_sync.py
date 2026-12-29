@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import datetime
 import hashlib
 import json
 import os
@@ -64,8 +65,8 @@ class SyncTest(unittest.TestCase):
         Image(root, version, files, **kw)
         return root
 
-    def run_sync(self, image: Path, force=()):
-        config = sync.Config(public_target=PUBLIC, private_target=PRIVATE,
+    def run_sync(self, image: Path, force=(), public=PUBLIC):
+        config = sync.Config(public_target=public, private_target=PRIVATE,
                              endpoint_url=None, force_paths=set(force))
         return sync.run(image, config, self.s3)
 
@@ -154,38 +155,122 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.get("public/public-assets/b.hbs"), b"B1")
         self.assertEqual(self.state()["files"]["public/public-assets/b.hbs"]["status"], "managed")
 
-    def test_lost_race_rereads_state_and_succeeds_when_already_applied(self):
-        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
-        original = sync.write_state
+    def race(self, other):
+        """Run `other()` (another pod) right after this run reads the state."""
+        original = sync.read_state
         calls = []
 
-        def racing_write(s3, target, state, etag):
+        def stale_read(s3, location):
+            result = original(s3, location)
             if not calls:
                 calls.append(1)
-                # Another pod writes the same version first.
-                original(s3, target, state, etag)
-                return original(s3, target, state, etag)
-            return original(s3, target, state, etag)
+                sync.read_state = original
+                other()
+                sync.read_state = stale_read
+            return result
 
-        sync.write_state = racing_write
-        self.addCleanup(setattr, sync, "write_state", original)
+        sync.read_state = stale_read
+        self.addCleanup(setattr, sync, "read_state", original)
+
+    def test_lost_race_rereads_state_and_succeeds_when_already_applied(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.race(lambda: self.run_sync(img))
         result = self.run_sync(img)
         self.assertTrue(result.up_to_date)
         self.assertEqual(self.state()["step_version"], "v10.0.1")
+        self.assertNotIn("pending", self.state())
 
-    def test_lost_race_to_another_version_fails(self):
-        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
-        original = sync.write_state
-
-        def racing_write(s3, target, state, etag):
-            other = dict(state, step_version="v10.0.2")
-            original(s3, target, other, etag)
-            return original(s3, target, state, etag)
-
-        sync.write_state = racing_write
-        self.addCleanup(setattr, sync, "write_state", original)
+    def test_lost_race_to_another_version_fails_before_writing(self):
+        newer = self.image("v10.0.2", {"public/public-assets/a.hbs": b"A2"})
+        older = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.race(lambda: self.run_sync(newer))
         with self.assertRaises(sync.SyncError):
-            self.run_sync(img)
+            self.run_sync(older)
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A2")
+        self.assertEqual(self.state()["step_version"], "v10.0.2")
+
+    def test_fresh_lease_of_another_run_blocks_without_writing(self):
+        self.run_sync(self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"}))
+        state = self.state()
+        state["pending"] = {"step_version": "v10.0.2", "run_id": "other",
+                            "started_at": sync.now().isoformat(), "files": {}}
+        self.put(STATE_KEY, json.dumps(state).encode())
+        with self.assertRaises(sync.SyncError):
+            self.run_sync(self.image("v10.0.3", {"public/public-assets/a.hbs": b"A3"}))
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+
+    def test_stale_lease_is_taken_over_and_its_writes_are_reconciled(self):
+        v1 = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1",
+                                    "public/public-assets/b.hbs": b"B1"})
+        self.run_sync(v1)
+        # A v10.0.2 run wrote a.hbs and a new file, then died before its state write.
+        self.put("public/public-assets/a.hbs", b"A2")
+        self.put("public/public-assets/new.hbs", b"N2")
+        state = self.state()
+        started = sync.now() - datetime.timedelta(seconds=sync.LEASE_SECONDS + 1)
+        state["pending"] = {"step_version": "v10.0.2", "run_id": "dead",
+                            "started_at": started.isoformat(),
+                            "files": {"public/public-assets/a.hbs": sha(b"A2"),
+                                      "public/public-assets/new.hbs": sha(b"N2")}}
+        self.put(STATE_KEY, json.dumps(state).encode())
+        result = self.run_sync(v1)
+        self.assertFalse(result.up_to_date)
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+        self.assertFalse(self.exists("public/public-assets/new.hbs"))
+        self.assertNotIn("pending", self.state())
+        self.assertEqual(self.state()["files"]["public/public-assets/a.hbs"]["status"], "managed")
+
+    def test_customized_file_equal_to_a_new_default_stays_customized(self):
+        self.put("public/public-assets/b.hbs", b"C")
+        self.run_sync(self.image("v10.0.1", {"public/public-assets/b.hbs": b"B1"}))
+        self.run_sync(self.image("v10.0.2", {"public/public-assets/b.hbs": b"C"}))
+        self.assertEqual(self.state()["files"]["public/public-assets/b.hbs"]["status"], "customized")
+        self.run_sync(self.image("v10.0.3", {"public/public-assets/b.hbs": b"D"}))
+        self.assertEqual(self.get("public/public-assets/b.hbs"), b"C")
+
+    def test_new_public_target_is_synced_and_old_one_left_alone(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(img)
+        self.run_sync(img, public=f"{BUCKET}/public2")
+        self.assertEqual(self.get("public2/public-assets/a.hbs"), b"A1")
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+        self.run_sync(self.image("v10.0.2", {"public/public-assets/b.hbs": b"B2"}),
+                      public=f"{BUCKET}/public2")
+        self.assertEqual(self.get("public/public-assets/a.hbs"), b"A1")
+        self.assertFalse(self.exists("public2/public-assets/a.hbs"))
+
+    def test_state_without_targets_is_reconciled(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(img)
+        state = self.state()
+        del state["targets"]
+        self.put(STATE_KEY, json.dumps(state).encode())
+        self.assertFalse(self.run_sync(img).up_to_date)
+        self.assertIn("targets", self.state())
+
+    def test_state_entry_for_an_unknown_target_is_ignored(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(img)
+        state = self.state()
+        state["files"]["elsewhere/x.hbs"] = {"sha256": sha(b"X"), "status": "managed"}
+        state["step_version"] = "v10.0.0"
+        self.put(STATE_KEY, json.dumps(state).encode())
+        self.run_sync(img)
+        self.assertNotIn("elsewhere/x.hbs", self.state()["files"])
+
+    def test_certs_json_is_not_replaced_if_created_after_the_check(self):
+        img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        original = self.s3.head_object
+
+        def late_keycloak(**kw):
+            if kw["Key"] == "public/certs.json":
+                self.put("public/certs.json", b'{"keys": ["real"]}')
+                raise sync.ClientError({"Error": {"Code": "404"}}, "HeadObject")
+            return original(**kw)
+
+        self.s3.head_object = late_keycloak
+        self.run_sync(img)
+        self.assertEqual(self.get("public/certs.json"), b'{"keys": ["real"]}')
 
     def test_certs_json_created_only_if_missing_and_never_tracked(self):
         img = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})

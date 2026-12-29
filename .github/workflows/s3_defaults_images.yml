@@ -15,11 +15,14 @@ on:
         description: 'Space-separated tags (e.g. "v9.0.5 v10.0.1"). Empty: recent release tags without an image'
         required: false
         type: string
-      push_root:
-        description: 'Also push to the root account (581718213778) ECR'
+      registries:
+        description: 'Where to push: all (GlobalDots ECR, root account 581718213778 ECR, Artifact Registry) or without-root'
         required: false
-        type: boolean
-        default: true
+        type: choice
+        options:
+          - all
+          - without-root
+        default: all
   schedule:
     - cron: '17 5 * * 1'
 
@@ -174,7 +177,7 @@ jobs:
           password: ${{ steps.gcp-auth.outputs.access_token }}
 
       - name: Configure AWS credentials (root account)
-        if: inputs.push_root || github.event_name == 'schedule'
+        if: inputs.registries != 'without-root'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -182,14 +185,14 @@ jobs:
           aws-region: ca-central-1
 
       - name: Login to Amazon ECR (root account)
-        if: inputs.push_root || github.event_name == 'schedule'
+        if: inputs.registries != 'without-root'
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Push to ECR and Artifact Registry
         env:
           TAG: ${{ matrix.tag }}
           ECR_REGISTRY: ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}
-          ROOT_ECR_REGISTRY: ${{ (inputs.push_root || github.event_name == 'schedule') && vars.AWS_ECR_REGISTRY || '' }}
+          ROOT_ECR_REGISTRY: ${{ (inputs.registries != 'without-root') && vars.AWS_ECR_REGISTRY || '' }}
         run: |
           ecr="docker://$ECR_REGISTRY/$SERVICE"
           dev="docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$SERVICE"
@@ -199,9 +202,14 @@ jobs:
           if [ -n "$ROOT_ECR_REGISTRY" ]; then
             root=("docker://$ROOT_ECR_REGISTRY/$SERVICE:$SHORT_SHA" "docker://$ROOT_ECR_REGISTRY/$SERVICE:$TAG")
           fi
+          # "$ecr:$TAG" is what the plan job reads as "this tag has its image", so
+          # it goes last: a push that fails half way leaves the tag unpublished
+          # there, and the next scheduled run retries it. It is listed as
+          # immutable so that it comes after the Artifact Registry copies; a
+          # rebuild under a published tag is refused there anyway.
           .github/scripts/push_image.sh "$RUNNER_TEMP/image" \
-            "$ecr:$SHORT_SHA" "$ecr:$TAG" \
+            "$ecr:$SHORT_SHA" \
             "${root[@]}" \
             "$dev:$SHORT_SHA" "$dev:$TAG" \
-            --immutable "$prod:$TAG" "$prod_euw1:$TAG"
+            --immutable "$prod:$TAG" "$prod_euw1:$TAG" "$ecr:$TAG"
           echo "- \`$SERVICE:$TAG\` pushed (commit \`$SHORT_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
