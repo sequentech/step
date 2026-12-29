@@ -8,6 +8,13 @@ The image carries the templates of one Step tag and a manifest. The bucket keeps
 file, the hash written and whether the file is still ours (`managed`) or was
 edited by someone (`customized`). Customized files are never overwritten unless
 listed in S3_DEFAULTS_FORCE_PATHS.
+
+Before it changes any object, a run takes a lease: it writes `pending` (its
+version and the hash of every file it is about to write) into the state with a
+conditional write. Only the lease holder changes objects, so runs of different
+versions never interleave. A lease older than LEASE_SECONDS belongs to a run that
+died; the next run takes it over and treats the files it lists as written by the
+sync, so a rollback after a failed upgrade puts them back.
 """
 
 import datetime
@@ -16,6 +23,7 @@ import json
 import mimetypes
 import os
 import sys
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +38,8 @@ MANAGED = "managed"
 CUSTOMIZED = "customized"
 NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 CONDITIONAL_WRITES_UNSUPPORTED = {"NotImplemented"}
+LOST_RACE = {"PreconditionFailed", "ConditionalRequestConflict"}
+LEASE_SECONDS = 600
 
 
 class SyncError(Exception):
@@ -75,6 +85,10 @@ def parse_target(target: str) -> tuple[str, str]:
     return bucket, f"{prefix}/" if prefix else ""
 
 
+def now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -106,21 +120,25 @@ def read_state(s3, location: tuple[str, str]) -> tuple[dict | None, str | None]:
         raise SyncError(f"s3://{bucket}/{key} is not valid JSON") from err
 
 
-def write_state(s3, location: tuple[str, str], state: dict, etag: str | None) -> None:
-    """Write the state only if nobody changed it since we read it."""
+def write_state(s3, location: tuple[str, str], state: dict, etag: str | None) -> str | None:
+    """Write the state only if nobody changed it since we read it; return its new ETag."""
     bucket, key = location
     body = json.dumps(state, indent=2, sort_keys=True).encode()
     condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
     try:
-        s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json", **condition)
+        return s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json",
+                             **condition).get("ETag")
     except ClientError as err:
         code = error_code(err)
-        if code == "PreconditionFailed" or code == "ConditionalRequestConflict":
+        if code in LOST_RACE:
             raise LostRace() from err
         if code in CONDITIONAL_WRITES_UNSUPPORTED:
             print(f"warning: s3://{bucket} has no conditional writes; writing the state without a lock")
-            s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
-            return
+            try:
+                return s3.put_object(Bucket=bucket, Key=key, Body=body,
+                                     ContentType="application/json").get("ETag")
+            except ClientError as retry_err:
+                raise SyncError(f"writing s3://{bucket}/{key}: {retry_err}") from retry_err
         raise SyncError(f"writing s3://{bucket}/{key}: {err}") from err
 
 
@@ -144,29 +162,75 @@ def ensure_certs(s3, image: Path, manifest: dict, target: tuple[str, str]) -> No
     except ClientError as err:
         if error_code(err) not in NOT_FOUND:
             raise SyncError(f"reading s3://{bucket}/{key}: {err}") from err
-    upload(s3, bucket, key, image / "files" / manifest["certs"])
+    try:
+        s3.put_object(Bucket=bucket, Key=key, Body=(image / "files" / manifest["certs"]).read_bytes(),
+                      ContentType="application/json", IfNoneMatch="*")
+    except ClientError as err:
+        code = error_code(err)
+        if code in LOST_RACE:
+            return
+        if code not in CONDITIONAL_WRITES_UNSUPPORTED:
+            raise SyncError(f"writing s3://{bucket}/{key}: {err}") from err
+        upload(s3, bucket, key, image / "files" / manifest["certs"])
     print(f"created s3://{bucket}/{key}")
 
 
-def is_current(state: dict | None, manifest: dict, digest: str) -> bool:
-    return bool(state) and state.get("step_version") == manifest["step_version"] \
-        and state.get("manifest_sha256") == digest
+def is_current(state: dict | None, manifest: dict, digest: str, targets: dict) -> bool:
+    return bool(state) and "pending" not in state \
+        and state.get("step_version") == manifest["step_version"] \
+        and state.get("manifest_sha256") == digest and state.get("targets") == targets
+
+
+def lease_is_stale(pending: dict) -> bool:
+    try:
+        started = datetime.datetime.fromisoformat(pending["started_at"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    return (now() - started).total_seconds() > LEASE_SECONDS
+
+
+def is_ours(current: str, previous: dict | None, pending_sha: str | None) -> bool:
+    """The object holds what the sync wrote: recorded as managed, or by a run that died."""
+    if previous and previous.get("status") == MANAGED and previous.get("sha256") == current:
+        return True
+    return pending_sha is not None and pending_sha == current
 
 
 def decide(path: str, current: str | None, entry: dict, previous: dict | None,
-           has_state: bool, force: set) -> str:
+           has_state: bool, force: set, pending_sha: str | None = None) -> str:
     """Return "upload", "keep" (already ours and identical) or "customized"."""
     if current is None:
         return "upload"
     if current == entry["sha256"]:
+        if previous and previous.get("status") == CUSTOMIZED and path not in force:
+            return "customized"
         return "keep"
-    if path in force:
-        return "upload"
-    if previous and previous.get("status") == MANAGED and previous.get("sha256") == current:
+    if path in force or is_ours(current, previous, pending_sha):
         return "upload"
     if (not has_state or previous is None) and current in entry.get("known_sha256", []):
         return "upload"
     return "customized"
+
+
+def target_id(target: tuple[str, str]) -> str:
+    bucket, prefix = target
+    return f"{bucket}/{prefix}"
+
+
+def owned_files(state: dict | None, targets: dict) -> dict:
+    """The state's files, less those recorded for a target this run no longer writes to."""
+    if not state:
+        return {}
+    recorded = state.get("targets")
+    owned = {}
+    for path, entry in state.get("files", {}).items():
+        target = path.partition("/")[0]
+        if target not in targets:
+            continue
+        if recorded is not None and recorded.get(target) != target_id(targets[target]):
+            continue
+        owned[path] = entry
+    return owned
 
 
 def run(image: Path, config: Config, s3) -> Result:
@@ -175,28 +239,37 @@ def run(image: Path, config: Config, s3) -> Result:
     digest = sha256(manifest_bytes)
     version = manifest["step_version"]
     targets = {PUBLIC: parse_target(config.public_target), PRIVATE: parse_target(config.private_target)}
+    ids = {name: target_id(target) for name, target in targets.items()}
     private_bucket, private_prefix = targets[PRIVATE]
     state_location = (private_bucket, f"{private_prefix}{STATE_KEY}")
 
     state, etag = read_state(s3, state_location)
     ensure_certs(s3, image, manifest, targets[PUBLIC])
     result = Result()
-    if is_current(state, manifest, digest) and not config.force_paths:
+    pending = (state or {}).get("pending")
+    if pending and not lease_is_stale(pending):
+        raise SyncError(f"a sync of {pending.get('step_version')} started at {pending.get('started_at')} "
+                        f"is still running; retry later")
+    if is_current(state, manifest, digest, ids) and not config.force_paths:
         print(f"templates already at {version}")
         result.up_to_date = True
         return result
+    if pending:
+        print(f"taking over the lease of a sync of {pending.get('step_version')} "
+              f"started at {pending.get('started_at')}")
+    pending_files = (pending or {}).get("files", {})
 
-    previous_files = (state or {}).get("files", {})
-    files = {}
+    previous_files = owned_files(state, targets)
+    files, uploads, deletes = {}, [], []
     for entry in manifest["files"]:
         bucket, prefix = targets[entry["target"]]
         key = f"{prefix}{entry['key']}"
         path = f"{entry['target']}/{entry['key']}"
         current = object_hash(s3, bucket, key)
-        decision = decide(path, current, entry, previous_files.get(path), state is not None, config.force_paths)
+        decision = decide(path, current, entry, previous_files.get(path), state is not None,
+                          config.force_paths, pending_files.get(path))
         if decision == "upload":
-            upload(s3, bucket, key, image / "files" / entry["target"] / entry["key"])
-            result.uploaded.append(path)
+            uploads.append((path, bucket, key, image / "files" / entry["target"] / entry["key"]))
             files[path] = {"sha256": entry["sha256"], "status": MANAGED}
         elif decision == "keep":
             files[path] = {"sha256": entry["sha256"], "status": MANAGED}
@@ -204,7 +277,8 @@ def run(image: Path, config: Config, s3) -> Result:
             result.customized.append(path)
             files[path] = {"sha256": current, "status": CUSTOMIZED}
 
-    for path, previous in previous_files.items():
+    leftovers = {path: previous_files.get(path) for path in [*previous_files, *pending_files]}
+    for path, previous in leftovers.items():
         if path in files:
             continue
         target, _, rest = path.partition("/")
@@ -215,33 +289,46 @@ def run(image: Path, config: Config, s3) -> Result:
         current = object_hash(s3, bucket, key)
         if current is None:
             continue
-        if previous.get("status") == MANAGED and previous.get("sha256") == current:
+        if is_ours(current, previous, pending_files.get(path)):
+            deletes.append((path, bucket, key))
+        else:
+            result.customized.append(path)
+            files[path] = {"sha256": current, "status": CUSTOMIZED}
+
+    if uploads or deletes:
+        lease = dict(state or {}, pending={
+            "step_version": version,
+            "run_id": uuid.uuid4().hex,
+            "started_at": now().isoformat(timespec="seconds"),
+            "files": {**pending_files, **{path: files[path]["sha256"] for path, *_ in uploads}},
+        })
+        try:
+            etag = write_state(s3, state_location, lease, etag)
+        except LostRace:
+            return lost_race(s3, state_location, manifest, digest, ids, result)
+        for path, bucket, key, source in uploads:
+            upload(s3, bucket, key, source)
+            result.uploaded.append(path)
+        for path, bucket, key in deletes:
             try:
                 s3.delete_object(Bucket=bucket, Key=key)
             except ClientError as err:
                 raise SyncError(f"deleting s3://{bucket}/{key}: {err}") from err
             result.deleted.append(path)
-        else:
-            result.customized.append(path)
-            files[path] = {"sha256": current, "status": CUSTOMIZED}
 
     new_state = {
         "step_version": version,
         "manifest_sha256": digest,
-        "applied_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "applied_at": now().isoformat(timespec="seconds"),
+        "targets": ids,
         "files": files,
     }
     try:
         write_state(s3, state_location, new_state, etag)
     except LostRace:
-        winner, _ = read_state(s3, state_location)
-        if is_current(winner, manifest, digest):
-            print(f"another pod applied {version} first")
-            result.up_to_date = True
-            return result
-        raise SyncError(
-            f"the state changed to {(winner or {}).get('step_version')} while applying {version}; retry"
-        ) from None
+        if uploads or deletes:
+            raise SyncError(f"another run took over the lease while applying {version}; retry") from None
+        return lost_race(s3, state_location, manifest, digest, ids, result)
 
     for path in result.uploaded:
         print(f"uploaded {path}")
@@ -252,6 +339,17 @@ def run(image: Path, config: Config, s3) -> Result:
     print(f"templates at {version}: {len(result.uploaded)} uploaded, {len(result.deleted)} deleted, "
           f"{len(set(result.customized))} customized")
     return result
+
+
+def lost_race(s3, state_location: tuple[str, str], manifest: dict, digest: str, ids: dict,
+              result: Result) -> Result:
+    winner, _ = read_state(s3, state_location)
+    if is_current(winner, manifest, digest, ids):
+        print(f"another pod applied {manifest['step_version']} first")
+        result.up_to_date = True
+        return result
+    raise SyncError(f"the state changed to {(winner or {}).get('step_version')} while applying "
+                    f"{manifest['step_version']}; retry")
 
 
 def main() -> int:
