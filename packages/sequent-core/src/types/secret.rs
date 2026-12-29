@@ -73,4 +73,19 @@ mod tests {
         assert_eq!(body.password.expose_secret(), "hunter2");
         assert_eq!(serde_json::to_value(&body).unwrap(), json);
     }
+
+    #[test]
+    fn every_constructor_keeps_the_secret() {
+        let built = [
+            SecretString::new("hunter2".to_string()),
+            SecretString::from("hunter2".to_string()),
+            SecretString::from("hunter2"),
+        ];
+        for secret in &built {
+            assert_eq!(secret.expose_secret(), "hunter2");
+            assert!(!secret.is_empty());
+        }
+        assert!(SecretString::default().is_empty());
+        assert!(SecretString::new(String::new()).is_empty());
+    }
 }

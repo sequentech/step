@@ -14,6 +14,7 @@ use sequent_core::election_config::{import_problems, Problem};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
+use sequent_core::types::secret::SecretString;
 use sequent_core::util::integrity_check::{
     integrity_check, HashFileVerifyError,
 };
@@ -284,6 +285,17 @@ pub(crate) fn stamp_initiators(
     });
 }
 
+/// The archive's password, if the caller sent one: an empty password means
+/// none, so nothing is stored in the vault for it.
+fn import_password(
+    input: &import_election_event::ImportElectionEventBody,
+) -> Option<&SecretString> {
+    input
+        .password
+        .as_ref()
+        .filter(|password| !password.is_empty())
+}
+
 // The body carries the archive's password: never traced.
 #[instrument(skip(body, claims, activity))]
 #[post("/import-election-event", format = "json", data = "<body>")]
@@ -472,11 +484,7 @@ pub async fn import_election_event_f(
 
     // The task message carries only the vault secret id of the password:
     // `ImportElectionEventBody` never serializes it.
-    let password_secret_id = match input
-        .password
-        .as_ref()
-        .filter(|password| !password.is_empty())
-    {
+    let password_secret_id = match import_password(&input) {
         Some(password) => match store_task_password(
             &input.tenant_id,
             &task_execution.id,
@@ -581,6 +589,21 @@ mod tests {
             },
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_non_empty_password_goes_to_the_vault() {
+        let mut input = body("tenant");
+        assert!(import_password(&input).is_none());
+
+        input.password = Some(SecretString::default());
+        assert!(import_password(&input).is_none());
+
+        input.password = Some("archive-password".into());
+        assert_eq!(
+            import_password(&input).map(SecretString::expose_secret),
+            Some("archive-password")
+        );
     }
 
     #[test]
