@@ -233,6 +233,18 @@ def owned_files(state: dict | None, targets: dict) -> dict:
     return owned
 
 
+def missing_files(s3, state: dict, targets: dict) -> list:
+    """The state's files that are no longer in the bucket, e.g. deleted by hand."""
+    present = set()
+    for name, (bucket, prefix) in targets.items():
+        try:
+            for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+                present.update(f"{name}/{obj['Key'][len(prefix):]}" for obj in page.get("Contents", []))
+        except ClientError as err:
+            raise SyncError(f"listing s3://{bucket}/{prefix}: {err}") from err
+    return sorted(path for path in owned_files(state, targets) if path not in present)
+
+
 def run(image: Path, config: Config, s3) -> Result:
     manifest_bytes = (image / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -251,9 +263,12 @@ def run(image: Path, config: Config, s3) -> Result:
         raise SyncError(f"a sync of {pending.get('step_version')} started at {pending.get('started_at')} "
                         f"is still running; retry later")
     if is_current(state, manifest, digest, ids) and not config.force_paths:
-        print(f"templates already at {version}")
-        result.up_to_date = True
-        return result
+        missing = missing_files(s3, state, targets)
+        if not missing:
+            print(f"templates already at {version}")
+            result.up_to_date = True
+            return result
+        print(f"{len(missing)} files of {version} are missing from the bucket: restoring them")
     if pending:
         print(f"taking over the lease of a sync of {pending.get('step_version')} "
               f"started at {pending.get('started_at')}")
@@ -348,7 +363,12 @@ def lost_race(s3, state_location: tuple[str, str], manifest: dict, digest: str, 
         print(f"another pod applied {manifest['step_version']} first")
         result.up_to_date = True
         return result
-    raise SyncError(f"the state changed to {(winner or {}).get('step_version')} while applying "
+    pending = (winner or {}).get("pending")
+    if pending:
+        raise SyncError(f"another run is applying {pending.get('step_version')} (started at "
+                        f"{pending.get('started_at')}) while this one applies {manifest['step_version']}; "
+                        f"retry later")
+    raise SyncError(f"another run applied {(winner or {}).get('step_version')} while this one applies "
                     f"{manifest['step_version']}; retry")
 
 
