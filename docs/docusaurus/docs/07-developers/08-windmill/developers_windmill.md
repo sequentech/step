@@ -225,8 +225,7 @@ complete attribute map.
 ## Writing an electoral-log entry
 
 The electoral log can't be edited or erased, so every entry follows the same
-rules. Code that does not follow them yet is tracked in
-[sequentech/meta#16184](https://github.com/sequentech/meta/issues/16184).
+rules. Some older code does not follow them: don't copy it.
 
 1. **Only after the change succeeds**, never before: an entry for a change
    that then failed would stay as a false record.
@@ -258,17 +257,15 @@ refused votes, voter public keys and external API requests (see
 dispatcher builds and signs itself, such as the one naming the ballots
 discarded when a Datafix voter is disabled. Other entries, such as those
 signed by an admin, are still written directly with `ElectoralLog::post`,
-which retries a few times and loses the entry if every retry fails. Until
-they can use the outbox, post them after the change succeeds and handle a
-failure as in rule 5. Don't add other ways to write an entry, such as
+which retries a few times and loses the entry if every retry fails. Post them
+after the change succeeds and handle a failure as in rule 5. Don't add other ways to write an entry, such as
 publishing `enqueue_electoral_log_event` and waiting for RabbitMQ. Datafix API
-request entries (`post_external_api_request`) still do that: they move to the
-outbox in phase 5 of meta#16184.
+request entries (`post_external_api_request`) are older code that still does
+that.
 
-A change has one entry, written after it. Whether some changes made outside
-the database should also get an "about to" entry before them, which would
-close the gap left when the process stops between the change and its entry,
-is an open decision in meta#16184: don't add such entries meanwhile.
+A change has one entry, written after it. If the process stops between a
+change made outside the database and its entry, the change is left without
+one. Don't add an "about to" entry before a change to cover this.
 
 ## Electoral log queue
 
