@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5121/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5121/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5121/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.83e31e15.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5121/assets/js/runtime~main.11f01b35.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5121/assets/js/main.6dcb4346.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -152,8 +152,7 @@ must be read with the Handlebars <code>lookup</code> helper; <code>attributes</c
 complete attribute map.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="writing-an-electoral-log-entry">Writing an electoral-log entry<a href="#writing-an-electoral-log-entry" class="hash-link" aria-label="Direct link to Writing an electoral-log entry" title="Direct link to Writing an electoral-log entry" translate="no">​</a></h2>
 <p>The electoral log can&#x27;t be edited or erased, so every entry follows the same
-rules. Code that does not follow them yet is tracked in
-<a href="https://github.com/sequentech/meta/issues/16184" target="_blank" rel="noopener noreferrer" class="">sequentech/meta#16184</a>.</p>
+rules. Some older code does not follow them: don&#x27;t copy it.</p>
 <ol>
 <li class=""><strong>Only after the change succeeds</strong>, never before: an entry for a change
 that then failed would stay as a false record.</li>
@@ -185,16 +184,14 @@ refused votes, voter public keys and external API requests (see
 dispatcher builds and signs itself, such as the one naming the ballots
 discarded when a Datafix voter is disabled. Other entries, such as those
 signed by an admin, are still written directly with <code>ElectoralLog::post</code>,
-which retries a few times and loses the entry if every retry fails. Until
-they can use the outbox, post them after the change succeeds and handle a
-failure as in rule 5. Don&#x27;t add other ways to write an entry, such as
+which retries a few times and loses the entry if every retry fails. Post them
+after the change succeeds and handle a failure as in rule 5. Don&#x27;t add other ways to write an entry, such as
 publishing <code>enqueue_electoral_log_event</code> and waiting for RabbitMQ. Datafix API
-request entries (<code>post_external_api_request</code>) still do that: they move to the
-outbox in phase 5 of meta#16184.</p>
-<p>A change has one entry, written after it. Whether some changes made outside
-the database should also get an &quot;about to&quot; entry before them, which would
-close the gap left when the process stops between the change and its entry,
-is an open decision in meta#16184: don&#x27;t add such entries meanwhile.</p>
+request entries (<code>post_external_api_request</code>) are older code that still does
+that.</p>
+<p>A change has one entry, written after it. If the process stops between a
+change made outside the database and its entry, the change is left without
+one. Don&#x27;t add an &quot;about to&quot; entry before a change to cover this.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="electoral-log-queue">Electoral log queue<a href="#electoral-log-queue" class="hash-link" aria-label="Direct link to Electoral log queue" title="Direct link to Electoral log queue" translate="no">​</a></h2>
 <p>Keycloak and Windmill publish electoral log events to
 <code>&lt;ENV_SLUG&gt;_electoral_log_event_queue</code>. The <code>electoral_log_batch_dispatcher</code>
