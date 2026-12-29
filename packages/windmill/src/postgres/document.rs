@@ -4,7 +4,9 @@
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
-use sequent_core::types::hasura::core::{Document, DocumentAnnotations, SupportMaterial};
+use sequent_core::types::hasura::core::{
+    Document, DocumentAnnotations, DocumentUpload, SupportMaterial,
+};
 use tokio_postgres::row::Row;
 use tracing::{info, instrument};
 use uuid::Uuid;
@@ -379,4 +381,38 @@ pub async fn insert_document_with_annotations(
         .get(0)
         .map(|val| val.clone())
         .ok_or(anyhow!("Row not inserted"))
+}
+
+/// Records the outcome of the check of an uploaded document, unless another
+/// check did it first, and returns whether it was recorded. The row stays
+/// locked until the end of the transaction, so a concurrent check waits.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn finish_document_upload(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+    upload: &DocumentUpload,
+    size: Option<i64>,
+) -> Result<bool> {
+    let updated = hasura_transaction
+        .execute(
+            r#"
+                UPDATE sequent_backend.document
+                SET annotations = annotations || jsonb_build_object('upload', $3::jsonb),
+                    size = COALESCE($4, size),
+                    last_updated_at = NOW()
+                WHERE tenant_id = $1
+                  AND id = $2
+                  AND annotations->'upload'->>'status' = 'PENDING';
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(document_id)?,
+                &serde_json::to_value(upload)?,
+                &size,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error recording the check of a document: {err}"))?;
+    Ok(updated > 0)
 }

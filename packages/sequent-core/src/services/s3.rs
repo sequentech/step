@@ -410,6 +410,33 @@ pub fn get_document_key(
     }
 }
 
+/// Where an uploaded private key is kept: next to the event's documents, so it
+/// is deleted with the event, but not as one of them, so nothing that reads or
+/// exports documents finds it.
+#[instrument(skip_all)]
+pub fn get_signing_key_key(
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+    document_id: &str,
+) -> String {
+    match election_event_id {
+        Some(event_id) => {
+            format!(
+                "tenant-{tenant_id}/event-{event_id}/signing-key-{document_id}"
+            )
+        }
+        None => format!("tenant-{tenant_id}/signing-key-{document_id}"),
+    }
+}
+
+/// Where an uploaded document waits, in the private bucket, for the check of
+/// its content. A root of its own keeps it out of every document listing and
+/// lets one lifecycle rule expire the uploads nobody finished.
+#[instrument]
+pub fn get_pending_upload_key(tenant_id: &str, document_id: &str) -> String {
+    format!("pending-uploads/tenant-{tenant_id}/document-{document_id}")
+}
+
 /// Builds the public document key layout so public assets share the same naming
 /// convention as private documents.
 #[instrument(skip_all)]
@@ -497,38 +524,95 @@ pub async fn get_object_into_temp_file(
     prefix: &str,
     suffix: &str,
 ) -> anyhow::Result<NamedTempFile> {
+    match get_object_up_to(s3_bucket, key, prefix, suffix, u64::MAX).await? {
+        ObjectDownload::File(file) => Ok(file),
+        ObjectDownload::Missing => {
+            Err(anyhow!("Error getting the object from S3: no such key"))
+        }
+        ObjectDownload::TooLarge => {
+            Err(anyhow!("Error getting the object from S3: too large"))
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ObjectDownload {
+    File(NamedTempFile),
+    Missing,
+    TooLarge,
+}
+
+/// As `get_object_into_temp_file`, giving up past `max_bytes`: the size a
+/// client states for its upload does not bind it.
+#[instrument(err, skip_all)]
+pub async fn get_object_up_to(
+    s3_bucket: &str,
+    key: &str,
+    prefix: &str,
+    suffix: &str,
+    max_bytes: u64,
+) -> anyhow::Result<ObjectDownload> {
     let config = get_s3_aws_config(/* use_server_endpoint = */ true)
         .await
         .with_context(|| "Error obtaining aws config")?;
     let client = get_s3_client(config.clone()).await?;
 
-    let response = client
-        .get_object()
+    let response =
+        match client.get_object().bucket(s3_bucket).key(key).send().await {
+            Ok(response) => response,
+            Err(err)
+                if err
+                    .as_service_error()
+                    .is_some_and(|error| error.is_no_such_key()) =>
+            {
+                return Ok(ObjectDownload::Missing);
+            }
+            Err(err) => {
+                return Err(anyhow!(
+                    "Error getting the object from S3: {:?}",
+                    err.source()
+                ));
+            }
+        };
+
+    let temp_file = generate_temp_file(prefix, suffix)
+        .with_context(|| "Error creating temp file")?;
+    let mut writer = tokio::fs::File::from_std(
+        temp_file
+            .reopen()
+            .with_context(|| "Error opening the temp file")?,
+    );
+    let mut reader = response
+        .body
+        .into_async_read()
+        .take(max_bytes.saturating_add(1));
+    // A broken download is an error: a truncated file is not the document.
+    let size = io::copy(&mut reader, &mut writer)
+        .await
+        .with_context(|| "Error downloading the object from S3")?;
+    io::AsyncWriteExt::flush(&mut writer)
+        .await
+        .with_context(|| "Error writing to the temp file")?;
+
+    if size > max_bytes {
+        return Ok(ObjectDownload::TooLarge);
+    }
+    Ok(ObjectDownload::File(temp_file))
+}
+
+/// Deletes one object. Deleting one that does not exist succeeds.
+#[instrument(err)]
+pub async fn delete_object_from_s3(s3_bucket: &str, key: &str) -> Result<()> {
+    let config = get_s3_aws_config(/* use_server_endpoint = */ true).await?;
+    get_s3_client(config)
+        .await?
+        .delete_object()
         .bucket(s3_bucket)
         .key(key)
         .send()
         .await
-        .map_err(|err| {
-            anyhow!("Error getting the object from S3: {:?}", err.source())
-        })?;
-
-    // Stream the data into a temporary file
-    let mut temp_file = generate_temp_file(prefix, suffix)
-        .with_context(|| "Error creating temp file")?;
-    let mut stream = response.body.into_async_read();
-    let mut buffer = [0u8; 1024]; // Adjust buffer size as needed
-
-    while let Ok(size) = stream.read(&mut buffer).await {
-        if size == 0 {
-            break; // End of file
-        }
-        temp_file
-            .write_all(&buffer[..size])
-            .with_context(|| "Error writting to the text file")?;
-    }
-
-    // The file is now downloaded to a temporary file
-    Ok(temp_file)
+        .with_context(|| "Error deleting the object from S3")?;
+    Ok(())
 }
 
 /// Uploads a file path to S3 and switches to multipart uploads only when the

@@ -5,6 +5,22 @@ import {TranslationType} from "./en"
 
 const basqueTranslation: TranslationType = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Fitxategia igotzen...",
+                checking: "Fitxategia egiaztatzen...",
+            },
+            error: {
+                failed: "Ezin izan da fitxategia igo. Saiatu berriro.",
+                malware: "Fitxategia baztertu da: software gaiztoa aurkitu da.",
+                program: "Fitxategia baztertu da: programa bat da edo script bat dauka.",
+                tooLarge: "Fitxategiak tamaina-muga gainditzen du.",
+                tooLargeToScan: "Fitxategia handiegia da software gaiztorik duen aztertzeko.",
+                unavailable:
+                    "Ezin izan da fitxategia egiaztatu. Saiatu berriro minutu batzuk barru.",
+                wrongType: "Fitxategi mota hau ez da hemen onartzen.",
+            },
+        },
         philippinePassport: "Filipinetako Pasaportea",
         seamanBook: "Marinoaren Liburua",
         philSysID: "PhilSys IDa",

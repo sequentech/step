@@ -23,15 +23,15 @@ import {Tabs} from "@/components/Tabs"
 import {DropFile} from "@sequentech/ui-essentials"
 import {IElectionEventPresentation} from "@sequentech/ui-core"
 import {Box, TextField} from "@mui/material"
-import {useMutation} from "@apollo/client"
 import {
-    GetUploadUrlMutation,
     Sequent_Backend_Document,
     Sequent_Backend_Election,
     Sequent_Backend_Election_Event,
     Sequent_Backend_Support_Material,
 } from "@/gql/graphql"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import VideoFileIcon from "@mui/icons-material/VideoFile"
 import AudioFileIcon from "@mui/icons-material/AudioFile"
@@ -103,7 +103,7 @@ export const EditSupportMaterial: React.FC<EditSupportMaterialProps> = (props) =
     const pendingUploadRef = useRef<Promise<string | undefined> | undefined>(undefined)
 
     const [tenantId] = useTenantStore()
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+    const {upload, state: uploadState, isUploading} = useDocumentUpload()
 
     const {data: record} = useGetOne<Sequent_Backend_Election_Event>(
         "sequent_backend_election_event",
@@ -184,49 +184,24 @@ export const EditSupportMaterial: React.FC<EditSupportMaterialProps> = (props) =
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
 
         if (!theFile) {
             return
         }
 
-        setImageType(theFile.type)
-
-        const uploadPromise = (async (): Promise<string | undefined> => {
-            let {data, errors} = await getUploadUrl({
-                variables: {
-                    name: theFile.name,
-                    media_type: theFile.type,
-                    size: theFile.size,
-                    election_event_id: electionEventId,
-                },
-            })
-            if (!data?.get_upload_url?.document_id) {
-                console.log("error :>> ", errors)
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-                return undefined
-            }
-            try {
-                await fetch(data.get_upload_url.url, {
-                    method: "PUT",
-                    headers: {
-                        "Content-Type": theFile.type,
-                    },
-                    body: theFile,
-                })
-                notify(t("electionScreen.common.fileLoaded"), {type: "success"})
-                return data.get_upload_url.document_id
-            } catch (e) {
-                console.log("error :>> ", e)
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-                return undefined
-            }
-        })()
-
+        const uploadPromise = upload(theFile, {
+            purpose: UploadPurpose.SupportMaterial,
+            isPublic: true,
+            electionEventId: electionEventId,
+        })
         pendingUploadRef.current = uploadPromise
-        await uploadPromise
+
+        const documentId = await uploadPromise
+        if (documentId) {
+            setImageType(theFile.type)
+            notify(t("electionScreen.common.fileLoaded"), {type: "success"})
+        }
     }
 
     const transform = async (data: Sequent_Backend_Support_Material_Extended) => {
@@ -277,7 +252,10 @@ export const EditSupportMaterial: React.FC<EditSupportMaterialProps> = (props) =
                                     validate={formValidator}
                                     toolbar={
                                         <Toolbar>
-                                            <SaveButton alwaysEnable />
+                                            <SaveButton
+                                                alwaysEnable={!isUploading}
+                                                disabled={isUploading}
+                                            />
                                         </Toolbar>
                                     }
                                 >
@@ -296,6 +274,7 @@ export const EditSupportMaterial: React.FC<EditSupportMaterialProps> = (props) =
                                         <GetPublicURL electionEventId={electionEventId} />
                                     ) : null}
                                     <DropFile handleFiles={handleFiles} />
+                                    <DocumentUploadStatus state={uploadState} />
                                     {parsedValue.document_id ? (
                                         <Box
                                             sx={{

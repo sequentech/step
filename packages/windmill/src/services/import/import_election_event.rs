@@ -49,6 +49,7 @@ use sequent_core::types::hasura::core::AreaContest;
 use sequent_core::types::hasura::core::Document;
 use sequent_core::types::hasura::core::KeysCeremony;
 use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::hasura::core::UploadPurpose;
 use sequent_core::util::locale::iso_639_2t_to_bcp47;
 use sequent_core::util::mime::{get_mime_types, matches_mime};
 use sequent_core::util::version::{
@@ -103,6 +104,7 @@ use crate::services::protocol_manager::get_protocol_manager_secret_path;
 use crate::services::protocol_manager::{
     create_protocol_manager_keys, get_b3_pgsql_client, get_event_databases,
 };
+use crate::services::upload_check::{check_file, check_type, stored_media_type};
 use crate::tasks::import_election_event::ImportElectionEventBody;
 use crate::types::documents::EDocuments;
 use electoral_log::ports::ElectoralLogStore;
@@ -543,7 +545,7 @@ pub async fn get_document(
 
     temp_file = decrypt_document(object.password.clone(), temp_file)
         .await
-        .map_err(|err| anyhow!("error decrypting document {:?}", document.id))?;
+        .map_err(|err| anyhow!("error decrypting document {:?}: {err}", document.id))?;
 
     Ok((temp_file, document, document_type))
 }
@@ -570,6 +572,9 @@ pub async fn decrypt_document(
         let mut temp_file = NamedTempFile::new()?;
         let content = fs::read(decrypted_path)?;
         temp_file.write_all(&content)?;
+
+        // Encrypted, its upload could not be told from any other data.
+        check_file(temp_file.path(), UploadPurpose::Import).await?;
 
         return Ok(temp_file);
     }
@@ -1102,6 +1107,17 @@ pub async fn process_s3_file(
         .ok_or(anyhow!("Empty file suffix"))?;
     let document_type = get_mime_types(file_suffix)[0];
 
+    // The archive was scanned whole, but not told what it holds.
+    let purpose = if is_public {
+        UploadPurpose::SupportMaterial
+    } else {
+        UploadPurpose::General
+    };
+    let found_type = check_type(temp_file_path.path(), purpose)
+        .await
+        .with_context(|| format!("The archive holds a file that is not accepted: {file_name}"))?;
+    let document_type = stored_media_type(is_public, Some(document_type), found_type);
+
     let document_uuid = extract_document_uuid(file_name)
         .await
         .map_err(|e| anyhow!("Error extracting document UUID from filename: {e}"))?
@@ -1122,7 +1138,7 @@ pub async fn process_s3_file(
         hasura_transaction,
         &file_path_string.clone(),
         file_size,
-        &document_type,
+        document_type,
         &tenant_id,
         election_event_id,
         &new_file_name,

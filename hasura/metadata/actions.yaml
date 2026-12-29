@@ -1210,6 +1210,20 @@ actions:
           - role: admin-ip-address-view
           - role: admin-user
           - role: admin-dashboard-view
+    - name: check_uploaded_document
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/check-uploaded-document
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: document-upload
+          - role: admin-user
     - name: get_upload_url
       definition:
           kind: synchronous
@@ -1964,6 +1978,57 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: TELEPHONE
+        - name: UploadPurpose
+          values:
+              - description: null
+                is_deprecated: null
+                value: GENERAL
+              - description: null
+                is_deprecated: null
+                value: IMPORT
+              - description: null
+                is_deprecated: null
+                value: IMAGE
+              - description: null
+                is_deprecated: null
+                value: SUPPORT_MATERIAL
+              - description: null
+                is_deprecated: null
+                value: SIGNING_KEY
+        - name: UploadCheckStatus
+          values:
+              - description: null
+                is_deprecated: null
+                value: ACCEPTED
+              - description: null
+                is_deprecated: null
+                value: REFUSED
+              - description: null
+                is_deprecated: null
+                value: CHECKING
+              - description: null
+                is_deprecated: null
+                value: UNAVAILABLE
+              - description: null
+                is_deprecated: null
+                value: NOT_UPLOADED
+        - name: UploadRefusal
+          values:
+              - description: null
+                is_deprecated: null
+                value: PROGRAM
+              - description: null
+                is_deprecated: null
+                value: WRONG_TYPE
+              - description: null
+                is_deprecated: null
+                value: MALWARE
+              - description: null
+                is_deprecated: null
+                value: TOO_LARGE
+              - description: null
+                is_deprecated: null
+                value: TOO_LARGE_TO_SCAN
     input_objects:
         - name: TemplateInput
         - name: ElectoralLogFilter
@@ -2032,6 +2097,7 @@ custom_types:
         - name: GetRolesOutput
         - name: KeycloakRole
         - name: GetUploadUrlOutput
+        - name: CheckUploadedDocumentOutput
         - name: DeleteUserOutput
         - name: CreateUserOutput
         - name: SetRolePermissionOutput

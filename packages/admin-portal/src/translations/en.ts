@@ -4,6 +4,21 @@
 
 const englishTranslation = {
     translations: {
+        documentUpload: {
+            stage: {
+                uploading: "Uploading file...",
+                checking: "Checking file...",
+            },
+            error: {
+                failed: "The file could not be uploaded. Try again.",
+                malware: "This file was refused: malware was found in it.",
+                program: "This file was refused: it is a program or contains a script.",
+                tooLarge: "This file is over the size limit.",
+                tooLargeToScan: "This file is too large to be scanned for malware.",
+                unavailable: "The file could not be checked. Try again in a few minutes.",
+                wrongType: "This type of file is not accepted here.",
+            },
+        },
         philippinePassport: "Philippine Passport",
         seamanBook: "Seaman's Book",
         philSysID: "PhilSys ID",

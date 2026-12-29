@@ -33,7 +33,9 @@ import {DrawerStyles} from "@/components/styles/DrawerStyles"
 import {ImportStyles} from "@/components/election-event/import-data/ImportScreen"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import {ETasksExecution} from "@/types/tasksExecution"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {CREATE_EXTERNAL_RECONCILIATION_IMPORT} from "@/queries/CreateExternalReconciliationImport"
 import {APPLY_EXTERNAL_RECONCILIATION_CHANGES} from "@/queries/ApplyExternalReconciliationChanges"
 import {GET_TASK_BY_ID} from "@/queries/GetTaskById"
@@ -340,7 +342,7 @@ export const ReconciliationWizard: React.FC<ReconciliationWizardProps> = ({
     const [confirmOpen, setConfirmOpen] = useState(false)
     const [downloadingDocumentId, setDownloadingDocumentId] = useState<string | null>(null)
 
-    const [getUploadUrl] = useMutation(GET_UPLOAD_URL)
+    const {upload, reset: resetUpload, state: uploadState} = useDocumentUpload()
     const [createImport] = useMutation(CREATE_EXTERNAL_RECONCILIATION_IMPORT)
     const [applyChanges] = useMutation(APPLY_EXTERNAL_RECONCILIATION_CHANGES)
 
@@ -471,7 +473,8 @@ export const ReconciliationWizard: React.FC<ReconciliationWizardProps> = ({
         setApplyTaskId(null)
         setConfirmOpen(false)
         setDownloadingDocumentId(null)
-    }, [])
+        resetUpload()
+    }, [resetUpload])
 
     // The wizard stays mounted across open/close (the parent only flips
     // `open`), so without this a closed-then-reopened wizard would still
@@ -493,29 +496,21 @@ export const ReconciliationWizard: React.FC<ReconciliationWizardProps> = ({
         setStep("processing")
 
         try {
-            const {data: uploadData} = await getUploadUrl({
-                variables: {
-                    name: file.name,
-                    media_type: "text/csv",
-                    size: file.size,
-                    is_public: false,
-                    election_event_id: electionEventId,
-                },
+            const documentId = await upload(file, {
+                purpose: UploadPurpose.Import,
+                isPublic: false,
+                electionEventId,
+                mediaType: "text/csv",
             })
-            const upload = uploadData?.get_upload_url
-            if (!upload?.url || !upload?.document_id) {
-                throw new Error(t("reconciliation.wizard.notifications.uploadUrlError"))
+            if (!documentId) {
+                setStep("drop")
+                return
             }
-            await fetch(upload.url, {
-                method: "PUT",
-                headers: {"Content-Type": "text/csv"},
-                body: file,
-            })
 
             const {data: createData} = await createImport({
                 variables: {
                     election_event_id: electionEventId,
-                    document_id: upload.document_id,
+                    document_id: documentId,
                 },
             })
             const created = createData?.create_external_reconciliation_import
@@ -598,6 +593,7 @@ export const ReconciliationWizard: React.FC<ReconciliationWizardProps> = ({
                                         {t("reconciliation.wizard.drop.description")}
                                     </Typography>
                                     {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
+                                    <DocumentUploadStatus state={uploadState} />
                                     {step === "drop" ? (
                                         <DropFile
                                             handleFiles={handleFiles}

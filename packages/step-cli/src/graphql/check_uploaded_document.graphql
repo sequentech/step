@@ -1,0 +1,6 @@
+mutation CheckUploadedDocument($document_id: String!) {
+    check_uploaded_document(document_id: $document_id) {
+        status
+        refusal
+    }
+}

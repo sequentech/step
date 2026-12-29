@@ -24,7 +24,6 @@ import CellTowerIcon from "@mui/icons-material/CellTower"
 import RestartAltIcon from "@mui/icons-material/RestartAlt"
 import {
     CreateTransmissionPackageMutation,
-    GetUploadUrlMutation,
     SendTransmissionPackageMutation,
     Sequent_Backend_Area,
     Sequent_Backend_Election,
@@ -54,7 +53,9 @@ import {ElectionHeaderStyles} from "./styles/ElectionHeaderStyles"
 import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {translateFromPresentation} from "@sequentech/ui-core"
 import {ETasksExecution} from "@/types/tasksExecution"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
@@ -128,13 +129,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         areaData?.annotations?.["miru:area-trustee-users"],
     ])
 
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL, {
-        context: {
-            headers: {
-                "x-hasura-role": IPermissions.DOCUMENT_UPLOAD,
-            },
-        },
-    })
+    const {upload, state: uploadState} = useDocumentUpload()
 
     const [uploadSignature] = useMutation<UploadSignatureMutation>(UPLOAD_SIGNATURE, {
         context: {
@@ -179,43 +174,17 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
-        console.log({theFile, selectedTallySessionData})
-
-        try {
-            if (theFile) {
-                let {data, errors} = await getUploadUrl({
-                    variables: {
-                        name: theFile.name,
-                        media_type: theFile.type,
-                        size: theFile.size,
-                        is_public: false,
-                        election_event_id: electionEventId,
-                    },
-                })
-                console.log({data, errors})
-                if (data?.get_upload_url?.document_id && data?.get_upload_url?.url) {
-                    await fetch(data.get_upload_url.url, {
-                        method: "PUT",
-                        headers: {
-                            "Content-Type": theFile.type,
-                        },
-                        body: theFile,
-                    })
-
-                    setSignatureId(data?.get_upload_url?.document_id)
-                    // handleUploadSignature({doc_id: data?.get_upload_url?.document_id, password: '1234'})// for testing
-                } else {
-                    setUploading(false)
-                    setErrors(t("keysGeneration.checkStep.errorUploading"))
-                }
-            }
-        } catch (error) {
-            console.log(error)
-            setUploading(false)
-            setErrors(t("keysGeneration.checkStep.errorUploading"))
+        if (!theFile) {
+            return
+        }
+        const documentId = await upload(theFile, {
+            purpose: UploadPurpose.SigningKey,
+            isPublic: false,
+            electionEventId: electionEventId ?? undefined,
+        })
+        if (documentId) {
+            setSignatureId(documentId)
         }
     }
 
@@ -675,6 +644,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     </AccordionSummary>
                     <WizardStyles.AccordionDetails style={{zIndex: 100}}>
                         <DropFile handleFiles={handleFiles} />
+                        <DocumentUploadStatus state={uploadState} />
                         <WizardStyles.StatusBox>
                             {uploading ? <WizardStyles.DownloadProgress /> : null}
                             {errors ? (

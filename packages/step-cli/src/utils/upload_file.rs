@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::fs::{metadata, File};
 use std::io::Read;
 use std::path::Path;
+use std::thread::sleep;
+use std::time::Duration;
 
 use super::read_config::read_config;
 
@@ -20,6 +22,63 @@ use super::read_config::read_config;
 )]
 
 pub struct GetUploadUrl;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "src/graphql/schema.json",
+    query_path = "src/graphql/check_uploaded_document.graphql",
+    response_derives = "Debug,Clone,Deserialize,Serialize"
+)]
+pub struct CheckUploadedDocument;
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// The server waits some seconds in each check, so this is long enough for any
+/// scan.
+const MAX_CHECKS: usize = 120;
+
+/// Waits until the server accepts an uploaded document, which cannot be used
+/// before.
+fn wait_for_check(
+    client: &reqwest::blocking::Client,
+    config: &ConfigData,
+    document_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use check_uploaded_document::UploadCheckStatus;
+
+    for _ in 0..MAX_CHECKS {
+        let request_body = CheckUploadedDocument::build_query(check_uploaded_document::Variables {
+            document_id: document_id.to_string(),
+        });
+        let response: Response<check_uploaded_document::ResponseData> = client
+            .post(&config.endpoint_url)
+            .bearer_auth(&config.auth_token)
+            .json(&request_body)
+            .send()?
+            .error_for_status()?
+            .json()?;
+        if let Some(errors) = response.errors {
+            let messages: Vec<String> = errors.into_iter().map(|error| error.message).collect();
+            return Err(messages.join(", ").into());
+        }
+        let check = response
+            .data
+            .and_then(|data| data.check_uploaded_document)
+            .ok_or("The server did not check the file")?;
+        match check.status {
+            UploadCheckStatus::ACCEPTED => return Ok(()),
+            UploadCheckStatus::CHECKING => sleep(CHECK_INTERVAL),
+            UploadCheckStatus::REFUSED => {
+                let reason = check.refusal.ok_or("The file was refused")?;
+                return Err(format!("The file was refused: {reason:?}").into());
+            }
+            UploadCheckStatus::UNAVAILABLE => break,
+            UploadCheckStatus::NOT_UPLOADED | UploadCheckStatus::Other(_) => {
+                return Err("The server did not check the file".into())
+            }
+        }
+    }
+    Err("The file could not be checked, try again later".into())
+}
 
 impl GetUploadUrl {
     pub fn upload(file_path: String, is_local: bool) -> Result<String, Box<dyn std::error::Error>> {
@@ -61,7 +120,7 @@ impl GetUploadUrl {
 
         let response = client
             .post(&config.endpoint_url)
-            .bearer_auth(config.auth_token)
+            .bearer_auth(&config.auth_token)
             .json(&request_body)
             .send()?;
 
@@ -90,6 +149,7 @@ impl GetUploadUrl {
                     };
 
                     if upload_response.status().is_success() {
+                        wait_for_check(&client, &config, &e.document_id)?;
                         Ok(e.document_id.clone())
                     } else {
                         let status = upload_response.status();

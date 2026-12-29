@@ -32,7 +32,6 @@ import {
     Box,
 } from "@mui/material"
 import {
-    GetUploadUrlMutation,
     Sequent_Backend_Candidate,
     Sequent_Backend_Contest,
     Sequent_Backend_Document,
@@ -70,7 +69,9 @@ import {ICountingAlgorithm, ITieBreakingPolicy} from "@sequentech/ui-core"
 import {ContestStyles} from "../../components/styles/ContestStyles"
 import FileJsonInput from "../../components/FileJsonInput"
 import {useMutation} from "@apollo/client"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {UploadPurpose} from "@/gql/graphql"
+import {useDocumentUpload} from "@/hooks/useDocumentUpload"
+import {DocumentUploadStatus} from "@/components/DocumentUploadStatus"
 import {CandidateStyles} from "@/components/styles/CandidateStyles"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {CircularProgress} from "@mui/material"
@@ -297,7 +298,7 @@ export const ContestDataForm: React.FC = () => {
     const {t} = useTranslation()
     const {globalSettings} = useContext(SettingsContext)
     const [languageConf, setLanguageConf] = useState<Array<string>>(["en"])
-    const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+    const {upload, state: uploadState} = useDocumentUpload()
     const notify = useNotify()
     const refresh = useRefresh()
     const authContext = useContext(AuthContext)
@@ -585,45 +586,26 @@ export const ContestDataForm: React.FC = () => {
     }
 
     const handleFiles = async (files: FileList | null) => {
-        // https://fullstackdojo.medium.com/s3-upload-with-presigned-url-react-and-nodejs-b77f348d54cc
-
         const theFile = files?.[0]
-
-        if (theFile) {
-            let {data, errors} = await getUploadUrl({
-                variables: {
-                    name: theFile.name,
-                    media_type: theFile.type,
-                    size: theFile.size,
-                },
-            })
-            if (data?.get_upload_url?.document_id) {
-                try {
-                    await fetch(data.get_upload_url.url, {
-                        method: "PUT",
-                        headers: {
-                            "Content-Type": "image/*",
-                        },
-                        body: theFile,
-                    })
-                    notify(t("electionScreen.error.fileLoaded"), {type: "success"})
-
-                    updateImage("sequent_backend_contest", {
-                        id: record?.id,
-                        data: {
-                            image_document_id: data.get_upload_url.document_id,
-                        },
-                    })
-
-                    refetchImage()
-                    refresh()
-                } catch (e) {
-                    notify(t("electionScreen.error.fileError"), {type: "error"})
-                }
-            } else {
-                notify(t("electionScreen.error.fileError"), {type: "error"})
-            }
+        if (!theFile) {
+            return
         }
+        const documentId = await upload(theFile, {
+            purpose: UploadPurpose.Image,
+            isPublic: true,
+        })
+        if (!documentId) {
+            return
+        }
+        notify(t("electionScreen.common.fileLoaded"), {type: "success"})
+        updateImage("sequent_backend_contest", {
+            id: record?.id,
+            data: {
+                image_document_id: documentId,
+            },
+        })
+        refetchImage()
+        refresh()
     }
 
     const sortedCandidates = (candidates ?? []).sort((a, b) => {
@@ -959,6 +941,7 @@ export const ContestDataForm: React.FC = () => {
                                         <DropFile
                                             handleFiles={async (files) => handleFiles(files)}
                                         />
+                                        <DocumentUploadStatus state={uploadState} />
                                     </Grid>
                                 </Grid>
                             </AccordionDetails>

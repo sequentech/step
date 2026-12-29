@@ -149,6 +149,22 @@ services:
       retries: 25
       start_period: 5s
 
+  # Malware scan of uploaded files. Opt-in: add "clamav" to COMPOSE_PROFILES and
+  # set CLAMD_ADDRESS=clamav:3310
+  clamav:
+    profiles: ["clamav"]
+    container_name: clamav
+    image: docker.io/clamav/clamav-debian:1.5.5@sha256:e5e9d956ed5e67841bb82c082f65ffd0057b15d70cbcf3a4524ce2f2ce8fd72e
+    # MaxFileSize has to equal MaxScanSize: when it is lower, a large file
+    # inside an archive is skipped and the archive passes as clean.
+    environment:
+      CLAMD_CONF_StreamMaxLength: 2000M
+      CLAMD_CONF_MaxFileSize: 2000M
+      CLAMD_CONF_MaxScanSize: 2000M
+      CLAMD_CONF_AlertExceedsMax: "yes"
+    volumes:
+      - clamav_db:/var/lib/clamav
+
   # used to add headers to minio
   minio-proxy:
     profiles: ["full", "base"]
@@ -653,6 +669,9 @@ services:
       AWS_S3_FETCH_EXPIRATION_SECS: ${AWS_S3_FETCH_EXPIRATION_SECS}
       AWS_REGION: ${AWS_REGION}
       AWS_S3_MAX_UPLOAD_BYTES: ${AWS_S3_MAX_UPLOAD_BYTES}
+      CLAMD_ADDRESS: ${CLAMD_ADDRESS:-}
+      CLAMD_TIMEOUT_SECS: ${CLAMD_TIMEOUT_SECS:-}
+      DOCUMENT_UPLOAD_MAX_BYTES: ${DOCUMENT_UPLOAD_MAX_BYTES:-}
 
       CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
       CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
@@ -918,6 +937,9 @@ services:
       AWS_S3_FETCH_EXPIRATION_SECS: ${AWS_S3_FETCH_EXPIRATION_SECS}
       AWS_REGION: ${AWS_REGION}
       AWS_S3_MAX_UPLOAD_BYTES: ${AWS_S3_MAX_UPLOAD_BYTES}
+      CLAMD_ADDRESS: ${CLAMD_ADDRESS:-}
+      CLAMD_TIMEOUT_SECS: ${CLAMD_TIMEOUT_SECS:-}
+      DOCUMENT_UPLOAD_MAX_BYTES: ${DOCUMENT_UPLOAD_MAX_BYTES:-}
 
       SECRETS_BACKEND: ${SECRETS_BACKEND}
       MASTER_SECRET: ${MASTER_SECRET}
@@ -1110,6 +1132,7 @@ volumes:
   keycloak_db_logs:
   keycloak_db_data:
   minio_storage:
+  clamav_db:
   trustee1_data:
   trustee2_data:
   trustee3_data:

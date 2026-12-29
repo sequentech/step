@@ -135,6 +135,7 @@ async fn rocket() -> _ {
                 routes::phone_blacklist::create_phone_blacklist_entry,
                 routes::phone_blacklist::delete_phone_blacklist_entry,
                 routes::upload_document::get_upload_url,
+                routes::upload_document::check_upload,
                 routes::keys_ceremony::create_keys_ceremony,
                 routes::keys_ceremony::get_private_key,
                 routes::keys_ceremony::check_private_key,
