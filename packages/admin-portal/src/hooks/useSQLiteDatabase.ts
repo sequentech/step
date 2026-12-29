@@ -7,7 +7,7 @@
 // ====================================================================================
 
 import {useState, useEffect, useCallback, createContext, useContext} from "react"
-import initSqlJs, {Database} from "sql.js"
+import initSqlJs, {Database, SqlValue} from "sql.js"
 import {openDB} from "idb"
 import {useQuery} from "@apollo/client"
 import {FETCH_DOCUMENT} from "@/queries/FetchDocument" // Adjust path if needed
@@ -23,6 +23,10 @@ interface QueryResult {
 
 const IDB_NAME = "sqlite-databases"
 const IDB_STORE_NAME = "database-cache"
+
+// sql.js keeps the function of its first call for the whole session. Defined where
+// a database is opened, it would also keep the downloaded bytes of that database.
+const locateFile = (file: string) => `/${file}`
 
 // ====================================================================================
 // 3. INTERNAL HOOKS - Helpers not exported from the module
@@ -221,9 +225,7 @@ export function useManagedDatabase(documentId?: string, electionEventId?: string
             setIsInitializing(true)
             setInitError(null)
             try {
-                const sql = await initSqlJs({
-                    locateFile: (file) => `/${file}`,
-                })
+                const sql = await initSqlJs({locateFile})
                 if (!active) return
                 const db = new sql.Database(dbData)
                 addDatabase(documentId, db)
@@ -249,6 +251,27 @@ export function useManagedDatabase(documentId?: string, electionEventId?: string
         error: cacheError || initError,
         isReady,
         databaseName: documentId,
+        database: documentId ? databases.get(documentId) : undefined,
+    }
+}
+
+/**
+ * Runs a SQL query and returns its rows.
+ */
+export function queryRows<T = QueryResult>(
+    db: Database,
+    sql: string,
+    params: SqlValue[] = []
+): T[] {
+    const stmt = db.prepare(sql, params)
+    try {
+        const results: T[] = []
+        while (stmt.step()) {
+            results.push(stmt.getAsObject() as T)
+        }
+        return results
+    } finally {
+        stmt.free()
     }
 }
 
@@ -289,13 +312,7 @@ export function useSQLQuery<T = QueryResult>(
         setIsLoading(true)
         setError(null)
         try {
-            const stmt = db.prepare(sql, params)
-            const results: T[] = []
-            while (stmt.step()) {
-                results.push(stmt.getAsObject() as T)
-            }
-            stmt.free()
-            setData(results)
+            setData(queryRows<T>(db, sql, params))
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : "Unknown query error"
             setError(errorMessage)

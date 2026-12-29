@@ -2,13 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useMemo} from "react"
-import {useRecordContext} from "react-admin"
-import {
-    Sequent_Backend_Candidate,
-    Sequent_Backend_Results_Area_Contest,
-    Sequent_Backend_Results_Area_Contest_Candidate,
-    Sequent_Backend_Election_Event,
-} from "../../gql/graphql"
+import {useRecordContext, useTranslate} from "react-admin"
+import {Sequent_Backend_Candidate, Sequent_Backend_Election_Event} from "../../gql/graphql"
 import {useTranslation} from "react-i18next"
 import {Sequent_Backend_Candidate_Extended, RunoffStatus} from "./types"
 import {useAtomValue} from "jotai"
@@ -23,6 +18,7 @@ import {
     VotingStatusChannel,
 } from "@sequentech/ui-core"
 import {parseProcessResults, parseResultAnnotations} from "./utils"
+import {readAreaCandidates, readAreaContest} from "./areaResults"
 import {LoadingResults} from "./TallyElectionsResults"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {useDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
@@ -55,6 +51,7 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         counting_algorithm,
     } = props
     const {t} = useTranslation()
+    const translate = useTranslate()
     const tallyData = useAtomValue(tallyQueryData)
     const aliasRenderer = useAliasRenderer()
     const defaultElectionLang = useDefaultElectionLang(electionId, electionEventId)
@@ -74,27 +71,21 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         [tallyData?.sequent_backend_candidate, contestId]
     )
 
-    const general: Array<Sequent_Backend_Results_Area_Contest> | undefined = useMemo(
-        () =>
-            tallyData?.sequent_backend_results_area_contest?.filter(
-                (areaContest) =>
-                    contestId === areaContest.contest_id &&
-                    electionId === areaContest.election_id &&
-                    areaId === areaContest.area_id
-            ),
-        [tallyData?.sequent_backend_results_area_contest, contestId, electionId, areaId]
-    )
+    // Read while rendering, so that a newly selected area never shows the figures of another.
+    const {general, results, hasFailed} = useMemo(() => {
+        if (!tallyData?.database || !areaId || !resultsEventId) return {}
 
-    const results: Array<Sequent_Backend_Results_Area_Contest_Candidate> | undefined = useMemo(
-        () =>
-            tallyData?.sequent_backend_results_area_contest_candidate?.filter(
-                (areaContestCandidate) =>
-                    contestId === areaContestCandidate.contest_id &&
-                    electionId === areaContestCandidate.election_id &&
-                    areaId === areaContestCandidate.area_id
-            ),
-        [tallyData?.sequent_backend_results_area_contest_candidate, contestId, electionId, areaId]
-    )
+        const areaContest = {areaId, contestId, electionId, resultsEventId}
+        try {
+            return {
+                general: readAreaContest(tallyData.database, areaContest),
+                results: readAreaCandidates(tallyData.database, areaContest),
+            }
+        } catch (error) {
+            console.error("Failed to read the results of an area:", error)
+            return {hasFailed: true}
+        }
+    }, [tallyData?.database, areaId, contestId, electionId, resultsEventId])
 
     const resultsData = useMemo<Array<Sequent_Backend_Candidate_Extended>>(() => {
         if (!results || !candidates) return []
@@ -273,6 +264,8 @@ export const TallyResultsSectionArea: React.FC<TallyResultsCandidatesProps> = (p
         <>
             {!isTallyDataMatchCurrentResults ? (
                 <LoadingResults />
+            ) : hasFailed ? (
+                <div role="alert">{translate("ra.message.error")}</div>
             ) : (
                 <ResultsAndParticipation
                     summary={summary}

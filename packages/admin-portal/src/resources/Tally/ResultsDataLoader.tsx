@@ -2,16 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {useTranslate} from "react-admin"
-import {tallyQueryData} from "@/atoms/tally-candidates"
+import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
 import {
-    GetTallyDataQuery,
-    Sequent_Backend_Area,
     Sequent_Backend_Area_Contest,
     Sequent_Backend_Candidate,
     Sequent_Backend_Contest,
     Sequent_Backend_Election,
-    Sequent_Backend_Results_Area_Contest,
-    Sequent_Backend_Results_Area_Contest_Candidate,
     Sequent_Backend_Results_Contest,
     Sequent_Backend_Results_Contest_Candidate,
     Sequent_Backend_Results_Election,
@@ -49,17 +45,18 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
 
     const contestIds = useMemo(() => contests.map((c) => c.id), [contests])
 
-    const {isReady: isDbReady, error: dbError} = useManagedDatabase(
-        databaseName,
-        electionEventId ? electionEventId : undefined
-    )
+    const {
+        database,
+        isReady: isDbReady,
+        error: dbError,
+    } = useManagedDatabase(databaseName, electionEventId ? electionEventId : undefined)
 
     const {
         data: area,
         isReady: isAreaReady,
         error: isAreaReadyError,
     } = useSQLQuery(
-        `SELECT * FROM area WHERE election_event_id = ? and tenant_id = ?`,
+        `SELECT id, name, annotations FROM area WHERE election_event_id = ? and tenant_id = ?`,
         [electionEventId, tenantId],
         {
             databaseName: databaseName,
@@ -180,24 +177,11 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
     )
 
     const {
-        data: results_area_contest_candidate,
-        isReady: isResultsAreaCandidateReady,
-        error: isResultsAreaCandidateReadyError,
-    } = useSQLQuery(
-        `SELECT * FROM results_area_contest_candidate WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
-        [electionEventId, tenantId, resultsEventId],
-        {
-            databaseName: databaseName,
-            enabled: isDbReady && !!resultsEventId && !!electionEventId && !!tenantId,
-        }
-    )
-
-    const {
         data: results_area_contest,
         isReady: isResultsAreaContestReady,
         error: isResultsAreaContestReadyError,
     } = useSQLQuery(
-        `SELECT * FROM results_area_contest WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
+        `SELECT election_id, contest_id, area_id, results_event_id FROM results_area_contest WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
         [electionEventId, tenantId, resultsEventId],
         {
             databaseName: databaseName,
@@ -210,7 +194,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isResultsElectionAreaReady,
         error: isResultsElectionAreaReadyError,
     } = useSQLQuery(
-        `SELECT * FROM results_election_area WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
+        `SELECT * FROM results_election_area WHERE election_event_id = ? and tenant_id = ? and results_event_id = ? and documents IS NOT NULL`,
         [electionEventId, tenantId, resultsEventId],
         {
             databaseName: databaseName,
@@ -218,9 +202,9 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         }
     )
 
-    const tallyData = useMemo<GetTallyDataQuery>(
+    const tallyData = useMemo<Omit<TallyDataSnapshot, "sqliteDocumentId" | "database">>(
         () => ({
-            sequent_backend_area: area as Sequent_Backend_Area[],
+            sequent_backend_area: area as TallyDataSnapshot["sequent_backend_area"],
             sequent_backend_area_contest: area_contest as Sequent_Backend_Area_Contest[],
             sequent_backend_election: election as Sequent_Backend_Election[],
             sequent_backend_candidate: candidate as Sequent_Backend_Candidate[],
@@ -240,18 +224,8 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
                 }
                 return contest
             }) as Sequent_Backend_Results_Contest[],
-            sequent_backend_results_area_contest_candidate:
-                results_area_contest_candidate as Sequent_Backend_Results_Area_Contest_Candidate[],
-            sequent_backend_results_area_contest: results_area_contest.map((contest) => {
-                if (isString(contest.documents)) {
-                    try {
-                        contest.documents = JSON.parse(contest.documents) as IResultDocuments
-                    } catch (e) {
-                        console.error("error parsing contest documents" + e)
-                    }
-                }
-                return contest
-            }) as Sequent_Backend_Results_Area_Contest[],
+            sequent_backend_results_area_contest:
+                results_area_contest as TallyDataSnapshot["sequent_backend_results_area_contest"],
             sequent_backend_results_election_area:
                 results_election_area as Sequent_Backend_Results_Election_Area[],
         }),
@@ -265,7 +239,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             results_election,
             results_contest_candidate,
             results_contest,
-            results_area_contest_candidate,
             results_area_contest,
             results_election_area,
         ]
@@ -283,7 +256,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             isResultsElectionReadyError,
             isResultsContestCandidateReadyError,
             isResultsContestReadyError,
-            isResultsAreaCandidateReadyError,
             isResultsAreaContestReadyError,
             isResultsElectionAreaReadyError,
         ].find(Boolean)
@@ -299,7 +271,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isResultsElectionReady &&
         isResultsContestCandidateReady &&
         isResultsContestReady &&
-        isResultsAreaCandidateReady &&
         isResultsAreaContestReady &&
         isResultsElectionAreaReady
 
@@ -309,9 +280,11 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
 
     useEffect(() => {
         setTallyQueryData(
-            allQueriesReady && !queryError ? {...tallyData, sqliteDocumentId: databaseName} : null
+            database && allQueriesReady && !queryError
+                ? {...tallyData, sqliteDocumentId: databaseName, database}
+                : null
         )
-    }, [allQueriesReady, databaseName, queryError, setTallyQueryData, tallyData])
+    }, [allQueriesReady, database, databaseName, queryError, setTallyQueryData, tallyData])
 
     return queryError ? <div role="alert">{translate("ra.message.error")}</div> : null
 }

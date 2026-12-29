@@ -21,7 +21,7 @@ const parseElectionPresentation = (presentation: unknown): IElectionPresentation
 }
 
 export function getDefaultElectionLang(
-    tallyData: GetTallyDataQuery | null,
+    tallyData: Pick<GetTallyDataQuery, "sequent_backend_election"> | null,
     electionId: string,
     electionEventId: string
 ): string | undefined {

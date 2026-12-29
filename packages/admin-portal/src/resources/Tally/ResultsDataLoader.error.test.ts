@@ -13,9 +13,9 @@ jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["t
 jest.mock("@/providers/SettingsContextProvider", () => ({SettingsContext: {}}))
 jest.mock("@sequentech/ui-core", () => ({isString: (value: unknown) => typeof value === "string"}))
 jest.mock("@/hooks/useSQLiteDatabase", () => ({
-    useManagedDatabase: () => ({isReady: true, error: null}),
+    useManagedDatabase: () => ({isReady: true, error: null, database: {}}),
     useSQLQuery: (sql: string) => {
-        const error = mockQueryError && sql.includes("FROM results_area_contest_candidate ")
+        const error = mockQueryError && sql.includes("FROM results_contest_candidate ")
         return {data: [], isReady: !error, error: error ? "missing candidate results" : null}
     },
 }))

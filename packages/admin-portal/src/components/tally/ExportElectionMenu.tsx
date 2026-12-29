@@ -121,11 +121,13 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
     const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
+    const [isShown, setIsShown] = useState(false)
     const [performDownload, setPerformDownload] = useState<IDocumentData | null>(null)
     const handleMenu = (event: React.MouseEvent<HTMLElement>) => {
         event.preventDefault()
         event.stopPropagation()
         setAnchorEl(event.currentTarget)
+        setIsShown(true)
     }
 
     const handleClose = useCallback(() => {
@@ -217,6 +219,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                 sx={{maxWidth: 620}}
                 open={Boolean(anchorEl)}
                 onClose={handleClose}
+                slotProps={{transition: {onExited: () => setIsShown(false)}}}
             >
                 <StyledAppAtom>
                     {documentsList?.map((documents) => (
@@ -296,7 +299,8 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                             )}
                         </React.Fragment>
                     ))}
-                    {globalSettings?.ACTIVATE_MIRU_EXPORT &&
+                    {isShown &&
+                    globalSettings?.ACTIVATE_MIRU_EXPORT &&
                     tallyType !== ETallyType.INITIALIZATION_REPORT &&
                     onCreateTransmissionPackage &&
                     electionId ? (

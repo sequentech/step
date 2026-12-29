@@ -152,6 +152,18 @@ test("B remains unchanged when its download finishes before A", async () => {
     expect((database as any).bytes).toEqual(new Uint8Array([22]))
 })
 
+test("sql.js gets no function that keeps the bytes of a database", async () => {
+    global.fetch = jest.fn(async () => response(11)) as any
+    const {result, rerender} = setup()
+    await waitFor(() => expect(result.current.isReady).toBe(true))
+    rerender({documentId: "B"})
+    await waitFor(() => expect(result.current.isReady).toBe(true))
+
+    const [[first], [second]] = mockInitSql.mock.calls
+    expect(second.locateFile).toBe(first.locateFile)
+    expect(first.locateFile("sql-wasm.wasm")).toBe("/sql-wasm.wasm")
+})
+
 test("a query error cannot certify the previous document rows as ready", async () => {
     const first = {
         prepare: () => {

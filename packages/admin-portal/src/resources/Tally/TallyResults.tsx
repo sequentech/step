@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {memo, useCallback, useMemo} from "react"
-import {Identifier, RaRecord, useRecordContext} from "react-admin"
+import {useRecordContext} from "react-admin"
 import {Typography} from "@mui/material"
 import {useTranslation} from "react-i18next"
 import {useAtomValue} from "jotai"
@@ -32,12 +32,13 @@ import {
 } from "../../gql/graphql"
 import {ExportElectionMenu, IResultDocumentsData} from "@/components/tally/ExportElectionMenu"
 import {IResultDocuments} from "@/types/results"
-import {tallyQueryData} from "@/atoms/tally-candidates"
+import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {useKeysPermissions} from "../ElectionEvent/useKeysPermissions"
 import {getDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
 import {TallyResultsSectionGlobal} from "./TallyResultsSectionGlobal"
 import {TallyResultsSectionArea} from "./TallyResultsSectionArea"
+import {AreaContest, readAreaContest} from "./areaResults"
 import {convertContestsArray} from "./utils"
 import {LoadingResults} from "./TallyElectionsResults"
 
@@ -72,6 +73,18 @@ const parseDocuments = (rawDocuments: unknown): IResultDocuments | null => {
     }
 }
 
+const readAreaDocuments = (
+    database: TallyDataSnapshot["database"],
+    areaContest: AreaContest
+): IResultDocuments | null => {
+    try {
+        return parseDocuments(readAreaContest(database, areaContest)[0]?.documents)
+    } catch (error) {
+        console.error("Failed to read the documents of an area:", error)
+        return null
+    }
+}
+
 const withoutNestedContestData = (contest: TallyContestRow): Sequent_Backend_Contest => ({
     ...contest,
     candidates: [],
@@ -89,8 +102,8 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
         const aliasRenderer = useAliasRenderer()
         const {canExportCeremony} = useKeysPermissions()
 
-        const areas: Array<RaRecord<Identifier>> | undefined = useMemo(
-            () => tallyData?.sequent_backend_area?.map((area): RaRecord<Identifier> => area),
+        const areaById = useMemo(
+            () => new Map(tallyData?.sequent_backend_area?.map((area) => [area.id, area])),
             [tallyData?.sequent_backend_area]
         )
 
@@ -210,14 +223,12 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                     },
                     ...contestAreas.map((areaContest) => ({
                         id: areaContest.area_id,
-                        label: aliasRenderer(
-                            areas?.find((item) => item.id === areaContest.area_id)
-                        ),
+                        label: aliasRenderer(areaById.get(areaContest.area_id)),
                         data: areaContest,
                     })),
                 ]
             },
-            [aliasRenderer, areas, tallyData?.sequent_backend_area_contest, t]
+            [aliasRenderer, areaById, tallyData?.sequent_backend_area_contest, t]
         )
 
         const getElectionDocuments = useCallback(
@@ -303,16 +314,15 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                 const contestId = selection.contestId
                 const electionId = selection.electionId
                 const areaId = selection.areaId
-                if (!contestId || !electionId || !areaId) return null
+                if (!tallyData || !contestId || !electionId || !areaId || !resultsEventId)
+                    return null
 
-                const resultsContest = tallyData?.sequent_backend_results_area_contest?.find(
-                    (areaContest) =>
-                        areaContest.contest_id === contestId &&
-                        areaContest.election_id === electionId &&
-                        areaContest.area_id === areaId &&
-                        (!resultsEventId || areaContest.results_event_id === resultsEventId)
-                )
-                const documents = parseDocuments(resultsContest?.documents)
+                const documents = readAreaDocuments(tallyData.database, {
+                    areaId,
+                    contestId,
+                    electionId,
+                    resultsEventId,
+                })
 
                 return documents
                     ? {
@@ -324,7 +334,7 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                       }
                     : null
             },
-            [aliasRenderer, resultsEventId, tallyData?.sequent_backend_results_area_contest]
+            [aliasRenderer, resultsEventId, tallyData]
         )
 
         const renderElectionActions = useCallback(
