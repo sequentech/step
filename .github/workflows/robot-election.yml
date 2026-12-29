@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Schedule Robot election batteries
+
+# Only this file on main owns the cron. The same workflow path on each product
+# branch contains its battery and accepts a nightly workflow_dispatch input.
+on:
+  schedule:
+    - cron: '17 2 * * *'  # release/10.1, UTC
+    - cron: '17 3 * * *'  # OVCS, UTC
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Product branch to run with nightly settings
+        type: choice
+        options: [release/10.1, ovcs]
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'sequentech/step' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start the battery on the selected product branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$CRON:$TARGET" in
+            'schedule:17 2 * * *:'|'workflow_dispatch::release/10.1') ref=release/10.1; product=release-10.1 ;;
+            'schedule:17 3 * * *:'|'workflow_dispatch::ovcs') ref=ovcs; product=ovcs ;;
+            *) echo 'Unknown schedule or product target' >&2; exit 2 ;;
+          esac
+          # Refuse a branch without the matching product, workflow, adapter and suites.
+          contents="repos/$GITHUB_REPOSITORY/contents"
+          actual=$(gh api --method GET -H 'Accept: application/vnd.github.raw+json' "$contents/scripts/e2e/product" -f ref="$ref")
+          test "$actual" = "$product"
+          for path in .github/workflows/robot-election.yml packages/step-robot/Cargo.lock scripts/e2e/robot/battery; do
+            gh api --method GET --silent "$contents/$path" -f ref="$ref"
+          done
+          echo "Starting the full election battery on $ref"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/robot-election.yml/dispatches" \
+            -f ref="$ref" -f 'inputs[nightly]=true' -f 'inputs[browser_set]=all'
