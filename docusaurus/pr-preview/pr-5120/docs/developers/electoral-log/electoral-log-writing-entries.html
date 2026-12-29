@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Writing an Electoral-Log Entry | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Writing an Electoral-Log Entry | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5120/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Writing entries","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5120/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.8505905b.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.128e8443.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5120/assets/js/main.6d50cd33.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -20,7 +20,9 @@ stay as a false record.</li>
 <li class=""><strong>A change in our database:</strong> the entry goes into an outbox in the change&#x27;s own transaction, so
 both are saved or neither is.</li>
 <li class=""><strong>A change elsewhere</strong> (Keycloak, VoterView, S3): the entry goes into an outbox right after the
-change succeeds, in a transaction of its own.</li>
+change succeeds, in a transaction of its own.
+For a change saved in both, the entry goes into our transaction, which commits last. If that
+fails, the entry of the other half is recorded on its own (<code>apply_reconciliation_patch</code>).</li>
 <li class=""><strong>Nobody waits for the electoral log.</strong> An outbox worker posts the entry in the background and
 keeps it while the log or its signer is down.</li>
 <li class=""><strong>A failed entry doesn&#x27;t leave the change half-done.</strong> If the entry can&#x27;t be stored after the
