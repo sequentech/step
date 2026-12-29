@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">PostgreSQL task queues | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="PostgreSQL task queues | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5120/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Task queues (PGMQ)","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5120/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.971ba002.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.8505905b.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5120/assets/js/main.6d50cd33.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -225,20 +225,24 @@ down, the log&#x27;s entries wait instead of being lost: events on
 in <code>step_queue.electoral_log_waiting</code>, which only the worker role writes. Run the
 queue setup again after upgrading: it creates that table and the deferral-header
 indexes.</p>
-<p>While an event&#x27;s log has waiting entries, actions that must record a direct entry
-in that log fail visibly (election open, close and publish, secret-attribute
-actions, readiness, ceremonies, configuration imports, among others) with &quot;the
-electoral log of <code>&lt;tenant&gt;/&lt;event&gt;</code> has N entries waiting for its signer; this
-entry is refused until they are stored&quot;. They work again once the waiting entries
-are stored after the key service is back. Watch the &quot;Electoral-log events wait for
-their signer&quot; log line: it reports the count and the oldest wait, and becomes an
-error after <code>ELECTORAL_LOG_DEFER_ALERT_SECS</code>. Do not discard waiting or
+<p>While an event&#x27;s log has waiting entries, what must write straight to that log fails
+visibly after 15 seconds (secret-attribute actions, a tally of sealed ballot boxes and
+the first opening of voting with a cast vote seal, among others) with &quot;the electoral log
+of <code>&lt;tenant&gt;/&lt;event&gt;</code> has N entries waiting (for its signer, its tenant, a retry, or in
+a batch&#x27;s hands); this entry is refused until they are stored (the log keeps its order)&quot;.
+It works again once the waiting entries are stored after the key service is back. Other
+actions (voting status, publications, ceremonies, imports) go on: their entries wait too.
+Watch the &quot;Electoral-log events wait for their signer&quot; log line: it reports the count and
+the oldest wait, and becomes an error after <code>ELECTORAL_LOG_DEFER_ALERT_SECS</code>. Do not discard waiting or
 dead-lettered entries to unblock a log unless losing them is intended.</p>
-<p>Unsigned electoral-log statements that best-effort producers (Windmill and Harvest:
-refused-ballot audits, ballot-publication failures, enrollment problems) record while
-the signer is unavailable go to <code>sequent_backend.electoral_log_outbox</code> with an
-HMAC-SHA256 under the tenant&#x27;s <code>electoral-log-pending-mac:&lt;tenant id&gt;</code> vault secret. The relay and
-the batch task refuse a statement without a valid MAC, so it is never signed.</p>
+<p>An action on an election event writes its entry to <code>sequent_backend.electoral_log_outbox</code>
+in its own transaction (<a class="" href="/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries">Writing an electoral-log
+entry</a>). So do a ballot
+publication&#x27;s failure and an enrollment window&#x27;s problems, in a transaction of their own,
+and a refused ballot or a Datafix request when its entry can&#x27;t be signed or queued. Each
+row has an HMAC-SHA256 under the tenant&#x27;s <code>electoral-log-pending-mac:&lt;tenant id&gt;</code> vault
+secret. The relay and the batch task refuse a statement without a valid MAC, so it is
+never signed.</p>
 <p>Trust boundary: the MAC key lives in the vault, encrypted under <code>MASTER_SECRET</code>; the
 encrypted vault is in the database, the master key is not. A database-only compromise
 (including the shared <code>postgres</code> superuser Keycloak connects as in the EMS) can&#x27;t read
@@ -248,23 +252,21 @@ boundary and trusted; nothing here protects against them. The per-install genera
 <code>MASTER_SECRET</code> of the EMS is a temporary demo boundary until meta#15035&#x27;s key-inventory
 requirements are implemented: master-key custody in the HSM is later work within
 meta#15035.</p>
-<p>Certificate-authority imports and deletions sign their electoral-log entry with the
-administrator&#x27;s key and write it to <code>sequent_backend.electoral_log_outbox</code> in their
-own transaction (a Hasura migration): if it can&#x27;t be written, the action fails and
-nothing is saved; if the action rolls back, there is no entry. The audit-log outbox&#x27;s
-beat relays committed entries to the electoral log, announcing the administrator&#x27;s
-key in the tenant&#x27;s log first. An entry whose key the tenant&#x27;s log doesn&#x27;t announce
-waits (alert class <code>electoral-log-admin-key-unannounced</code>) and holds its log&#x27;s direct
-posts; an operator may cancel it with <code>cancel_waiting_entry</code> (naming who and why;
+<p>An administrator&#x27;s entry is signed with the administrator&#x27;s key when it is written: if it
+can&#x27;t be, the action fails and nothing is saved; if the action rolls back, there is no
+entry. The audit-log outbox&#x27;s beat relays committed entries to the electoral log,
+announcing the administrator&#x27;s key in the tenant&#x27;s log first. An entry whose key the
+tenant&#x27;s log doesn&#x27;t announce waits (alert class <code>electoral-log-admin-key-unannounced</code>)
+and holds its log&#x27;s direct writes; an operator may cancel it with <code>cancel_waiting_entry</code> (naming who and why;
 logged under <code>electoral-log-entry-cancelled</code>). An outbox row that keeps failing to be
 relayed is reported under <code>electoral-log-outbox-stuck</code>.</p>
 <p>Every outbox row, administrator-signed too, carries a MAC under the tenant&#x27;s
 <code>electoral-log-pending-mac:&lt;tenant id&gt;</code> key, written in the action&#x27;s transaction over the
 row&#x27;s delivery ID and statement: a copy of a row under another delivery ID, or a changed
 payload, never verifies. When a row was written is the database&#x27;s (a trigger sets and
-keeps <code>created_at</code>; the batch task checks the statement&#x27;s time against it). An
-administrator&#x27;s signature may be in one outbox row only: a second row with the same
-signed statement is refused at insert.</p>
+keeps <code>created_at</code>; the batch task checks the statement&#x27;s time against it). A certificate
+action&#x27;s signature may be in one outbox row only: a second row with the same signed
+statement is refused at insert.</p>
 <p>A row the relay can never move as it is (unreadable, a MAC or announcement that doesn&#x27;t
 verify, a statement of another log than its row) is dead-lettered at once: kept, logged
 under <code>electoral-log-outbox-dead-letter</code>, and no longer holding its log, whose later
@@ -272,24 +274,22 @@ entries go on. Once its cause is fixed (a restored vault key, say), replay it wi
 <code>windmill replay-electoral-log-outbox-entry --delivery-id &lt;id&gt; --by &lt;who&gt; --reason &lt;why&gt;</code>, or give it up with <code>windmill cancel-electoral-log-entry</code>. A replayed entry is
 stored after those relayed meanwhile. Other failures (the database, the vault, the board)
 hold the log and are retried, with <code>electoral-log-outbox-stuck</code> after five attempts.</p>
-<p>After a certificate import or deletion commits, the action relays the outbox itself,
-waiting at most 5 seconds, and asks for a batch dispatch; beat does both every 5 seconds
-anyway. With the signer up, the entry is stored within seconds (the relay, then one
-batch). Until then, a direct post to that event&#x27;s log (opening voting, say) is refused
-with: &quot;the electoral log of <code>&lt;tenant id&gt;/&lt;election event id&gt;</code> has <code>N</code> entries waiting
-for its signer; this entry is refused until they are stored (the log keeps its order)&quot;.
-Try again after a few seconds; if it persists, the signer is unavailable (its alerts
-say why) or the entry is held (<code>electoral-log-outbox-stuck</code>,
-<code>electoral-log-outbox-dead-letter</code>, <code>electoral-log-admin-key-unannounced</code>).</p>
+<p>After an action commits it asks a worker to relay the outbox, and the relay asks for a
+batch dispatch; beat does both every 5 seconds anyway. A certificate import or deletion
+relays the outbox itself, waiting at most 5 seconds. With the signer up, the entry is
+stored within seconds (the relay, then one batch). Until then, a direct write to that
+event&#x27;s log waits, up to 15 seconds, and is then refused with the message above. If it
+persists, the signer is unavailable (its alerts say why) or the entry is held
+(<code>electoral-log-outbox-stuck</code>, <code>electoral-log-outbox-dead-letter</code>,
+<code>electoral-log-admin-key-unannounced</code>).</p>
 <p>Harvest connects as the producer role and posts some entries itself, so the setup
 grants that role <code>SELECT (scope)</code> on <code>step_queue.electoral_log_waiting</code>: it can tell
 whether a log has waiting entries, but not read or write them. Deploy in this order:
 run the queue setup, then the workers, then Harvest. A worker of an earlier release
 dead-letters a pending statement&#x27;s reference (it reads it as a malformed record);
 its scope stays held until that dead letter is replayed by an updated worker.</p>
-<p>Not gated, by design: the ballot-box sequencer, the signing-log and audit-log
-outboxes, sealed ballot boxes, CSV imports of a log, and logs made from a signer
-alone (the batch task, tenant logs).</p>
+<p>The ballot-box sequencer, the ballot-box seals and the signing-log and audit-log outboxes
+write nothing while the log has waiting entries either, and try again by themselves.</p>
 <p>A waiting row past due whose copy is no longer on the event queue holds its log:
 the dispatcher logs it with the alert class <code>electoral-log-orphan-waiting</code>. Replay
 its dead letter if it has one; to give the entry up, remove its row
