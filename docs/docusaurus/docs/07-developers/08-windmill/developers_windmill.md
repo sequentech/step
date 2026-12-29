@@ -236,6 +236,9 @@ rules.
 3. **A change elsewhere** (Keycloak, VoterView, S3), or something with no
    transaction to share such as a refused vote: store the entry right after
    the change succeeds, in a transaction of its own (`record_log_event`).
+   For a change saved in both, store the entry in our transaction and commit
+   that one last (`commit_or_record_alone`): if it fails, the entry of the
+   other half is recorded on its own.
 4. **Nobody waits for the electoral log.** The outbox publishes in the
    background and keeps entries while RabbitMQ is down; while immudb is down,
    they wait in RabbitMQ's event queue. See

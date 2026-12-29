@@ -28,7 +28,9 @@ use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::{
     voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
 };
-use crate::services::electoral_log_outbox::{dispatch_log_events, record_log_event, store_event};
+use crate::services::electoral_log_outbox::{
+    commit_or_record_alone, record_log_event, store_event,
+};
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
@@ -478,11 +480,11 @@ async fn run_apply_reconciliation_patch(
         .await
         .map_err(|err| format!("Error committing Keycloak transaction: {err}"))?;
 
-    hasura_transaction
-        .commit()
+    // The voters added to Keycloak stay from here on, whatever becomes of this
+    // commit.
+    commit_or_record_alone(hasura_transaction, log_entry)
         .await
-        .map_err(|err| format!("Error committing transaction: {err}"))?;
-    dispatch_log_events([log_entry]);
+        .map_err(|err| format!("Error committing transaction: {err:#}"))?;
 
     Ok((applied_voters_count, row_failures))
 }
