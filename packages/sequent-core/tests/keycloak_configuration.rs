@@ -407,12 +407,28 @@ async fn existing_realm_restricts_the_stored_client_without_replacing_its_settin
 ) {
     let live = json!({
         "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
-        "enabled": false, "directAccessGrantsEnabled": true,
-        "serviceAccountsEnabled": true, "authorizationServicesEnabled": true,
+        "enabled": true, "directAccessGrantsEnabled": true,
+        "serviceAccountsEnabled": false, "authorizationServicesEnabled": false,
+        "webOrigins": ["https://original.example.invalid"], "protocolMappers": [{"name":"keep"}],
         "fullScopeAllowed": false, "redirectUris": ["https://keep.example.invalid/*"],
         "attributes": {"custom": "keep"}, "standardFlowEnabled": true,
         "implicitFlowEnabled": true, "secret": "**********",
         "authenticationFlowBindingOverrides": {"browser": "old", "direct_grant": "keep"}
+    });
+    // An administrator changes the client between lookup and update.
+    let mut current = live.clone();
+    current["enabled"] = json!(false);
+    current["redirectUris"] = json!(["https://changed.example.invalid/*"]);
+    current["serviceAccountsEnabled"] = json!(true);
+    current["authorizationServicesEnabled"] = json!(true);
+    current["webOrigins"] = json!([]);
+    // Never echo enabled, redirects or unrelated settings, even from the
+    // last read. An edit after that read must also survive the PUT.
+    let expected = json!({
+        "id": live["id"], "clientId": "api-key-client",
+        "serviceAccountsEnabled": true, "authorizationServicesEnabled": true,
+        "webOrigins": [], "standardFlowEnabled": false, "implicitFlowEnabled": false,
+        "authenticationFlowBindingOverrides": {"browser": ""}
     });
     let peer = HttpServer::start(vec![
         Exchange::json("GET", TENANT_PATH, 200, json!({})),
@@ -422,23 +438,66 @@ async fn existing_realm_restricts_the_stored_client_without_replacing_its_settin
             200,
             json!([{"clientId": "other"}, live]),
         ),
+        Exchange::json("GET", STORED_CLIENT, 200, current),
         Exchange::json("PUT", STORED_CLIENT, 204, Value::Null),
         Exchange::json("PUT", TENANT_PATH, 204, Value::Null),
     ]);
     upsert_tenant(&peer).await.unwrap();
     let requests = peer.finish();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     assert_eq!(requests[1].query()["clientId"], "api-key-client");
     assert_eq!(requests[1].query()["search"], "false");
-    assert_eq!(requests[2].url.path(), STORED_CLIENT);
-    let mut expected = live;
-    expected.as_object_mut().unwrap().remove("secret");
-    expected["standardFlowEnabled"] = json!(false);
-    expected["implicitFlowEnabled"] = json!(false);
-    // Keycloak merges overrides on PUT. An omitted key leaves the old binding.
-    expected["authenticationFlowBindingOverrides"]["browser"] = json!("");
-    assert_eq!(requests[2].json(), expected);
-    assert!(requests[3].json().get("clients").is_none());
+    assert_eq!(requests[3].json(), expected);
+    assert!(requests[4].json().get("clients").is_none());
+}
+
+#[rocket::async_test]
+async fn stored_client_ids_are_one_literal_path_segment() {
+    for (id, segment) in [
+        ("imported-client", "imported-client"),
+        (r"leg/acy%2F?#;\x", "leg%2Facy%252F%3F%23%3B%5Cx"),
+    ] {
+        let path = format!("{CLIENTS}/{segment}");
+        let client = json!({
+            "id": id, "clientId": "api-key-client", "standardFlowEnabled": true,
+            "serviceAccountsEnabled": true, "webOrigins": ["https://keep.example.invalid"],
+        });
+        let peer = HttpServer::start(vec![
+            Exchange::json("GET", TENANT_PATH, 200, json!({})),
+            Exchange::json("GET", CLIENTS, 200, json!([client])),
+            Exchange::json("GET", &path, 200, client),
+            Exchange::json("PUT", &path, 204, Value::Null),
+            Exchange::json("PUT", TENANT_PATH, 204, Value::Null),
+        ]);
+        upsert_tenant(&peer).await.unwrap();
+        let requests = peer.finish();
+        for request in &requests[2..4] {
+            assert_eq!(request.url.path(), path);
+            assert!(request.url.query().is_none());
+        }
+        let update = requests[3].json();
+        assert_eq!(update["id"], id);
+        assert_eq!(update["standardFlowEnabled"], false);
+        assert!(update.get("authenticationFlowBindingOverrides").is_none());
+        assert!(update.get("webOrigins").is_none());
+    }
+
+    for id in ["", ".", ".."] {
+        let peer = HttpServer::start(vec![
+            Exchange::json("GET", TENANT_PATH, 200, json!({})),
+            Exchange::json(
+                "GET",
+                CLIENTS,
+                200,
+                json!([{
+                    "clientId": "api-key-client", "id": id, "standardFlowEnabled": true
+                }]),
+            ),
+        ]);
+        let error = upsert_tenant(&peer).await.unwrap_err();
+        assert_eq!(error.to_string(), "Invalid api-key-client ID");
+        assert_eq!(peer.finish().len(), 2);
+    }
 }
 
 #[rocket::async_test]
@@ -458,7 +517,7 @@ async fn new_realm_imports_clients_but_missing_or_restricted_clients_need_no_put
     for clients in [
         json!([]),
         json!([{
-            "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
+            "id": "imported-client", "clientId": "api-key-client",
             "standardFlowEnabled": false, "implicitFlowEnabled": false
         }]),
     ] {
@@ -490,27 +549,45 @@ async fn an_api_client_without_a_stored_id_cannot_be_updated() {
 
 #[rocket::async_test]
 async fn client_errors_stop_the_realm_update() {
-    for lookup in [403, 200] {
+    let client = json!({
+        "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
+        "standardFlowEnabled": false, "implicitFlowEnabled": false,
+        "serviceAccountsEnabled": true, "webOrigins": [],
+        "authenticationFlowBindingOverrides": {"browser": "old"}
+    });
+    let mut other = client.clone();
+    other["clientId"] = json!("renamed-client");
+    let peer = HttpServer::start(vec![
+        Exchange::json("GET", TENANT_PATH, 200, json!({})),
+        Exchange::json("GET", CLIENTS, 200, json!([client])),
+        Exchange::json("GET", STORED_CLIENT, 200, other),
+    ]);
+    assert_eq!(
+        upsert_tenant(&peer).await.unwrap_err().to_string(),
+        "Stored api-key-client identity changed"
+    );
+    assert_eq!(peer.finish().len(), 3);
+
+    for (lookup, read) in [(403, 200), (200, 403), (200, 200)] {
         let mut exchanges = vec![
             Exchange::json("GET", TENANT_PATH, 200, json!({})),
-            Exchange::json(
-                "GET",
-                CLIENTS,
-                lookup,
-                json!([{
-                    "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
-                    "standardFlowEnabled": false, "implicitFlowEnabled": false,
-                    "authenticationFlowBindingOverrides": {"browser": "old"}
-                }]),
-            ),
+            Exchange::json("GET", CLIENTS, lookup, json!([client])),
         ];
         if lookup == 200 {
             exchanges.push(Exchange::json(
-                "PUT",
+                "GET",
                 STORED_CLIENT,
-                403,
-                json!({}),
+                read,
+                client.clone(),
             ));
+            if read == 200 {
+                exchanges.push(Exchange::json(
+                    "PUT",
+                    STORED_CLIENT,
+                    403,
+                    json!({}),
+                ));
+            }
         }
         let peer = HttpServer::start(exchanges);
         let error = upsert_tenant(&peer).await.unwrap_err();
@@ -519,10 +596,9 @@ async fn client_errors_stop_the_realm_update() {
             Some(keycloak::KeycloakError::HttpFailure { status: 403, .. })
         ));
         let requests = peer.finish();
-        assert_eq!(requests.len(), if lookup == 200 { 3 } else { 2 });
-        if lookup == 200 {
+        if lookup == 200 && read == 200 {
             assert_eq!(
-                requests[2].json()["authenticationFlowBindingOverrides"],
+                requests[3].json()["authenticationFlowBindingOverrides"],
                 json!({"browser": ""})
             );
         }

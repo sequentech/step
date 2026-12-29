@@ -46,7 +46,11 @@ and deployment environment files set `KEYCLOAK_CLI_CLIENT_ID=cli-account-admin`;
 
 When Windmill updates an existing realm, it restricts the stored
 `api-key-client` directly if present. It never creates or enables that client
-during an update. Realms that have not been updated keep their old settings.
+during an update. The client update leaves concurrent changes to the enabled
+flag and redirect URIs intact. Keycloak provides no conditional client PUT.
+Avoid renaming the client or editing its service account, authorization, or
+web origins during the update. Realms that have not been updated keep their
+old settings.
 
 For the other clients listed above, `scripts/keycloak/harden_public_clients.py`
 in the `beyond` repository applies the settings through the Keycloak admin API. It only
