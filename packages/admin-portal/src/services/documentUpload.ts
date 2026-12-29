@@ -46,6 +46,8 @@ const MAX_CHECKS = 120
 export class DocumentUploadError extends Error {
     constructor(readonly failure: EUploadFailure) {
         super(failure)
+        // Without this `instanceof` is false once compiled to ES5, as the portal is.
+        Object.setPrototypeOf(this, new.target.prototype)
     }
 }
 

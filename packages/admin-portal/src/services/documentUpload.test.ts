@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {readFileSync} from "fs"
+import {join} from "path"
+import ts from "typescript"
 import {UploadCheckStatus, UploadPurpose, UploadRefusal} from "@/gql/graphql"
 import {DocumentUploadBackend, EUploadFailure, EUploadStage, uploadDocument} from "./documentUpload"
 
@@ -79,5 +82,26 @@ describe("uploadDocument", () => {
         await expect(upload(backend)).rejects.toMatchObject({failure: EUploadFailure.TOO_LARGE})
         backend.getUploadUrl.mockRejectedValueOnce(new Error("network"))
         await expect(upload(backend)).rejects.toMatchObject({failure: EUploadFailure.FAILED})
+    })
+
+    it("keeps the reason when compiled to ES5, as the portal is", async () => {
+        const path = join(__dirname, "documentUpload.ts")
+        const {outputText} = ts.transpileModule(readFileSync(path, "utf8"), {
+            compilerOptions: {target: ts.ScriptTarget.ES5, module: ts.ModuleKind.CommonJS},
+        })
+        const compiled = {} as typeof import("./documentUpload")
+        const modules: Record<string, unknown> = {
+            "@/gql/graphql": {UploadCheckStatus, UploadPurpose, UploadRefusal},
+            "./graphqlActionError": {hasGraphQLActionErrorCode: () => false},
+        }
+        new Function("exports", "require", outputText)(compiled, (name: string) => modules[name])
+
+        const backend = backendAnswering({
+            status: UploadCheckStatus.Refused,
+            refusal: UploadRefusal.Program,
+        })
+        const refused = compiled.uploadDocument(backend, FILE, OPTIONS, jest.fn())
+        await expect(refused).rejects.toBeInstanceOf(compiled.DocumentUploadError)
+        await expect(refused).rejects.toMatchObject({failure: EUploadFailure.PROGRAM})
     })
 })
