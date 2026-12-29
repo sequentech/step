@@ -33,6 +33,9 @@ const ONSITE_VOTING_PORTAL_CLIENT_ID: &str = "onsite-voting-portal";
 const RESULTS_PORTAL_CLIENT_ID: &str = "results-portal";
 const ADMIN_PORTAL_CLIENT_ID: &str = "admin-portal";
 const CLI_ACCOUNT_ADMIN_CLIENT_ID: &str = "cli-account-admin";
+const API_KEY_CLIENT_ID: &str = "api-key-client";
+/// Key of the browser flow in a client's authentication flow overrides.
+const BROWSER_FLOW_BINDING: &str = "browser";
 const ACCOUNT_CONSOLE_CLIENT_ID: &str = "account-console";
 const CONDITIONAL_CLIENT_ID: &str = "conditional-client";
 const ADMIN_PORTAL_URL_ENV_VAR: &str = "ADMIN_PORTAL_URL";
@@ -174,6 +177,19 @@ fn make_cli_client_confidential(client: &mut ClientRepresentation) {
     set_client_attributes(client, &[], &[REQUEST_URIS_ATTR]);
 }
 
+/// `api-key-client` is for scripts and services, which log in with its secret
+/// and the password grant. It takes no browser logins: the code flow is off
+/// and the realm's own browser flow is never replaced for it.
+fn restrict_api_key_client(client: &mut ClientRepresentation) {
+    client.standard_flow_enabled = Some(false);
+    client.implicit_flow_enabled = Some(false);
+    if let Some(overrides) =
+        client.authentication_flow_binding_overrides.as_mut()
+    {
+        overrides.remove(BROWSER_FLOW_BINDING);
+    }
+}
+
 /// Adds to `cli` the protocol mappers of `admin_portal` it lacks, so a CLI
 /// token carries the same Hasura claims as an admin portal one. The default
 /// role is overwritten too: requests that name no role run as it, and Hasura
@@ -205,8 +221,9 @@ fn copy_admin_portal_mappers(
 }
 
 /// Hardens the public browser clients of any realm, limits the account
-/// console to the realm's account pages and makes `cli-account-admin`
-/// confidential. The tenant realm redirect URIs are set by
+/// console to the realm's account pages, makes `cli-account-admin`
+/// confidential and keeps browser logins out of `api-key-client`. The tenant
+/// realm redirect URIs are set by
 /// [`scope_tenant_realm_clients`].
 fn harden_realm_clients(clients: &mut [ClientRepresentation], realm: &str) {
     let admin_portal = clients
@@ -231,6 +248,7 @@ fn harden_realm_clients(clients: &mut [ClientRepresentation], realm: &str) {
                     copy_admin_portal_mappers(client, admin_portal);
                 }
             }
+            API_KEY_CLIENT_ID => restrict_api_key_client(client),
             id if PUBLIC_BROWSER_CLIENT_IDS.contains(&id) => {
                 harden_public_browser_client(client)
             }
@@ -1562,8 +1580,72 @@ mod tests {
         assert_eq!(clients[0].secret.as_deref(), Some("kept"));
     }
 
+    /// Realm templates stored before the client was restricted still turn the
+    /// code flow on and replace the browser flow.
     #[test]
-    fn confidential_clients_are_left_alone() {
+    fn api_key_client_only_uses_the_password_grant() {
+        let overrides = |bindings: &[(&str, &str)]| {
+            Some(
+                bindings
+                    .iter()
+                    .map(|(name, flow)| (name.to_string(), flow.to_string()))
+                    .collect(),
+            )
+        };
+        let stored = ClientRepresentation {
+            client_id: Some("api-key-client".to_string()),
+            enabled: Some(true),
+            public_client: Some(false),
+            secret: Some("kept".to_string()),
+            standard_flow_enabled: Some(true),
+            implicit_flow_enabled: Some(true),
+            direct_access_grants_enabled: Some(true),
+            authentication_flow_binding_overrides: overrides(&[
+                ("browser", "flow-id"),
+                ("direct_grant", "flow-id"),
+            ]),
+            ..Default::default()
+        };
+        let mut clients = vec![stored.clone()];
+        harden_realm_clients(&mut clients, "tenant-t");
+        assert_eq!(
+            clients,
+            vec![ClientRepresentation {
+                standard_flow_enabled: Some(false),
+                implicit_flow_enabled: Some(false),
+                authentication_flow_binding_overrides: overrides(&[(
+                    "direct_grant",
+                    "flow-id"
+                )]),
+                ..stored
+            }]
+        );
+    }
+
+    #[test]
+    fn development_tenant_template_restricts_the_api_key_client() {
+        let realm: RealmRepresentation =
+            deserialize_str(TENANT_REALM_TEMPLATE).expect("tenant template");
+        let clients = realm.clients.unwrap_or_default();
+        let client = clients
+            .iter()
+            .find(|client| {
+                client.client_id.as_deref() == Some("api-key-client")
+            })
+            .expect("api-key-client");
+        let overrides = client
+            .authentication_flow_binding_overrides
+            .clone()
+            .unwrap_or_default();
+
+        assert_eq!(client.standard_flow_enabled, Some(false));
+        assert_eq!(client.direct_access_grants_enabled, Some(true));
+        assert!(!overrides.contains_key("browser"));
+        assert!(overrides.contains_key("direct_grant"));
+    }
+
+    #[test]
+    fn other_confidential_clients_are_left_alone() {
         let mut service = ClientRepresentation {
             public_client: Some(false),
             ..client("ivr-voting")
