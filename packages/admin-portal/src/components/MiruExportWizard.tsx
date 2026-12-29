@@ -725,7 +725,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                                 selectedTallySessionData?.documents.length - 1
                             ].signatures ?? []
                         }
-                        area={area}
+                        area={areaData}
                     />
                 </WizardStyles.AccordionDetails>
             </Accordion>

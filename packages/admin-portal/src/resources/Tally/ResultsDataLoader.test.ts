@@ -5,16 +5,14 @@
 
 import React from "react"
 import {render, waitFor} from "@testing-library/react"
-import {createStore, Provider} from "jotai"
-import {createResultsDatabase, ResultsRows} from "@/__mocks__/resultsDatabase"
+import {createStore} from "jotai"
+import {createResultsDatabase, ResultsRows, withResults} from "@/__mocks__/resultsDatabase"
 import {tallyQueryData} from "@/atoms/tally-candidates"
-import {DatabaseContext} from "@/hooks/useSQLiteDatabase"
 import {ResultsDataLoader} from "./ResultsDataLoader"
 
-jest.mock("idb", () => ({}))
 jest.mock("@apollo/client", () => ({
     gql: (parts: TemplateStringsArray) => parts.join(""),
-    useQuery: () => ({loading: false}),
+    useApolloClient: jest.fn(),
 }))
 jest.mock("react-admin", () => ({useTranslate: () => (key: string) => key}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
@@ -23,68 +21,30 @@ jest.mock("@sequentech/ui-core", () => ({
     isString: (value: unknown) => typeof value === "string",
 }))
 
-const areaContest = {
-    id: "area-contest",
-    election_id: "election",
-    contest_id: "contest",
-    area_id: "area",
-    results_event_id: "results",
-}
-
 const loadSnapshot = async (rows: ResultsRows) => {
     const database = await createResultsDatabase({results_event: [{id: "results"}], ...rows})
-    const prepare = jest.spyOn(database, "prepare")
     const store = createStore()
-    render(
-        React.createElement(
-            DatabaseContext.Provider,
-            {
-                value: {
-                    databases: new Map([["document", database]]),
-                    addDatabase: jest.fn(),
-                    removeDatabase: jest.fn(),
-                },
-            },
-            React.createElement(
-                Provider,
-                {store},
-                React.createElement(ResultsDataLoader, {
-                    resultsEventId: "results",
-                    electionEventId: "event",
-                    isTallyCompleted: true,
-                    contests: [],
-                    electionIds: ["election"],
-                    databaseName: "document",
-                })
-            )
-        )
-    )
+    const loader = React.createElement(ResultsDataLoader, {
+        resultsEventId: "results",
+        electionEventId: "event",
+        isTallyCompleted: true,
+        contests: [],
+        electionIds: ["election"],
+        databaseName: "document",
+    })
+    render(withResults(database, null, loader, store))
     await waitFor(() => expect(store.get(tallyQueryData)).not.toBeNull())
 
     return {
         snapshot: store.get(tallyQueryData)!,
-        queries: prepare.mock.calls.map(([sql]) => sql),
+        queries: database.query.mock.calls.map(([sql]) => sql),
     }
 }
 
-test("opening the results leaves the figures of each area in the file", async () => {
-    const {snapshot, queries} = await loadSnapshot({
-        results_area_contest: [
-            {...areaContest, total_votes: 12, documents: '{"pdf":"report"}'},
-            {...areaContest, id: "earlier", results_event_id: "earlier-results"},
-        ],
-        results_area_contest_candidate: [{...areaContest, candidate_id: "candidate"}],
-    })
+test("opening the results leaves those of each area in the file", async () => {
+    const {queries} = await loadSnapshot({})
 
-    expect(snapshot.sequent_backend_results_area_contest).toEqual([
-        {
-            election_id: "election",
-            contest_id: "contest",
-            area_id: "area",
-            results_event_id: "results",
-        },
-    ])
-    expect(queries.filter((sql) => sql.includes("results_area_contest_candidate"))).toEqual([])
+    expect(queries.filter((sql) => sql.includes("results_area_contest"))).toEqual([])
 })
 
 test("only the areas of an election that have documents are read", async () => {
@@ -106,17 +66,17 @@ test("only the areas of an election that have documents are read", async () => {
     ])
 })
 
-test("every area keeps its name and annotations", async () => {
+test("every area has its name, in the order of the file", async () => {
     const {snapshot} = await loadSnapshot({
         area: [
-            {id: "one", name: "Area one", annotations: '{"key":"value"}', description: "Unused"},
-            {id: "two", name: "Area two"},
+            {id: "two", name: "Area two", annotations: "Unused"},
+            {id: "one", name: "Area one"},
         ],
     })
 
     expect(snapshot.sequent_backend_area).toEqual([
-        {id: "one", name: "Area one", annotations: '{"key":"value"}'},
-        {id: "two", name: "Area two", annotations: null},
+        {id: "two", name: "Area two"},
+        {id: "one", name: "Area one"},
     ])
 })
 
@@ -134,7 +94,6 @@ test("an event without area results still publishes its results", async () => {
     })
 
     expect(snapshot.sqliteDocumentId).toBe("document")
-    expect(snapshot.sequent_backend_results_area_contest).toEqual([])
     expect(snapshot.sequent_backend_results_election_area).toEqual([])
     expect(snapshot.sequent_backend_results_contest).toEqual([
         expect.objectContaining({contest_id: "contest", documents: {pdf: "report"}}),

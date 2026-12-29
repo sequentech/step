@@ -46,7 +46,10 @@ Creates a SQLite database containing the tally results for efficient querying an
 
 **Location**: `/packages/velvet/src/pipes/generate_db/`
 
-*Documentation to be added.*
+Windmill adds the results to this database and stores it as a document of the tally. The admin portal shows the results from it:
+
+- A database of 16 MiB or more is prepared to be read in parts, in `/packages/windmill/src/services/ceremonies/results_database.rs`: its pages are of 64 KiB, it has indexes for the queries of the portal, and its `user_version` is `1`. The portal requests only the parts that its queries need, with the `Range` header.
+- Any other database, including the large ones of tallies made before this preparation existed, is downloaded whole and kept in the browser.
 
 ### generate_reports
 

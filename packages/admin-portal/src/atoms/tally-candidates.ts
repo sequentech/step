@@ -2,14 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {atom} from "jotai"
-import type {Database} from "sql.js"
 import {GetTallyDataQuery} from "@/gql/graphql"
 
 type Area = GetTallyDataQuery["sequent_backend_area"][number]
-type ResultsAreaContest = GetTallyDataQuery["sequent_backend_results_area_contest"][number]
 
-/** The results of a tally, without the figures of each area: an event can have
- * hundreds of thousands, so those on screen are read from the database.
+/** The results of a tally, without those of each area: an event can have hundreds of
+ * thousands, so the ones on screen are read from the database of `sqliteDocumentId`.
  */
 export type TallyDataSnapshot = Omit<
     GetTallyDataQuery,
@@ -17,12 +15,8 @@ export type TallyDataSnapshot = Omit<
     | "sequent_backend_results_area_contest"
     | "sequent_backend_results_area_contest_candidate"
 > & {
-    sequent_backend_area: Array<Pick<Area, "id" | "name" | "annotations">>
-    sequent_backend_results_area_contest: Array<
-        Pick<ResultsAreaContest, "election_id" | "contest_id" | "area_id" | "results_event_id">
-    >
+    sequent_backend_area: Array<Pick<Area, "id" | "name">>
     sqliteDocumentId: string
-    database: Database
 }
 
 export const tallyQueryData = atom<TallyDataSnapshot | null>(null)

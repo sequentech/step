@@ -216,6 +216,8 @@ jest.mock("jotai", () => ({useAtomValue: () => mockTallyData}))
 jest.mock("@/atoms/tally-candidates", () => ({tallyQueryData: {}}))
 
 const pollingInterval = () => mockExecutionOptions.mock.calls.at(-1)[0].refetchInterval
+const openPublicationSection = () =>
+    fireEvent.click(screen.getByText("tally.resultsPublication.sectionTitle"))
 
 beforeEach(() => {
     jest.clearAllMocks()
@@ -507,6 +509,7 @@ it.each(["uncertified election", "stale document", "other incomplete election"])
             mockSession.election_ids = ["closed", "other"]
         render(React.createElement(TallyCeremony))
         await act(async () => undefined)
+        openPublicationSection()
         expect(screen.queryByText("Event export")).toBeNull()
         expect(screen.queryByText("Publish results")).toBeNull()
         expect(screen.getByTestId("ceremony-status").textContent).toBe("IN_PROGRESS")
@@ -525,6 +528,7 @@ it("enables event-wide exports only for the complete selected snapshot", async (
     ]
     const {rerender} = render(React.createElement(TallyCeremony))
     await waitFor(() => expect(screen.getByText("Event export")).toBeTruthy())
+    openPublicationSection()
     expect(screen.getByText("Publish results")).toBeTruthy()
     mockTallyData = {...mockTallyData, sqliteDocumentId: "older-document"}
     rerender(React.createElement(TallyCeremony))
@@ -708,4 +712,14 @@ it("preserves the legacy in-progress presentation", async () => {
     expect(
         screen.getByText("tally.resultsTitle").closest("button")?.getAttribute("aria-expanded")
     ).toBe("false")
+})
+
+it("builds the section that publishes the results when it first opens", async () => {
+    setCompleteNumericSnapshot()
+    render(React.createElement(TallyCeremony))
+    await waitFor(() => expect(mockCompleteElections).toHaveBeenLastCalledWith(["closed"]))
+    expect(screen.queryByText("Publish results")).toBeNull()
+
+    openPublicationSection()
+    expect(screen.getByText("Publish results")).toBeTruthy()
 })

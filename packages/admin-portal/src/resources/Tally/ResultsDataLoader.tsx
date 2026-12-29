@@ -31,6 +31,10 @@ export interface ResultsDataLoaderProps {
     databaseName: string
 }
 
+// The plus signs avoid the index of the ids. Its order isn't that of the rows in the file,
+// so nearly every row would be a separate request to the storage.
+const withIds = (ids: string[]) => `+id in (${ids.map(() => "?").join(",")}) ORDER BY +id`
+
 export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
     resultsEventId,
     electionEventId,
@@ -45,19 +49,20 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
 
     const contestIds = useMemo(() => contests.map((c) => c.id), [contests])
 
-    const {
-        database,
-        isReady: isDbReady,
-        error: dbError,
-    } = useManagedDatabase(databaseName, electionEventId ? electionEventId : undefined)
+    const {isReady: isDbReady, error: dbError} = useManagedDatabase(
+        databaseName,
+        electionEventId ? electionEventId : undefined
+    )
 
     const {
         data: area,
         isReady: isAreaReady,
         error: isAreaReadyError,
     } = useSQLQuery(
-        `SELECT id, name, annotations FROM area WHERE election_event_id = ? and tenant_id = ?`,
-        [electionEventId, tenantId],
+        // Every area of the file is of this event. An index has these two columns, and the
+        // plus sign lets it be used: without it, the order needs the rest of the table.
+        `SELECT id, name FROM area ORDER BY +rowid`,
+        [],
         {
             databaseName: databaseName,
             enabled: isDbReady && !!electionEventId && !!tenantId,
@@ -84,9 +89,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isElectionReady,
         error: isElectionReadyError,
     } = useSQLQuery(
-        `SELECT * FROM election WHERE election_event_id = ? and tenant_id = ? and id in (${electionIds
-            .map(() => "?")
-            .join(",")})`,
+        `SELECT * FROM election WHERE election_event_id = ? and tenant_id = ? and ${withIds(electionIds)}`,
         [electionEventId, tenantId, ...electionIds],
         {
             databaseName: databaseName,
@@ -114,9 +117,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isReady: isContestReady,
         error: isContestReadyError,
     } = useSQLQuery(
-        `SELECT * FROM contest WHERE election_event_id = ? and tenant_id = ? and id in (${contestIds
-            .map(() => "?")
-            .join(",")})`,
+        `SELECT * FROM contest WHERE election_event_id = ? and tenant_id = ? and ${withIds(contestIds)}`,
         [electionEventId, tenantId, ...contestIds],
         {
             databaseName: databaseName,
@@ -177,19 +178,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
     )
 
     const {
-        data: results_area_contest,
-        isReady: isResultsAreaContestReady,
-        error: isResultsAreaContestReadyError,
-    } = useSQLQuery(
-        `SELECT election_id, contest_id, area_id, results_event_id FROM results_area_contest WHERE election_event_id = ? and tenant_id = ? and results_event_id = ?`,
-        [electionEventId, tenantId, resultsEventId],
-        {
-            databaseName: databaseName,
-            enabled: isDbReady && !!resultsEventId && !!electionEventId && !!tenantId,
-        }
-    )
-
-    const {
         data: results_election_area,
         isReady: isResultsElectionAreaReady,
         error: isResultsElectionAreaReadyError,
@@ -202,7 +190,7 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         }
     )
 
-    const tallyData = useMemo<Omit<TallyDataSnapshot, "sqliteDocumentId" | "database">>(
+    const tallyData = useMemo<Omit<TallyDataSnapshot, "sqliteDocumentId">>(
         () => ({
             sequent_backend_area: area as TallyDataSnapshot["sequent_backend_area"],
             sequent_backend_area_contest: area_contest as Sequent_Backend_Area_Contest[],
@@ -224,8 +212,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
                 }
                 return contest
             }) as Sequent_Backend_Results_Contest[],
-            sequent_backend_results_area_contest:
-                results_area_contest as TallyDataSnapshot["sequent_backend_results_area_contest"],
             sequent_backend_results_election_area:
                 results_election_area as Sequent_Backend_Results_Election_Area[],
         }),
@@ -239,7 +225,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             results_election,
             results_contest_candidate,
             results_contest,
-            results_area_contest,
             results_election_area,
         ]
     )
@@ -256,7 +241,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
             isResultsElectionReadyError,
             isResultsContestCandidateReadyError,
             isResultsContestReadyError,
-            isResultsAreaContestReadyError,
             isResultsElectionAreaReadyError,
         ].find(Boolean)
 
@@ -271,7 +255,6 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
         isResultsElectionReady &&
         isResultsContestCandidateReady &&
         isResultsContestReady &&
-        isResultsAreaContestReady &&
         isResultsElectionAreaReady
 
     useEffect(() => {
@@ -280,11 +263,9 @@ export const ResultsDataLoader: React.FC<ResultsDataLoaderProps> = ({
 
     useEffect(() => {
         setTallyQueryData(
-            database && allQueriesReady && !queryError
-                ? {...tallyData, sqliteDocumentId: databaseName, database}
-                : null
+            allQueriesReady && !queryError ? {...tallyData, sqliteDocumentId: databaseName} : null
         )
-    }, [allQueriesReady, database, databaseName, queryError, setTallyQueryData, tallyData])
+    }, [allQueriesReady, databaseName, queryError, setTallyQueryData, tallyData])
 
     return queryError ? <div role="alert">{translate("ra.message.error")}</div> : null
 }

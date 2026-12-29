@@ -4,11 +4,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {cleanup, render, screen} from "@testing-library/react"
-import {createStore, Provider} from "jotai"
-import type {Database} from "sql.js"
-import {createResultsDatabase, ResultsRows} from "@/__mocks__/resultsDatabase"
-import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
+import {act, cleanup, render, screen, waitFor} from "@testing-library/react"
+import {createResultsDatabase, ResultsRows, withResults} from "@/__mocks__/resultsDatabase"
+import type {TallyDataSnapshot} from "@/atoms/tally-candidates"
+import type {ResultsDatabase} from "@/services/resultsDatabase/resultsDatabase"
 import {ICountingAlgorithm} from "@sequentech/ui-core"
 import type {ResultsAndParticipation} from "@sequentech/ui-essentials"
 import {TallyResultsSectionArea} from "./TallyResultsSectionArea"
@@ -16,12 +15,9 @@ import {TallyResultsSectionArea} from "./TallyResultsSectionArea"
 type ShownResults = React.ComponentProps<typeof ResultsAndParticipation>
 
 const mockShown = jest.fn()
+const mockMounted = jest.fn()
 
-jest.mock("idb", () => ({}))
-jest.mock("@apollo/client", () => ({
-    gql: (parts: TemplateStringsArray) => parts.join(""),
-    useQuery: jest.fn(),
-}))
+jest.mock("@apollo/client", () => ({gql: jest.fn(), useApolloClient: jest.fn()}))
 jest.mock("react-admin", () => ({
     useRecordContext: () => ({presentation: {}}),
     useTranslate: () => (key: string) => key,
@@ -43,12 +39,16 @@ jest.mock("@sequentech/ui-core", () => ({
 }))
 jest.mock(
     "@sequentech/ui-essentials",
-    () => ({
-        ResultsAndParticipation: (props: unknown) => {
-            mockShown(props)
-            return "Figures"
-        },
-    }),
+    () => {
+        const {useEffect} = jest.requireActual<typeof React>("react")
+        return {
+            ResultsAndParticipation: (props: unknown) => {
+                mockShown(props)
+                useEffect(() => mockMounted(), [])
+                return "Figures"
+            },
+        }
+    },
     {virtual: true}
 )
 
@@ -73,7 +73,7 @@ const areaRows: ResultsRows = {
     ],
 }
 
-const rowsInMemory = {
+const loadedResults = {
     sequent_backend_area: [],
     sequent_backend_contest: [{id: "contest"}],
     sequent_backend_candidate: [
@@ -82,15 +82,12 @@ const rowsInMemory = {
         {id: "other", contest_id: "other", presentation: "Other"},
     ],
     sequent_backend_results_event: [{id: "results"}],
-}
+} as unknown as TallyDataSnapshot
 
-const section = (database: Database, areaId: string, resultsEventId = "results") => {
-    const store = createStore()
-    store.set(tallyQueryData, {...rowsInMemory, database} as unknown as TallyDataSnapshot)
-
-    return React.createElement(
-        Provider,
-        {store},
+const section = (database: ResultsDatabase, areaId: string, resultsEventId = "results") =>
+    withResults(
+        database,
+        loadedResults,
         React.createElement(TallyResultsSectionArea, {
             areaId,
             contestId: "contest",
@@ -101,16 +98,20 @@ const section = (database: Database, areaId: string, resultsEventId = "results")
             counting_algorithm: ICountingAlgorithm.PLURALITY_AT_LARGE,
         })
     )
-}
 
 const lastShown = (): ShownResults => mockShown.mock.lastCall![0]
 
-beforeEach(() => mockShown.mockClear())
+const areFiguresVisible = () =>
+    getComputedStyle(screen.getByText("Figures")).visibility === "visible"
+
+beforeEach(() => jest.clearAllMocks())
 afterEach(cleanup)
 
 test("shows the figures of the selected area in the selected contest", async () => {
     render(section(await createResultsDatabase(areaRows), "north"))
+    await screen.findByText("Figures")
 
+    expect(areFiguresVisible()).toBe(true)
     expect(lastShown().summary).toMatchObject({id: "north", eligibleCensus: 120, totalVotes: 45})
     expect(lastShown().candidates).toEqual([
         expect.objectContaining({id: "ada", name: "Ada", castVotes: 30, winningPosition: 1}),
@@ -118,21 +119,34 @@ test("shows the figures of the selected area in the selected contest", async () 
     ])
 })
 
-test("selecting another area shows its figures at once, never those of the earlier one", async () => {
+test("while the figures of another area arrive, those of the earlier one are hidden", async () => {
     const database = await createResultsDatabase(areaRows)
-    const {rerender, container} = render(section(database, "north"))
-    mockShown.mockClear()
+    const {rerender} = render(section(database, "north"))
+    await screen.findByText("Figures")
     rerender(section(database, "south"))
 
-    expect(container.textContent).toBe("Figures")
-    expect(mockShown.mock.calls.map(([{summary}]) => summary.id)).toEqual(
-        mockShown.mock.calls.map(() => "south")
-    )
+    expect(areFiguresVisible()).toBe(false)
+    expect(screen.queryByText("Loading")).not.toBeNull()
+
+    await waitFor(() => expect(areFiguresVisible()).toBe(true))
+    expect(screen.queryByText("Loading")).toBeNull()
+    expect(lastShown().summary?.id).toBe("south")
     expect(lastShown().candidates.map(({castVotes}) => castVotes)).toEqual([11, 20])
+})
+
+test("the charts of an area change into those of the next one instead of being drawn again", async () => {
+    const database = await createResultsDatabase(areaRows)
+    const {rerender} = render(section(database, "north"))
+    await screen.findByText("Figures")
+    rerender(section(database, "south"))
+    await waitFor(() => expect(areFiguresVisible()).toBe(true))
+
+    expect(mockMounted).toHaveBeenCalledTimes(1)
 })
 
 test("an event without area results shows no figures and no error", async () => {
     render(section(await createResultsDatabase({}), "north"))
+    await screen.findByText("Figures")
 
     expect(lastShown().summary).toBeNull()
     expect(lastShown().candidates.map(({castVotes}) => castVotes)).toEqual([undefined, undefined])
@@ -141,19 +155,20 @@ test("an event without area results shows no figures and no error", async () => 
 
 test("a failed query shows an error and no figures", async () => {
     jest.spyOn(console, "error").mockImplementation(() => undefined)
-    const database = await createResultsDatabase(areaRows)
-    database.run("DROP TABLE results_area_contest_candidate")
-    render(section(database, "north"))
+    render(
+        section(await createResultsDatabase(areaRows, ["results_area_contest_candidate"]), "north")
+    )
 
-    expect(screen.getByRole("alert").textContent).toBe("ra.message.error")
+    expect((await screen.findByRole("alert")).textContent).toBe("ra.message.error")
     expect(mockShown).not.toHaveBeenCalled()
 })
 
 test("waits while the loaded file belongs to other results", async () => {
-    const {container} = render(
-        section(await createResultsDatabase(areaRows), "north", "newer-results")
-    )
+    const database = await createResultsDatabase(areaRows)
+    const {container} = render(section(database, "north", "newer-results"))
+    await act(async () => undefined)
 
+    expect(database.query).toHaveBeenCalled()
     expect(container.textContent).toBe("Loading")
     expect(mockShown).not.toHaveBeenCalled()
 })

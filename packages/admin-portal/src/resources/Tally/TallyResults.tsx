@@ -4,7 +4,7 @@
 
 import React, {memo, useCallback, useMemo} from "react"
 import {useRecordContext} from "react-admin"
-import {Typography} from "@mui/material"
+import {Box, Typography} from "@mui/material"
 import {useTranslation} from "react-i18next"
 import {useAtomValue} from "jotai"
 import {
@@ -32,13 +32,13 @@ import {
 } from "../../gql/graphql"
 import {ExportElectionMenu, IResultDocumentsData} from "@/components/tally/ExportElectionMenu"
 import {IResultDocuments} from "@/types/results"
-import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
+import {tallyQueryData} from "@/atoms/tally-candidates"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {useKeysPermissions} from "../ElectionEvent/useKeysPermissions"
 import {getDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
 import {TallyResultsSectionGlobal} from "./TallyResultsSectionGlobal"
 import {TallyResultsSectionArea} from "./TallyResultsSectionArea"
-import {AreaContest, readAreaContest} from "./areaResults"
+import {AreaContest, useAreaContest} from "./areaResults"
 import {convertContestsArray} from "./utils"
 import {LoadingResults} from "./TallyElectionsResults"
 
@@ -73,16 +73,34 @@ const parseDocuments = (rawDocuments: unknown): IResultDocuments | null => {
     }
 }
 
-const readAreaDocuments = (
-    database: TallyDataSnapshot["database"],
+interface AreaActionsProps {
     areaContest: AreaContest
-): IResultDocuments | null => {
-    try {
-        return parseDocuments(readAreaContest(database, areaContest)[0]?.documents)
-    } catch (error) {
-        console.error("Failed to read the documents of an area:", error)
-        return null
-    }
+    contestName: string
+    electionEventId: string
+    tallySessionId: string
+}
+
+const AreaActions: React.FC<AreaActionsProps> = ({
+    areaContest,
+    contestName,
+    electionEventId,
+    tallySessionId,
+}) => {
+    const {data, isReady} = useAreaContest(areaContest)
+    const documents = parseDocuments(data[0]?.documents)
+    if (!documents) return null
+
+    return (
+        // The menu of the earlier area keeps its place until this one is ready.
+        <Box sx={{visibility: isReady ? "visible" : "hidden"}}>
+            <ExportElectionMenu
+                documentsList={[{documents, name: contestName, class_type: "contest-area"}]}
+                electionEventId={electionEventId}
+                itemName={contestName}
+                tallySessionId={tallySessionId}
+            />
+        </Box>
+    )
 }
 
 const withoutNestedContestData = (contest: TallyContestRow): Sequent_Backend_Contest => ({
@@ -309,34 +327,6 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
             [aliasRenderer, resultsEventId, tallyData?.sequent_backend_results_contest]
         )
 
-        const getAreaDocuments = useCallback(
-            (selection: TallyResultsSelection): IResultDocumentsData | null => {
-                const contestId = selection.contestId
-                const electionId = selection.electionId
-                const areaId = selection.areaId
-                if (!tallyData || !contestId || !electionId || !areaId || !resultsEventId)
-                    return null
-
-                const documents = readAreaDocuments(tallyData.database, {
-                    areaId,
-                    contestId,
-                    electionId,
-                    resultsEventId,
-                })
-
-                return documents
-                    ? {
-                          documents,
-                          name: selection.contest?.data
-                              ? aliasRenderer(selection.contest.data)
-                              : "contest",
-                          class_type: "contest-area",
-                      }
-                    : null
-            },
-            [aliasRenderer, resultsEventId, tallyData]
-        )
-
         const renderElectionActions = useCallback(
             (selection: TallyResultsSelection) => {
                 if (!selection.electionId || !completeElectionIds.includes(selection.electionId))
@@ -405,11 +395,11 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
 
         const renderAreaActions = useCallback(
             (selection: TallyResultsSelection) => {
-                if (!selection.electionId || !completeElectionIds.includes(selection.electionId))
-                    return null
-                const documents = getAreaDocuments(selection)
+                const {electionId, contestId, areaId} = selection
+                if (!electionId || !completeElectionIds.includes(electionId)) return null
                 if (
-                    !documents ||
+                    !contestId ||
+                    !areaId ||
                     !selection.election?.data?.election_event_id ||
                     !canExportCeremony ||
                     !tally?.id
@@ -418,19 +408,19 @@ const TallyResultsElectionsTabs: React.MemoExoticComponent<React.FC<TallyResults
                 }
 
                 return (
-                    <ExportElectionMenu
-                        documentsList={[documents]}
-                        electionEventId={selection.election.data.election_event_id}
-                        itemName={
+                    <AreaActions
+                        areaContest={{areaId, contestId, electionId, resultsEventId}}
+                        contestName={
                             selection.contest?.data
                                 ? aliasRenderer(selection.contest.data)
                                 : "contest"
                         }
+                        electionEventId={selection.election.data.election_event_id}
                         tallySessionId={tally.id}
                     />
                 )
             },
-            [aliasRenderer, canExportCeremony, completeElectionIds, getAreaDocuments, tally?.id]
+            [aliasRenderer, canExportCeremony, completeElectionIds, resultsEventId, tally?.id]
         )
 
         const renderResult = useCallback(

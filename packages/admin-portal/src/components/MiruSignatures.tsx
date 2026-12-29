@@ -16,7 +16,7 @@ import {WizardStyles} from "@/components/styles/WizardStyles"
 import {IMiruSignature} from "@/types/miru"
 
 interface MiruSignaturesProps {
-    area?: Pick<Sequent_Backend_Area, "annotations"> | null
+    area?: Sequent_Backend_Area | null
     signatures: IMiruSignature[]
 }
 

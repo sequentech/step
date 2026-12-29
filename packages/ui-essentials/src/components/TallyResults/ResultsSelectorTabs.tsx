@@ -167,7 +167,11 @@ const TabRow: React.FC<{
             ))}
         </RowTabs>
         {actions ? (
-            <Box className={`${className}__actions`} sx={{ml: 1, flexShrink: 0}}>
+            <Box
+                className={`${className}__actions`}
+                // Actions that draw nothing, or not yet, don't take the margin.
+                sx={{"ml": 1, "flexShrink": 0, "&:empty": {display: "none"}}}
+            >
                 {actions}
             </Box>
         ) : null}

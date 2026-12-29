@@ -4,24 +4,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {render} from "@testing-library/react"
-import {createStore, Provider} from "jotai"
-import {createResultsDatabase, ResultsRows} from "@/__mocks__/resultsDatabase"
-import {tallyQueryData, TallyDataSnapshot} from "@/atoms/tally-candidates"
+import {act, cleanup, render, waitFor} from "@testing-library/react"
+import {createResultsDatabase, ResultsRows, withResults} from "@/__mocks__/resultsDatabase"
 import type {ExportElectionMenu} from "@/components/tally/ExportElectionMenu"
 import type {Sequent_Backend_Tally_Session} from "@/gql/graphql"
 import type {ResultsSelectorTabs} from "@sequentech/ui-essentials"
 import {TallyResults} from "./TallyResults"
 
 const mockMenu = jest.fn()
+let mockAreaId = "north"
 
-jest.mock("idb", () => ({}))
-jest.mock("@apollo/client", () => ({
-    gql: (parts: TemplateStringsArray) => parts.join(""),
-    useQuery: jest.fn(),
-}))
+jest.mock("@apollo/client", () => ({gql: jest.fn(), useApolloClient: jest.fn()}))
 jest.mock("react-admin", () => ({useRecordContext: () => ({presentation: {}})}))
-jest.mock("@mui/material", () => ({}))
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({t: (key: string) => key, i18n: {language: "en"}}),
 }))
@@ -55,10 +49,10 @@ jest.mock(
             renderAreaActions?.({
                 electionId: "election",
                 contestId: "contest",
-                areaId: "north",
+                areaId: mockAreaId,
                 election: {id: "election", label: "", data: {election_event_id: "event"}},
                 contest: {id: "contest", label: "", data: {id: "contest"}},
-                area: {id: "north", label: ""},
+                area: {id: mockAreaId, label: ""},
             }),
     }),
     {virtual: true}
@@ -71,13 +65,14 @@ const north = {
     results_event_id: "results",
 }
 
+const documentsOf = (areaId: string) => ({documents: {pdf: areaId}})
+
 const renderAreaMenu = async (rows: ResultsRows) => {
-    const store = createStore()
-    store.set(tallyQueryData, {database: await createResultsDatabase(rows)} as TallyDataSnapshot)
-    const {container} = render(
-        React.createElement(
-            Provider,
-            {store},
+    const database = await createResultsDatabase(rows)
+    const page = () =>
+        withResults(
+            database,
+            {},
             React.createElement(TallyResults, {
                 tally: {id: "tally"} as Sequent_Backend_Tally_Session,
                 resultsEventId: "results",
@@ -85,11 +80,30 @@ const renderAreaMenu = async (rows: ResultsRows) => {
                 onCreateTransmissionPackage: jest.fn(),
             })
         )
-    )
-    return container.textContent
+    const {container, rerender} = render(page())
+    await waitFor(() => expect(database.query).toHaveBeenCalled())
+    await act(async () => undefined)
+
+    return {
+        container,
+        selectArea: (areaId: string) => {
+            mockAreaId = areaId
+            rerender(page())
+        },
+    }
 }
 
-beforeEach(() => mockMenu.mockClear())
+const lastDocuments = () => {
+    const {documentsList}: React.ComponentProps<typeof ExportElectionMenu> =
+        mockMenu.mock.lastCall![0]
+    return documentsList
+}
+
+beforeEach(() => {
+    mockAreaId = "north"
+    mockMenu.mockClear()
+})
+afterEach(cleanup)
 
 test("the selected area offers its own documents", async () => {
     await renderAreaMenu({
@@ -100,17 +114,33 @@ test("the selected area offers its own documents", async () => {
         ],
     })
 
-    const {documentsList}: React.ComponentProps<typeof ExportElectionMenu> =
-        mockMenu.mock.lastCall![0]
-    expect(documentsList).toEqual([
-        {documents: {pdf: "north"}, name: "Name of contest", class_type: "contest-area"},
+    expect(lastDocuments()).toEqual([
+        {...documentsOf("north"), name: "Name of contest", class_type: "contest-area"},
     ])
+})
+
+test("the menu can't be used while the documents of another area arrive", async () => {
+    const {container, selectArea} = await renderAreaMenu({
+        results_area_contest: [
+            {...north, documents: '{"pdf":"north"}'},
+            {...north, area_id: "south", documents: '{"pdf":"south"}'},
+        ],
+    })
+    const isVisible = () => getComputedStyle(container.firstElementChild!).visibility
+    expect(isVisible()).toBe("visible")
+
+    selectArea("south")
+    expect(isVisible()).toBe("hidden")
+    await waitFor(() => expect(isVisible()).toBe("visible"))
+    expect(lastDocuments()).toEqual([expect.objectContaining(documentsOf("south"))])
 })
 
 test.each<[string, ResultsRows]>([
     ["an area without documents", {results_area_contest: [{...north, documents: null}]}],
     ["an event without area results", {}],
 ])("%s offers nothing to export", async (_, rows) => {
-    expect(await renderAreaMenu(rows)).toBe("")
+    const {container} = await renderAreaMenu(rows)
+
+    expect(container.textContent).toBe("")
     expect(mockMenu).not.toHaveBeenCalled()
 })

@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {Box, CircularProgress, Menu, MenuItem} from "@mui/material"
-import React, {useCallback, useContext, useState} from "react"
+import {Box, CircularProgress, Menu, MenuItem, PopoverActions} from "@mui/material"
+import React, {useCallback, useContext, useRef, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {EXPORT_FORMATS} from "./constants"
 import {FetchDocumentQuery} from "@/gql/graphql"
@@ -122,6 +122,8 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
     const {t} = useTranslation()
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
     const [isShown, setIsShown] = useState(false)
+    const menuActions = useRef<PopoverActions>(null)
+    const updateMenuPosition = useCallback(() => menuActions.current?.updatePosition(), [])
     const [performDownload, setPerformDownload] = useState<IDocumentData | null>(null)
     const handleMenu = (event: React.MouseEvent<HTMLElement>) => {
         event.preventDefault()
@@ -206,6 +208,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
 
             <Menu
                 id="menu-export-election"
+                action={menuActions}
                 anchorEl={anchorEl}
                 anchorOrigin={{
                     vertical: "bottom",
@@ -308,6 +311,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                             handleClose={handleClose}
                             electionId={electionId}
                             onCreateTransmissionPackage={onCreateTransmissionPackage}
+                            onAreasShown={updateMenuPosition}
                             loading={miruExportloading}
                         />
                     ) : null}
