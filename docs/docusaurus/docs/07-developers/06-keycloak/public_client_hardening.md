@@ -43,9 +43,12 @@ and deployment environment files set `KEYCLOAK_CLI_CLIENT_ID=cli-account-admin`;
 
 ## Existing realms
 
-Realms created before this change keep their old client settings until they
-are migrated. `scripts/keycloak/harden_public_clients.py`, in the `beyond`
-repository, applies the same settings through the Keycloak admin API. It only
+When Windmill updates an existing realm, it restricts the stored
+`api-key-client` directly if present. It never creates or enables that client
+during an update. Realms that have not been updated keep their old settings.
+
+For the other clients listed above, `scripts/keycloak/harden_public_clients.py`
+in the `beyond` repository applies the settings through the Keycloak admin API. It only
 prints what it would change unless `--apply` is given. From a `beyond`
 checkout:
 
