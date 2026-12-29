@@ -3514,6 +3514,21 @@ mod outbox_tests {
     use crate::services::insert_cast_vote::hash_voter_id;
     use strand::hash::HashWrapper;
 
+    /// Runs `test` in the runtime that these tests share, as they share the
+    /// pool: a connection dies with the runtime that opened it.
+    fn run(test: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+        static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .expect("a runtime for the outbox tests")
+            })
+            .block_on(test)
+    }
+
     async fn outbox_client() -> Result<deadpool_postgres::Client> {
         let mut client = get_hasura_pool().await.get().await?;
         let transaction = client.transaction().await?;
@@ -3534,133 +3549,139 @@ mod outbox_tests {
         Ok(client)
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
-    async fn an_entry_is_kept_only_if_its_change_is() -> Result<()> {
-        let mut client = outbox_client().await?;
-        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
-        let system_sk = StrandSignatureSk::r#gen()?;
-        let event = || {
-            ElectoralLog::for_system_with_signing_key("board", &system_sk).tally_close_event(
-                &tenant.to_string(),
-                election_event.to_string(),
-                None,
-                None,
-                None,
-            )
-        };
+    fn an_entry_is_kept_only_if_its_change_is() -> Result<()> {
+        run(async {
+            let mut client = outbox_client().await?;
+            let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+            let system_sk = StrandSignatureSk::r#gen()?;
+            let event = || {
+                ElectoralLog::for_system_with_signing_key("board", &system_sk).tally_close_event(
+                    &tenant.to_string(),
+                    election_event.to_string(),
+                    None,
+                    None,
+                    None,
+                )
+            };
 
-        let transaction = client.transaction().await?;
-        let _undone = store_event(&transaction, event()?).await?;
-        transaction.rollback().await?;
-        let transaction = client.transaction().await?;
-        let kept = store_event(&transaction, event()?).await?;
-        transaction.commit().await?;
+            let transaction = client.transaction().await?;
+            let _undone = store_event(&transaction, event()?).await?;
+            transaction.rollback().await?;
+            let transaction = client.transaction().await?;
+            let kept = store_event(&transaction, event()?).await?;
+            transaction.commit().await?;
 
-        let ids: Vec<Uuid> = client
-            .query(
-                "DELETE FROM sequent_backend.electoral_log_outbox
-                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id",
-                &[&tenant, &election_event],
-            )
-            .await?
-            .iter()
-            .map(|row| row.get(0))
-            .collect();
-        assert_eq!(ids, [kept.id]);
-        Ok(())
+            let ids: Vec<Uuid> = client
+                .query(
+                    "DELETE FROM sequent_backend.electoral_log_outbox
+                     WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id",
+                    &[&tenant, &election_event],
+                )
+                .await?
+                .iter()
+                .map(|row| row.get(0))
+                .collect();
+            assert_eq!(ids, [kept.id]);
+            Ok(())
+        })
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
-    async fn the_entry_of_a_change_saved_elsewhere_survives_a_failed_commit() -> Result<()> {
-        let mut client = outbox_client().await?;
-        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
-        let system_sk = StrandSignatureSk::r#gen()?;
-        let event = ElectoralLog::for_system_with_signing_key("board", &system_sk)
-            .tally_close_event(
-                &tenant.to_string(),
-                election_event.to_string(),
-                None,
-                None,
-                None,
-            )?;
+    fn the_entry_of_a_change_saved_elsewhere_survives_a_failed_commit() -> Result<()> {
+        run(async {
+            let mut client = outbox_client().await?;
+            let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+            let system_sk = StrandSignatureSk::r#gen()?;
+            let event = ElectoralLog::for_system_with_signing_key("board", &system_sk)
+                .tally_close_event(
+                    &tenant.to_string(),
+                    election_event.to_string(),
+                    None,
+                    None,
+                    None,
+                )?;
 
-        let transaction = client.transaction().await?;
-        let entry = store_event(&transaction, event).await?;
-        // Checked at the commit, which it makes fail.
-        transaction
-            .batch_execute(
-                "CREATE TEMP TABLE twin (
-                     id INT PRIMARY KEY,
-                     other INT REFERENCES twin DEFERRABLE INITIALLY DEFERRED
-                 );
-                 INSERT INTO twin VALUES (1, 2)",
-            )
-            .await?;
-        assert!(transaction.commit().await.is_err());
-        record_after_failed_commit(client, entry.clone()).await;
+            let transaction = client.transaction().await?;
+            let entry = store_event(&transaction, event).await?;
+            // Checked at the commit, which it makes fail.
+            transaction
+                .batch_execute(
+                    "CREATE TEMP TABLE twin (
+                         id INT PRIMARY KEY,
+                         other INT REFERENCES twin DEFERRABLE INITIALLY DEFERRED
+                     );
+                     INSERT INTO twin VALUES (1, 2)",
+                )
+                .await?;
+            assert!(transaction.commit().await.is_err());
+            record_after_failed_commit(client, entry.clone()).await;
 
-        let rows = outbox_client()
-            .await?
-            .query(
-                "DELETE FROM sequent_backend.electoral_log_outbox
-                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id, input",
-                &[&tenant, &election_event],
-            )
-            .await?;
-        let [row] = rows.as_slice() else {
-            panic!("{} outbox rows instead of one", rows.len());
-        };
-        assert_ne!(row.get::<_, Uuid>(0), entry.id);
-        assert_eq!(
-            row.get::<_, serde_json::Value>(1),
-            serde_json::to_value(&entry.input)?
-        );
-        Ok(())
+            let rows = outbox_client()
+                .await?
+                .query(
+                    "DELETE FROM sequent_backend.electoral_log_outbox
+                     WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id, input",
+                    &[&tenant, &election_event],
+                )
+                .await?;
+            let [row] = rows.as_slice() else {
+                panic!("{} outbox rows instead of one", rows.len());
+            };
+            assert_ne!(row.get::<_, Uuid>(0), entry.id);
+            assert_eq!(
+                row.get::<_, serde_json::Value>(1),
+                serde_json::to_value(&entry.input)?
+            );
+            Ok(())
+        })
     }
 
     /// The row is committed, as the code under test commits a transaction of
     /// its own, and removed as it is read.
-    #[tokio::test]
+    #[test]
     #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
-    async fn a_refused_vote_entry_is_stored_in_the_outbox() -> Result<()> {
-        let client = outbox_client().await?;
+    fn a_refused_vote_entry_is_stored_in_the_outbox() -> Result<()> {
+        run(async {
+            let client = outbox_client().await?;
 
-        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
-        let system_sk = StrandSignatureSk::r#gen()?;
-        ElectoralLog::for_system_with_signing_key("board", &system_sk)
-            .post_cast_vote_error(
-                tenant.to_string(),
-                election_event.to_string(),
-                Some("election-id".to_string()),
-                PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
-                "error".to_string(),
-                "ip".to_string(),
-                "country".to_string(),
-                "voter-id".to_string(),
-                Some("voter".to_string()),
-                "area-id".to_string(),
-            )
-            .await?;
+            let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+            let system_sk = StrandSignatureSk::r#gen()?;
+            ElectoralLog::for_system_with_signing_key("board", &system_sk)
+                .post_cast_vote_error(
+                    tenant.to_string(),
+                    election_event.to_string(),
+                    Some("election-id".to_string()),
+                    PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
+                    "error".to_string(),
+                    "ip".to_string(),
+                    "country".to_string(),
+                    "voter-id".to_string(),
+                    Some("voter".to_string()),
+                    "area-id".to_string(),
+                )
+                .await?;
 
-        let rows = client
-            .query(
-                "DELETE FROM sequent_backend.electoral_log_outbox
-                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING input",
-                &[&tenant, &election_event],
-            )
-            .await?;
-        let [row] = rows.as_slice() else {
-            panic!("{} outbox rows instead of one", rows.len());
-        };
-        let input: LogEventInput = deserialize_value(row.try_get(0)?)?;
-        assert_eq!(input.user_id.as_deref(), Some("voter-id"));
-        let LogEventBody::Plain(body) = &input.body else {
-            panic!("not a plain body: {:?}", input.body);
-        };
-        let message: ElectoralLogMessage = deserialize_str(body)?;
-        assert_eq!(message.statement_kind, "CastVoteError");
-        Ok(())
+            let rows = client
+                .query(
+                    "DELETE FROM sequent_backend.electoral_log_outbox
+                     WHERE tenant_id = $1 AND election_event_id = $2 RETURNING input",
+                    &[&tenant, &election_event],
+                )
+                .await?;
+            let [row] = rows.as_slice() else {
+                panic!("{} outbox rows instead of one", rows.len());
+            };
+            let input: LogEventInput = deserialize_value(row.try_get(0)?)?;
+            assert_eq!(input.user_id.as_deref(), Some("voter-id"));
+            let LogEventBody::Plain(body) = &input.body else {
+                panic!("not a plain body: {:?}", input.body);
+            };
+            let message: ElectoralLogMessage = deserialize_str(body)?;
+            assert_eq!(message.statement_kind, "CastVoteError");
+            Ok(())
+        })
     }
 }
