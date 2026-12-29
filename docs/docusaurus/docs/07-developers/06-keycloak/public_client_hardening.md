@@ -26,9 +26,9 @@ token. Wildcard Web Origins let any site call the APIs with a token it obtained,
 and a wildcard `account-console` redirect URI could send a user's account
 session to any site.
 
-`api-key-client` is confidential and only accepts the password grant with its
-secret. Browser logins are off for it: the standard flow is disabled and it does
-not override the realm's browser flow.
+The confidential `api-key-client` has its standard and implicit flows disabled
+and no client-specific browser-flow override. Its direct access and service
+account grants, credentials and other flow bindings are unchanged.
 
 Other confidential clients, such as `ivr-voting`, `ivr-service` and
 `service-account`, are not changed.
@@ -44,9 +44,12 @@ and deployment environment files set `KEYCLOAK_CLI_CLIENT_ID=cli-account-admin`;
 
 ## Existing realms
 
-Realms created before this change keep their old client settings until they
-are migrated. `scripts/keycloak/harden_public_clients.py`, in the `beyond`
-repository, applies the same settings through the Keycloak admin API. It only
+When Windmill updates an existing realm, it restricts the stored
+`api-key-client` directly if present. It never creates or enables that client
+during an update. Realms that have not been updated keep their old settings.
+
+For the other clients listed above, `scripts/keycloak/harden_public_clients.py`
+in the `beyond` repository applies the settings through the Keycloak admin API. It only
 prints what it would change unless `--apply` is given. From a `beyond`
 checkout:
 

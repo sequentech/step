@@ -151,20 +151,10 @@ fn realm_names_and_copy_replacements_keep_cross_references_consistent() {
 #[rocket::async_test]
 async fn realm_upsert_configures_client_redirects_and_replaces_copied_tenant_ids(
 ) {
-    for exists in [true, false] {
+    for has_results_portal in [true, false] {
         let peer = HttpServer::start(vec![
-            Exchange::json(
-                "GET",
-                REALM_PATH,
-                if exists { 200 } else { 404 },
-                json!({}),
-            ),
-            Exchange::json(
-                if exists { "PUT" } else { "POST" },
-                if exists { REALM_PATH } else { "/admin/realms" },
-                204,
-                Value::Null,
-            ),
+            Exchange::json("GET", REALM_PATH, 404, json!({})),
+            Exchange::json("POST", "/admin/realms", 204, Value::Null),
         ]);
         let _environment = Environment::set(&[
             ("VOTING_PORTAL_URL", Some("https://voting.example.invalid")),
@@ -188,7 +178,7 @@ async fn realm_upsert_configures_client_redirects_and_replaces_copied_tenant_ids
             json!({"clientId": "account"}),
             json!({"clientId": "unrelated", "rootUrl": "https://keep.example.invalid"}),
         ];
-        if exists {
+        if has_results_portal {
             clients.push(json!({"clientId": "results-portal"}));
         }
         let source = json!({"realm": "tenant-old-event-previous", "clients": clients,
@@ -248,7 +238,7 @@ async fn realm_upsert_configures_client_redirects_and_replaces_copied_tenant_ids
             body["authenticatorConfig"][0]["config"]["conditional-client"],
             "voting-portal,results-portal"
         );
-        if !exists {
+        if !has_results_portal {
             // Cloned client/mappers get fresh server IDs, not the template IDs.
             assert!(find("results-portal")["id"].is_null());
             assert!(
@@ -377,6 +367,165 @@ async fn realms_imported_from_the_development_container_point_at_the_site() {
             .find(|client| client["clientId"] == "account-console")
             .unwrap();
         assert_eq!(console["baseUrl"], format!("{portal}/"), "{realm}");
+    }
+}
+
+const TENANT_PATH: &str = "/admin/realms/tenant-north";
+const CLIENTS: &str = "/admin/realms/tenant-north/clients";
+const STORED_CLIENT: &str =
+    "/admin/realms/tenant-north/clients/251dba87-0b1c-404e-87b0-c19eef2a08ec";
+
+async fn upsert_tenant(peer: &HttpServer) -> anyhow::Result<()> {
+    let _environment = Environment::set(&[
+        ("VOTING_PORTAL_URL", Some("https://vote.example.invalid")),
+        ("ADMIN_PORTAL_URL", Some("https://admin.example.invalid")),
+        (
+            "BALLOT_VERIFIER_URL",
+            Some("https://verify.example.invalid"),
+        ),
+        ("RESULTS_PORTAL_URL", None),
+    ]);
+    let template = json!({"clients": [{
+        "id": "template-id", "clientId": "api-key-client", "enabled": true,
+        "standardFlowEnabled": true, "implicitFlowEnabled": true,
+        "authenticationFlowBindingOverrides": {"browser": "template-flow"}
+    }]});
+    peer.client()
+        .upsert_realm(
+            "tenant-north",
+            &template.to_string(),
+            "north",
+            false,
+            None,
+            None,
+        )
+        .await
+}
+
+#[rocket::async_test]
+async fn existing_realm_restricts_the_stored_client_without_replacing_its_settings(
+) {
+    let live = json!({
+        "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
+        "enabled": false, "directAccessGrantsEnabled": true,
+        "serviceAccountsEnabled": true, "authorizationServicesEnabled": true,
+        "fullScopeAllowed": false, "redirectUris": ["https://keep.example.invalid/*"],
+        "attributes": {"custom": "keep"}, "standardFlowEnabled": true,
+        "implicitFlowEnabled": true, "secret": "**********",
+        "authenticationFlowBindingOverrides": {"browser": "old", "direct_grant": "keep"}
+    });
+    let peer = HttpServer::start(vec![
+        Exchange::json("GET", TENANT_PATH, 200, json!({})),
+        Exchange::json(
+            "GET",
+            CLIENTS,
+            200,
+            json!([{"clientId": "other"}, live]),
+        ),
+        Exchange::json("PUT", STORED_CLIENT, 204, Value::Null),
+        Exchange::json("PUT", TENANT_PATH, 204, Value::Null),
+    ]);
+    upsert_tenant(&peer).await.unwrap();
+    let requests = peer.finish();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[1].query()["clientId"], "api-key-client");
+    assert_eq!(requests[1].query()["search"], "false");
+    assert_eq!(requests[2].url.path(), STORED_CLIENT);
+    let mut expected = live;
+    expected.as_object_mut().unwrap().remove("secret");
+    expected["standardFlowEnabled"] = json!(false);
+    expected["implicitFlowEnabled"] = json!(false);
+    // Keycloak merges overrides on PUT. An omitted key leaves the old binding.
+    expected["authenticationFlowBindingOverrides"]["browser"] = json!("");
+    assert_eq!(requests[2].json(), expected);
+    assert!(requests[3].json().get("clients").is_none());
+}
+
+#[rocket::async_test]
+async fn new_realm_imports_clients_but_missing_or_restricted_clients_need_no_put(
+) {
+    let peer = HttpServer::start(vec![
+        Exchange::json("GET", TENANT_PATH, 404, json!({})),
+        Exchange::json("POST", "/admin/realms", 201, Value::Null),
+    ]);
+    upsert_tenant(&peer).await.unwrap();
+    let client = &peer.finish()[1].json()["clients"][0];
+    assert_eq!(client["clientId"], "api-key-client");
+    assert_eq!(client["standardFlowEnabled"], false);
+    assert_eq!(client["implicitFlowEnabled"], false);
+    assert_eq!(client["authenticationFlowBindingOverrides"], json!({}));
+
+    for clients in [
+        json!([]),
+        json!([{
+            "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
+            "standardFlowEnabled": false, "implicitFlowEnabled": false
+        }]),
+    ] {
+        let peer = HttpServer::start(vec![
+            Exchange::json("GET", TENANT_PATH, 200, json!({})),
+            Exchange::json("GET", CLIENTS, 200, clients),
+            Exchange::json("PUT", TENANT_PATH, 204, Value::Null),
+        ]);
+        upsert_tenant(&peer).await.unwrap();
+        assert_eq!(peer.finish().len(), 3);
+    }
+}
+
+#[rocket::async_test]
+async fn an_api_client_without_a_stored_id_cannot_be_updated() {
+    let peer = HttpServer::start(vec![
+        Exchange::json("GET", TENANT_PATH, 200, json!({})),
+        Exchange::json(
+            "GET",
+            CLIENTS,
+            200,
+            json!([{"clientId": "api-key-client"}]),
+        ),
+    ]);
+    let error = upsert_tenant(&peer).await.unwrap_err();
+    assert_eq!(error.to_string(), "Missing api-key-client ID");
+    assert_eq!(peer.finish().len(), 2);
+}
+
+#[rocket::async_test]
+async fn client_errors_stop_the_realm_update() {
+    for lookup in [403, 200] {
+        let mut exchanges = vec![
+            Exchange::json("GET", TENANT_PATH, 200, json!({})),
+            Exchange::json(
+                "GET",
+                CLIENTS,
+                lookup,
+                json!([{
+                    "id": "251dba87-0b1c-404e-87b0-c19eef2a08ec", "clientId": "api-key-client",
+                    "standardFlowEnabled": false, "implicitFlowEnabled": false,
+                    "authenticationFlowBindingOverrides": {"browser": "old"}
+                }]),
+            ),
+        ];
+        if lookup == 200 {
+            exchanges.push(Exchange::json(
+                "PUT",
+                STORED_CLIENT,
+                403,
+                json!({}),
+            ));
+        }
+        let peer = HttpServer::start(exchanges);
+        let error = upsert_tenant(&peer).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<keycloak::KeycloakError>(),
+            Some(keycloak::KeycloakError::HttpFailure { status: 403, .. })
+        ));
+        let requests = peer.finish();
+        assert_eq!(requests.len(), if lookup == 200 { 3 } else { 2 });
+        if lookup == 200 {
+            assert_eq!(
+                requests[2].json()["authenticationFlowBindingOverrides"],
+                json!({"browser": ""})
+            );
+        }
     }
 }
 
@@ -967,7 +1116,7 @@ async fn group_updates_reject_identifiers_that_leave_their_path_segment() {
 #[rocket::async_test]
 async fn realm_upsert_propagates_rejected_creation_and_updates() {
     for exists in [true, false] {
-        let peer = HttpServer::start(vec![
+        let mut exchanges = vec![
             Exchange::json(
                 "GET",
                 REALM_PATH,
@@ -980,7 +1129,16 @@ async fn realm_upsert_propagates_rejected_creation_and_updates() {
                 403,
                 json!({"error": "forbidden"}),
             ),
-        ]);
+        ];
+        if exists {
+            exchanges.push(Exchange::json(
+                "GET",
+                &format!("{REALM_PATH}/clients"),
+                200,
+                json!([]),
+            ));
+        }
+        let peer = HttpServer::start(exchanges);
         let _environment = Environment::set(&[
             ("VOTING_PORTAL_URL", Some("https://voting.example.invalid")),
             (
@@ -1003,8 +1161,11 @@ async fn realm_upsert_propagates_rejected_creation_and_updates() {
             .unwrap_err();
         assert!(error.to_string().contains("403"));
         let requests = peer.finish();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[1].json()["realm"], "tenant-north-event-mayor");
+        assert_eq!(requests.len(), if exists { 3 } else { 2 });
+        assert_eq!(
+            requests.last().unwrap().json()["realm"],
+            "tenant-north-event-mayor"
+        );
     }
 }
 
