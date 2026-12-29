@@ -712,7 +712,7 @@ async fn flush_voters_added<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::datafix::reconciliation::types::ReconciliationPatchTarget;
+    use crate::services::external::types::ReconciliationPatchTarget;
 
     #[test]
     fn apply_metadata_ignores_the_large_review_item_array() {
