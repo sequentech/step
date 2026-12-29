@@ -508,6 +508,9 @@ fn copy_filtered_sqlite(
             filter.push_str(" AND area_id = ?");
             params.push(area_id as &dyn ToSql);
         }
+        // The website lists the areas in the order of these rows, which would otherwise
+        // depend on the indexes of the tally's database.
+        filter.push_str(" ORDER BY rowid");
         copy_table_rows(&conn, table, &filter, params)?;
     }
 
@@ -2247,6 +2250,54 @@ mod tests {
             error_message: None,
             published_by_user_id: None,
         }
+    }
+
+    #[test]
+    fn published_results_keep_the_order_of_the_tally_when_it_has_indexes() -> Result<()> {
+        let source = generate_temp_file("results-publication-source", ".sqlite")?;
+        Connection::open(source.path())?.execute_batch(
+            "CREATE TABLE candidate (id TEXT, contest_id TEXT);
+            CREATE TABLE results_area_contest (
+                contest_id TEXT,
+                area_id TEXT,
+                results_event_id TEXT
+            );
+            CREATE TABLE results_area_contest_candidate (
+                contest_id TEXT,
+                area_id TEXT,
+                candidate_id TEXT,
+                results_event_id TEXT
+            );
+            CREATE INDEX by_contest ON results_area_contest (contest_id, area_id);
+            CREATE INDEX candidate_by_contest
+                ON results_area_contest_candidate (contest_id, area_id);
+
+            INSERT INTO candidate VALUES ('candidate-1', 'contest-1');
+            INSERT INTO results_area_contest VALUES
+                ('contest-1', 'area-2', 'results-event-1'),
+                ('contest-1', 'area-1', 'results-event-1');
+            INSERT INTO results_area_contest_candidate VALUES
+                ('contest-1', 'area-2', 'candidate-1', 'results-event-1'),
+                ('contest-1', 'area-1', 'candidate-1', 'results-event-1');",
+        )?;
+        let publication = test_publication();
+
+        let target = copy_filtered_sqlite(
+            source.path(),
+            &publication,
+            &publication.published_contest_ids,
+            None,
+        )?;
+
+        let published = Connection::open(target.path())?;
+        for table in ["results_area_contest", "results_area_contest_candidate"] {
+            let areas = published
+                .prepare(&format!("SELECT area_id FROM {table}"))?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(areas, ["area-2", "area-1"], "{table}");
+        }
+        Ok(())
     }
 
     #[test]
