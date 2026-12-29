@@ -9,8 +9,13 @@ import {useTranslation} from "react-i18next"
 import {Area, AreaOption, areaPath, pathLabel, searchAreas} from "@/services/areas"
 import {ResultsPanel} from "./ResultsPanels"
 
-// The panel already spaces the fields out.
-const fieldStyle = {"& .MuiInputBase-root, & .MuiInputLabel-root": {my: 0}}
+// The panel already spaces the fields out. They take the page's font, so that an event's own font reaches them.
+const fieldStyle = {
+    "& .MuiInputBase-root, & .MuiInputLabel-root": {my: 0},
+    "& .MuiInputBase-root, & .MuiFormLabel-root, & .MuiFormHelperText-root": {
+        fontFamily: "inherit",
+    },
+}
 
 interface AreaPickerProps {
     /** The level in the tree of areas of those to choose from first. */
