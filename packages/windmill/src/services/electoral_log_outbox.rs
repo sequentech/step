@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Delivery of electoral log events that must commit with the change they
-//! record: the signed CastVote of an accepted vote, and the event naming the
-//! ballots discarded when a Datafix voter is disabled. The event is stored in
-//! `sequent_backend.electoral_log_outbox` in the transaction that makes the
-//! change, so a committed change always has it. After the commit the event is
+//! Delivery of electoral log events through
+//! `sequent_backend.electoral_log_outbox`. An event that records a change in
+//! the database is stored in the transaction that makes the change
+//! ([`store_event`]), so a committed change always has it and a rolled-back
+//! one never does. An event that records something with no transaction to
+//! share, such as a refused vote or a change made in Keycloak, is stored in a
+//! transaction of its own ([`record_log_event`]). After the commit the event is
 //! published in the background, on a channel the process shares, and the
 //! confirmed rows are deleted in batches; the caller does not wait for
 //! RabbitMQ. Rows left behind, for example because RabbitMQ was unavailable,
@@ -41,7 +43,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex, Semaphore};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, instrument, warn};
 use uuid::Uuid;
 
 /// AMQP delivery mode that makes RabbitMQ store a message on disk.
@@ -245,8 +247,10 @@ impl RelaySettings {
     }
 }
 
-/// An event stored in the outbox, waiting to be published.
+/// An event stored in the outbox, waiting to be published. Whoever commits
+/// the transaction that stored it dispatches it ([`dispatch_log_events`]).
 #[derive(Debug, Clone)]
+#[must_use = "dispatch the event once its transaction commits"]
 pub struct PendingLogEvent {
     pub id: Uuid,
     pub input: LogEventInput,
@@ -271,6 +275,77 @@ pub async fn store_log_event(
         id: row.try_get(0)?,
         input,
     })
+}
+
+/// Stores an event in the outbox, in the caller's transaction, under the
+/// tenant and election event it names.
+pub async fn store_event(
+    transaction: &Transaction<'_>,
+    input: LogEventInput,
+) -> Result<PendingLogEvent> {
+    let tenant_id = Uuid::parse_str(&input.tenant_id).context("Invalid tenant id")?;
+    let election_event_id =
+        Uuid::parse_str(&input.election_event_id).context("Invalid election event id")?;
+    store_log_event(transaction, &tenant_id, &election_event_id, input).await
+}
+
+/// Dispatches the events a transaction stored in the outbox, once it commits.
+/// An event that cannot be published now stays there for the relay.
+pub fn dispatch_log_events(events: impl IntoIterator<Item = PendingLogEvent>) {
+    for event in events {
+        let outbox_id = event.id;
+        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(event) {
+            debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+        }
+    }
+}
+
+/// Stores `input` in the outbox in a transaction of its own and dispatches it
+/// once that commits, for an entry that has no transaction of its change to
+/// share (a refused vote, a change made outside the database). The caller
+/// does not wait for RabbitMQ, and an event that cannot be published then
+/// stays in the outbox for the relay.
+#[instrument(skip(input), err)]
+pub async fn record_log_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    input: LogEventInput,
+) -> Result<()> {
+    let tenant_id = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
+    let election_event_id =
+        Uuid::parse_str(election_event_id).context("Invalid election event id")?;
+    let mut client = get_hasura_pool()
+        .await
+        .get()
+        .await
+        .context("Error getting a Hasura client for the electoral log outbox")?;
+    let transaction = client
+        .transaction()
+        .await
+        .context("Error starting the electoral log outbox transaction")?;
+    let event = store_log_event(&transaction, &tenant_id, &election_event_id, input).await?;
+    transaction
+        .commit()
+        .await
+        .context("Error committing the electoral log outbox transaction")?;
+    drop(client);
+    dispatch_log_events([event]);
+    Ok(())
+}
+
+/// Records on its own an entry whose transaction failed to commit, when part of
+/// its change was already saved elsewhere (voters in Keycloak): that part stays.
+/// `client` is the connection of the failed transaction. It goes back to the
+/// pool first, which has no wait limit: callers that each held one while they
+/// waited for another could block each other for good.
+#[instrument(skip_all)]
+pub async fn record_after_failed_commit(client: DbClient, entry: PendingLogEvent) {
+    drop(client);
+    let input = entry.input;
+    let (tenant_id, election_event_id) = (input.tenant_id.clone(), input.election_event_id.clone());
+    if let Err(err) = record_log_event(&tenant_id, &election_event_id, input).await {
+        error!("Unable to record the entry of a change saved elsewhere: {err:#}");
+    }
 }
 
 /// The `enqueue_electoral_log_event` Celery message body of an event.

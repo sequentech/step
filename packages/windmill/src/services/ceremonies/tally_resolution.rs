@@ -25,6 +25,7 @@ use crate::postgres::tally_session_resolution::{
 };
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{store_event, PendingLogEvent};
 
 /// Groups resolved IRV tie-break rows into a per-contest map keyed by the
 /// actual contest UUID.
@@ -130,10 +131,12 @@ pub async fn check_for_tie_resolutions(
 }
 
 /// Checks for pending IRV tie-breaks in the freshly-computed results, ensures a
-/// `tally_session_resolution` record exists for each, and posts a
-/// `tally_paused_pending_resolution` entry to the electoral log.
+/// `tally_session_resolution` record exists for each, and stores a
+/// `tally_paused_pending_resolution` entry for the electoral log.
 ///
-/// Returns the IDs of all pending resolution records (empty if no ties detected).
+/// Returns the IDs of all pending resolution records (empty if no ties
+/// detected) and the entry, which the caller dispatches once
+/// `hasura_transaction` commits.
 pub async fn handle_pending_irv_resolutions(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -142,7 +145,7 @@ pub async fn handle_pending_irv_resolutions(
     tally_session_id: &str,
     bulletin_board_reference: Option<serde_json::Value>,
     tally_session_election_ids: Option<Vec<String>>,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, Option<PendingLogEvent>)> {
     let tie_resolutions = check_for_tie_resolutions(
         hasura_transaction,
         tenant_id,
@@ -152,7 +155,7 @@ pub async fn handle_pending_irv_resolutions(
     .await?;
 
     if tie_resolutions.pending.is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], None));
     }
 
     info!(
@@ -207,16 +210,17 @@ pub async fn handle_pending_irv_resolutions(
         board_name.as_str(),
     )
     .await?;
-    electoral_log
-        .post_tally_paused_pending_resolution(
+    let event = electoral_log
+        .tally_paused_pending_resolution_event(
+            tenant_id,
             election_event_id.to_string(),
             tally_session_election_ids,
             pending_resolution_ids.clone(),
         )
-        .await
-        .with_context(|| "error posting tally paused to electoral log")?;
+        .with_context(|| "Error building the electoral log entry of the paused tally")?;
+    let log_entry = store_event(hasura_transaction, event).await?;
 
-    Ok(pending_resolution_ids)
+    Ok((pending_resolution_ids, Some(log_entry)))
 }
 
 /// What submitting tie-break decisions does to the tally session.
@@ -235,7 +239,8 @@ pub struct ResolutionSubmissionNotPermitted(pub ResolutionSubmission);
 /// Submit multiple tally resolutions for a paused tally (batch operation).
 /// `permitted` lists the kinds of submission the caller is authorized for;
 /// any other kind is rejected before anything is written.
-/// Returns the number of resolutions processed.
+/// Returns the number of resolutions processed and their electoral-log
+/// entries, which the caller dispatches once `hasura_transaction` commits.
 pub async fn submit_tally_resolution(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -245,7 +250,7 @@ pub async fn submit_tally_resolution(
     user_id: &str,
     username: Option<String>,
     permitted: &[ResolutionSubmission],
-) -> Result<usize> {
+) -> Result<(usize, Vec<PendingLogEvent>)> {
     // Serialize with the tally task, recounts and other submissions, and read
     // the status only once the lock is held.
     lock_tally_session_for_update(
@@ -300,13 +305,12 @@ pub async fn submit_tally_resolution(
         election_event_id,
         user_id,
         username.clone(),
-        tally_session.election_ids.clone(),
-        None,
     )
     .await?;
 
     // Validate and submit each resolution
     let mut resolved_count = 0;
+    let mut log_entries = Vec::with_capacity(resolutions.len());
 
     for tie_resolution in resolutions {
         // First submission: find the single Pending record for this contest.
@@ -363,7 +367,7 @@ pub async fn submit_tally_resolution(
         let resolution_id = latest_resolution.id.clone();
         let resubmission = is_resubmission(latest_resolution);
 
-        if !resubmission {
+        let event = if !resubmission {
             // First submission: resolve the existing pending record
             submit_resolution(
                 hasura_transaction,
@@ -375,7 +379,8 @@ pub async fn submit_tally_resolution(
             )
             .await?;
             electoral_log
-                .post_tally_tie_resolved(
+                .tally_tie_resolved_event(
+                    tenant_id,
                     election_event_id.to_string(),
                     tally_session.election_ids.clone(),
                     tie_resolution.contest_id.clone(),
@@ -383,8 +388,7 @@ pub async fn submit_tally_resolution(
                     Some(user_id.to_string()),
                     username.clone(),
                 )
-                .await
-                .with_context(|| "error posting tally tie resolved to electoral log")?;
+                .with_context(|| "Error building the electoral log entry of the resolved tie")?
         } else {
             // Re-submission: admin changed their mind — update the existing record
             info!(
@@ -401,7 +405,8 @@ pub async fn submit_tally_resolution(
             )
             .await?;
             electoral_log
-                .post_tally_tie_resolution_updated(
+                .tally_tie_resolution_updated_event(
+                    tenant_id,
                     election_event_id.to_string(),
                     tally_session.election_ids.clone(),
                     tie_resolution.contest_id.clone(),
@@ -409,9 +414,9 @@ pub async fn submit_tally_resolution(
                     Some(user_id.to_string()),
                     username.clone(),
                 )
-                .await
-                .with_context(|| "error posting tally tie resolution updated to electoral log")?;
-        }
+                .with_context(|| "Error building the electoral log entry of the updated tie")?
+        };
+        log_entries.push(store_event(hasura_transaction, event).await?);
 
         resolved_count += 1;
     }
@@ -456,7 +461,7 @@ pub async fn submit_tally_resolution(
         submission
     );
 
-    Ok(resolved_count)
+    Ok((resolved_count, log_entries))
 }
 
 /// Decides what submitting decisions for `input_contest_ids` does to a tally

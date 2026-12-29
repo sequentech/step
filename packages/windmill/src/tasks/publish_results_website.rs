@@ -5,6 +5,7 @@
 use crate::postgres::tally_results_publication::{
     mark_publication_failed, set_publication_finalization_error,
 };
+use crate::services::electoral_log_outbox::dispatch_log_events;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
 use crate::services::results_publication::{
     finalize_results_website_publication, publish_results_website_artifacts,
@@ -44,32 +45,31 @@ pub async fn publish_results_website_task(
 
     let artifacts_published = publish_result.is_ok();
     let result = match publish_result {
-        Ok(()) => {
-            provide_hasura_transaction(|hasura_transaction| {
-                let tenant_id = tenant_id.clone();
-                let election_event_id = election_event_id.clone();
-                let publication_id = publication_id.clone();
-                let user_id = user_id.clone();
-                let username = username.clone();
-                Box::pin(async move {
-                    finalize_results_website_publication(
-                        hasura_transaction,
-                        &tenant_id,
-                        &election_event_id,
-                        &publication_id,
-                        &user_id,
-                        username,
-                    )
-                    .await
-                })
+        Ok(()) => provide_hasura_transaction(|hasura_transaction| {
+            let tenant_id = tenant_id.clone();
+            let election_event_id = election_event_id.clone();
+            let publication_id = publication_id.clone();
+            let user_id = user_id.clone();
+            let username = username.clone();
+            Box::pin(async move {
+                finalize_results_website_publication(
+                    hasura_transaction,
+                    &tenant_id,
+                    &election_event_id,
+                    &publication_id,
+                    &user_id,
+                    username,
+                )
+                .await
             })
-            .await
-        }
+        })
+        .await
+        .map(|log_entry| dispatch_log_events([log_entry])),
         Err(err) => Err(err),
     };
 
     match result {
-        Ok(_) => {
+        Ok(()) => {
             let _res = update_complete(&task_execution, Some(publication_id.clone())).await;
             Ok(())
         }

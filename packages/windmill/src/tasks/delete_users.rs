@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::election::is_election_event_locked_down;
-use crate::services::electoral_log::{
-    record_log_events, voter_delete_event, ElectoralLogAdminContext,
-};
+use crate::services::electoral_log::{voter_delete_event, ElectoralLogAdminContext};
+use crate::services::electoral_log_outbox::record_log_event;
 use crate::services::tasks_execution::{update_complete_with_annotations, update_fail};
 use crate::services::users::{list_users, list_users_with_vote_info, ListUsersFilter};
 use crate::types::error::{Error, Result};
@@ -173,7 +172,7 @@ impl DeleteAudit<'_> {
             None,
             self.admin,
         )?;
-        record_log_events(self.tenant_id, self.election_event_id, vec![event]).await
+        record_log_event(self.tenant_id, self.election_event_id, event).await
     }
 }
 

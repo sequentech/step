@@ -5,6 +5,7 @@
 use crate::postgres::scheduled_event::*;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_status::update_scheduled_event_voting_status;
+use crate::services::electoral_log_outbox::{dispatch_log_events, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Result as AnyhowResult};
@@ -26,7 +27,7 @@ pub async fn manage_election_event_date_wrapped(
     tenant_id: String,
     election_event_id: String,
     scheduled_event_id: String,
-) -> AnyhowResult<()> {
+) -> AnyhowResult<Vec<PendingLogEvent>> {
     let scheduled_manage_date_opt = find_scheduled_event_by_id(
         hasura_transaction,
         Some(tenant_id.clone()),
@@ -51,7 +52,7 @@ pub async fn manage_election_event_date_wrapped(
             info!("Invalid scheduled event type: {:?}", event_processor);
             stop_scheduled_event(&hasura_transaction, &tenant_id, &scheduled_manage_date.id)
                 .await?;
-            return Ok(());
+            return Ok(vec![]);
         }
     };
     let payload: ManageElectionDatePayload = serde_json::from_value(
@@ -60,7 +61,7 @@ pub async fn manage_election_event_date_wrapped(
             .clone()
             .unwrap_or_else(|| serde_json::json!({})),
     )?;
-    update_scheduled_event_voting_status(
+    let log_entries = update_scheduled_event_voting_status(
         &hasura_transaction,
         &tenant_id,
         None,
@@ -73,7 +74,7 @@ pub async fn manage_election_event_date_wrapped(
 
     stop_scheduled_event(&hasura_transaction, &tenant_id, &scheduled_manage_date.id).await?;
 
-    Ok(())
+    Ok(log_entries)
 }
 
 #[instrument(err)]
@@ -108,11 +109,14 @@ pub async fn manage_election_event_date(
     .await;
 
     match res {
-        Ok(data) => {
+        Ok(log_entries) => {
             let commit = hasura_transaction
                 .commit()
                 .await
                 .map_err(|e| anyhow!("Commit failed manage_event_election_dates: {}", e));
+            if commit.is_ok() {
+                dispatch_log_events(log_entries);
+            }
             lock.release().await?;
             commit?;
         }

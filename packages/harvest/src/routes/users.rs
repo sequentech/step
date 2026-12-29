@@ -42,14 +42,15 @@ use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::datafix::utils::datafix_annotations;
 use windmill::services::election::is_election_event_locked_down;
 use windmill::services::electoral_log::{
-    post_voter_password_change, record_log_events, voter_delete_event,
-    voter_edit_event, with_entry_error, ElectoralLogAdminContext,
-    VoterChangeSource, VoterChanges, VoterEdit, VoterPasswordChangeSource,
-};
-use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, VoterSecretAttributeAction,
     VoterSecretAttributeAudit,
 };
+use windmill::services::electoral_log::{
+    record_voter_password_change, voter_delete_event, voter_edit_event,
+    with_entry_error, ElectoralLogAdminContext, VoterChangeSource,
+    VoterChanges, VoterEdit, VoterPasswordChangeSource,
+};
+use windmill::services::electoral_log_outbox::record_log_event;
 use windmill::services::export::export_users::{
     ExportBody, ExportTenantUsersBody, ExportUsersBody,
 };
@@ -137,7 +138,7 @@ async fn record_voter_edit(
         VoterChangeSource::AdminPortal,
         changes,
     )?;
-    record_log_events(tenant_id, election_event_id, vec![event]).await
+    record_log_event(tenant_id, election_event_id, event).await
 }
 
 /// Records an Admin Portal voter delete in the electoral log.
@@ -154,7 +155,7 @@ async fn record_voter_delete(
         None,
         admin,
     )?;
-    record_log_events(tenant_id, election_event_id, vec![event]).await
+    record_log_event(tenant_id, election_event_id, event).await
 }
 
 async fn get_event_secret_attribute_config(
@@ -1988,7 +1989,7 @@ pub async fn edit_user(
                 .clone(),
             area_id: claims.hasura_claims.area_id.clone(),
         };
-        post_voter_password_change(
+        record_voter_password_change(
             &input.tenant_id,
             election_event_id,
             &input.user_id,

@@ -30,6 +30,7 @@ use windmill::{
         },
         database::get_hasura_pool,
         electoral_log::log_ballot_publication_failure,
+        electoral_log_outbox::dispatch_log_events,
         tasks_execution::{
             post as post_task_execution,
             update_complete as update_task_execution_complete,
@@ -286,58 +287,62 @@ pub async fn publish_ballot(
     )
     .await;
 
-    if let Err(error) = publish_result {
-        let is_validation_error = error
-            .downcast_ref::<BallotPublicationValidationError>()
-            .is_some();
-        let failure_message = error.to_string();
-        let response_message = format!(
-            "Publish task {} failed: {failure_message}",
-            task_execution.id
-        );
+    let log_entry = match publish_result {
+        Ok(log_entry) => log_entry,
+        Err(error) => {
+            let is_validation_error = error
+                .downcast_ref::<BallotPublicationValidationError>()
+                .is_some();
+            let failure_message = error.to_string();
+            let response_message = format!(
+                "Publish task {} failed: {failure_message}",
+                task_execution.id
+            );
 
-        if let Err(rollback_error) = hasura_transaction.rollback().await {
-            let message =
-                format!("{failure_message}\nRollback failed: {rollback_error}");
-            record_publish_failure(
-                &task_execution,
-                &input.ballot_publication_id,
-                &message,
-            )
-            .await
-            .ok();
-            return Err(ErrorResponse::new(
-                Status::InternalServerError,
-                &response_message,
-                ErrorCode::InternalServerError,
-            ));
-        }
+            if let Err(rollback_error) = hasura_transaction.rollback().await {
+                let message = format!(
+                    "{failure_message}\nRollback failed: {rollback_error}"
+                );
+                record_publish_failure(
+                    &task_execution,
+                    &input.ballot_publication_id,
+                    &message,
+                )
+                .await
+                .ok();
+                return Err(ErrorResponse::new(
+                    Status::InternalServerError,
+                    &response_message,
+                    ErrorCode::InternalServerError,
+                ));
+            }
 
-        record_publish_failure(&task_execution, &input.ballot_publication_id, &failure_message)
-            .await
-            .map_err(|task_error| {
+            record_publish_failure(&task_execution, &input.ballot_publication_id, &failure_message)
+                .await
+                .map_err(|task_error| {
+                    ErrorResponse::new(
+                        Status::InternalServerError,
+                        &format!(
+                            "{response_message}. The task failure could not be recorded: {task_error}"
+                        ),
+                        ErrorCode::InternalServerError,
+                    )
+                })?;
+            return Err(if is_validation_error {
+                ErrorResponse::new(
+                    Status::BadRequest,
+                    &failure_message,
+                    ErrorCode::BallotPublicationValidation,
+                )
+            } else {
                 ErrorResponse::new(
                     Status::InternalServerError,
-                    &format!(
-                        "{response_message}. The task failure could not be recorded: {task_error}"
-                    ),
+                    &response_message,
                     ErrorCode::InternalServerError,
                 )
-            })?;
-        return Err(if is_validation_error {
-            ErrorResponse::new(
-                Status::BadRequest,
-                &failure_message,
-                ErrorCode::BallotPublicationValidation,
-            )
-        } else {
-            ErrorResponse::new(
-                Status::InternalServerError,
-                &response_message,
-                ErrorCode::InternalServerError,
-            )
-        });
-    }
+            });
+        }
+    };
 
     if let Err(commit_error) = hasura_transaction.commit().await {
         let failure_message = format!("Commit failed: {commit_error}");
@@ -354,6 +359,7 @@ pub async fn publish_ballot(
             ErrorCode::InternalServerError,
         ));
     }
+    dispatch_log_events(log_entry);
 
     if let Err(task_error) =
         update_task_execution_complete(&task_execution, None).await

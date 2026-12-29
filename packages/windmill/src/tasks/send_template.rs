@@ -8,6 +8,7 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_statistics::update_election_event_statistics;
 use crate::services::election_statistics::update_election_statistics;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{dispatch_log_events, store_event};
 use crate::services::providers::{email_sender::EmailSender, sms_sender::SmsSender};
 use crate::services::users::{list_users, list_users_with_vote_info, ListUsersFilter};
 use crate::services::voter_secret_attributes::{
@@ -262,8 +263,11 @@ async fn update_stats(
     Ok(())
 }
 
+/// Records a message sent to a voter in the electoral log. It is recorded in
+/// a transaction of its own: a message can't be taken back, whatever happens
+/// to the rest of its batch.
 async fn on_success_send_message(
-    hasura_transaction: &Transaction<'_>,
+    log_db_client: Option<&mut DbClient>,
     election_event: Option<ElectionEvent>,
     user_id: Option<String>,
     username: Option<String>,
@@ -272,25 +276,28 @@ async fn on_success_send_message(
     admin_id: &str,
     area_id: Option<String>,
 ) -> Result<()> {
-    if let Some(election_event) = election_event {
+    if let (Some(election_event), Some(log_db_client)) = (election_event, log_db_client) {
         let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
             .with_context(|| "missing bulletin board")?;
 
+        let transaction = log_db_client
+            .transaction()
+            .await
+            .with_context(|| "Error starting the electoral log transaction")?;
         let electoral_log = ElectoralLog::for_admin_user(
-            hasura_transaction,
+            &transaction,
             &board_name,
             tenant_id,
             &election_event.id,
             admin_id,
-            username.clone(),
             None,
-            area_id.clone(),
         )
         .await
         .map_err(|e| anyhow!("Error obtaining the electoral log: {e:?}"))?;
 
-        electoral_log
-            .post_send_template(
+        let event = electoral_log
+            .send_template_event(
+                tenant_id,
                 Some(message.into()),
                 election_event.id.clone(),
                 user_id,
@@ -298,12 +305,19 @@ async fn on_success_send_message(
                 None,
                 area_id,
             )
+            .map_err(|e| anyhow!("Error building the electoral log entry: {e:?}"))?;
+        let log_entry = store_event(&transaction, event)
             .await
-            .map_err(|e| anyhow!("error posting to the electoral log: {e:?}"))?;
+            .map_err(|e| anyhow!("Error storing the electoral log entry: {e:?}"))?;
+        transaction
+            .commit()
+            .await
+            .with_context(|| "Error committing the electoral log entry")?;
+        dispatch_log_events([log_entry]);
     } else {
         event!(
             Level::WARN,
-            "No election event provided for user: {username:?} ({user_id:?})"
+            "Message not recorded, no electoral log provided for user: {username:?} ({user_id:?})"
         );
     }
 
@@ -408,11 +422,6 @@ pub async fn send_template(
         .await
         .with_context(|| "can't set transaction isolation level")?;
     event!(Level::INFO, "after isolation");
-    let mut hasura_db_client: DbClient = get_hasura_pool()
-        .await
-        .get()
-        .await
-        .with_context(|| "Error loading hasura db client")?;
 
     let elections_by_area = match election_event_id.clone() {
         None => HashMap::new(),
@@ -424,9 +433,18 @@ pub async fn send_template(
         .await
         .with_context(|| "Error listing elections by area")?,
     };
+    // The first connection is free from here on: each message sent is
+    // recorded through it while the batch's transaction is open on the second.
+    drop(hasura_transaction);
+    let mut log_db_client = hasura_db_client;
+    let mut batch_db_client: DbClient = get_hasura_pool()
+        .await
+        .get()
+        .await
+        .with_context(|| "Error loading hasura db client")?;
 
     loop {
-        let hasura_transaction = hasura_db_client
+        let hasura_transaction = batch_db_client
             .transaction()
             .await
             .with_context(|| "Error creating a transaction")?;
@@ -517,7 +535,7 @@ pub async fn send_template(
                 &requested_secret_names,
             );
             let success = send_template_email_or_sms(
-                &hasura_transaction,
+                Some(&mut log_db_client),
                 &render_user,
                 &election_event,
                 &tenant_id,
@@ -572,13 +590,14 @@ pub async fn send_template(
 ///
 /// Since there is no user_id, the User object must be constructed from the data in applications table and its id set to None.
 ///
-/// Also we do not write the rejections in the Elecoral log since anyone can apply, it would overbloat the electoral log.
+/// Also we do not write the rejections in the Elecoral log since anyone can apply, it would overbloat the electoral log:
+/// log_db_client, the connection the sent messages are recorded through, is None too.
 ///
 /// In the case of acceptance:
 /// All the fields are required.
 #[instrument(skip_all, err)]
 pub async fn send_template_email_or_sms(
-    hasura_transaction: &Transaction<'_>,
+    log_db_client: Option<&mut DbClient>,
     user: &User,
     election_event: &Option<ElectionEvent>,
     tenant_id: &str,
@@ -621,7 +640,7 @@ pub async fn send_template_email_or_sms(
             match sending_result {
                 Ok(Some(message)) if user.id.is_some() => {
                     if let Err(e) = on_success_send_message(
-                        hasura_transaction,
+                        log_db_client,
                         election_event.clone(),
                         user.id.clone(),
                         user.username.clone(),
@@ -658,7 +677,7 @@ pub async fn send_template_email_or_sms(
             match sending_result {
                 Ok(Some(message)) if user.id.is_some() => {
                     if let Err(e) = on_success_send_message(
-                        hasura_transaction,
+                        log_db_client,
                         election_event.clone(),
                         user.id.clone(),
                         None,

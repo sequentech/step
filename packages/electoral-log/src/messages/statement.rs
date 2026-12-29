@@ -425,10 +425,10 @@ pub enum StatementBody {
     /// integration (Datafix) that first needed it. Doesn't fit
     /// `ExternalApiRequest`'s shape: there is no HTTP call to the external
     /// system involved, since it is offline for the whole freeze period a
-    /// reconciliation run happens during. The JSON of every applied voter's
-    /// old/new values is carried in `Message.artifact` on the
-    /// `ChangesApplied` entry — there is exactly one entry per phase per run,
-    /// not one per voter.
+    /// reconciliation run happens during. There is exactly one entry per phase
+    /// per run, not one per voter. An entry identifies the run by its sequence
+    /// and the hash of its reconciliation file: a `ChangesApplied` entry does
+    /// not list the values it changed.
     ///
     /// Borsh discriminant note for release/10.0: this variant remains at
     /// discriminant 27. `CastVoteWithChannel` is appended after it rather than
