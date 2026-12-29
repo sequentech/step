@@ -11,8 +11,7 @@
 //! or right after a change made elsewhere, and nobody waits for it. Entries
 //! the outbox can't take yet, such as those signed by an admin, are still
 //! posted directly with `ElectoralLog::post`, some of them before the change
-//! is saved (election open, pause and close, the phone blacklist);
-//! later phases of sequentech/meta#16184 move them to the outbox. Don't add
+//! is saved (election open, pause and close, the phone blacklist). Don't add
 //! direct writes for entries the outbox takes.
 //!
 //! The exception is secrets: showing or writing a secret attribute is logged
