@@ -17,22 +17,37 @@ them in an environment's object storage before the services start.
 ## State
 
 The sync keeps `<private>/defaults/.state.json`: the Step version applied, the
-manifest hash, and per file the hash written and its status.
+manifest hash, the two targets, and per file the hash written and its status.
 
 | File in the bucket | What happens |
 |---|---|
 | missing | uploaded, `managed` |
-| same hash as this version | nothing, `managed` |
-| same hash as the state (written by the sync, unchanged) | replaced, `managed` |
+| same hash as this version | nothing; stays `customized` if it was, else `managed` |
+| same hash as the state, status `managed` (written by the sync, unchanged) | replaced, `managed` |
+| same hash as a stale lease's file (written by a run that died) | replaced, `managed` |
 | not in the state yet, hash of an earlier release of the file | replaced, `managed` |
 | anything else | kept, `customized`, listed in the log |
 
 A file removed from a release is deleted when it is still `managed` and unchanged.
-The state is written last with a conditional write (`If-Match`, or `If-None-Match`
-for the first one); a pod that loses the race reads the state again and succeeds if
-it already holds this version. With the same version and manifest already applied,
-the sync only checks `certs.json` and exits. Going back to an older image follows the
-same rules. `certs.json` is never tracked: Keycloak publishes the real keys there.
+Files recorded for a target the sync no longer writes to (a changed
+`S3_DEFAULTS_PUBLIC_TARGET`) are left where they are.
+
+Before it changes any object, a run takes a lease: it writes `pending` into the
+state (its version, a run id, the start time and the hash of each file it will
+write) with a conditional write (`If-Match`, or `If-None-Match` for the first one).
+Only the lease holder changes objects, and it writes the final state, without
+`pending`, last. A run that loses the race reads the state again and succeeds if it
+already holds this version, else exits non-zero. A run that finds a lease younger
+than 10 minutes exits non-zero, so its init container is retried. An older lease is
+from a run that died: the next run takes it over, and its listed files count as
+written by the sync, so going back to an older image after a failed upgrade restores
+them. All of this needs conditional writes: on a backend without them the sync
+warns and writes the state unconditionally, and runs must not overlap.
+
+With the same version, manifest and targets already applied and no lease, the sync
+only checks `certs.json` and exits. Going back to an older image follows the same
+rules. `certs.json` is created with `If-None-Match` and never tracked: Keycloak
+publishes the real keys there.
 
 ## Configuration
 
@@ -42,6 +57,10 @@ same rules. `certs.json` is never tracked: Keycloak publishes the real keys ther
 | `S3_DEFAULTS_PRIVATE_TARGET` | `sequent-<env>-bucket-<region>-<account>/election-event-documents` | `election-event-documents` |
 | `S3_DEFAULTS_ENDPOINT_URL` | unset | `http://minio:9000` |
 | `S3_DEFAULTS_FORCE_PATHS` | `public/public-assets/electoral_results_system.hbs` | |
+
+`S3_DEFAULTS_FORCE_PATHS` (comma-separated) replaces those files even when
+customized, and skips the same-version exit. While it is set, every restart replaces
+them again if they were edited since: remove it after the one-time replacement.
 
 A target is `bucket[/prefix]`; it must match what windmill reads through
 `AWS_S3_PUBLIC_BUCKET`, `AWS_S3_BUCKET` and its S3 URIs. Credentials and region come
