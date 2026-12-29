@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Writing an Electoral-Log Entry | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Writing an Electoral-Log Entry | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5120/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Writing entries","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/electoral-log/electoral-log-writing-entries"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5120/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.499116bb.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.9c05b382.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5120/assets/js/main.6d50cd33.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -76,7 +76,11 @@ stores them once.</p>
 <li class="">the answer to a request (&quot;Tenant activity&quot;), which exists only once it is sent;</li>
 <li class="">seals, and the entries of an exported log when its election event is imported.</li>
 </ul>
-<p>The <code>electoral_log_append_coverage</code> tests list them with the reason for each, and fail on any other.</p>
+<p>Don&#x27;t send an entry to the event queue yourself either (<code>enqueue_electoral_log_event</code>): the sender
+waits for the task queue, and the entry is lost if sending it fails. A refused vote does it because
+<a href="#what-a-voter-waits-for" class="">a voter can&#x27;t wait for the log&#x27;s lock</a>, and goes to the outbox when it fails.</p>
+<p>The <code>electoral_log_append_coverage</code> tests list all these writes with the reason for each, and fail on
+any other.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="one-entry-per-change">One entry per change<a href="#one-entry-per-change" class="hash-link" aria-label="Direct link to One entry per change" title="Direct link to One entry per change" translate="no">​</a></h2>
 <p>A change has one entry, written after it. If the process stops between a change made outside the
 database and its entry, the change is left without one. Don&#x27;t add an &quot;about to&quot; entry before a

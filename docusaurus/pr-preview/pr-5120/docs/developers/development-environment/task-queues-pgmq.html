@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">PostgreSQL task queues | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="PostgreSQL task queues | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5120/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Task queues (PGMQ)","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5120/docs/developers/development-environment/task-queues-pgmq"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5120/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.499116bb.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5120/assets/js/runtime~main.9c05b382.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5120/assets/js/main.6d50cd33.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -252,12 +252,13 @@ boundary and trusted; nothing here protects against them. The per-install genera
 <code>MASTER_SECRET</code> of the EMS is a temporary demo boundary until meta#15035&#x27;s key-inventory
 requirements are implemented: master-key custody in the HSM is later work within
 meta#15035.</p>
-<p>An administrator&#x27;s entry is signed with the administrator&#x27;s key when it is written: if it
-can&#x27;t be, the action fails and nothing is saved; if the action rolls back, there is no
-entry. A change already saved elsewhere, such as a password in Keycloak, stays: its task
-fails saying that the entry is missing. The audit-log outbox&#x27;s beat relays committed entries to the electoral log,
-announcing the administrator&#x27;s key in the tenant&#x27;s log first. An entry whose key the
-tenant&#x27;s log doesn&#x27;t announce waits (alert class <code>electoral-log-admin-key-unannounced</code>)
+<p>An administrator&#x27;s entry is signed with the administrator&#x27;s key when it is written. If it
+can&#x27;t be written, the action fails and its transaction is not saved; if the action rolls
+back, there is no entry. What was already saved outside that transaction stays, such as a
+password in Keycloak: the task then fails saying that the entry is missing. The audit-log
+outbox&#x27;s beat relays committed entries to the electoral log, announcing the
+administrator&#x27;s key in the tenant&#x27;s log first. An entry whose key the tenant&#x27;s log doesn&#x27;t
+announce waits (alert class <code>electoral-log-admin-key-unannounced</code>)
 and holds its log&#x27;s direct writes; an operator may cancel it with <code>cancel_waiting_entry</code> (naming who and why;
 logged under <code>electoral-log-entry-cancelled</code>). An outbox row that keeps failing to be
 relayed is reported under <code>electoral-log-outbox-stuck</code>.</p>
