@@ -25,6 +25,16 @@ This tab displays and manages voters. The table lists all currently configured v
   - These filters can be defined under:  
     `Election Event > Data > Advanced Configuration`
 
+#### Elections column
+
+The **Elections** column shows the Elections each voter is authorized for. It appears when the voter profile has the `authorized-election-ids` attribute.
+
+- A voter whose attribute lists Elections shows those Elections. Each value is matched to an Election by its external ID, or by its ID when the Election has no external ID.
+- A voter without the attribute, or with an empty (null) value, shows every Election linked to their Area, because that voter is authorized for all of them.
+- A voter with no Area shows no Elections.
+
+See [Restricting voters to specific Elections](../03-election/04-election_management_election_voters.md#restricting-voters-to-specific-elections) for how the attribute works.
+
 ---
 
 ### Actions
