@@ -1261,10 +1261,8 @@ impl ElectoralLog {
     /// generation or applying the Sequent-side diff) — see
     /// `windmill::services::datafix::reconciliation`. Named for the general
     /// capability, not the specific integration (Datafix) that first needed
-    /// it. `artifact` carries the JSON of old/new values applied, for a
-    /// `ChangesApplied` entry (`None` for `PatchGenerated`, which has nothing
-    /// to apply yet).
-    #[instrument(skip(self, artifact), fields(kind = %kind), err)]
+    /// it.
+    #[instrument(skip(self), fields(kind = %kind), err)]
     pub fn external_reconciliation_event(
         &self,
         tenant_id: &str,
@@ -1274,7 +1272,6 @@ impl ElectoralLog {
         generated_at: i64,
         input_sha256: String,
         output_sha256: Option<String>,
-        artifact: Option<Vec<u8>>,
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<LogEventInput> {
@@ -1287,7 +1284,6 @@ impl ElectoralLog {
             ExternalReconciliationGeneratedAtString(generated_at.to_string()),
             ExternalReconciliationInputHashString(input_sha256),
             ExternalReconciliationOutputHashString(output_sha256),
-            artifact,
             &self.sd,
             user_id,
             username,
@@ -3420,7 +3416,6 @@ mod queued_entry_tests {
                     1,
                     2,
                     "sha256".to_string(),
-                    None,
                     None,
                     some("admin-id"),
                     some("admin"),
