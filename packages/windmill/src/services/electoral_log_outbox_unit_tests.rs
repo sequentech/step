@@ -106,6 +106,7 @@ fn event() -> PendingLogEvent {
             username: None,
             tenant_id: Uuid::new_v4().to_string(),
             body: LogEventBody::Plain("null".to_string()),
+            admin_signer: None,
         },
     }
 }

@@ -7,6 +7,7 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::scheduled_event::*;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_status::scheduled_transition_applies;
+use crate::services::electoral_log_outbox::{dispatch_log_events, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
 use crate::services::voting_status::{self};
@@ -32,7 +33,7 @@ async fn manage_election_date_wrapper(
     election_event_id: String,
     scheduled_event_id: String,
     election_id: String,
-) -> AnyhowResult<()> {
+) -> AnyhowResult<Vec<PendingLogEvent>> {
     let scheduled_manage_date_opt = find_scheduled_event_by_id(
         hasura_transaction,
         Some(tenant_id.clone()),
@@ -72,7 +73,7 @@ async fn manage_election_date_wrapper(
             info!("Invalid scheduled event type: {:?}", event_processor);
             stop_scheduled_event(&hasura_transaction, &tenant_id, &scheduled_manage_date.id)
                 .await?;
-            return Ok(());
+            return Ok(vec![]);
         }
     };
 
@@ -113,15 +114,13 @@ async fn manage_election_date_wrapper(
         &Some(voting_channels),
     )
     .await;
-    info!("result: {result:?}");
+    info!("result: {:?}", result.as_ref().map(Vec::len));
 
     stop_scheduled_event(&hasura_transaction, &tenant_id, &scheduled_manage_date.id)
         .await
         .map_err(|err| anyhow!("Error stopping scheduled event: {err:?}"))?;
 
-    result?;
-
-    Ok(())
+    result
 }
 
 #[instrument(err)]
@@ -163,7 +162,8 @@ pub async fn manage_election_date(
     })
     .await;
 
-    info!("result: {:?}", res);
+    info!("result: {:?}", res.as_ref().map(Vec::len));
+    let res = res.map(dispatch_log_events);
 
     lock.release()
         .await

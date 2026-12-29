@@ -30,6 +30,7 @@ use crate::services::ceremonies::serialize_logs::{
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_status;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{store_event, PendingLogEvent};
 use crate::services::protocol_manager::get_event_board;
 use anyhow::{anyhow, Context, Result};
 use b3::messages::newtypes::BatchNumber;
@@ -304,7 +305,7 @@ pub async fn create_tally_ceremony(
     tally_type: String,
     permission_labels: &Vec<String>,
     username: String,
-) -> Result<String> {
+) -> Result<(String, PendingLogEvent)> {
     let (election_event, all_elections, all_contests, areas, all_area_contests) = try_join!(
         get_election_event_by_id(&transaction, &tenant_id, &election_event_id),
         export_elections(&transaction, &tenant_id, &election_event_id),
@@ -621,11 +622,10 @@ pub async fn create_tally_ceremony(
     let election_event =
         get_election_event_by_id(transaction, &tenant_id, &election_event_id).await?;
 
-    // Save this in the electoral log
+    // Store its electoral-log entry
     let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
 
-    // let electoral_log = ElectoralLog::new(board_name.as_str()).await?;
     let electoral_log = ElectoralLog::for_admin_user(
         transaction,
         &board_name,
@@ -633,23 +633,25 @@ pub async fn create_tally_ceremony(
         &election_event_id,
         user_id,
         Some(username.clone()),
-        Some(election_ids.clone()),
-        None,
     )
     .await?;
-    electoral_log
-        .post_key_insertion_start(
+    let event = electoral_log
+        .key_insertion_start_event(
+            &tenant_id,
             election_event_id.clone(),
             Some(user_id.to_string()),
             Some(username),
             Some(election_ids),
         )
-        .await
-        .with_context(|| "error posting to the electoral log")?;
+        .with_context(|| "Error building the electoral log entry")?;
+    let log_entry = store_event(transaction, event).await?;
 
-    Ok(tally_session_id.clone())
+    Ok((tally_session_id, log_entry))
 }
 
+/// Changes the status of a tally ceremony. Starting the tally stores its
+/// electoral-log entry, which the caller dispatches once `hasura_transaction`
+/// commits.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn update_tally_ceremony(
     hasura_transaction: &Transaction<'_>,
@@ -659,7 +661,7 @@ pub async fn update_tally_ceremony(
     new_execution_status: TallyExecutionStatus,
     user_id: String,
     username: String,
-) -> Result<()> {
+) -> Result<Option<PendingLogEvent>> {
     let current_status = tally_session
         .execution_status
         .map(|value| {
@@ -722,7 +724,7 @@ pub async fn update_tally_ceremony(
         .await?
     else {
         event!(Level::INFO, "Can't find last execution status, skipping");
-        return Ok(());
+        return Ok(None);
     };
 
     let status = get_tally_ceremony_status(tally_session_execution.status)?;
@@ -760,39 +762,36 @@ pub async fn update_tally_ceremony(
     )
     .await?;
 
-    if new_execution_status == TallyExecutionStatus::IN_PROGRESS {
-        let tally_elections_ids = tally_session.election_ids.clone();
-
-        let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-
-        // Save this in the electoral log
-        let board_name: String = get_event_board(&tenant_id, &election_event_id, &slug);
-        let electoral_log = ElectoralLog::for_admin_user(
-            &hasura_transaction,
-            board_name.as_str(),
-            &tenant_id,
-            &election_event_id,
-            &user_id,
-            Some(username.clone()),
-            tally_elections_ids.clone(),
-            None,
-        )
-        .await?;
-
-        electoral_log
-            .post_tally_open(
-                election_event_id.to_string(),
-                tally_elections_ids.clone(),
-                Some(user_id),
-                Some(username),
-            )
-            .await
-            .with_context(|| "error posting to the electoral log")?;
+    if new_execution_status != TallyExecutionStatus::IN_PROGRESS {
+        return Ok(None);
     }
 
-    Ok(())
+    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
+    let board_name: String = get_event_board(&tenant_id, &election_event_id, &slug);
+    let electoral_log = ElectoralLog::for_admin_user(
+        hasura_transaction,
+        board_name.as_str(),
+        &tenant_id,
+        &election_event_id,
+        &user_id,
+        Some(username.clone()),
+    )
+    .await?;
+    let event = electoral_log
+        .tally_open_event(
+            &tenant_id,
+            election_event_id.to_string(),
+            tally_session.election_ids.clone(),
+            Some(user_id),
+            Some(username),
+        )
+        .with_context(|| "Error building the electoral log entry")?;
+    Ok(Some(store_event(hasura_transaction, event).await?))
 }
 
+/// Checks a trustee's private key and, when it is the right one and was not
+/// restored yet, restores it and stores its electoral-log entry, which the
+/// caller dispatches once `transaction` commits.
 #[instrument(err, skip(transaction, claims, private_key_base64))]
 pub async fn set_private_key(
     transaction: &Transaction<'_>,
@@ -801,7 +800,7 @@ pub async fn set_private_key(
     election_event_id: &str,
     tally_session_id: &str,
     private_key_base64: &str,
-) -> Result<RestorePrivateKeyOutcome> {
+) -> Result<(RestorePrivateKeyOutcome, Option<PendingLogEvent>)> {
     lock_tally_session_for_update(transaction, tenant_id, election_event_id, tally_session_id)
         .await?;
 
@@ -880,7 +879,7 @@ pub async fn set_private_key(
         &found_trustee.status,
     ) {
         RestorePrivateKeyOutcome::Restored => {}
-        outcome => return Ok(outcome),
+        outcome => return Ok((outcome, None)),
     }
 
     if TallyExecutionStatus::STARTED != current_status
@@ -947,7 +946,7 @@ pub async fn set_private_key(
     let election_event =
         get_election_event_by_id(transaction, &tenant_id, &election_event_id).await?;
 
-    // Save this in the electoral log
+    // Store its electoral-log entry
     let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
 
@@ -956,7 +955,6 @@ pub async fn set_private_key(
 
     let tally_elections_ids = tally_session.election_ids.clone();
 
-    // let electoral_log = ElectoralLog::new(board_name.as_str()).await?;
     let electoral_log = ElectoralLog::for_admin_user(
         transaction,
         &board_name,
@@ -964,22 +962,21 @@ pub async fn set_private_key(
         election_event_id,
         user_id,
         username.clone(),
-        tally_elections_ids.clone(),
-        None,
     )
     .await?;
-    electoral_log
-        .post_key_insertion(
+    let event = electoral_log
+        .key_insertion_event(
+            tenant_id,
             election_event_id.to_string(),
             found_trustee.name.clone(),
             Some(user_id.to_string()),
             username.clone(),
             tally_elections_ids,
         )
-        .await
-        .with_context(|| "error posting to the electoral log")?;
+        .with_context(|| "Error building the electoral log entry")?;
+    let log_entry = store_event(transaction, event).await?;
 
-    Ok(RestorePrivateKeyOutcome::Restored)
+    Ok((RestorePrivateKeyOutcome::Restored, Some(log_entry)))
 }
 
 fn classify_private_key_restore(
@@ -996,13 +993,15 @@ fn classify_private_key_restore(
     }
 }
 
+/// Completes a tally session. The first completion stores its electoral-log
+/// entry, which the caller dispatches once `hasura_transaction` commits.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn set_tally_session_completed(
     hasura_transaction: &Transaction<'_>,
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
-) -> Result<()> {
+) -> Result<Option<PendingLogEvent>> {
     let execution_status = TallyExecutionStatus::SUCCESS;
 
     let is_updated = set_tally_session_completed_in_db(
@@ -1014,54 +1013,54 @@ pub async fn set_tally_session_completed(
     )
     .await?;
 
-    if is_updated {
-        let election_event =
-            get_election_event_by_id(hasura_transaction, &tenant_id, &election_event_id).await?;
-
-        let tally_session = get_tally_session_by_id(
-            hasura_transaction,
-            &tenant_id,
-            &election_event_id,
-            &tally_session_id,
-        )
-        .await?;
-
-        let annotations = match tally_session.annotations {
-            Some(annotations) => annotations,
-            None => json!({}),
-        };
-
-        let username = annotations
-            .get("executer_username")
-            .and_then(|val| val.as_str().map(|s| s.to_string()));
-        let user_id = annotations
-            .get("executer_user_id")
-            .and_then(|val| val.as_str().map(|s| s.to_string()));
-        let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
-            .with_context(|| "missing bulletin board")?;
-
-        let electoral_log = ElectoralLog::new(
-            hasura_transaction,
-            &tenant_id,
-            Some(&election_event_id),
-            board_name.as_str(),
-        )
-        .await?;
-
-        let tally_elections_ids = tally_session.election_ids.clone();
-
-        electoral_log
-            .post_tally_close(
-                election_event_id.to_string(),
-                tally_elections_ids,
-                user_id,
-                username,
-            )
-            .await
-            .with_context(|| "error posting to the electoral log")?;
+    if !is_updated {
+        return Ok(None);
     }
+    let election_event =
+        get_election_event_by_id(hasura_transaction, &tenant_id, &election_event_id).await?;
 
-    Ok(())
+    let tally_session = get_tally_session_by_id(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await?;
+
+    let annotations = match tally_session.annotations {
+        Some(annotations) => annotations,
+        None => json!({}),
+    };
+
+    let username = annotations
+        .get("executer_username")
+        .and_then(|val| val.as_str().map(|s| s.to_string()));
+    let user_id = annotations
+        .get("executer_user_id")
+        .and_then(|val| val.as_str().map(|s| s.to_string()));
+    let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
+        .with_context(|| "missing bulletin board")?;
+
+    let electoral_log = ElectoralLog::new(
+        hasura_transaction,
+        &tenant_id,
+        Some(&election_event_id),
+        board_name.as_str(),
+    )
+    .await?;
+
+    let tally_elections_ids = tally_session.election_ids.clone();
+
+    let event = electoral_log
+        .tally_close_event(
+            &tenant_id,
+            election_event_id.to_string(),
+            tally_elections_ids,
+            user_id,
+            username,
+        )
+        .with_context(|| "Error building the electoral log entry")?;
+    Ok(Some(store_event(hasura_transaction, event).await?))
 }
 
 /// Marks a completed tally session as `IN_PROGRESS` for a recount (manual or

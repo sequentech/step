@@ -76,7 +76,7 @@ pub async fn add_voter(
         Ok(resolved) => resolved,
         Err(err) => {
             audit_inbound_operation(
-                &hasura_transaction,
+                hasura_transaction,
                 None,
                 &claims,
                 &input.voter_id,
@@ -99,7 +99,7 @@ pub async fn add_voter(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         None,
         &claims,
         &input.voter_id,
@@ -238,7 +238,7 @@ pub async fn update_voter(
     };
     if let Err(err) = guard_result {
         audit_inbound_operation(
-            &hasura_transaction,
+            hasura_transaction,
             Some(&keycloak_transaction),
             &claims,
             &input.voter_id,
@@ -246,7 +246,6 @@ pub async fn update_voter(
             Err(&err),
         )
         .await;
-        drop(hasura_transaction);
         drop(hasura_db_client);
         release_inbound_voter_lock(lock).await;
         return Err(err.into());
@@ -262,7 +261,7 @@ pub async fn update_voter(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         Some(&keycloak_transaction),
         &claims,
         &input.voter_id,
@@ -270,7 +269,6 @@ pub async fn update_voter(
         result.as_ref(),
     )
     .await;
-    drop(hasura_transaction);
     drop(hasura_db_client);
     release_inbound_voter_lock(lock).await;
     result?;
@@ -390,7 +388,7 @@ pub async fn delete_voter(
     .await
     {
         audit_inbound_operation(
-            &hasura_transaction,
+            hasura_transaction,
             Some(&keycloak_transaction),
             &claims,
             &input.voter_id,
@@ -398,7 +396,6 @@ pub async fn delete_voter(
             Err(&err),
         )
         .await;
-        drop(hasura_transaction);
         drop(hasura_db_client);
         release_inbound_voter_lock(lock).await;
         return Err(err.into());
@@ -413,7 +410,7 @@ pub async fn delete_voter(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         Some(&keycloak_transaction),
         &claims,
         &input.voter_id,
@@ -421,7 +418,6 @@ pub async fn delete_voter(
         result.as_ref(),
     )
     .await;
-    drop(hasura_transaction);
     drop(hasura_db_client);
     release_inbound_voter_lock(lock).await;
     result?;
@@ -536,7 +532,7 @@ pub async fn unmark_voted(
     .await
     {
         audit_inbound_operation(
-            &hasura_transaction,
+            hasura_transaction,
             Some(&keycloak_transaction),
             &claims,
             &input.voter_id,
@@ -544,7 +540,6 @@ pub async fn unmark_voted(
             Err(&err),
         )
         .await;
-        drop(hasura_transaction);
         drop(hasura_db_client);
         release_inbound_voter_lock(lock).await;
         return Err(err.into());
@@ -559,7 +554,7 @@ pub async fn unmark_voted(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         Some(&keycloak_transaction),
         &claims,
         &input.voter_id,
@@ -567,7 +562,6 @@ pub async fn unmark_voted(
         result.as_ref(),
     )
     .await;
-    drop(hasura_transaction);
     drop(hasura_db_client);
     release_inbound_voter_lock(lock).await;
     result?;
@@ -698,7 +692,7 @@ pub async fn mark_voted(
     .await
     {
         audit_inbound_operation(
-            &hasura_transaction,
+            hasura_transaction,
             Some(&keycloak_transaction),
             &claims,
             &input.voter_id,
@@ -706,7 +700,6 @@ pub async fn mark_voted(
             Err(&err),
         )
         .await;
-        drop(hasura_transaction);
         drop(hasura_db_client);
         release_inbound_voter_lock(lock).await;
         return Err(err.into());
@@ -721,7 +714,7 @@ pub async fn mark_voted(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         Some(&keycloak_transaction),
         &claims,
         &input.voter_id,
@@ -729,7 +722,6 @@ pub async fn mark_voted(
         result.as_ref(),
     )
     .await;
-    drop(hasura_transaction);
     drop(hasura_db_client);
     release_inbound_voter_lock(lock).await;
     result?;
@@ -856,7 +848,7 @@ pub async fn replace_pin(
     )
     .await;
     audit_inbound_operation(
-        &hasura_transaction,
+        hasura_transaction,
         Some(&keycloak_transaction),
         &claims,
         &input.voter_id,
@@ -864,7 +856,6 @@ pub async fn replace_pin(
         result.as_ref().map(|replaced| &replaced.applied),
     )
     .await;
-    drop(hasura_transaction);
     drop(hasura_db_client);
     release_inbound_voter_lock(lock).await;
     let replaced = result?;

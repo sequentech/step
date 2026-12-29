@@ -150,7 +150,7 @@ jobs:
           cargo test --lib --
           postgres::row_conversion_tests
           tasks::scheduled_reports::tests::postgres_tests
-          services::electoral_log::refused_vote_outbox_tests
+          services::electoral_log::outbox_tests
           --ignored
         working-directory: packages/windmill
 

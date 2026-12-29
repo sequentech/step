@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::ElectoralLogMessage;
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -709,25 +709,47 @@ pub fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
     hash_to_array(&bytes)
 }
 
+/// The admin a queued message claims as its sender, with the public key the
+/// vault holds for them.
+#[derive(Clone, Copy, Debug)]
+pub struct AdminSender<'a> {
+    pub user_id: &'a str,
+    pub pk: &'a StrandSignaturePk,
+}
+
+/// The voter a `KeycloakUserEvent` signed by an admin names in its details.
+#[derive(Deserialize)]
+struct SignedVoterDetails {
+    voter: ExternalApiSubject,
+}
+
 impl Message {
     /// Makes the unsigned metadata of a verified queued message agree with its
-    /// signed statement. `Message::verify` only covers the statement, so the
-    /// columns taken from the statement are overwritten with it, and the ones
-    /// that can be checked against it are rejected when they disagree. Only the
-    /// statements internal producers queue are accepted; any other statement
-    /// is rejected, since its unsigned `user_id` and `username` could not be
-    /// checked. A voter's statement must name its voter, and the unsigned
-    /// sender name is set to the one the producers give the statement.
+    /// signed statement and its sender. `Message::verify` only covers the
+    /// statement, so what the statement holds overwrites the metadata, and
+    /// what can be checked against it is rejected when it disagrees. The match
+    /// has no catch-all: a new kind of statement is queued only once it is
+    /// decided here what its metadata can be checked against.
     ///
-    /// The `username` and `area_id` of a voter's statement have no source in
-    /// it and are kept as queued, unverified. The `user_id` next to them is
-    /// bound to the signed pseudonym, so a forged username or area shows up
-    /// against the voter's account.
-    fn bind_metadata_to_statement(&mut self) -> Result<()> {
+    /// `admin_id` is the admin whose key signed the message, `None` when the
+    /// system key did.
+    ///
+    /// Some metadata has no signed source and is kept as queued, unverified:
+    /// a `username` the statement does not hold, a voter's `area_id`, the
+    /// recipient of a communication, the election of a keys-ceremony or
+    /// key-insertion entry, and the admin the system names when it closes a
+    /// tally, runs a reconciliation or fails to publish. The `user_id` of a
+    /// voter or an admin is bound, so a forged username or area shows up
+    /// against their account.
+    fn bind_metadata_to_statement(&mut self, admin_id: Option<&str>) -> Result<()> {
         self.ballot_id = None;
+        self.artifact = None;
+        // Unsigned too: only a cast vote has a sender name, its voter's.
+        self.sender.name = String::new();
         match &self.statement.body {
             StatementBody::CastVote(election, pseudonym, vote_h, _, _)
             | StatementBody::CastVoteWithChannel(election, pseudonym, vote_h, _, _, _) => {
+                self.ensure_sent_by_the_system(admin_id)?;
                 self.election_id = election.0.clone();
                 self.ballot_id = Some(
                     vote_h
@@ -740,38 +762,123 @@ impl Message {
                         .collect(),
                 );
                 self.ensure_user_has_pseudonym(pseudonym)?;
+                self.sender.name = self.user_id.clone().unwrap_or_default();
             }
             StatementBody::CastVoteError(election, pseudonym, _, _, _) => {
+                self.ensure_sent_by_the_system(admin_id)?;
                 self.election_id = election.0.clone();
                 self.ensure_user_has_pseudonym(pseudonym)?;
             }
             StatementBody::VoterPublicKey(_, _, pseudonym, _) => {
+                self.ensure_sent_by_the_system(admin_id)?;
                 self.election_id = None;
                 self.username = None;
                 self.ensure_user_has_pseudonym(pseudonym)?;
             }
             StatementBody::ExternalApiRequest(_, subject, _, _, _) => {
+                self.ensure_sent_by_the_system(admin_id)?;
                 self.election_id = None;
                 self.user_id = subject.user_id.clone();
                 self.username = subject.username.clone();
             }
-            _ => bail!(
+            // An admin changes the voting period, or the system does on schedule.
+            StatementBody::ElectionVotingPeriodOpen(election, _)
+            | StatementBody::ElectionVotingPeriodPause(election, _)
+            | StatementBody::ElectionVotingPeriodClose(election, _) => {
+                self.election_id = election.0.clone();
+                self.bind_actor(admin_id);
+            }
+            StatementBody::ElectionEventVotingPeriodOpen(_, _, _)
+            | StatementBody::ElectionEventVotingPeriodPause(_, _)
+            | StatementBody::ElectionEventVotingPeriodClose(_, _, _) => {
+                self.election_id = None;
+                self.bind_actor(admin_id);
+            }
+            StatementBody::ElectionPublish(election, _)
+            | StatementBody::TallyOpen(election)
+            | StatementBody::TallyTieResolved(election, _, _)
+            | StatementBody::TallyTieResolutionUpdated(election, _, _) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                self.election_id = election.0.clone();
+                self.bind_actor(admin_id);
+            }
+            StatementBody::ResultsPublicationAction(details) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                self.election_id = details.route_election_id.0.clone();
+                self.bind_actor(admin_id);
+            }
+            StatementBody::PhoneBlacklistUpdated(_, _) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                self.election_id = None;
+                self.bind_actor(admin_id);
+            }
+            StatementBody::KeyGeneration
+            | StatementBody::KeyInsertionStart
+            | StatementBody::KeyInsertionCeremony(_) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                self.bind_actor(admin_id);
+            }
+            StatementBody::TallyClose(election)
+            | StatementBody::TallyResumedWithResolution(election, _)
+            | StatementBody::TallyPausedPendingResolution(election, _) => {
+                self.ensure_sent_by_the_system(admin_id)?;
+                self.election_id = election.0.clone();
+                self.area_id = None;
+            }
+            StatementBody::ExternalReconciliation(_, _, _, _, _, _)
+            | StatementBody::BallotPublicationFailure(_) => {
+                self.ensure_sent_by_the_system(admin_id)?;
+                self.election_id = None;
+                self.area_id = None;
+            }
+            StatementBody::SendCommunications(_) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                self.election_id = None;
+            }
+            StatementBody::KeycloakUserEvent(details, _) => {
+                self.ensure_sent_by_an_admin(admin_id)?;
+                let details: SignedVoterDetails = serde_json::from_str(&details.0)
+                    .context("The signed details of the user event name no voter")?;
+                self.election_id = None;
+                self.area_id = None;
+                self.user_id = details.voter.user_id;
+                self.username = details.voter.username;
+            }
+            StatementBody::SendTemplate
+            | StatementBody::AdminPublicKey(_, _, _)
+            | StatementBody::CertificateAuthEvent(_, _) => bail!(
                 "{} statements are not queued by internal producers",
                 self.statement.head.kind
             ),
         }
-        self.artifact = None;
-        // Unsigned too: set to the name the producers give each statement:
-        // the voter for cast votes,
-        // which the voter's log sends, and empty otherwise.
-        self.sender.name = if matches!(
-            self.statement.body,
-            StatementBody::CastVote(..) | StatementBody::CastVoteWithChannel(..)
-        ) {
-            self.user_id.clone().unwrap_or_default()
-        } else {
-            String::new()
-        };
+        Ok(())
+    }
+
+    /// Binds an entry about an action to the admin who signed it, or to nobody
+    /// when the system acted on its own.
+    fn bind_actor(&mut self, admin_id: Option<&str>) {
+        self.area_id = None;
+        self.user_id = admin_id.map(str::to_string);
+        if admin_id.is_none() {
+            self.username = None;
+        }
+    }
+
+    fn ensure_sent_by_the_system(&self, admin_id: Option<&str>) -> Result<()> {
+        ensure!(
+            admin_id.is_none(),
+            "{} statements are only sent by the system key",
+            self.statement.head.kind
+        );
+        Ok(())
+    }
+
+    fn ensure_sent_by_an_admin(&self, admin_id: Option<&str>) -> Result<()> {
+        ensure!(
+            admin_id.is_some(),
+            "{} statements are only sent by an admin's key",
+            self.statement.head.kind
+        );
         Ok(())
     }
 
@@ -788,29 +895,39 @@ impl Message {
 }
 
 impl ElectoralLogMessage {
-    /// Returns the row of the signed message this row carries, once both of
-    /// its signatures verify with `system_pk`, the message was sent by the
-    /// system key and its statement belongs to `election_event_id`. The
-    /// columns are derived from the message after its unsigned metadata is
-    /// bound to the statement (see `Message::bind_metadata_to_statement`).
+    /// Returns the row of the signed message this row carries, once its system
+    /// signature verifies with `system_pk`, its sender signature verifies with
+    /// the key of its sender (`admin`'s, or the system key without one) and
+    /// its statement belongs to `election_event_id`. The columns are derived
+    /// from the message after its unsigned metadata is bound to the statement
+    /// (see `Message::bind_metadata_to_statement`).
     pub fn rebuild_verified(
         &self,
         system_pk: &StrandSignaturePk,
+        admin: Option<AdminSender<'_>>,
         election_event_id: &str,
     ) -> Result<ElectoralLogMessage> {
         let mut message = Message::strand_deserialize(&self.message)?;
         message.verify(system_pk)?;
-        ensure!(
-            message.sender.pk.to_der_b64_string()? == system_pk.to_der_b64_string()?,
-            "Message was not sent by the system key"
-        );
+        let sender_pk = message.sender.pk.to_der_b64_string()?;
+        match admin {
+            Some(admin) => ensure!(
+                sender_pk == admin.pk.to_der_b64_string()?,
+                "Message was not sent by the key of admin '{}'",
+                admin.user_id
+            ),
+            None => ensure!(
+                sender_pk == system_pk.to_der_b64_string()?,
+                "Message was not sent by the system key"
+            ),
+        }
         ensure!(
             message.statement.head.event.0 == election_event_id,
             "Message for election event '{}' is not for election event '{}'",
             message.statement.head.event.0,
             election_event_id
         );
-        message.bind_metadata_to_statement()?;
+        message.bind_metadata_to_statement(admin.map(|admin| admin.user_id))?;
         ElectoralLogMessage::try_from(&message)
     }
 }
@@ -842,6 +959,11 @@ impl SigningData {
             sender_name: sender_name.to_string(),
             system_sk,
         }
+    }
+
+    /// What signs the system's own messages where this signs an admin's.
+    pub fn for_the_system(&self) -> SigningData {
+        SigningData::new(self.system_sk.clone(), "", self.system_sk.clone())
     }
 }
 
@@ -1112,7 +1234,7 @@ mod tests {
         let message = signed_cast_vote(EVENT_ID, &system_sk)?;
         let row: ElectoralLogMessage = (&message).try_into()?;
 
-        let rebuilt = row.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = row.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         same_columns_except_created(&rebuilt, &ElectoralLogMessage::try_from(&message)?);
         Ok(())
@@ -1123,7 +1245,7 @@ mod tests {
         let row = signed_cast_vote_row(EVENT_ID, &StrandSignatureSk::r#gen()?)?;
         let event_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
 
-        assert!(row.rebuild_verified(&event_pk, EVENT_ID).is_err());
+        assert!(row.rebuild_verified(&event_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1133,7 +1255,7 @@ mod tests {
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
         let row = signed_cast_vote_row("other-event-id", &system_sk)?;
 
-        assert!(row.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(row.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1146,7 +1268,7 @@ mod tests {
             ..signed_cast_vote_row(EVENT_ID, &system_sk)?
         };
 
-        assert!(row.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(row.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1169,7 +1291,7 @@ mod tests {
             ..row.clone()
         };
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         same_columns_except_created(&rebuilt, &ElectoralLogMessage::try_from(&message)?);
         Ok(())
@@ -1184,7 +1306,7 @@ mod tests {
             m.area_id = Some("other-area-id".to_string());
         })?;
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
         assert_eq!(rebuilt.username.as_deref(), Some("other-voter"));
@@ -1197,19 +1319,227 @@ mod tests {
 
     #[test]
     fn rebuild_verified_rejects_a_statement_internal_producers_do_not_queue() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let message = Message::certificate_auth_event_message(
+            EventIdString(EVENT_ID.to_string()),
+            CertificateAuthEventAction::Import,
+            vec!["CN=ca".to_string()],
+            &keys.signing_data(),
+            Some("admin-id".to_string()),
+            Some("admin".to_string()),
+        )?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
+
+        assert!(row
+            .rebuild_verified(&keys.system_pk, Some(keys.sender("admin-id")), EVENT_ID)
+            .is_err());
+        Ok(())
+    }
+
+    /// The keys that sign an admin's entries: the admin's and the system's.
+    struct AdminKeys {
+        admin_sk: StrandSignatureSk,
+        admin_pk: StrandSignaturePk,
+        system_sk: StrandSignatureSk,
+        system_pk: StrandSignaturePk,
+    }
+
+    impl AdminKeys {
+        fn generate() -> Result<Self> {
+            let admin_sk = StrandSignatureSk::r#gen()?;
+            let system_sk = StrandSignatureSk::r#gen()?;
+            Ok(Self {
+                admin_pk: StrandSignaturePk::from_sk(&admin_sk)?,
+                system_pk: StrandSignaturePk::from_sk(&system_sk)?,
+                admin_sk,
+                system_sk,
+            })
+        }
+
+        fn signing_data(&self) -> SigningData {
+            SigningData::new(self.admin_sk.clone(), "", self.system_sk.clone())
+        }
+
+        fn sender<'a>(&'a self, user_id: &'a str) -> AdminSender<'a> {
+            AdminSender {
+                user_id,
+                pk: &self.admin_pk,
+            }
+        }
+    }
+
+    fn blacklist_entry(keys: &AdminKeys) -> Result<Message> {
+        Message::phone_blacklist_entry_created_message(
+            EventIdString(EVENT_ID.to_string()),
+            PhoneE164String("+34600000000".to_string()),
+            &keys.signing_data(),
+            Some("admin-id".to_string()),
+            Some("admin".to_string()),
+        )
+    }
+
+    #[test]
+    fn rebuild_verified_keeps_an_entry_signed_by_its_admin() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let row: ElectoralLogMessage = (&blacklist_entry(&keys)?).try_into()?;
+
+        let rebuilt =
+            row.rebuild_verified(&keys.system_pk, Some(keys.sender("admin-id")), EVENT_ID)?;
+
+        same_columns_except_created(&rebuilt, &row);
+        assert_eq!(rebuilt.sender_pk, keys.admin_pk.to_der_b64_string()?);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_an_admin_entry_claimed_as_the_systems() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let row: ElectoralLogMessage = (&blacklist_entry(&keys)?).try_into()?;
+
+        assert!(row
+            .rebuild_verified(&keys.system_pk, None, EVENT_ID)
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_an_entry_signed_with_another_admins_key() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let row: ElectoralLogMessage = (&blacklist_entry(&keys)?).try_into()?;
+        let other_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        let other = AdminSender {
+            user_id: "other-admin-id",
+            pk: &other_pk,
+        };
+
+        assert!(row
+            .rebuild_verified(&keys.system_pk, Some(other), EVENT_ID)
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_an_admin_entry_without_the_system_signature() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let row: ElectoralLogMessage = (&blacklist_entry(&keys)?).try_into()?;
+        let other_system_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+
+        assert!(row
+            .rebuild_verified(&other_system_pk, Some(keys.sender("admin-id")), EVENT_ID)
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_names_the_signing_admin_whatever_the_queued_user() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let edited = row_with_edited_message(blacklist_entry(&keys)?, |m| {
+            m.user_id = Some("other-admin-id".to_string());
+            m.election_id = Some("other-election-id".to_string());
+            m.area_id = Some("other-area-id".to_string());
+        })?;
+
+        let rebuilt =
+            edited.rebuild_verified(&keys.system_pk, Some(keys.sender("admin-id")), EVENT_ID)?;
+
+        assert_eq!(rebuilt.user_id.as_deref(), Some("admin-id"));
+        assert_eq!(rebuilt.election_id, None);
+        assert_eq!(rebuilt.area_id, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_an_admins_action_signed_only_by_the_system() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
         let message = Message::keygen_message(
             EventIdString(EVENT_ID.to_string()),
-            &signing_data,
+            &SigningData::new(system_sk.clone(), "", system_sk.clone()),
             Some("admin-id".to_string()),
             Some("admin".to_string()),
             None,
         )?;
         let row: ElectoralLogMessage = (&message).try_into()?;
 
-        assert!(row.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(row.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_a_vote_signed_by_an_admin() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let message = Message::cast_vote_error_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(Some("election-id".to_string())),
+            pseudonym("voter-id")?,
+            CastVoteErrorString("error".to_string()),
+            &keys.signing_data(),
+            VoterIpString("ip".to_string()),
+            VoterCountryString("country".to_string()),
+            Some("voter-id".to_string()),
+            "area-id".to_string(),
+        )?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
+
+        assert!(row
+            .rebuild_verified(&keys.system_pk, Some(keys.sender("admin-id")), EVENT_ID)
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_names_nobody_for_a_scheduled_voting_period_change() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let message = Message::election_open_message(
+            EventIdString(EVENT_ID.to_string()),
+            Some(ElectionIdString(Some("election-id".to_string()))),
+            None,
+            VotingChannelString("ONLINE".to_string()),
+            &SigningData::new(system_sk.clone(), "", system_sk.clone()),
+            None,
+            None,
+        )?;
+        let edited = row_with_edited_message(message, |m| {
+            m.user_id = Some("admin-id".to_string());
+            m.username = Some("admin".to_string());
+            m.election_id = Some("other-election-id".to_string());
+        })?;
+
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
+
+        assert_eq!(rebuilt.user_id, None);
+        assert_eq!(rebuilt.username, None);
+        assert_eq!(rebuilt.election_id.as_deref(), Some("election-id"));
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_takes_the_voter_of_a_user_event_from_its_signed_details() -> Result<()> {
+        let keys = AdminKeys::generate()?;
+        let user_event = |details: &str| {
+            Message::keycloak_user_event(
+                EventIdString(EVENT_ID.to_string()),
+                KeycloakEventTypeString("UPDATE_PASSWORD: ADMIN_PORTAL".to_string()),
+                ErrorMessageString(details.to_string()),
+                Some("other-voter-id".to_string()),
+                Some("other-voter".to_string()),
+                &keys.signing_data(),
+                None,
+            )
+        };
+        let named: ElectoralLogMessage =
+            (&user_event(r#"{"voter":{"user_id":"voter-id","username":"voter"}}"#)?).try_into()?;
+        let unnamed: ElectoralLogMessage = (&user_event("null")?).try_into()?;
+        let sender = Some(keys.sender("admin-id"));
+
+        let rebuilt = named.rebuild_verified(&keys.system_pk, sender, EVENT_ID)?;
+
+        assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(rebuilt.username.as_deref(), Some("voter"));
+        assert!(unnamed
+            .rebuild_verified(&keys.system_pk, sender, EVENT_ID)
+            .is_err());
         Ok(())
     }
 
@@ -1225,7 +1555,7 @@ mod tests {
         })?;
         assert_ne!(edited.election_id, row.election_id);
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         assert_eq!(rebuilt.election_id.as_deref(), Some("election-id"));
         assert_eq!(rebuilt.ballot_id, row.ballot_id);
@@ -1243,7 +1573,7 @@ mod tests {
             m.user_id = Some("other-voter-id".to_string());
         })?;
 
-        assert!(edited.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(edited.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1255,7 +1585,7 @@ mod tests {
             m.user_id = None;
         })?;
 
-        assert!(edited.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(edited.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1268,7 +1598,7 @@ mod tests {
                 m.sender.name = name.to_string();
             })?;
 
-            let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+            let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
             let message = Message::strand_deserialize(&rebuilt.message)?;
             assert_eq!(message.sender.name, "voter-id", "queued name {name:?}");
@@ -1295,7 +1625,7 @@ mod tests {
             m.sender.name = "voter-id".to_string();
         })?;
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         let message = Message::strand_deserialize(&rebuilt.message)?;
         assert_eq!(message.sender.name, "");
@@ -1315,7 +1645,7 @@ mod tests {
         message.sender_signature = sender_sk.sign(&message.statement.strand_serialize()?)?;
         let row: ElectoralLogMessage = (&message).try_into()?;
 
-        assert!(row.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(row.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1343,7 +1673,7 @@ mod tests {
             m.area_id = Some("other-area-id".to_string());
         })?;
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
         assert_eq!(rebuilt.username.as_deref(), Some("voter"));
@@ -1371,12 +1701,12 @@ mod tests {
         };
 
         let row: ElectoralLogMessage = (&message("voter-id")?).try_into()?;
-        let rebuilt = row.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = row.rebuild_verified(&system_pk, None, EVENT_ID)?;
         assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
         assert_eq!(rebuilt.username, None);
 
         let forged: ElectoralLogMessage = (&message("other-voter-id")?).try_into()?;
-        assert!(forged.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        assert!(forged.rebuild_verified(&system_pk, None, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1401,7 +1731,7 @@ mod tests {
             m.ballot_id = Some("ff".repeat(STRAND_HASH_LENGTH_BYTES / 2));
         })?;
 
-        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+        let rebuilt = edited.rebuild_verified(&system_pk, None, EVENT_ID)?;
 
         assert_eq!(rebuilt.election_id.as_deref(), Some("election-id"));
         assert_eq!(rebuilt.ballot_id, None);

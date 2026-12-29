@@ -23,6 +23,7 @@ use crate::services::documents::{
 };
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{dispatch_log_events, store_event, PendingLogEvent};
 use crate::services::tasks_execution::post;
 use crate::types::results_publication::{
     ConfigureResultsWebsitePolicyInput, ConfigureResultsWebsitePolicyOutput,
@@ -120,13 +121,15 @@ fn results_publication_log_details(
     }
 }
 
-pub async fn post_results_publication_action(
+/// Stores the electoral-log entry of a results publication published or
+/// revoked, which the caller dispatches once `tx` commits.
+pub async fn store_results_publication_action(
     tx: &Transaction<'_>,
     publication: &TallyResultsPublication,
     action: ResultsPublicationAction,
     user_id: &str,
     username: Option<String>,
-) -> Result<()> {
+) -> Result<PendingLogEvent> {
     let election_event =
         get_election_event_by_id(tx, &publication.tenant_id, &publication.election_event_id)
             .await?;
@@ -139,20 +142,19 @@ pub async fn post_results_publication_action(
         &publication.election_event_id,
         user_id,
         username.clone(),
-        Some(publication.election_ids.clone()),
-        None,
     )
     .await?;
 
-    electoral_log
-        .post_results_publication_action(
+    let event = electoral_log
+        .results_publication_action_event(
+            &publication.tenant_id,
             publication.election_event_id.clone(),
             results_publication_log_details(publication, action),
             Some(user_id.to_string()),
             username,
         )
-        .await
-        .context("Failed to post results publication action to the electoral log")
+        .context("Failed to build the electoral log entry of the results publication action")?;
+    store_event(tx, event).await
 }
 
 pub fn results_website_policy(
@@ -1600,6 +1602,9 @@ async fn upload_latest_public_manifest(publication: &TallyResultsPublication) ->
     .await
 }
 
+/// Finishes publishing a results website: public files, index, superseded
+/// publications. Returns its electoral-log entry, which the caller dispatches
+/// once `tx` commits.
 pub async fn finalize_results_website_publication(
     tx: &Transaction<'_>,
     tenant_id: &str,
@@ -1607,7 +1612,7 @@ pub async fn finalize_results_website_publication(
     publication_id: &str,
     user_id: &str,
     username: Option<String>,
-) -> Result<()> {
+) -> Result<PendingLogEvent> {
     let publication =
         get_publication_by_id(tx, tenant_id, election_event_id, publication_id).await?;
     if publication.publication_status != ResultsPublicationStatus::Published {
@@ -1624,7 +1629,7 @@ pub async fn finalize_results_website_publication(
         delete_superseded_publication_artifacts(tx, &superseded).await?;
     }
 
-    post_results_publication_action(
+    let log_entry = store_results_publication_action(
         tx,
         &publication,
         ResultsPublicationAction::Publish,
@@ -1635,7 +1640,7 @@ pub async fn finalize_results_website_publication(
     set_publication_finalization_error(tx, tenant_id, election_event_id, publication_id, None)
         .await?;
 
-    Ok(())
+    Ok(log_entry)
 }
 
 fn publication_documents(
@@ -2156,7 +2161,7 @@ pub async fn revoke_results_publication_request(
         &input.publication_id,
     )
     .await?;
-    match publication.publication_status {
+    let log_entry = match publication.publication_status {
         ResultsPublicationStatus::Published => {
             revoke_publication(
                 &tx,
@@ -2165,7 +2170,7 @@ pub async fn revoke_results_publication_request(
                 &input.publication_id,
             )
             .await?;
-            post_results_publication_action(
+            let log_entry = store_results_publication_action(
                 &tx,
                 &publication,
                 ResultsPublicationAction::Revoke,
@@ -2173,8 +2178,9 @@ pub async fn revoke_results_publication_request(
                 username,
             )
             .await?;
+            Some(log_entry)
         }
-        ResultsPublicationStatus::Revoked => {}
+        ResultsPublicationStatus::Revoked => None,
         _ => {
             return Err(ResultsPublicationServiceError::Conflict(
                 "Publication is not currently published".to_string(),
@@ -2184,6 +2190,7 @@ pub async fn revoke_results_publication_request(
     tx.commit()
         .await
         .context("Failed to commit results revocation")?;
+    dispatch_log_events(log_entry);
 
     let mut client = get_hasura_pool()
         .await

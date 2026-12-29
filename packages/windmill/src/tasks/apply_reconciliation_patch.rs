@@ -28,7 +28,7 @@ use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::{
     voter_edit_event, ElectoralLog, ElectoralLogAdminContext, VoterChangeSource, VoterChanges,
 };
-use crate::services::electoral_log_outbox::record_log_event;
+use crate::services::electoral_log_outbox::{dispatch_log_events, record_log_event, store_event};
 use crate::services::protocol_manager::get_event_board;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
@@ -444,8 +444,9 @@ async fn run_apply_reconciliation_patch(
     )
     .await
     .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?;
-    electoral_log
-        .post_external_reconciliation(
+    let log_event = electoral_log
+        .external_reconciliation_event(
+            &body.tenant_id,
             body.election_event_id.clone(),
             ExternalReconciliationKind::ChangesApplied,
             envelope.sequence,
@@ -456,6 +457,8 @@ async fn run_apply_reconciliation_patch(
             Some(body.applied_by_user_id.clone()),
             body.applied_by_username.clone(),
         )
+        .map_err(|err| format!("Error building the reconciliation electoral log entry: {err:?}"))?;
+    let log_entry = store_event(&hasura_transaction, log_event)
         .await
         .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
@@ -480,6 +483,7 @@ async fn run_apply_reconciliation_patch(
         .commit()
         .await
         .map_err(|err| format!("Error committing transaction: {err}"))?;
+    dispatch_log_events([log_entry]);
 
     Ok((applied_voters_count, row_failures))
 }

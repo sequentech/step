@@ -49,6 +49,7 @@ use crate::services::election::get_election_event_elections;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{dispatch_log_events, store_event, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager;
 use crate::services::reports::electoral_results::ElectoralResults;
@@ -691,6 +692,7 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
+        Option<PendingLogEvent>,
     )>,
 > {
     // fetch election_event
@@ -1126,7 +1128,7 @@ async fn map_plaintext_data(
         new_status.logs = sort_logs(&logs);
     }
 
-    if tie_break_rerun {
+    let resumed_entry = if tie_break_rerun {
         let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
             .with_context(|| "missing bulletin board")?;
         let electoral_log = ElectoralLog::new(
@@ -1136,15 +1138,18 @@ async fn map_plaintext_data(
             board_name.as_str(),
         )
         .await?;
-        electoral_log
-            .post_tally_resumed_with_resolution(
+        let event = electoral_log
+            .tally_resumed_with_resolution_event(
+                &tenant_id,
                 election_event_id.clone(),
                 tally_session.election_ids.clone(),
                 resolved_resolution_ids,
             )
-            .await
-            .with_context(|| "error posting tally resumed to electoral log")?;
-    }
+            .with_context(|| "Error building the electoral log entry of the resumed tally")?;
+        Some(store_event(hasura_transaction, event).await?)
+    } else {
+        None
+    };
 
     // get ballot styles, from where we'll get the Contest(s)
     let ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
@@ -1206,6 +1211,7 @@ async fn map_plaintext_data(
         tally_sheets,
         election_event,
         tally_session,
+        resumed_entry,
     )))
 }
 
@@ -1323,7 +1329,7 @@ pub async fn execute_tally_session_wrapped(
     tally_type: Option<String>,
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
-) -> Result<()> {
+) -> Result<Vec<PendingLogEvent>> {
     let Some((tally_session_execution, tally_session, tally_session_contests, ballot_styles)) =
         find_last_tally_session_execution_and_all_related_data(
             hasura_transaction,
@@ -1335,7 +1341,7 @@ pub async fn execute_tally_session_wrapped(
         .await?
     else {
         event!(Level::INFO, "Can't find last execution status, skipping");
-        return Ok(());
+        return Ok(vec![]);
     };
 
     let keys_ceremony = get_keys_ceremony_by_id(
@@ -1408,11 +1414,13 @@ pub async fn execute_tally_session_wrapped(
         tally_sheets,
         election_event,
         tally_session,
+        resumed_entry,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
-        return Ok(());
+        return Ok(vec![]);
     };
+    let mut log_entries = Vec::from_iter(resumed_entry);
 
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
 
@@ -1489,7 +1497,7 @@ pub async fn execute_tally_session_wrapped(
     // handle_pending_irv_resolutions only returns ties from the freshly-computed
     // results, so old annotations are not accidentally re-processed.
     if let Some(ref results_event_id_str) = results_event_id {
-        let pending_resolution_ids = handle_pending_irv_resolutions(
+        let (pending_resolution_ids, paused_entry) = handle_pending_irv_resolutions(
             hasura_transaction,
             &tenant_id,
             &election_event_id,
@@ -1499,6 +1507,7 @@ pub async fn execute_tally_session_wrapped(
             tally_session.election_ids.clone(),
         )
         .await?;
+        log_entries.extend(paused_entry);
 
         if !pending_resolution_ids.is_empty() {
             // Insert execution record so frontend can load partial results
@@ -1534,7 +1543,7 @@ pub async fn execute_tally_session_wrapped(
             )
             .await?;
 
-            return Ok(());
+            return Ok(log_entries);
         }
     }
 
@@ -1568,13 +1577,14 @@ pub async fn execute_tally_session_wrapped(
 
     if is_execution_completed {
         // update tally session to flag it as completed
-        set_tally_session_completed(
+        let completed_entry = set_tally_session_completed(
             hasura_transaction,
             tenant_id.clone(),
             election_event_id.clone(),
             tally_session_id.clone(),
         )
         .await?;
+        log_entries.extend(completed_entry);
         // get the election event
         let election_event =
             get_election_event_by_id(hasura_transaction, &tenant_id, &election_event_id).await?;
@@ -1603,7 +1613,7 @@ pub async fn execute_tally_session_wrapped(
         }
     }
 
-    Ok(())
+    Ok(log_entries)
 }
 
 #[instrument(err)]
@@ -1647,12 +1657,13 @@ pub async fn transactions_wrapper(
     .await;
 
     match res {
-        Ok(res) => {
+        Ok(log_entries) => {
             hasura_transaction
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
-            Ok(res)
+            dispatch_log_events(log_entries);
+            Ok(())
         }
         Err(err) => {
             tracing::error!("Error in transactions_wrapper: {:?}", err);

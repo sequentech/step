@@ -13,6 +13,7 @@ use crate::services::ceremonies::serialize_logs::*;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_outbox::{store_event, PendingLogEvent};
 use crate::services::private_keys::get_trustee_encrypted_private_key;
 use crate::services::protocol_manager::get_election_board;
 use crate::tasks::create_keys::{create_keys, CreateKeysBody};
@@ -365,6 +366,8 @@ pub async fn check_private_key(
     Ok(true)
 }
 
+/// Creates a keys ceremony and stores its electoral-log entry, which the
+/// caller dispatches once `transaction` commits.
 #[instrument(err)]
 pub async fn create_keys_ceremony(
     transaction: &Transaction<'_>,
@@ -377,7 +380,7 @@ pub async fn create_keys_ceremony(
     election_id: Option<String>,
     name: Option<String>,
     is_automatic_ceremony: bool,
-) -> Result<String> {
+) -> Result<(String, PendingLogEvent)> {
     // verify trustee names and fetch their objects to get their ids
     let trustees = trustee::get_trustees_by_name(&transaction, &tenant_id, &trustee_names)
         .await
@@ -502,12 +505,10 @@ pub async fn create_keys_ceremony(
     .await
     .with_context(|| "couldn't insert keys ceremony")?;
 
-    // Save it in the electoral log
+    // Store its electoral-log entry
     let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
 
-    // let electoral_log = ElectoralLog::new(board_name.as_str()).await?;
-    let election_ids = election_id.clone().map(|id| vec![id]);
     let electoral_log = ElectoralLog::for_admin_user(
         &transaction,
         &board_name,
@@ -515,21 +516,20 @@ pub async fn create_keys_ceremony(
         &election_event.id,
         user_id,
         Some(username.to_string()),
-        election_ids.clone(),
-        None,
     )
     .await?;
-    electoral_log
-        .post_keygen(
+    let event = electoral_log
+        .keygen_event(
+            &tenant_id,
             election_event_id.clone(),
             Some(user_id.to_string()),
             Some(username.to_string()),
             election_id.clone(),
         )
-        .await
-        .with_context(|| "error posting to the electoral log")?;
+        .with_context(|| "Error building the electoral log entry")?;
+    let log_entry = store_event(transaction, event).await?;
 
-    Ok(keys_ceremony_id)
+    Ok((keys_ceremony_id, log_entry))
 }
 
 #[instrument(skip(hasura_transaction), err)]

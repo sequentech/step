@@ -4,24 +4,23 @@
 
 //! Builds and writes the entries of an election event's electoral log.
 //!
-//! Every entry should follow the rules in "Writing an electoral-log entry", in
+//! Every entry follows the rules in "Writing an electoral-log entry", in
 //! `docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md`:
-//! it is written only after its change succeeds, through the outbox
-//! ([`crate::services::electoral_log_outbox`]) in the change's own transaction
-//! or right after a change made elsewhere, and nobody waits for it. Entries
-//! the outbox can't take yet, such as those signed by an admin, are still
-//! posted directly with `ElectoralLog::post`, some of them before the change
-//! is saved (election open, pause and close, the phone blacklist). Don't add
-//! direct writes for entries the outbox takes.
+//! it is written only if its change succeeds, through the outbox
+//! ([`crate::services::electoral_log_outbox`]), in the change's own
+//! transaction or right after a change made elsewhere, and nobody waits for
+//! it. The `*_event` methods of [`ElectoralLog`] sign an entry, with the
+//! system's key or with an admin's, and return the event to store.
 //!
 //! The exception is secrets: showing or writing a secret attribute is logged
-//! first, and refused if the entry fails.
+//! first, straight to the board, and refused if the entry fails.
+//! `electoral_log_append_coverage` lists every direct write and why it is one.
 
 use crate::postgres::election_event::get_election_event_by_id;
-use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log_outbox::record_log_event;
+use crate::services::electoral_log_outbox::{dispatch_log_events, record_log_event, store_event};
+use crate::services::electoral_log_queue::{sha256_hex, BoardDelivery};
 use crate::services::insert_cast_vote::hash_voter_id;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_protocol_manager;
@@ -29,7 +28,7 @@ use crate::services::protocol_manager::{create_named_param, get_board_client, ge
 use crate::services::users::DELEGATE_TO_ATTR_NAME;
 use crate::services::vault;
 use crate::tasks::electoral_log::{
-    enqueue_electoral_log_event, LogEventBody, LogEventInput, LogMessageType,
+    persist_board_deliveries, AdminSigner, LogEventBody, LogEventInput, LogMessageType,
 };
 use crate::types::resources::{Aggregate, DataList, OrderDirection, TotalAggregate};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -77,8 +76,8 @@ pub const BALLOT_ID_LENGTH_BYTES: usize = STRAND_HASH_LENGTH_BYTES / 2;
 /// Ballot_id input is in HEX, each byte is represented in 2 chars.
 pub const BALLOT_ID_LENGTH_CHARS: usize = BALLOT_ID_LENGTH_BYTES * 2;
 
-/// Record failures after the publication transaction has ended, so rollback
-/// cannot erase the diagnostic and the external write holds no DB connection.
+/// Records a failed publication task. The publication's transaction has ended
+/// by then, so its rollback cannot erase the entry.
 #[instrument(skip_all, err)]
 pub async fn log_ballot_publication_failure(
     task: &TasksExecution,
@@ -90,16 +89,12 @@ pub async fn log_ballot_publication_failure(
         .election_event_id
         .as_deref()
         .context("Publication task has no election event")?;
-    let log = {
-        let mut db = get_hasura_pool().await.get().await?;
-        let tx = db.transaction().await?;
-        let event = get_election_event_by_id(&tx, &task.tenant_id, event_id).await?;
-        let board = get_election_event_board(event.bulletin_board_reference)
-            .context("Election event is missing its electoral-log board")?;
-        let log = ElectoralLog::new(&tx, &task.tenant_id, Some(event_id), &board).await?;
-        tx.commit().await?;
-        log
-    };
+    let mut db = get_hasura_pool().await.get().await?;
+    let tx = db.transaction().await?;
+    let event = get_election_event_by_id(&tx, &task.tenant_id, event_id).await?;
+    let board = get_election_event_board(event.bulletin_board_reference)
+        .context("Election event is missing its electoral-log board")?;
+    let log = ElectoralLog::new(&tx, &task.tenant_id, Some(event_id), &board).await?;
     let message = Message::ballot_publication_failure_message(
         EventIdString(event_id.to_owned()),
         BallotPublicationFailure {
@@ -111,7 +106,11 @@ pub async fn log_ballot_publication_failure(
         &log.sd,
         Some(task.executed_by_user.clone()),
     )?;
-    log.post(&message).await
+    let entry = store_event(&tx, log.queued(&task.tenant_id, &message)?).await?;
+    tx.commit().await?;
+    drop(db);
+    dispatch_log_events([entry]);
+    Ok(())
 }
 
 /// Identifies the admin user whose request caused a voter password change.
@@ -187,64 +186,24 @@ fn voter_password_change_body(
     .context("Failed to serialize voter password-change electoral-log details")
 }
 
-/// A signed voter password-change log entry that can be persisted after the
-/// Hasura transaction which prepared it commits.
-///
-/// This contains no password or generated voter credential. It is serializable
-/// so a task can durably retain the exact signed message until delivery.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PreparedVoterPasswordChangeLog {
+/// A signed entry written straight to its board, whose writer waits for it,
+/// with the announcement of its admin's key ahead of it.
+struct DirectEntry {
     board: String,
-    message: ElectoralLogMessage,
+    deliveries: Vec<BoardDelivery<ElectoralLogMessage>>,
 }
 
-impl PreparedVoterPasswordChangeLog {
+impl DirectEntry {
+    /// Writes the entry, retrying a few times. The receipts of its deliveries
+    /// make a retry after a lost answer harmless.
     #[instrument(skip(self), err)]
-    pub async fn post(&self) -> Result<()> {
+    async fn write(&self) -> Result<()> {
         retry_with_exponential_backoff(
             || async {
                 let mut client = get_board_client().await?;
-                let mut columns_matcher = WhereClauseBTreeMap::new();
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::StatementKind,
-                    (SqlCompOperators::Equal, self.message.statement_kind.clone()),
-                );
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::SenderPk,
-                    (SqlCompOperators::Equal, self.message.sender_pk.clone()),
-                );
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::Version,
-                    (SqlCompOperators::Equal, self.message.version.clone()),
-                );
-                if let Some(user_id) = &self.message.user_id {
-                    columns_matcher.insert(
-                        ElectoralLogVarCharColumn::UserId,
-                        (SqlCompOperators::Equal, user_id.clone()),
-                    );
-                }
-
-                let existing = client
-                    .get_electoral_log_messages_filtered::<String, String>(
-                        &self.board,
-                        Some(columns_matcher),
-                        Some(self.message.created),
-                        Some(self.message.created),
-                        Some(100),
-                        None,
-                        None,
-                    )
-                    .await?;
-                if existing
-                    .iter()
-                    .any(|candidate| same_electoral_log_message(candidate, &self.message))
-                {
-                    return Ok(());
-                }
-
-                client
-                    .insert_electoral_log_messages(&self.board, &vec![self.message.clone()])
+                persist_board_deliveries(&mut client, &self.board, &self.deliveries)
                     .await
+                    .map(|_| ())
             },
             5,
             Duration::from_millis(100),
@@ -253,25 +212,11 @@ impl PreparedVoterPasswordChangeLog {
     }
 }
 
-fn same_electoral_log_message(left: &ElectoralLogMessage, right: &ElectoralLogMessage) -> bool {
-    left.created == right.created
-        && left.sender_pk == right.sender_pk
-        && left.statement_timestamp == right.statement_timestamp
-        && left.statement_kind == right.statement_kind
-        && left.message == right.message
-        && left.version == right.version
-        && left.user_id == right.user_id
-        && left.username == right.username
-        && left.election_id == right.election_id
-        && left.area_id == right.area_id
-        && left.ballot_id == right.ballot_id
-}
-
-/// Prepares a signed password-change audit entry using the caller's Hasura
-/// transaction. The caller can therefore commit its document and durable task
-/// state before performing the external Immudb write.
+/// The queued event, signed by the admin, whose entry records a voter password
+/// change. The caller stores it in the electoral-log outbox in
+/// `hasura_transaction`, which also saves the admin's key when it is new.
 #[instrument(skip_all, err)]
-pub async fn prepare_voter_password_change(
+pub async fn voter_password_change_event(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
@@ -279,44 +224,26 @@ pub async fn prepare_voter_password_change(
     voter_username: Option<String>,
     admin: &ElectoralLogAdminContext,
     source: VoterPasswordChangeSource,
-) -> Result<PreparedVoterPasswordChangeLog> {
-    let election_event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id)
-        .await
-        .context("Failed to get election event for the password-change electoral log")?;
-    let board = get_election_event_board(election_event.bulletin_board_reference)
-        .context("Election event is missing its electoral-log board")?;
-    let electoral_log = ElectoralLog::for_admin_user(
-        hasura_transaction,
-        &board,
-        tenant_id,
-        election_event_id,
-        &admin.user_id,
-        admin.username.clone(),
-        admin.authorized_election_ids.clone(),
-        admin.area_id.clone(),
-    )
-    .await
-    .context("Failed to initialize the admin-signed password-change electoral log")?;
+) -> Result<LogEventInput> {
+    let electoral_log =
+        admin_electoral_log(hasura_transaction, tenant_id, election_event_id, admin).await?;
     let body = voter_password_change_body(voter_id, voter_username.as_deref(), admin, source)?;
-    let message = electoral_log
-        .build_keycloak_event_message(
+    electoral_log
+        .user_event(
+            tenant_id,
             election_event_id.to_string(),
             source.event_type().to_string(),
             body,
             Some(voter_id.to_string()),
             voter_username,
-            None,
         )
-        .context("Failed to build the voter password-change electoral-log entry")?;
-
-    Ok(PreparedVoterPasswordChangeLog { board, message })
+        .context("Failed to build the voter password-change electoral-log entry")
 }
 
-/// Posts a signed electoral-log entry after an admin-triggered voter password
-/// change succeeds. Callers that already hold a Hasura transaction should use
-/// `prepare_voter_password_change` and post the result only after committing.
+/// Records an admin's voter password change, once it is made in Keycloak, in
+/// a transaction of its own.
 #[instrument(skip_all, err)]
-pub async fn post_voter_password_change(
+pub async fn record_voter_password_change(
     tenant_id: &str,
     election_event_id: &str,
     voter_id: &str,
@@ -333,7 +260,7 @@ pub async fn post_voter_password_change(
         .transaction()
         .await
         .context("Failed to start password-change electoral-log transaction")?;
-    let prepared = prepare_voter_password_change(
+    let event = voter_password_change_event(
         &transaction,
         tenant_id,
         election_event_id,
@@ -343,14 +270,38 @@ pub async fn post_voter_password_change(
         source,
     )
     .await?;
+    let entry = store_event(&transaction, event).await?;
     transaction
         .commit()
         .await
         .context("Failed to commit the password-change electoral-log transaction")?;
-    prepared
-        .post()
+    drop(client);
+    dispatch_log_events([entry]);
+    Ok(())
+}
+
+/// The electoral log of an event whose entries `admin` signs.
+async fn admin_electoral_log(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    admin: &ElectoralLogAdminContext,
+) -> Result<ElectoralLog> {
+    let election_event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id)
         .await
-        .context("Failed to post the voter password-change electoral-log entry")
+        .context("Failed to get the election event of the electoral log")?;
+    let board = get_election_event_board(election_event.bulletin_board_reference)
+        .context("Election event is missing its electoral-log board")?;
+    ElectoralLog::for_admin_user(
+        hasura_transaction,
+        &board,
+        tenant_id,
+        election_event_id,
+        &admin.user_id,
+        admin.username.clone(),
+    )
+    .await
+    .context("Failed to initialize the admin-signed electoral log")
 }
 
 const VOTER_BALLOTS_DISCARD_EVENT_TYPE: &str = "DISCARD_BALLOTS: VOTER_DISABLED";
@@ -386,9 +337,9 @@ fn voter_ballots_discard_body(
 
 /// The queued event whose entry names the ballots discarded when an admin
 /// disables a voter, and that admin. The log worker builds the entry and signs
-/// it with the board's system key, as it does for Keycloak's own events: it
-/// takes an already signed message only from the voting producers. The caller
-/// stores the event in the electoral-log outbox, in the discard's transaction.
+/// it with the board's system key, as it does for Keycloak's own events. The
+/// caller stores the event in the electoral-log outbox, in the discard's
+/// transaction.
 #[instrument(skip_all, err)]
 pub fn voter_ballots_discard_event(
     tenant_id: &str,
@@ -410,6 +361,7 @@ pub fn voter_ballots_discard_event(
             admin,
             cast_vote_ids,
         )?),
+        admin_signer: None,
     })
 }
 
@@ -648,6 +600,7 @@ pub fn voter_edit_event(
         username: voter_username.map(str::to_string),
         tenant_id: tenant_id.to_string(),
         body: LogEventBody::Plain(body),
+        admin_signer: None,
     })
 }
 
@@ -687,6 +640,7 @@ pub fn voter_delete_event(
         username: voter_username.map(str::to_string),
         tenant_id: tenant_id.to_string(),
         body: LogEventBody::Plain(body),
+        admin_signer: None,
     })
 }
 
@@ -816,7 +770,7 @@ pub async fn post_voter_secret_attribute_audit(
         .await
         .context("Failed to commit the secret-attribute electoral-log transaction")?;
     prepared
-        .post()
+        .write()
         .await
         .context("Failed to post the secret-attribute electoral-log entry")
 }
@@ -841,7 +795,7 @@ pub async fn post_voter_secret_attribute_audit_with_transaction(
         audit,
     )
     .await?
-    .post()
+    .write()
     .await
     .context("Failed to post the secret-attribute electoral-log entry")
 }
@@ -853,24 +807,9 @@ async fn prepare_voter_secret_attribute_audit(
     admin: &ElectoralLogAdminContext,
     action: VoterSecretAttributeAction,
     audit: VoterSecretAttributeAudit<'_>,
-) -> Result<PreparedVoterPasswordChangeLog> {
-    let election_event = get_election_event_by_id(&transaction, tenant_id, election_event_id)
-        .await
-        .context("Failed to get election event for the secret-attribute electoral log")?;
-    let board = get_election_event_board(election_event.bulletin_board_reference)
-        .context("Election event is missing its electoral-log board")?;
-    let electoral_log = ElectoralLog::for_admin_user(
-        &transaction,
-        &board,
-        tenant_id,
-        election_event_id,
-        &admin.user_id,
-        admin.username.clone(),
-        admin.authorized_election_ids.clone(),
-        admin.area_id.clone(),
-    )
-    .await
-    .context("Failed to initialize the admin-signed secret-attribute electoral log")?;
+) -> Result<DirectEntry> {
+    let electoral_log =
+        admin_electoral_log(transaction, tenant_id, election_event_id, admin).await?;
     let body = voter_secret_attribute_audit_body(action, &audit, admin)?;
     let message = electoral_log
         .build_keycloak_event_message(
@@ -882,12 +821,14 @@ async fn prepare_voter_secret_attribute_audit(
             None,
         )
         .context("Failed to build the secret-attribute electoral-log entry")?;
-    Ok(PreparedVoterPasswordChangeLog { board, message })
+    electoral_log.direct_entry(tenant_id, message)
 }
 
 pub struct ElectoralLog {
     pub(crate) sd: SigningData,
     pub(crate) elog_database: String,
+    /// The admin whose key signs the entries, if it is not the system's.
+    pub(crate) admin_signer: Option<AdminSigner>,
 }
 
 pub fn flatten_election_ids(election_ids: Option<Vec<String>>) -> Option<String> {
@@ -928,6 +869,7 @@ impl ElectoralLog {
                 protocol_manager.get_signing_key().clone(),
             ),
             elog_database: elog_database.to_string(),
+            admin_signer: None,
         })
     }
 
@@ -951,6 +893,7 @@ impl ElectoralLog {
         Ok(ElectoralLog {
             sd: SigningData::new(sender_sk.clone(), "", system_sk),
             elog_database: elog_database.to_string(),
+            admin_signer: None,
         })
     }
 
@@ -961,6 +904,7 @@ impl ElectoralLog {
         Self {
             sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
             elog_database: elog_database.to_string(),
+            admin_signer: None,
         }
     }
 
@@ -974,17 +918,12 @@ impl ElectoralLog {
         Self {
             sd: SigningData::new(system_sk.clone(), user_id, system_sk.clone()),
             elog_database: elog_database.to_string(),
+            admin_signer: None,
         }
     }
 
-    /// Returns an electoral log whose posts will have the given voter
-    /// as the signing sender, as well as the system signer.
-    ///
-    /// The sender signing private key is obtained from the vault.
-    ///
-    /// We need to pass in the log database because the vault
-    /// will post a public key message if it needs to generates
-    /// a signing key.
+    /// Returns an electoral log whose entries name the given voter as their
+    /// sender. The system's key signs them, for the sender too.
     #[instrument(skip(voter_signing_key), err)]
     pub async fn for_voter(
         hasura_transaction: &Transaction<'_>,
@@ -1006,17 +945,16 @@ impl ElectoralLog {
         Ok(ElectoralLog {
             sd: SigningData::new(system_sk.clone(), user_id, system_sk),
             elog_database: elog_database.to_string(),
+            admin_signer: None,
         })
     }
 
-    /// Returns an electoral log whose posts will have the given admin
-    /// user as the signing sender, as well as the system signer.
+    /// Returns an electoral log whose entries have the given admin as the
+    /// signing sender, as well as the system signer.
     ///
-    /// The sender signing private key is obtained from the vault.
-    ///
-    /// We need to pass in the log database because the vault
-    /// will post a public key message if it needs to generates
-    /// a signing key.
+    /// The admin's key is read from the vault, or generated in
+    /// `hasura_transaction` if they have none (see
+    /// `vault::get_admin_user_signing_key`).
     #[instrument(err, skip(hasura_transaction))]
     pub async fn for_admin_user(
         hasura_transaction: &Transaction<'_>,
@@ -1025,10 +963,7 @@ impl ElectoralLog {
         election_event_id: &str,
         user_id: &str,
         username: Option<String>,
-        election_ids_vec: Option<Vec<String>>,
-        user_area_id: Option<String>,
     ) -> Result<Self> {
-        let election_ids = flatten_election_ids(election_ids_vec);
         let protocol_manager = get_protocol_manager::<RistrettoCtx>(
             hasura_transaction,
             tenant_id,
@@ -1037,135 +972,84 @@ impl ElectoralLog {
         )
         .await?;
         let system_sk = protocol_manager.get_signing_key().clone();
-
-        let sk = vault::get_admin_user_signing_key(
-            hasura_transaction,
-            elog_database,
-            tenant_id,
-            user_id,
-            username,
-            election_ids,
-            user_area_id,
-        )
-        .await?;
+        let sk = vault::get_admin_user_signing_key(hasura_transaction, tenant_id, user_id).await?;
 
         Ok(ElectoralLog {
             sd: SigningData::new(sk, "", system_sk),
             elog_database: elog_database.to_string(),
+            admin_signer: Some(AdminSigner {
+                user_id: user_id.to_string(),
+                username,
+            }),
         })
     }
 
-    /// Posts a voter's public key
-    #[instrument(err)]
-    pub async fn post_voter_pk(
-        hasura_transaction: &Transaction<'_>,
-        elog_database: &str,
+    /// The delivery that announces an admin's public key in this log, signed
+    /// by the system key. It goes ahead of the admin's entries, and its
+    /// identity is the key's, so the log has it once however many of them
+    /// bring it. The statement names no election event: an admin has one key
+    /// for all the events of their tenant.
+    pub(crate) fn admin_key_announcement(
+        &self,
         tenant_id: &str,
-        event_id: &str,
-        user_id: &str,
+        admin: &AdminSigner,
         pk_der_b64: &str,
-        area_id: &str,
-    ) -> Result<()> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
-            hasura_transaction,
-            tenant_id,
-            Some(event_id),
-            elog_database,
-        )
-        .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
-
-        let pseudonym = hash_voter_id(&user_id)?;
-        let message = Message::voter_public_key_message(
-            TenantIdString(tenant_id.to_string()),
-            EventIdString(event_id.to_string()),
-            PseudonymHash(HashWrapper::new(pseudonym)),
-            PublicKeyDerB64(pk_der_b64.to_string()),
-            &sd,
-            Some(user_id.to_string()),
-            None, /* username */
-            Some(area_id.to_string()),
-        )?;
-        let board_message: ElectoralLogMessage = (&message).try_into().with_context(|| {
-            "Error converting Message::cast_vote_message into ElectoralLogMessage"
-        })?;
-        let input = LogEventInput {
-            election_event_id: event_id.to_string(),
-            message_type: LogMessageType::Internal,
-            user_id: Some(user_id.to_string()),
-            username: None,
-            tenant_id: tenant_id.to_string(),
-            body: LogEventBody::Plain(
-                serde_json::to_string(&board_message)
-                    .with_context(|| "Error serializing ElectoralLogMessage")?,
-            ),
-        };
-
-        let celery_app = get_celery_app().await;
-        celery_app
-            .send_task(enqueue_electoral_log_event::new(input))
-            .await?;
-        Ok(())
-    }
-
-    /// Posts an admin user's public key
-    ///
-    /// Because admin users are cross election event entities, a
-    /// dummy election event id will be used instead, with value
-    /// electoral_log::messages::Message:GENERIC_EVENT.
-    ///
-    /// FIXME: it may be necessary to implement a tenant-wide electoral
-    /// log to save this type of message. An admin user could be created
-    /// in the context of one event and the notification will only
-    /// be present in its log, even if the corresponding signing private key
-    /// would be used in other events.
-    pub async fn post_admin_pk(
-        hasura_transaction: &Transaction<'_>,
-        elog_database: &str,
-        tenant_id: &str,
-        user_id: &str,
-        username: Option<String>,
-        pk_der_b64: &str,
-        elections_ids: Option<String>,
-        user_area_id: Option<String>,
-    ) -> Result<()> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
-            hasura_transaction,
-            tenant_id,
-            None,
-            elog_database,
-        )
-        .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
-
+    ) -> Result<BoardDelivery<ElectoralLogMessage>> {
         let message = Message::admin_public_key_message(
             TenantIdString(tenant_id.to_string()),
-            Some(user_id.to_string()),
-            username,
+            Some(admin.user_id.clone()),
+            admin.username.clone(),
             PublicKeyDerB64(pk_der_b64.to_string()),
-            &sd,
-            elections_ids,
-            user_area_id,
+            &self.sd.for_the_system(),
+            None,
+            None,
         )?;
+        let identity = format!("admin-key:{tenant_id}:{}:{pk_der_b64}", admin.user_id);
+        Ok(BoardDelivery {
+            delivery_id: sha256_hex(identity.as_bytes()),
+            payload_hash: sha256_hex(pk_der_b64.as_bytes()),
+            messages: vec![(&message).try_into()?],
+        })
+    }
 
-        let elog = ElectoralLog {
-            sd,
-            elog_database: elog_database.to_string(),
+    /// An entry of this log to write straight to its board.
+    fn direct_entry(&self, tenant_id: &str, entry: ElectoralLogMessage) -> Result<DirectEntry> {
+        let entry_hash = sha256_hex(&entry.message);
+        let announcement = self
+            .admin_signer
+            .as_ref()
+            .map(|admin| self.admin_key_announcement(tenant_id, admin, &entry.sender_pk))
+            .transpose()?;
+        let entry = BoardDelivery {
+            delivery_id: sha256_hex(format!("direct:{entry_hash}").as_bytes()),
+            payload_hash: entry_hash,
+            messages: vec![entry],
         };
+        Ok(DirectEntry {
+            board: self.elog_database.clone(),
+            deliveries: announcement.into_iter().chain([entry]).collect(),
+        })
+    }
 
-        let ret = elog.post(&message).await;
-
-        if ret.is_err() {
-            tracing::error!(
-                "Unable to post public key for admin user {:?}, {:?}",
-                message,
-                ret
-            );
-        }
-
-        ret
+    /// The event that queues a signed message, to be stored in the outbox. A
+    /// message the board could not hold is refused here, with its change,
+    /// rather than by the dispatcher once the change is made.
+    fn queued(&self, tenant_id: &str, message: &Message) -> Result<LogEventInput> {
+        let row: ElectoralLogMessage = message
+            .try_into()
+            .context("Error converting a Message into an ElectoralLogMessage")?;
+        row.check_column_limits()?;
+        Ok(LogEventInput {
+            election_event_id: message.statement.head.event.0.clone(),
+            message_type: LogMessageType::Internal,
+            user_id: message.user_id.clone(),
+            username: message.username.clone(),
+            tenant_id: tenant_id.to_string(),
+            body: LogEventBody::Plain(
+                serde_json::to_string(&row).context("Error serializing ElectoralLogMessage")?,
+            ),
+            admin_signer: self.admin_signer.clone(),
+        })
     }
 
     /// The signed CastVote event of an accepted vote, ready to be delivered.
@@ -1214,6 +1098,7 @@ impl ElectoralLog {
                 serde_json::to_string(&board_message)
                     .with_context(|| "Error serializing ElectoralLogMessage")?,
             ),
+            admin_signer: None,
         };
         Ok(input)
     }
@@ -1294,18 +1179,20 @@ impl ElectoralLog {
                 serde_json::to_string(&board_message)
                     .with_context(|| "Error serializing post cast vote")?,
             ),
+            admin_signer: None,
         };
         Ok(input)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_phone_blacklist_entry_created(
+    pub fn phone_blacklist_entry_created_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         number_e164: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let message = Message::phone_blacklist_entry_created_message(
             event,
@@ -1315,17 +1202,18 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_phone_blacklist_entry_deleted(
+    pub fn phone_blacklist_entry_deleted_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         number_e164: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let message = Message::phone_blacklist_entry_deleted_message(
             event,
@@ -1335,13 +1223,13 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip_all, fields(direction = %direction, api_name = %api_name), err)]
-    pub async fn post_external_api_request(
+    pub fn external_api_request_event(
         &self,
-        tenant_id: String,
+        tenant_id: &str,
         event_id: String,
         election_id: Option<String>,
         voter_id: Option<String>,
@@ -1350,8 +1238,8 @@ impl ElectoralLog {
         direction: ExtApiRequestDirection,
         api_name: ExtApiName,
         operation: String,
-    ) -> Result<()> {
-        let event = EventIdString(event_id.clone());
+    ) -> Result<LogEventInput> {
+        let event = EventIdString(event_id);
         let election = ElectionIdString(election_id);
 
         let message = Message::external_api_request_message(
@@ -1366,28 +1254,10 @@ impl ElectoralLog {
             area_id,
         )?;
 
-        let board_message: ElectoralLogMessage = (&message).try_into().with_context(|| {
-            "Error converting Message::external_api_request_message into ElectoralLogMessage"
-        })?;
-        let input = LogEventInput {
-            election_event_id: event_id,
-            message_type: LogMessageType::Internal,
-            user_id: voter_id,
-            username: voter_username,
-            tenant_id,
-            body: LogEventBody::Plain(
-                serde_json::to_string(&board_message)
-                    .with_context(|| "Error serializing ElectoralLogMessage")?,
-            ),
-        };
-        let celery_app = get_celery_app().await;
-        celery_app
-            .send_task(enqueue_electoral_log_event::new(input))
-            .await?;
-        Ok(())
+        self.queued(tenant_id, &message)
     }
 
-    /// Posts a third-party voter registry reconciliation run event (patch
+    /// The entry of a third-party voter registry reconciliation run event (patch
     /// generation or applying the Sequent-side diff) — see
     /// `windmill::services::datafix::reconciliation`. Named for the general
     /// capability, not the specific integration (Datafix) that first needed
@@ -1395,8 +1265,9 @@ impl ElectoralLog {
     /// `ChangesApplied` entry (`None` for `PatchGenerated`, which has nothing
     /// to apply yet).
     #[instrument(skip(self, artifact), fields(kind = %kind), err)]
-    pub async fn post_external_reconciliation(
+    pub fn external_reconciliation_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         kind: ExternalReconciliationKind,
         sequence: i64,
@@ -1406,7 +1277,7 @@ impl ElectoralLog {
         artifact: Option<Vec<u8>>,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
 
         let message = Message::external_reconciliation_message(
@@ -1422,17 +1293,18 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_results_publication_action(
+    pub fn results_publication_action_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         details: ResultsPublicationDetails,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let message = Message::results_publication_action_message(
             EventIdString(event_id),
             details,
@@ -1441,18 +1313,19 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_election_published(
+    pub fn election_published_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         ballot_pub_id: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids.clone());
@@ -1467,19 +1340,20 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_election_open(
+    pub fn election_open_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_id: Option<String>,
         elections_ids: Option<Vec<String>>,
         voting_channel: VotingChannelString,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
         let message = Message::election_open_message(
@@ -1492,18 +1366,19 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_election_pause(
+    pub fn election_pause_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_id: Option<String>,
         voting_channel: VotingChannelString,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
 
@@ -1516,19 +1391,20 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_election_close(
+    pub fn election_close_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_id: Option<String>,
         elections_ids: Option<Vec<String>>,
         voting_channel: VotingChannelString,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
 
@@ -1542,74 +1418,76 @@ impl ElectoralLog {
             username,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
-    #[instrument(skip(self))]
-    pub async fn post_keycloak_event(
+    /// The queued event of something an admin did to a voter's account, whose
+    /// signed details name the voter.
+    fn user_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         event_type: String,
-        error_message: String,
+        details: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
-        let event = EventIdString(event_id);
-        let error_message = ErrorMessageString(error_message);
-        let event_type = KeycloakEventTypeString(event_type);
+    ) -> Result<LogEventInput> {
         let message = Message::keycloak_user_event(
-            event,
-            event_type,
-            error_message,
+            EventIdString(event_id),
+            KeycloakEventTypeString(event_type),
+            ErrorMessageString(details),
             user_id,
             username,
             &self.sd,
             None,
         )?;
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_keygen(
+    pub fn keygen_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         user_id: Option<String>,
         username: Option<String>,
         election_id: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
 
         let message = Message::keygen_message(event, &self.sd, user_id, username, election_id)?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_key_insertion_start(
+    pub fn key_insertion_start_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         user_id: Option<String>,
         username: Option<String>,
         election_ids_vec: Option<Vec<String>>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
 
         let message =
             Message::key_insertion_start(event, &self.sd, user_id, username, election_ids)?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_key_insertion(
+    pub fn key_insertion_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         trustee_name: String,
         user_id: Option<String>,
         username: Option<String>,
         election_ids_vec: Option<Vec<String>>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let trustee_name = TrusteeNameString(trustee_name);
         let election_ids = flatten_election_ids(election_ids_vec);
@@ -1623,53 +1501,56 @@ impl ElectoralLog {
             election_ids,
         )?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_tally_open(
+    pub fn tally_open_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
         let message = Message::tally_open_message(event, election, &self.sd, user_id, username)?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub(crate) async fn post_tally_close(
+    pub(crate) fn tally_close_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
         let message = Message::tally_close_message(event, election, &self.sd, user_id, username)?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_send_template(
+    pub fn send_template_event(
         &self,
+        tenant_id: &str,
         message: Option<String>,
         event_id: String,
         user_id: Option<String>,
         username: Option<String>,
         election_id: Option<String>,
         area_id: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election = ElectionIdString(election_id);
 
@@ -1678,55 +1559,58 @@ impl ElectoralLog {
         )
         .map_err(|e| anyhow!("Error sending template: {e:?}"))?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_tally_resumed_with_resolution(
+    pub fn tally_resumed_with_resolution_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         resolution_ids: Vec<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
         let message =
             Message::tally_resumed_with_resolution(event, election, resolution_ids, &self.sd)
-                .map_err(|e| anyhow!("Error posting tally resumed with resolution: {e:?}"))?;
+                .map_err(|e| anyhow!("Error building tally resumed with resolution: {e:?}"))?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_tally_paused_pending_resolution(
+    pub fn tally_paused_pending_resolution_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         resolution_ids: Vec<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
         let message =
             Message::tally_paused_pending_resolutions(event, election, resolution_ids, &self.sd)
-                .map_err(|e| anyhow!("Error posting tally paused pending resolution: {e:?}"))?;
+                .map_err(|e| anyhow!("Error building tally paused pending resolution: {e:?}"))?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_tally_tie_resolved(
+    pub fn tally_tie_resolved_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         contest_id: String,
         resolution_id: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
@@ -1741,21 +1625,22 @@ impl ElectoralLog {
             user_id,
             username,
         )
-        .map_err(|e| anyhow!("Error posting tally tie resolved: {e:?}"))?;
+        .map_err(|e| anyhow!("Error building tally tie resolved: {e:?}"))?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
-    pub async fn post_tally_tie_resolution_updated(
+    pub fn tally_tie_resolution_updated_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         election_ids_vec: Option<Vec<String>>,
         contest_id: String,
         resolution_id: String,
         user_id: Option<String>,
         username: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<LogEventInput> {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
@@ -1770,14 +1655,15 @@ impl ElectoralLog {
             user_id,
             username,
         )
-        .map_err(|e| anyhow!("Error posting tally tie resolution updated: {e:?}"))?;
+        .map_err(|e| anyhow!("Error building tally tie resolution updated: {e:?}"))?;
 
-        self.post(&message).await
+        self.queued(tenant_id, &message)
     }
 
     #[instrument(skip(self))]
     pub async fn post_certificate_auth_event(
         &self,
+        tenant_id: &str,
         event_id: String,
         action: CertificateAuthEventAction,
         subject_dns: Vec<String>,
@@ -1793,28 +1679,9 @@ impl ElectoralLog {
             user_id,
             username,
         )?;
-        self.post(&message).await
-    }
-
-    #[instrument(skip(self), err)]
-    async fn post(&self, message: &Message) -> Result<()> {
-        let board_message: ElectoralLogMessage = message.try_into()?;
-        let ms = vec![board_message];
-
-        retry_with_exponential_backoff(
-            // The closure we want to call repeatedly
-            || async {
-                let mut client = get_board_client().await?;
-                client
-                    .insert_electoral_log_messages(self.elog_database.as_str(), &ms)
-                    .await
-            },
-            // Maximum number of retries:
-            5,
-            // Initial backoff:
-            Duration::from_millis(100),
-        )
-        .await
+        self.direct_entry(tenant_id, (&message).try_into()?)?
+            .write()
+            .await
     }
 
     /// Builds a keycloak event message and returns the resulting ElectoralLogMessage.
@@ -2676,23 +2543,6 @@ mod password_change_tests {
         }
     }
 
-    fn prepared_message() -> ElectoralLogMessage {
-        ElectoralLogMessage {
-            id: 0,
-            created: 1_785_700_000,
-            sender_pk: "sender-public-key".to_string(),
-            statement_timestamp: 1_785_700_000,
-            statement_kind: "keycloak_user_event".to_string(),
-            message: vec![1, 2, 3, 4],
-            version: "1".to_string(),
-            user_id: Some("voter-id".to_string()),
-            username: Some("voter-user".to_string()),
-            election_id: None,
-            area_id: None,
-            ballot_id: None,
-        }
-    }
-
     #[test]
     fn password_change_body_identifies_subject_actor_and_source_without_a_credential() {
         let body = voter_password_change_body(
@@ -2732,31 +2582,6 @@ mod password_change_tests {
             VoterPasswordChangeSource::VoterInformationLetter.event_type(),
             "UPDATE_PASSWORD: VOTER_INFORMATION_LETTER"
         );
-    }
-
-    #[test]
-    fn prepared_password_change_log_round_trips_for_durable_task_annotations() {
-        let prepared = PreparedVoterPasswordChangeLog {
-            board: "event-board".to_string(),
-            message: prepared_message(),
-        };
-
-        let serialized = serde_json::to_value(&prepared).unwrap();
-        let restored: PreparedVoterPasswordChangeLog = serde_json::from_value(serialized).unwrap();
-
-        assert_eq!(restored, prepared);
-    }
-
-    #[test]
-    fn duplicate_detection_ignores_immudb_row_id_but_compares_signed_message() {
-        let prepared = prepared_message();
-        let mut inserted = prepared.clone();
-        inserted.id = 42;
-
-        assert!(same_electoral_log_message(&inserted, &prepared));
-
-        inserted.message.push(5);
-        assert!(!same_electoral_log_message(&inserted, &prepared));
     }
 }
 
@@ -2856,6 +2681,7 @@ mod voter_change_log_tests {
         let log = ElectoralLog {
             sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
             elog_database: "board".to_string(),
+            admin_signer: None,
         };
         let entries = build_keycloak_event_messages(
             &log,
@@ -3072,6 +2898,7 @@ mod voter_ballots_discard_tests {
         let log = ElectoralLog {
             sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
             elog_database: "board".to_string(),
+            admin_signer: None,
         };
         let entries = build_keycloak_event_messages(
             &log,
@@ -3242,15 +3069,456 @@ mod cast_vote_entry_tests {
     }
 }
 
+/// The dispatcher takes every entry the services queue: one it refuses goes to
+/// the dead-letter queue instead of the log.
 #[cfg(test)]
-mod refused_vote_outbox_tests {
+mod queued_entry_tests {
+    use super::*;
+    use crate::tasks::electoral_log::verified_internal_message;
+
+    const TENANT: &str = "tenant-id";
+    const EVENT: &str = "event-id";
+
+    struct Keys {
+        system: StrandSignatureSk,
+        admin: StrandSignatureSk,
+    }
+
+    impl Keys {
+        fn new() -> Self {
+            Keys {
+                system: StrandSignatureSk::r#gen().unwrap(),
+                admin: StrandSignatureSk::r#gen().unwrap(),
+            }
+        }
+
+        fn system_log(&self) -> ElectoralLog {
+            ElectoralLog::for_system_with_signing_key("board", &self.system)
+        }
+
+        fn admin_log(&self) -> ElectoralLog {
+            ElectoralLog {
+                sd: SigningData::new(self.admin.clone(), "", self.system.clone()),
+                elog_database: "board".to_string(),
+                admin_signer: Some(AdminSigner {
+                    user_id: "admin-id".to_string(),
+                    username: Some("admin".to_string()),
+                }),
+            }
+        }
+
+        fn dispatched(&self, input: &LogEventInput) -> Result<ElectoralLogMessage> {
+            let system_pk = StrandSignaturePk::from_sk(&self.system)?;
+            let admin_pk = StrandSignaturePk::from_sk(&self.admin)?;
+            // Through JSON, as the outbox and RabbitMQ carry it.
+            let input: LogEventInput = serde_json::from_value(serde_json::to_value(input)?)?;
+            let admin_pk = input.admin_signer.as_ref().map(|_| &admin_pk);
+            verified_internal_message(&input, &system_pk, admin_pk)
+        }
+    }
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    fn channel() -> VotingChannelString {
+        VotingChannelString("ONLINE".to_string())
+    }
+
+    /// Every entry an admin signs, with the user its row names.
+    fn admin_entries(log: &ElectoralLog) -> Result<Vec<(LogEventInput, &'static str)>> {
+        let event = || EVENT.to_string();
+        let elections = || Some(vec!["election-id".to_string()]);
+        let (id, name) = (|| some("admin-id"), || some("admin"));
+        let admin = ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: name(),
+            authorized_election_ids: None,
+            area_id: None,
+        };
+        let results = ResultsPublicationDetails {
+            publication_id: ResultsPublicationIdString("publication-id".to_string()),
+            action: ResultsPublicationAction::Publish,
+            route_scope: ResultsPublicationRouteScopeString("election".to_string()),
+            route_election_id: ElectionIdString(some("election-id")),
+            access: ResultsPublicationAccessString("public".to_string()),
+            visibility_scope: ResultsPublicationVisibilityScopeString("full".to_string()),
+            contest_ids: vec![],
+        };
+        let password_change = voter_password_change_body(
+            "voter-id",
+            Some("voter"),
+            &admin,
+            VoterPasswordChangeSource::AdminPortal,
+        )?;
+        let phone = || "+34600000000".to_string();
+        let contest = || "contest-id".to_string();
+        let resolution = || "resolution-id".to_string();
+        let trustee = || "trustee1".to_string();
+        let publication = || "publication-id".to_string();
+        Ok(vec![
+            (
+                log.phone_blacklist_entry_created_event(TENANT, event(), phone(), id(), name())?,
+                "admin-id",
+            ),
+            (
+                log.phone_blacklist_entry_deleted_event(TENANT, event(), phone(), id(), name())?,
+                "admin-id",
+            ),
+            (
+                log.results_publication_action_event(TENANT, event(), results, id(), name())?,
+                "admin-id",
+            ),
+            (
+                log.election_published_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    publication(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.election_open_event(
+                    TENANT,
+                    event(),
+                    some("election-id"),
+                    None,
+                    channel(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.election_open_event(
+                    TENANT,
+                    event(),
+                    None,
+                    elections(),
+                    channel(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.election_pause_event(TENANT, event(), None, channel(), id(), name())?,
+                "admin-id",
+            ),
+            (
+                log.election_pause_event(
+                    TENANT,
+                    event(),
+                    some("election-id"),
+                    channel(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.election_close_event(
+                    TENANT,
+                    event(),
+                    None,
+                    elections(),
+                    channel(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.election_close_event(
+                    TENANT,
+                    event(),
+                    some("election-id"),
+                    None,
+                    channel(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.keygen_event(TENANT, event(), id(), name(), some("election-id"))?,
+                "admin-id",
+            ),
+            (
+                log.key_insertion_start_event(TENANT, event(), id(), name(), elections())?,
+                "admin-id",
+            ),
+            (
+                log.key_insertion_event(TENANT, event(), trustee(), id(), name(), elections())?,
+                "admin-id",
+            ),
+            (
+                log.tally_open_event(TENANT, event(), elections(), id(), name())?,
+                "admin-id",
+            ),
+            (
+                log.tally_tie_resolved_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    contest(),
+                    resolution(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.tally_tie_resolution_updated_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    contest(),
+                    resolution(),
+                    id(),
+                    name(),
+                )?,
+                "admin-id",
+            ),
+            (
+                log.send_template_event(
+                    TENANT,
+                    some("message"),
+                    event(),
+                    some("voter-id"),
+                    some("voter"),
+                    None,
+                    some("area-id"),
+                )?,
+                "voter-id",
+            ),
+            (
+                log.user_event(
+                    TENANT,
+                    event(),
+                    "UPDATE_PASSWORD".to_string(),
+                    password_change,
+                    some("voter-id"),
+                    some("voter"),
+                )?,
+                "voter-id",
+            ),
+        ])
+    }
+
+    /// Every entry the system signs, with the user its row names.
+    fn system_entries(log: &ElectoralLog) -> Result<Vec<(LogEventInput, Option<&'static str>)>> {
+        let event = || EVENT.to_string();
+        let elections = || Some(vec!["election-id".to_string()]);
+        let resolutions = || vec!["resolution-id".to_string()];
+        let failure = Message::ballot_publication_failure_message(
+            EventIdString(event()),
+            BallotPublicationFailure {
+                publication_id: BallotPublicationIdString("publication-id".to_string()),
+                task_id: "task-id".to_string(),
+                stage: BallotPublicationStage::Publish,
+                error: ErrorMessageString("error".to_string()),
+            },
+            &log.sd,
+            some("admin"),
+        )?;
+        Ok(vec![
+            (
+                log.election_open_event(
+                    TENANT,
+                    event(),
+                    some("election-id"),
+                    None,
+                    channel(),
+                    None,
+                    None,
+                )?,
+                None,
+            ),
+            (
+                log.election_pause_event(TENANT, event(), None, channel(), None, None)?,
+                None,
+            ),
+            (
+                log.election_close_event(
+                    TENANT,
+                    event(),
+                    None,
+                    elections(),
+                    channel(),
+                    None,
+                    None,
+                )?,
+                None,
+            ),
+            (
+                log.tally_close_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    some("admin-id"),
+                    some("admin"),
+                )?,
+                Some("admin-id"),
+            ),
+            (
+                log.tally_resumed_with_resolution_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    resolutions(),
+                )?,
+                None,
+            ),
+            (
+                log.tally_paused_pending_resolution_event(
+                    TENANT,
+                    event(),
+                    elections(),
+                    resolutions(),
+                )?,
+                None,
+            ),
+            (
+                log.external_api_request_event(
+                    TENANT,
+                    event(),
+                    None,
+                    some("voter-id"),
+                    some("voter"),
+                    some("area-id"),
+                    ExtApiRequestDirection::Inbound,
+                    ExtApiName::Datafix,
+                    "operation".to_string(),
+                )?,
+                Some("voter-id"),
+            ),
+            (
+                log.external_reconciliation_event(
+                    TENANT,
+                    event(),
+                    ExternalReconciliationKind::ChangesApplied,
+                    1,
+                    2,
+                    "sha256".to_string(),
+                    None,
+                    None,
+                    some("admin-id"),
+                    some("admin"),
+                )?,
+                Some("admin-id"),
+            ),
+            (log.queued(TENANT, &failure)?, None),
+        ])
+    }
+
+    #[test]
+    fn the_dispatcher_takes_every_entry_an_admin_signs() {
+        let keys = Keys::new();
+        for (input, user_id) in admin_entries(&keys.admin_log()).unwrap() {
+            let queued: ElectoralLogMessage = deserialize_str(&input.body.as_raw()).unwrap();
+            let kind = queued.statement_kind;
+            let row = keys
+                .dispatched(&input)
+                .unwrap_or_else(|err| panic!("{kind} refused: {err:#}"));
+            assert_eq!(row.statement_kind, kind);
+            assert_eq!(row.user_id.as_deref(), Some(user_id), "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_dispatcher_takes_every_entry_the_system_signs() {
+        let keys = Keys::new();
+        for (input, user_id) in system_entries(&keys.system_log()).unwrap() {
+            let queued: ElectoralLogMessage = deserialize_str(&input.body.as_raw()).unwrap();
+            let kind = queued.statement_kind;
+            let row = keys
+                .dispatched(&input)
+                .unwrap_or_else(|err| panic!("{kind} refused: {err:#}"));
+            assert_eq!(row.statement_kind, kind);
+            if user_id.is_some() {
+                assert_eq!(row.user_id.as_deref(), user_id, "{kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_admin_key_has_one_announcement_whatever_entry_brings_it() -> Result<()> {
+        let keys = Keys::new();
+        let system_pk = StrandSignaturePk::from_sk(&keys.system)?.to_der_b64_string()?;
+        let admin_pk = StrandSignaturePk::from_sk(&keys.admin)?.to_der_b64_string()?;
+        let admin = keys.admin_log().admin_signer.unwrap();
+
+        // The dispatcher's own log builds it, and so does a direct write's.
+        let dispatched = keys
+            .system_log()
+            .admin_key_announcement(TENANT, &admin, &admin_pk)?;
+        let direct = keys
+            .admin_log()
+            .admin_key_announcement(TENANT, &admin, &admin_pk)?;
+        assert_eq!(dispatched.delivery_id, direct.delivery_id);
+        assert_eq!(dispatched.payload_hash, direct.payload_hash);
+        for announcement in [&dispatched, &direct] {
+            let [row] = announcement.messages.as_slice() else {
+                panic!("{} rows", announcement.messages.len());
+            };
+            assert_eq!(row.statement_kind, "AdminPublicKey");
+            assert_eq!(row.sender_pk, system_pk);
+            assert_eq!(row.user_id.as_deref(), Some("admin-id"));
+        }
+
+        let other_pk =
+            StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?.to_der_b64_string()?;
+        let other = keys
+            .system_log()
+            .admin_key_announcement(TENANT, &admin, &other_pk)?;
+        assert_ne!(other.delivery_id, dispatched.delivery_id);
+        Ok(())
+    }
+
+    #[test]
+    fn a_direct_write_announces_its_admin_first() -> Result<()> {
+        let keys = Keys::new();
+        let details = || "{}".to_string();
+        let entry = |log: &ElectoralLog| {
+            log.build_keycloak_event_message(
+                EVENT.to_string(),
+                "SECRET_ATTRIBUTE".to_string(),
+                details(),
+                None,
+                None,
+                None,
+            )
+        };
+        let kinds = |write: &DirectEntry| -> Vec<String> {
+            write
+                .deliveries
+                .iter()
+                .flat_map(|delivery| &delivery.messages)
+                .map(|row| row.statement_kind.clone())
+                .collect()
+        };
+
+        let log = keys.admin_log();
+        let by_admin = log.direct_entry(TENANT, entry(&log)?)?;
+        assert_eq!(kinds(&by_admin), ["AdminPublicKey", "KeycloakUserEvent"]);
+        assert_eq!(by_admin.board, "board");
+
+        let log = keys.system_log();
+        let by_system = log.direct_entry(TENANT, entry(&log)?)?;
+        assert_eq!(kinds(&by_system), ["KeycloakUserEvent"]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
     use super::*;
 
-    /// The row is committed, as the code under test commits a transaction of
-    /// its own, and removed as it is read.
-    #[tokio::test]
-    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
-    async fn a_refused_vote_entry_is_stored_in_the_outbox() -> Result<()> {
+    async fn outbox_client() -> Result<deadpool_postgres::Client> {
         let mut client = get_hasura_pool().await.get().await?;
         let transaction = client.transaction().await?;
         transaction
@@ -3267,6 +3535,52 @@ mod refused_vote_outbox_tests {
             )
             .await?;
         transaction.commit().await?;
+        Ok(client)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn an_entry_is_kept_only_if_its_change_is() -> Result<()> {
+        let mut client = outbox_client().await?;
+        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let event = || {
+            ElectoralLog::for_system_with_signing_key("board", &system_sk).tally_close_event(
+                &tenant.to_string(),
+                election_event.to_string(),
+                None,
+                None,
+                None,
+            )
+        };
+
+        let transaction = client.transaction().await?;
+        let _undone = store_event(&transaction, event()?).await?;
+        transaction.rollback().await?;
+        let transaction = client.transaction().await?;
+        let kept = store_event(&transaction, event()?).await?;
+        transaction.commit().await?;
+
+        let ids: Vec<Uuid> = client
+            .query(
+                "DELETE FROM sequent_backend.electoral_log_outbox
+                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id",
+                &[&tenant, &election_event],
+            )
+            .await?
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(ids, [kept.id]);
+        Ok(())
+    }
+
+    /// The row is committed, as the code under test commits a transaction of
+    /// its own, and removed as it is read.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_refused_vote_entry_is_stored_in_the_outbox() -> Result<()> {
+        let client = outbox_client().await?;
 
         let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
         let system_sk = StrandSignatureSk::r#gen()?;

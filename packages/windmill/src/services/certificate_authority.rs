@@ -209,8 +209,6 @@ pub async fn import_certificate_authority(
             &election_event_id.to_string(),
             user_id,
             preferred_username.clone(),
-            None,
-            None,
         )
         .await
         {
@@ -232,6 +230,7 @@ pub async fn import_certificate_authority(
     if let Some(log) = electoral_log {
         if let Err(e) = log
             .post_certificate_auth_event(
+                tenant_id,
                 election_event_id.to_string(),
                 CertificateAuthEventAction::Import,
                 inserted_subjects,
@@ -276,8 +275,6 @@ pub async fn delete_certificate_authority(
             &election_event_id.to_string(),
             user_id,
             preferred_username.clone(),
-            None,
-            None,
         )
         .await
         {
@@ -301,6 +298,7 @@ pub async fn delete_certificate_authority(
     if let Some(log) = electoral_log {
         if let Err(e) = log
             .post_certificate_auth_event(
+                tenant_id,
                 election_event_id.to_string(),
                 CertificateAuthEventAction::Delete,
                 deleted_subjects,

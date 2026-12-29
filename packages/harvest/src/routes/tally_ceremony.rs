@@ -28,6 +28,7 @@ use windmill::services::ceremonies::tally_resolution::{
 };
 use windmill::services::ceremonies::tally_validation::TallyValidationError;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::electoral_log_outbox::dispatch_log_events;
 use windmill::services::providers::transactions_provider::provide_hasura_transaction;
 use windmill::tasks::execute_tally_session::execute_tally_session;
 
@@ -151,7 +152,7 @@ async fn create_tally_ceremony_response(
             )
         })?;
 
-    let tally_session_id = tally_ceremony::create_tally_ceremony(
+    let (tally_session_id, log_entry) = tally_ceremony::create_tally_ceremony(
         &hasura_transaction,
         tenant_id,
         &user_id,
@@ -165,9 +166,10 @@ async fn create_tally_ceremony_response(
     .await
     .map_err(tally_service_error)?;
 
-    let _commit = hasura_transaction.commit().await.map_err(|err| {
+    hasura_transaction.commit().await.map_err(|err| {
         (Status::InternalServerError, format!("Commit failed: {err}"))
     })?;
+    dispatch_log_events([log_entry]);
     event!(
         Level::INFO,
         "Created Tally Ceremony, type={}, electionEventId={}, tallySessionId={}",
@@ -248,7 +250,7 @@ async fn update_tally_ceremony_response(
             ),
         )
     })?;
-    tally_ceremony::update_tally_ceremony(
+    let log_entry = tally_ceremony::update_tally_ceremony(
         &hasura_transaction,
         tenant_id,
         input.election_event_id.clone(),
@@ -263,6 +265,7 @@ async fn update_tally_ceremony_response(
     hasura_transaction.commit().await.map_err(|err| {
         (Status::InternalServerError, format!("Commit failed: {err}"))
     })?;
+    dispatch_log_events(log_entry);
 
     Ok(Json(CreateTallyCeremonyOutput {
         tally_session_id: input.tally_session_id.clone(),
@@ -442,7 +445,7 @@ pub async fn restore_private_key(
             )
         })?;
 
-    let outcome = tally_ceremony::set_private_key(
+    let (outcome, log_entry) = tally_ceremony::set_private_key(
         &hasura_transaction,
         &claims,
         &tenant_id,
@@ -464,6 +467,7 @@ pub async fn restore_private_key(
     hasura_transaction.commit().await.map_err(|err| {
         (Status::InternalServerError, format!("Commit failed: {err}"))
     })?;
+    dispatch_log_events(log_entry);
     Ok(Json(SetPrivateKeyOutput {
         is_valid: outcome != RestorePrivateKeyOutcome::Invalid,
         outcome,
@@ -534,22 +538,24 @@ async fn submit_tally_resolution_response(
             )
         })?;
 
-    let resolved_count = tally_resolution::submit_tally_resolution(
-        &hasura_transaction,
-        &tenant_id,
-        &input.election_event_id,
-        &input.tally_session_id,
-        &input.resolutions,
-        &user_id,
-        claims.preferred_username.clone(),
-        &permitted_resolution_submissions(&claims),
-    )
-    .await
-    .map_err(tally_resolution_error)?;
+    let (resolved_count, log_entries) =
+        tally_resolution::submit_tally_resolution(
+            &hasura_transaction,
+            &tenant_id,
+            &input.election_event_id,
+            &input.tally_session_id,
+            &input.resolutions,
+            &user_id,
+            claims.preferred_username.clone(),
+            &permitted_resolution_submissions(&claims),
+        )
+        .await
+        .map_err(tally_resolution_error)?;
 
     hasura_transaction.commit().await.map_err(|err| {
         (Status::InternalServerError, format!("Commit failed: {err}"))
     })?;
+    dispatch_log_events(log_entries);
 
     event!(
         Level::INFO,

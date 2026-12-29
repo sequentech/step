@@ -212,6 +212,7 @@ impl LogEventStore for SyntheticBoards {
                 match message {
                     Ok(message) => LogEventPreparation::Ready {
                         board: self.0.clone(),
+                        key_announcement: None,
                         messages: vec![message],
                     },
                     Err(err) => LogEventPreparation::Rejected(err),
@@ -258,6 +259,7 @@ impl LogEventStore for PartlyUnavailableBoards {
                 };
                 LogEventPreparation::Ready {
                     board,
+                    key_announcement: None,
                     messages: vec![message],
                 }
             })
@@ -339,6 +341,7 @@ fn input_for(message: &ElectoralLogMessage) -> LogEventInput {
         username: None,
         tenant_id: "00000000-0000-4000-8000-000000000002".to_string(),
         body: LogEventBody::Plain(serde_json::to_string(message).expect("serializable")),
+        admin_signer: None,
     }
 }
 

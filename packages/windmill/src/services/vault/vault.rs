@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::secret::{get_secret_by_id, get_secret_by_key, insert_secret, Secret};
-use crate::services::electoral_log::ElectoralLog;
 use crate::services::vault::{
     aws_secret_manager::AwsSecretManager, env_var_master_secret::EnvVarMasterSecret,
     hashicorp_vault::HashiCorpVault,
@@ -187,52 +186,50 @@ pub async fn read_secret_by_id(
     Ok(Some((secret, value)))
 }
 
-#[instrument(err)]
+/// The key an admin signs their electoral log entries with, generated and
+/// saved the first time it is needed. A new key exists once the caller's
+/// transaction commits, so an entry signed with it is stored in the same
+/// transaction or written after it: the electoral log dispatcher refuses the
+/// entries of an admin who has no key.
+#[instrument(skip(hasura_transaction), err)]
 pub async fn get_admin_user_signing_key(
     hasura_transaction: &Transaction<'_>,
-    elog_database: &str,
     tenant_id: &str,
     user_id: &str,
-    username: Option<String>,
-    elections_ids: Option<String>,
-    user_area_id: Option<String>,
 ) -> Result<StrandSignatureSk> {
-    let lookup_key = admin_vault_lookup_key(&tenant_id, &user_id);
-    let sk_der_b64 = read_secret(hasura_transaction, tenant_id, None, &lookup_key).await?;
+    let lookup_key = admin_vault_lookup_key(tenant_id, user_id);
+    if let Some(sk_der_b64) = read_secret(hasura_transaction, tenant_id, None, &lookup_key).await? {
+        return Ok(StrandSignatureSk::from_der_b64_string(&sk_der_b64)?);
+    }
 
-    let sk = if let Some(sk_der_b64) = sk_der_b64 {
-        StrandSignatureSk::from_der_b64_string(&sk_der_b64)?
-    } else {
-        info!(
-            "Vault: generating private signing key for admin user {}",
-            lookup_key.clone()
-        );
-        let sk = StrandSignatureSk::gen()?;
-        let sk_string = sk.to_der_b64_string()?;
-        let pk = StrandSignaturePk::from_sk(&sk)?;
-        let pk = pk.to_der_b64_string()?;
-
-        // We save the secret right before notifying the public key
-        // to minimize the chances that the second call fails while
-        // while the first one succeeds. If this happens the
-        // secret will exist but the pk notification will not.
-        save_secret(hasura_transaction, tenant_id, None, &lookup_key, &sk_string).await?;
-        ElectoralLog::post_admin_pk(
-            hasura_transaction,
-            elog_database,
-            tenant_id,
-            user_id,
-            username,
-            &pk,
-            elections_ids,
-            user_area_id,
-        )
-        .await?;
-
-        sk
-    };
-
+    info!("Vault: generating private signing key for admin user {lookup_key}");
+    let sk = StrandSignatureSk::r#gen()?;
+    save_secret(
+        hasura_transaction,
+        tenant_id,
+        None,
+        &lookup_key,
+        &sk.to_der_b64_string()?,
+    )
+    .await?;
     Ok(sk)
+}
+
+/// The public key of an admin's signing key, or `None` if they have no key.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_admin_user_public_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    user_id: &str,
+) -> Result<Option<StrandSignaturePk>> {
+    let lookup_key = admin_vault_lookup_key(tenant_id, user_id);
+    read_secret(hasura_transaction, tenant_id, None, &lookup_key)
+        .await?
+        .map(|sk_der_b64| {
+            let sk = StrandSignatureSk::from_der_b64_string(&sk_der_b64)?;
+            Ok(StrandSignaturePk::from_sk(&sk)?)
+        })
+        .transpose()
 }
 
 fn voter_vault_lookup_key(tenant_id: &str, event_id: &str, user_id: &str) -> String {

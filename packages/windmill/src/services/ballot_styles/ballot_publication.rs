@@ -13,6 +13,7 @@ use crate::services::celery_app::get_celery_app;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::{get_election_event_status, get_election_status};
 use crate::services::electoral_log::*;
+use crate::services::electoral_log_outbox::{store_event, PendingLogEvent};
 use crate::services::tasks_execution::{
     post as post_task_execution, update_fail as update_task_execution_fail,
 };
@@ -316,6 +317,9 @@ pub async fn add_ballot_publication(
     Ok((ballot_publication.id.clone(), task_execution))
 }
 
+/// Publishes a ballot publication and stores its electoral-log entry, which
+/// the caller dispatches once `hasura_transaction` commits. There is none when
+/// it was already published.
 #[instrument(err)]
 pub async fn update_publish_ballot(
     hasura_transaction: &Transaction<'_>,
@@ -324,7 +328,7 @@ pub async fn update_publish_ballot(
     tenant_id: String,
     election_event_id: String,
     ballot_publication_id: String,
-) -> Result<()> {
+) -> Result<Option<PendingLogEvent>> {
     lock_publication_event(hasura_transaction, &tenant_id, &election_event_id).await?;
 
     let ballot_publication = get_ballot_publication_by_id(
@@ -349,7 +353,7 @@ pub async fn update_publish_ballot(
     super::publication_files::require_publication_files(&ballot_publication)?;
 
     if ballot_publication.published_at.is_some() {
-        return Ok(());
+        return Ok(None);
     }
 
     validate_published_acclamation_status(
@@ -416,7 +420,6 @@ pub async fn update_publish_ballot(
     let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
 
-    // let electoral_log = ElectoralLog::new(board_name.as_str()).await?;
     let electoral_log = ElectoralLog::for_admin_user(
         hasura_transaction,
         &board_name,
@@ -424,21 +427,19 @@ pub async fn update_publish_ballot(
         &election_event.id,
         &user_id,
         Some(username.clone()),
-        Some(election_ids.clone()),
-        None,
     )
     .await?;
-    electoral_log
-        .post_election_published(
+    let event = electoral_log
+        .election_published_event(
+            &tenant_id,
             election_event_id.clone(),
             Some(election_ids.clone()),
             ballot_publication_id.clone(),
             Some(user_id),
             Some(username),
         )
-        .await
-        .map_err(|e| anyhow!("error posting to the electoral log: {e}"))?;
-    Ok(())
+        .with_context(|| "Error building the electoral log entry")?;
+    Ok(Some(store_event(hasura_transaction, event).await?))
 }
 
 #[instrument(skip(hasura_transaction), err)]

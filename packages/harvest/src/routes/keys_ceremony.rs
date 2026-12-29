@@ -23,6 +23,7 @@ use windmill::services::ceremonies::keys_ceremony::{
     self, validate_permission_labels, PrivateKeyDownloadUnavailable,
 };
 use windmill::services::database::get_hasura_pool;
+use windmill::services::electoral_log_outbox::dispatch_log_events;
 
 ////////////////////////////////////////////////////////////////////////////////
 /// Endpoint: /check-private-key
@@ -289,7 +290,7 @@ pub async fn create_keys_ceremony(
         }));
     }
 
-    let keys_ceremony_id = keys_ceremony::create_keys_ceremony(
+    let (keys_ceremony_id, log_entry) = keys_ceremony::create_keys_ceremony(
         &hasura_transaction,
         tenant_id,
         &user_id,
@@ -309,6 +310,7 @@ pub async fn create_keys_ceremony(
         .await
         .with_context(|| "error comitting transaction")
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    dispatch_log_events([log_entry]);
 
     event!(
         Level::INFO,
