@@ -15,7 +15,8 @@ use crate::services::datafix::utils::{
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
-    post_voter_password_change, voter_ballots_discard_event, ElectoralLogAdminContext,
+    post_voter_password_change, record_log_events, voter_ballots_discard_event, voter_edit_event,
+    with_entry_error, ElectoralLogAdminContext, VoterChangeSource, VoterChanges, VoterEdit,
     VoterPasswordChangeSource,
 };
 use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
@@ -240,6 +241,38 @@ async fn voter_cast_vote_state(
     let mut client: DbClient = get_hasura_pool().await.get().await?;
     let transaction = client.transaction().await?;
     get_voter_cast_vote_state(&transaction, &tenant_id, &election_event_id, voter_id).await
+}
+
+/// The fields the edit writes, as a voter-edit entry compares them.
+fn voter_edit(body: &EditUserTaskBody) -> VoterEdit<'_> {
+    VoterEdit {
+        enabled: body.enabled,
+        attributes: Some(&body.attributes),
+        email: body.email.as_deref(),
+        first_name: body.first_name.as_deref(),
+        last_name: body.last_name.as_deref(),
+        username: body.username.as_deref(),
+    }
+}
+
+/// Records the edit in the electoral log, naming the admin who requested it.
+#[instrument(skip_all, err)]
+async fn record_voter_edit(
+    body: &EditUserTaskBody,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    changes: &VoterChanges,
+) -> anyhow::Result<()> {
+    let event = voter_edit_event(
+        &body.tenant_id,
+        &body.election_event_id,
+        &body.user_id,
+        voter_username,
+        admin,
+        VoterChangeSource::AdminPortal,
+        changes,
+    )?;
+    record_log_events(&body.tenant_id, &body.election_event_id, vec![event]).await
 }
 
 /// Applies the requested Keycloak fields.
@@ -508,11 +541,32 @@ async fn run_datafix_voter_edit(
         None
     };
     let discard_initiator = release_initiator(body, &plan)?;
+    let changes = VoterChanges::from_edit(&current_user, &voter_edit(body));
+    let edit_initiator = if changes.is_empty() {
+        None
+    } else {
+        Some(
+            body.initiator
+                .as_ref()
+                .ok_or("Missing initiating admin for the voter-edit audit")?,
+        )
+    };
 
     edit_keycloak_voter(ctx, client).await?;
 
-    if let Some(admin) = password_change_initiator {
-        post_voter_password_change(
+    // The edit is in Keycloak whatever happens next, so no failed entry, of
+    // the voter edit or of the password change, stops the release the edit
+    // owes: the failed entries are reported once it has run.
+    let edit_entry_error = match edit_initiator {
+        Some(admin) => record_voter_edit(body, current_user.username.as_deref(), admin, &changes)
+            .await
+            .err()
+            .map(|err| format!("Voter edited, but its electoral-log entry failed: {err:#}")),
+        None => None,
+    };
+
+    let password_entry_error = match password_change_initiator {
+        Some(admin) => post_voter_password_change(
             &body.tenant_id,
             &body.election_event_id,
             &body.user_id,
@@ -521,11 +575,41 @@ async fn run_datafix_voter_edit(
             VoterPasswordChangeSource::AdminPortal,
         )
         .await
-        .map_err(|err| {
-            format!("Voter password changed, but its electoral-log entry failed: {err:#}")
-        })?;
-    }
+        .err()
+        .map(|err| format!("Voter password changed, but its electoral-log entry failed: {err:#}")),
+        None => None,
+    };
+    let entry_errors = joined_entry_errors(edit_entry_error, password_entry_error);
 
+    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
+        .await
+        .map_err(|err| with_entry_error(err, entry_errors.as_deref()))?;
+    entry_errors.map_or(Ok(()), Err)
+}
+
+/// The failed entries of a voter edit as one error, the voter-edit entry's
+/// first. `None` when every entry was stored.
+fn joined_entry_errors(
+    edit_entry_error: Option<String>,
+    password_entry_error: Option<String>,
+) -> Option<String> {
+    match (edit_entry_error, password_entry_error) {
+        (Some(edit), Some(password)) => Some(with_entry_error(edit, Some(&password))),
+        (edit, password) => edit.or(password),
+    }
+}
+
+/// The release a Datafix voter edit owes once Keycloak is edited: on a
+/// disable, it discards the voter's ballots, resets the voted channel and
+/// sends `SetNotVoted` when required.
+async fn release_edited_voter(
+    ctx: &DatafixEditCtx<'_>,
+    election_event: ElectionEvent,
+    plan: &VoterReleasePlan,
+    discard_initiator: Option<&ElectoralLogAdminContext>,
+    current_user: &User,
+) -> std::result::Result<(), String> {
+    let body = ctx.body;
     let Some(admin) = discard_initiator else {
         return Ok(());
     };
@@ -610,6 +694,24 @@ async fn apply_datafix_voter_edit(body: &EditUserTaskBody) -> std::result::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_entries_are_joined_with_the_voter_edit_entry_first() {
+        let some = |error: &str| Some(error.to_string());
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), some("password failed")).as_deref(),
+            Some("edit failed; password failed")
+        );
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), None).as_deref(),
+            Some("edit failed")
+        );
+        assert_eq!(
+            joined_entry_errors(None, some("password failed")).as_deref(),
+            Some("password failed")
+        );
+        assert_eq!(joined_entry_errors(None, None), None);
+    }
 
     #[test]
     fn disable_requires_an_enabled_to_disabled_transition() {
