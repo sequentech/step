@@ -147,6 +147,7 @@ export interface IResultsWebsitePolicy {
     access: EResultsWebsiteAccess
     visibility_scope: EResultsWebsiteVisibilityScope
     layout?: EResultsWebsiteLayout
+    contest_type_annotation?: string
 }
 
 export const defaultResultsWebsitePolicy = (): IResultsWebsitePolicy => ({
@@ -163,7 +164,13 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
         const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value
         if (!isRecord(parsed)) return undefined
 
-        const {status, access, visibility_scope: visibilityScope, layout} = parsed
+        const {
+            status,
+            access,
+            visibility_scope: visibilityScope,
+            layout,
+            contest_type_annotation: contestTypeAnnotation,
+        } = parsed
         if (status !== EResultsWebsiteStatus.ENABLED && status !== EResultsWebsiteStatus.DISABLED) {
             return undefined
         }
@@ -185,6 +192,9 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             access,
             visibility_scope: visibilityScope,
             ...(layout === EResultsWebsiteLayout.BY_AREA && {layout}),
+            ...(typeof contestTypeAnnotation === "string" && {
+                contest_type_annotation: contestTypeAnnotation,
+            }),
         }
     } catch {
         return undefined

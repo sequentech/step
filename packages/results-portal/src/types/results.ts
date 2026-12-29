@@ -58,8 +58,9 @@ export interface ResultsManifestCustomCss {
 export interface ResultsAreaLookup {
     public_path: string
     first_level: number
-    roots: Array<{id: string; label: string}>
+    roots: Array<{id: string; label: string; contest_types?: string[]}>
     areas_per_results_file: number
+    contest_types?: string[]
     dataset: Partial<ResultsSqliteDataset>
 }
 

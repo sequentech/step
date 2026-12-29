@@ -60,6 +60,8 @@ const galegoTranslation: TranslationType = {
             fallbackElectionName: "Elección",
             fallbackContestName: "Pregunta {{contestId}}",
             areaLookup: {
+                contestTypes: "Tipos de votación",
+                allContestTypes: "Todas as votacións",
                 title: "Atope a súa área",
                 area: "Área",
                 areaInside: "Área de {{area}}",

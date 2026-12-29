@@ -62,6 +62,11 @@ describe("parseResultsWebsitePolicy", () => {
         expect(parse("by_area")).toEqual({...policy, layout: EResultsWebsiteLayout.BY_AREA})
     })
 
+    it("keeps the annotation with the type of the contests", () => {
+        const withTypes = {...policy, contest_type_annotation: "office"}
+        expect(parseResultsWebsitePolicy(JSON.stringify(withTypes))).toEqual(withTypes)
+    })
+
     it.each([undefined, null, "by_contest", "unknown"])("has the default layout for %p", (code) => {
         expect(parse(code)).toEqual(policy)
     })

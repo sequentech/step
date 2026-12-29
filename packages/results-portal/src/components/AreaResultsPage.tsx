@@ -27,7 +27,9 @@ import {StateMessage} from "./StateMessage"
 
 const ROOT_PARAM = "root"
 const AREA_PARAM = "area"
+const CONTEST_TYPE_PARAM = "type"
 const ALL_ELECTIONS = ""
+const ALL_CONTEST_TYPES = ""
 
 enum ResultsScope {
     AREA = "area",
@@ -37,7 +39,7 @@ enum ResultsScope {
 interface ChoicesProps {
     className: string
     label: string
-    options: AreaOption[]
+    options: Array<AreaOption & {isDisabled?: boolean}>
     chosenId: string
     onChoose: (id: string) => void
 }
@@ -64,8 +66,9 @@ const Choices: React.FC<ChoicesProps> = ({className, label, options, chosenId, o
                 className={`seq-results-choice ${option.id === chosenId ? "seq-results-choice--chosen" : ""}`}
                 variant={option.id === chosenId ? "contained" : "secondary"}
                 aria-pressed={option.id === chosenId}
+                disabled={option.isDisabled}
                 onClick={() => onChoose(option.id)}
-                sx={{flexShrink: 0, borderRadius: 1}}
+                sx={{"flexShrink": 0, "borderRadius": 1, "&.Mui-disabled": {opacity: 0.5}}}
             >
                 {option.label}
             </Button>
@@ -104,6 +107,11 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
 
     const fileUrl = (name: string) =>
         publicBucketUrl(globalSettings.PUBLIC_BUCKET_URL, `${lookup.public_path}/${name}.json`)
+    const contestTypes = lookup.contest_types ?? []
+    const contestType =
+        contestTypes.find((type) => type === params.get(CONTEST_TYPE_PARAM)) ?? ALL_CONTEST_TYPES
+    const hasContestType = (option: ResultsAreaLookup["roots"][number], type: string) =>
+        type === ALL_CONTEST_TYPES || !!option.contest_types?.includes(type)
     const root = lookup.roots.find(({id}) => id === params.get(ROOT_PARAM))
     const listName = root ? `-${root.id}` : ""
     const list = useJson<AreaRow[]>(
@@ -153,6 +161,16 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
             {replace: true, preventScrollReset: true}
         )
     }
+    const chooseContestType = (nextType: string) =>
+        setParams(
+            (current) => {
+                const next = new URLSearchParams(current)
+                next.delete(CONTEST_TYPE_PARAM)
+                if (nextType) next.set(CONTEST_TYPE_PARAM, nextType)
+                return next
+            },
+            {replace: true, preventScrollReset: true}
+        )
     const findArea = (areaId: string) => {
         isAreaFound.current = true
         chooseArea(areaId)
@@ -166,9 +184,15 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
         () => orderResultElectionIds(manifest, dataset, locale),
         [dataset, locale, manifest]
     )
-    const shownResults = area
-        ? shown.results_area_contest.filter((row) => row.area_id === area.id)
-        : dataset.results_contest
+    const shownResults = (
+        area
+            ? shown.results_area_contest.filter((row) => row.area_id === area.id)
+            : dataset.results_contest
+    ).filter(
+        (row) =>
+            contestType === ALL_CONTEST_TYPES ||
+            shown.contest.find(({id}) => id === row.contest_id)?.type === contestType
+    )
     const shownManifest: ResultsManifest = {
         ...manifest,
         contests: shownResults.map((row) => ({
@@ -229,6 +253,27 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                             onChoose={chooseElection}
                         />
                     )}
+                    {contestTypes.length > 1 && (
+                        <Choices
+                            className="seq-results-choices--contest-types"
+                            label={t("resultsPortal.areaLookup.contestTypes")}
+                            options={[
+                                {
+                                    id: ALL_CONTEST_TYPES,
+                                    label: t("resultsPortal.areaLookup.allContestTypes"),
+                                },
+                                ...contestTypes.map((type) => ({
+                                    id: type,
+                                    label: t(`resultsPortal.areaLookup.contestType.${type}`, {
+                                        defaultValue: type,
+                                    }),
+                                    isDisabled: root && !hasContestType(root, type),
+                                })),
+                            ]}
+                            chosenId={contestType}
+                            onChoose={chooseContestType}
+                        />
+                    )}
                     <Box
                         className="seq-results-page__columns"
                         sx={{
@@ -241,7 +286,9 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                     >
                         <AreaPicker
                             firstLevel={lookup.first_level}
-                            roots={lookup.roots}
+                            roots={lookup.roots.filter(
+                                (option) => option === root || hasContestType(option, contestType)
+                            )}
                             chosenRootId={root?.id}
                             areas={areas}
                             chosenArea={area}

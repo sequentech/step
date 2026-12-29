@@ -61,6 +61,8 @@ const englishTranslation = {
             fallbackElectionName: "Election",
             fallbackContestName: "Contest {{contestId}}",
             areaLookup: {
+                contestTypes: "Types of contests",
+                allContestTypes: "All contests",
                 title: "Find your area",
                 area: "Area",
                 areaInside: "Area in {{area}}",

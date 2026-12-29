@@ -47,6 +47,23 @@ With the `by_area` layout:
 
 The lists of areas are labelled `Area`. Name them after what they contain, such as regions and districts, with the Results Portal [text overrides](./02-reference/02-election-event/04-election_management_election-event_localization.md) `resultsPortal.areaLookup.level1` for the areas that no other contains, `resultsPortal.areaLookup.level2` for those directly inside them, and so on. The other texts of the page can be changed in the same way.
 
+### Filter by type of contest
+
+With the `by_area` layout, visitors can also filter the results by type of contest, such as governors or mayors:
+
+1. Give each contest an annotation with its type, for example `"office": "mayor"`.
+2. Set `contest_type_annotation` in the policy to the key of that annotation:
+
+   ```json
+   "results_website": "{\"status\":\"enabled\",\"access\":\"public\",\"visibility_scope\":\"full_event\",\"layout\":\"by_area\",\"contest_type_annotation\":\"office\"}"
+   ```
+
+3. Name each type with the text override `resultsPortal.areaLookup.contestType.` followed by the type, such as `resultsPortal.areaLookup.contestType.mayor`. A type without one is shown as it is in the annotation.
+
+The page then has a button for each type, in the order of the contests, when there are at least two. Choosing one leaves out the contests of other types, and the areas to choose from first that don't have any of that type. Contests without the annotation are only shown under `All contests`.
+
+The type of a contest is the one it had when the tally ran. The other annotations are not published.
+
 ## Publishing and routes
 
 After a tally completes, select the contests and publish from the tally screen. Event publications are available at `/:electionEventId`; election-specific publications are available at `/:electionEventId/elections/:electionId`. An election route may use an event publication only when that publication explicitly contains the requested election.

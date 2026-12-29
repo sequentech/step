@@ -60,6 +60,8 @@ const basqueTranslation: TranslationType = {
             fallbackElectionName: "Hauteskundea",
             fallbackContestName: "{{contestId}} galdera",
             areaLookup: {
+                contestTypes: "Bozketa motak",
+                allContestTypes: "Bozketa guztiak",
                 title: "Aurkitu zure eremua",
                 area: "Eremua",
                 areaInside: "Eremua ({{area}})",

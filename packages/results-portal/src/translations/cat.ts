@@ -60,6 +60,8 @@ const catalanTranslation: TranslationType = {
             fallbackElectionName: "Elecció",
             fallbackContestName: "Pregunta {{contestId}}",
             areaLookup: {
+                contestTypes: "Tipus de votació",
+                allContestTypes: "Totes les votacions",
                 title: "Trobi la seva àrea",
                 area: "Àrea",
                 areaInside: "Àrea de {{area}}",

@@ -60,6 +60,8 @@ const frenchTranslation: TranslationType = {
             fallbackElectionName: "Élection",
             fallbackContestName: "Scrutin {{contestId}}",
             areaLookup: {
+                contestTypes: "Types de scrutin",
+                allContestTypes: "Tous les scrutins",
                 title: "Trouvez votre secteur",
                 area: "Secteur",
                 areaInside: "Secteur de {{area}}",

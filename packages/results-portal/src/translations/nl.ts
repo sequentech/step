@@ -60,6 +60,8 @@ const dutchTranslation: TranslationType = {
             fallbackElectionName: "Verkiezing",
             fallbackContestName: "Stemming {{contestId}}",
             areaLookup: {
+                contestTypes: "Soorten stemmingen",
+                allContestTypes: "Alle stemmingen",
                 title: "Vind uw gebied",
                 area: "Gebied",
                 areaInside: "Gebied in {{area}}",

@@ -60,6 +60,8 @@ const tagalogTranslation: TranslationType = {
             fallbackElectionName: "Halalan",
             fallbackContestName: "Paligsahan {{contestId}}",
             areaLookup: {
+                contestTypes: "Mga uri ng paligsahan",
+                allContestTypes: "Lahat ng paligsahan",
                 title: "Hanapin ang iyong lugar",
                 area: "Lugar",
                 areaInside: "Lugar sa {{area}}",

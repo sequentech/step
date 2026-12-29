@@ -74,7 +74,7 @@ const CONTEST_TABLES: &[(&str, &str, &[&str])] = &[
     (
         "contest",
         "id",
-        &["id", "election_id", "presentation", "is_acclaimed"],
+        &["id", "election_id", "type", "presentation", "is_acclaimed"],
     ),
     (
         "candidate",
@@ -166,6 +166,26 @@ pub fn add_areas(database: &Path, areas: &[EventArea]) -> Result<()> {
     Ok(())
 }
 
+/// Gives the contests in `database` their type: the value that `annotation` has in
+/// `tally`, the whole results. The other annotations aren't published.
+pub fn add_contest_types(database: &Path, tally: &Path, annotation: &str) -> Result<()> {
+    let conn = Connection::open(database)?;
+    conn.execute("ATTACH DATABASE ?1 AS tally", [tally.to_string_lossy()])?;
+    if existing_columns(&conn, "tally.contest", &["annotations"])?.is_empty() {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE main.contest ADD COLUMN type")?;
+    conn.execute(
+        "UPDATE main.contest SET type = (
+            SELECT CAST(annotation.value AS TEXT)
+            FROM tally.contest AS tallied, json_each(tallied.annotations) AS annotation
+            WHERE tallied.id = main.contest.id AND annotation.key = ?1
+        )",
+        [annotation],
+    )?;
+    Ok(())
+}
+
 /// Splits the results in `database`, which must only have what may be published,
 /// and passes the name and the gzipped JSON of each file to `store`.
 pub fn build_area_lookup(
@@ -188,32 +208,46 @@ pub fn build_area_lookup(
         }
     }
     let contest_tables = read_contest_tables(&conn)?;
+    let contest_types = contest_types(&conn)?;
+    let types_of = |contest_ids: &BTreeSet<String>| {
+        contest_types
+            .iter()
+            .filter(|(_, with_type)| !with_type.is_disjoint(contest_ids))
+            .map(|(contest_type, _)| contest_type.clone())
+            .collect::<Vec<_>>()
+    };
     let area_queries = area_queries(&conn)?;
     let areas = read_areas(&conn)?;
     let (first_level, lists) = area_lists(&areas);
     let mut roots = Vec::new();
+    let mut contests = BTreeSet::new();
 
     for list in &lists {
-        let mut list_name = String::new();
-        if lists.len() > 1 {
-            let root = &areas[list[0]];
-            list_name = format!("-{}", root.id);
-            roots.push(ResultsManifestAreaRoot {
-                id: root.id.clone(),
-                label: root.label.clone(),
-            });
-        }
+        let root = (lists.len() > 1).then(|| &areas[list[0]]);
+        let list_name = root.map_or_else(String::new, |root| format!("-{}", root.id));
+        let mut listed_contests = BTreeSet::new();
         store(
             format!("areas{list_name}.json"),
             gzip_json(&listed_areas(&areas, list))?,
         )?;
         for (number, group) in list.chunks(AREAS_PER_RESULTS_FILE).enumerate() {
             let group = group.iter().map(|position| areas[*position].id.as_str());
+            let (contest_ids, results) =
+                area_results(&conn, &area_queries, group, &contest_tables)?;
             store(
                 format!("results{list_name}-{number}.json"),
-                gzip_json(&area_results(&conn, &area_queries, group, &contest_tables)?)?,
+                gzip_json(&results)?,
             )?;
+            listed_contests.extend(contest_ids);
         }
+        if let Some(root) = root {
+            roots.push(ResultsManifestAreaRoot {
+                id: root.id.clone(),
+                label: root.label.clone(),
+                contest_types: types_of(&listed_contests),
+            });
+        }
+        contests.extend(listed_contests);
     }
 
     Ok(ResultsManifestAreaLookup {
@@ -221,6 +255,7 @@ pub fn build_area_lookup(
         first_level,
         roots,
         areas_per_results_file: AREAS_PER_RESULTS_FILE,
+        contest_types: types_of(&contests),
         dataset: Value::Object(event_results(&conn, &contest_tables)?),
     })
 }
@@ -413,6 +448,27 @@ fn read_contest_tables(conn: &Connection) -> Result<ContestTables> {
         .collect()
 }
 
+/// The types of the contests, in the order of the contests, with the ids of the
+/// contests of each type.
+fn contest_types(conn: &Connection) -> Result<Vec<(String, BTreeSet<String>)>> {
+    if existing_columns(conn, "contest", &["type"])?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(
+        "SELECT type, json_group_array(id) FROM contest
+        WHERE type IS NOT NULL
+        GROUP BY type
+        ORDER BY MIN(presentation ->> '$.sort_order'), type",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut types = Vec::new();
+    while let Some(row) = rows.next()? {
+        let contest_ids = row.get::<_, String>(1)?;
+        types.push((row.get(0)?, serde_json::from_str(&contest_ids)?));
+    }
+    Ok(types)
+}
+
 /// The contests, their candidates and their results in all their areas.
 fn whole_contests(tables: &ContestTables, contest_ids: &BTreeSet<String>) -> Row {
     tables
@@ -460,13 +516,14 @@ fn area_queries(conn: &Connection) -> Result<Vec<(&'static str, String)>> {
         .collect()
 }
 
-/// The results in each of the areas, with the contests they are about.
+/// The results in each of the areas, with the contests they are about, and the
+/// ids of those contests.
 fn area_results<'a>(
     conn: &Connection,
     queries: &[(&str, String)],
     area_ids: impl Iterator<Item = &'a str> + Clone,
     contest_tables: &ContestTables,
-) -> Result<Row> {
+) -> Result<(BTreeSet<String>, Row)> {
     let mut results = Row::new();
     let mut contest_ids = BTreeSet::new();
     for (table, query) in queries {
@@ -481,7 +538,7 @@ fn area_results<'a>(
         results.insert(table.to_string(), json!(rows));
     }
     results.extend(whole_contests(contest_tables, &contest_ids));
-    Ok(results)
+    Ok((contest_ids, results))
 }
 
 /// What is shown before an area is chosen: the totals of each election and the
@@ -838,6 +895,75 @@ mod tests {
         assert_eq!(results["results_contest"][0]["total_ballots"], 64);
         assert_eq!(results["results_area_contest"][0]["total_ballots"], 64);
         assert_eq!(results["results_area_contest"][1]["total_ballots"], 62);
+        Ok(())
+    }
+
+    fn add_types(database: &NamedTempFile, tallied_contests: &str) -> Result<()> {
+        let tally = NamedTempFile::new()?;
+        Connection::open(tally.path())?.execute_batch(tallied_contests)?;
+        add_contest_types(database.path(), tally.path(), "office")
+    }
+
+    #[test]
+    fn contests_have_the_type_in_their_annotation_and_each_first_area_the_ones_inside_it(
+    ) -> Result<()> {
+        let database = database(&format!(
+            r#"UPDATE contest SET presentation = '{{"sort_order": 5}}' WHERE id = 'contest-1';
+            INSERT INTO contest VALUES ('contest-3', 'election', NULL);
+            INSERT INTO area VALUES
+                ('region-a', 'A', NULL, NULL), ('region-b', 'B', NULL, NULL);{MANY_AREAS}
+            INSERT INTO results_area_contest VALUES
+                ('election', 'contest-1', 'area-0', 5, 4, NULL);"#
+        ))?;
+        add_types(
+            &database,
+            r#"CREATE TABLE contest (id TEXT, annotations TEXT);
+            INSERT INTO contest VALUES
+                ('contest-1', '{"office": 1, "internal": "note"}'),
+                ('contest-2', '{"office": "mayor"}'), ('contest-3', '{"office": "judge"}');"#,
+        )?;
+
+        let (lookup, files) = build(&database)?;
+
+        // In the order of the contests. No area has results of contest 3.
+        assert_eq!(lookup.contest_types, ["mayor", "1"]);
+        let roots = lookup
+            .roots
+            .iter()
+            .map(|root| (&*root.id, root.contest_types.join(", ")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roots,
+            [
+                ("region-a", "mayor".to_string()),
+                ("region-b", "mayor, 1".to_string())
+            ]
+        );
+        let results = &files["results-region-b-0.json"];
+        assert_eq!(ids(&results["contest"], "type"), ["1", "mayor"]);
+        assert!(!results.to_string().contains("internal"));
+        Ok(())
+    }
+
+    #[test]
+    fn contests_without_that_annotation_have_no_type() -> Result<()> {
+        for tallied_contests in [
+            r#"CREATE TABLE contest (id TEXT, annotations TEXT);
+            INSERT INTO contest VALUES ('contest-1', NULL), ('contest-2', '{"other": "mayor"}');"#,
+            "CREATE TABLE contest (id TEXT);",
+        ] {
+            let database = database(
+                "INSERT INTO area VALUES ('north', 'North', NULL, NULL);
+                INSERT INTO results_area_contest VALUES
+                    ('election', 'contest-1', 'north', 50, 40, NULL);",
+            )?;
+            add_types(&database, tallied_contests)?;
+
+            let (lookup, files) = build(&database)?;
+
+            assert_eq!(serde_json::to_value(lookup)?.get("contest_types"), None);
+            assert_eq!(files["results-0.json"]["contest"][0].get("type"), None);
+        }
         Ok(())
     }
 

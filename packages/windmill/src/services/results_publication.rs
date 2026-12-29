@@ -26,7 +26,8 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_presentation::change_presentation;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::results_publication_areas::{
-    add_areas, build_area_lookup, gzip_json, missing_containers, supports_area_lookup,
+    add_areas, add_contest_types, build_area_lookup, gzip_json, missing_containers,
+    supports_area_lookup,
 };
 use crate::services::tasks_execution::post;
 use crate::types::results_publication::{
@@ -182,13 +183,12 @@ pub fn results_website_policy(
         .context("Invalid results website policy")
 }
 
-/// The layout an event asks for in its stored presentation. The default one is
-/// used when there is none, or when this version can't read it.
-fn results_website_layout(presentation: Option<&Value>) -> ResultsWebsiteLayout {
+/// The results website policy in an event's stored presentation. The default one
+/// is used when there is none, or when this version can't read it.
+fn stored_results_website_policy(presentation: Option<&Value>) -> ResultsWebsitePolicy {
     presentation
         .and_then(|value| ElectionEventPresentation::deserialize(value).ok())
         .and_then(|presentation| results_website_policy(&presentation).ok().flatten())
-        .map(|policy| policy.layout)
         .unwrap_or_default()
 }
 
@@ -248,12 +248,12 @@ pub async fn configure_results_website_policy(
     let election_event = get_election_event_by_id(tx, tenant_id, &input.election_event_id)
         .await
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
-    let layout = results_website_layout(election_event.presentation.as_ref());
+    let current_policy = stored_results_website_policy(election_event.presentation.as_ref());
     let presentation = change_presentation(
         election_event.presentation.unwrap_or_default(),
         ElectionEventPresentation {
             results_website: Some(
-                serde_json::to_string(&input.policy(layout))
+                serde_json::to_string(&input.policy(current_policy))
                     .context("Failed to serialize results website policy")?,
             ),
             ..Default::default()
@@ -1384,14 +1384,14 @@ async fn publish_public_artifacts(
     contests: Vec<ResultsManifestContest>,
     custom_css: ResultsManifestCustomCss,
     language_config: &ManifestLanguageConfig,
-    layout: ResultsWebsiteLayout,
+    policy: &ResultsWebsitePolicy,
 ) -> Result<(Value, ResultsPublicationManifest)> {
     let base = publication_base_path(publication);
     let manifest_name = format!("{base}/manifest-v{}.json", publication.version);
     let latest_manifest_name = format!("{base}/manifest-latest.json");
     let sqlite = copy_filtered_sqlite(source_path, publication, selected_contests, None)?;
 
-    let mut is_by_area = layout == ResultsWebsiteLayout::ByArea;
+    let mut is_by_area = policy.layout == ResultsWebsiteLayout::ByArea;
     if is_by_area && !supports_area_lookup(sqlite.path())? {
         warn!(
             publication_id = publication.id,
@@ -1401,6 +1401,9 @@ async fn publish_public_artifacts(
     }
 
     let (contests, artifacts) = if is_by_area {
+        if let Some(annotation) = &policy.contest_type_annotation {
+            add_contest_types(sqlite.path(), source_path, annotation)?;
+        }
         // The contests are in the files of the areas that have them.
         let artifacts = ResultsManifestArtifacts {
             area_lookup: Some(publish_area_lookup(tx, publication, sqlite.path()).await?),
@@ -1665,7 +1668,7 @@ pub async fn publish_results_website_artifacts(
         get_election_event_by_id(tx, &publication.tenant_id, &publication.election_event_id)
             .await?
             .presentation;
-    let layout = results_website_layout(current_presentation.as_ref());
+    let policy = stored_results_website_policy(current_presentation.as_ref());
     refresh_presentation_snapshot(
         &source_path,
         &publication.election_event_id,
@@ -1684,7 +1687,7 @@ pub async fn publish_results_website_artifacts(
             contests,
             custom_css,
             &language_config,
-            layout,
+            &policy,
         )
         .await
     } else {
@@ -2477,6 +2480,7 @@ mod tests {
             access: ResultsWebsiteAccess::Authenticated,
             visibility_scope: ResultsWebsiteVisibilityScope::AreaBased,
             layout: ResultsWebsiteLayout::ByContest,
+            contest_type_annotation: None,
         };
         let presentation = ElectionEventPresentation {
             results_website: Some(serde_json::to_string(&policy)?),
@@ -2489,7 +2493,7 @@ mod tests {
     }
 
     #[test]
-    fn configuring_the_policy_keeps_the_layout_of_the_event() -> Result<()> {
+    fn configuring_the_policy_keeps_the_other_settings_of_the_event() -> Result<()> {
         let input = ConfigureResultsWebsitePolicyInput {
             election_event_id: "event-1".to_string(),
             status: ResultsWebsiteStatus::Enabled,
@@ -2498,7 +2502,7 @@ mod tests {
         };
         let policy_of_an_event_with = |stored_policy: Value| {
             let presentation = json!({"results_website": stored_policy.to_string()});
-            serde_json::to_value(input.policy(results_website_layout(Some(&presentation))))
+            serde_json::to_value(input.policy(stored_results_website_policy(Some(&presentation))))
         };
         let policy = json!({
             "status": "enabled",
@@ -2507,6 +2511,7 @@ mod tests {
         });
         let mut policy_by_area = policy.clone();
         policy_by_area["layout"] = json!("by_area");
+        policy_by_area["contest_type_annotation"] = json!("office");
 
         assert_eq!(policy_of_an_event_with(policy.clone())?, policy);
         assert_eq!(

@@ -4,8 +4,7 @@
 
 use anyhow::{anyhow, Result};
 use sequent_core::ballot::{
-    ResultsWebsiteAccess, ResultsWebsiteLayout, ResultsWebsitePolicy, ResultsWebsiteStatus,
-    ResultsWebsiteVisibilityScope,
+    ResultsWebsiteAccess, ResultsWebsitePolicy, ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
 };
 use sequent_core::types::hasura::core::TasksExecution;
 use serde::{Deserialize, Serialize};
@@ -88,6 +87,10 @@ pub struct ResultsManifestAreaLookup {
     /// The results of the first areas of a list, up to this many, are in its
     /// `results-<id>-0.json` or `results-0.json`, and so on.
     pub areas_per_results_file: usize,
+    /// The types of the contests, in the order of the contests. Empty when they
+    /// have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contest_types: Vec<String>,
     /// Rows of the results database about the event as a whole.
     pub dataset: Value,
 }
@@ -96,6 +99,9 @@ pub struct ResultsManifestAreaLookup {
 pub struct ResultsManifestAreaRoot {
     pub id: String,
     pub label: String,
+    /// The types of the contests of the area and of those inside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contest_types: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -232,14 +238,14 @@ impl ConfigureResultsWebsitePolicyInput {
         validate_access_visibility(self.access, self.visibility_scope)
     }
 
-    /// The configured policy. `layout` isn't part of the input, so the caller
-    /// passes the event's current one, which is kept.
-    pub fn policy(&self, layout: ResultsWebsiteLayout) -> ResultsWebsitePolicy {
+    /// The configured policy. The settings that aren't part of the input are kept
+    /// from `current`, the event's current policy.
+    pub fn policy(&self, current: ResultsWebsitePolicy) -> ResultsWebsitePolicy {
         ResultsWebsitePolicy {
             status: self.status,
             access: self.access,
             visibility_scope: self.visibility_scope,
-            layout,
+            ..current
         }
     }
 }

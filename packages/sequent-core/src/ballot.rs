@@ -1182,6 +1182,10 @@ pub struct ResultsWebsitePolicy {
     pub visibility_scope: ResultsWebsiteVisibilityScope,
     #[serde(default, skip_serializing_if = "ResultsWebsiteLayout::is_default")]
     pub layout: ResultsWebsiteLayout,
+    /// The key of the contests' annotation with their type, which visitors can
+    /// filter the results by. Only the layout by area has that filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest_type_annotation: Option<String>,
 }
 
 fn deserialize_optional_json_string<'de, D>(
