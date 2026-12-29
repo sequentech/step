@@ -52,4 +52,18 @@ describe("election event storage", () => {
             default_language_code: "en",
         })
     })
+
+    it("seeds the presentation of a stored record that has none", () => {
+        const presentation = {
+            delegated_voting_policy: EElectionEventDelegatedVotingPolicy.DISABLED,
+            language_conf: {enabled_language_codes: ["en", "tl"], default_language_code: "en"},
+        }
+        const initialState = reducer(
+            undefined,
+            setElectionEvent({id: "event-c", name: "Event C", presentation: null})
+        )
+        const nextState = reducer(initialState, seedElectionEvent({id: "event-c", presentation}))
+
+        expect(nextState["event-c"]).toEqual({id: "event-c", name: "Event C", presentation})
+    })
 })
