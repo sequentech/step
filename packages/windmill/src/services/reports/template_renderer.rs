@@ -1234,6 +1234,7 @@ pub trait TemplateRenderer: Debug {
                 )?;
                 // Its hash manifest lists the file kept to be signed. The
                 // signed report gets its own at its release.
+                let mut stored_manifest = None;
                 if let Some(generated) = &report_manifest {
                     let to_sign = GeneratedFile {
                         name: name.clone(),
@@ -1242,15 +1243,16 @@ pub trait TemplateRenderer: Debug {
                     };
                     let held =
                         delivered_manifest(generated, &delivered, Delivery::ToSign(&to_sign))?;
-                    attach_report_manifest(
-                        hasura_transaction,
-                        tenant_id,
-                        election_event_id,
-                        &held,
-                        &requester,
-                        &mut annotations,
-                    )
-                    .await?;
+                    stored_manifest = Some(
+                        attach_report_manifest(
+                            hasura_transaction,
+                            tenant_id,
+                            election_event_id,
+                            &held,
+                            &mut annotations,
+                        )
+                        .await?,
+                    );
                 }
                 // Its own document, never the report's: nothing is
                 // released, mailed or printed before the signatures. A
@@ -1270,6 +1272,9 @@ pub trait TemplateRenderer: Debug {
                 )
                 .await
                 .map_err(|err| anyhow!("Error uploading the document to sign: {err:?}"))?;
+                if let Some(stored) = stored_manifest {
+                    stored.log(hasura_transaction, &requester).await?;
+                }
                 info!(
                     "Report {} awaits {action} signatures before its release",
                     self.prefix()
@@ -1407,16 +1412,18 @@ pub trait TemplateRenderer: Debug {
                 )
             })
             .transpose()?;
+        let mut stored_manifest = None;
         if let Some(written) = &report_manifest {
-            attach_report_manifest(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                written,
-                &requester,
-                &mut annotations,
-            )
-            .await?;
+            stored_manifest = Some(
+                attach_report_manifest(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    written,
+                    &mut annotations,
+                )
+                .await?,
+            );
         }
 
         if let Some(enc_temp_path) = encrypted_temp_data {
@@ -1505,6 +1512,10 @@ pub trait TemplateRenderer: Debug {
                     .await
                     .map_err(|err| anyhow!("Error sending email: {err:?}"))?;
             }
+        }
+
+        if let Some(stored) = stored_manifest {
+            stored.log(hasura_transaction, &requester).await?;
         }
 
         if let Some(task) = task_execution_ref {

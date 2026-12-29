@@ -18,6 +18,7 @@ use crate::services::reports::generation::{
 };
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::services::tasks_semaphore::acquire_semaphore;
+use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::types::error::{Error as WrapError, Result as WrapResult};
 use anyhow::{anyhow, Context, Result};
 use celery::error::TaskError;
@@ -193,19 +194,21 @@ pub async fn render_document_pdf_wrap(
     // A rendering of a report of a signed configuration is a file of that
     // report: it gets its hash manifest, stored and logged with it.
     let mut annotations = DocumentAnnotations::default();
+    let mut stored_manifest = None;
     if let (Some(source), Some(event_id)) = (
         manifest_of_document(document.annotations.as_ref())?,
         event_id.as_deref(),
     ) {
-        attach_report_manifest(
-            &hasura_transaction,
-            &tenant_id,
-            event_id,
-            &rendered_pdf_manifest(&source, &document_name, &bytes)?,
-            &ReportRequester::named(executer_username.clone()),
-            &mut annotations,
-        )
-        .await?;
+        stored_manifest = Some(
+            attach_report_manifest(
+                &hasura_transaction,
+                &tenant_id,
+                event_id,
+                &rendered_pdf_manifest(&source, &document_name, &bytes)?,
+                &mut annotations,
+            )
+            .await?,
+        );
     }
 
     let _document = upload_and_return_document_with_annotations(
@@ -236,7 +239,20 @@ pub async fn render_document_pdf_wrap(
         .await?;
     }
 
+    let logged = stored_manifest.is_some();
+    if let Some(stored) = stored_manifest {
+        stored
+            .log(
+                &hasura_transaction,
+                &ReportRequester::named(executer_username.clone()),
+            )
+            .await?;
+    }
+
     hasura_transaction.commit().await?;
+    if logged {
+        kick_audit_log_outbox();
+    }
     Ok(())
 }
 

@@ -14,7 +14,7 @@
 use crate::postgres::document::set_document_annotations;
 use crate::postgres::reports::ReportType;
 use crate::services::reports::generation::{
-    attach_report_manifest, ReportRequester, WrittenManifest,
+    attach_report_manifest, ReportRequester, StoredManifest, WrittenManifest,
 };
 use crate::services::reports::report_variables::configuration_stamp_without_template;
 use crate::services::signing::context::PostReach;
@@ -115,8 +115,9 @@ pub fn manifest_link(
         .then_some(annotations))
 }
 
-/// Stores and logs the hash manifest of a package whose archive is
-/// `all_servers`, and answers the annotations its documents link it with.
+/// Stores the hash manifest of a package whose archive is `all_servers`, and
+/// answers the annotations its documents link it with and the manifest to log
+/// once they are stored.
 /// None for an event that was not imported from a signed configuration.
 #[instrument(err, skip(hasura_transaction, returns, all_servers))]
 pub async fn store_package_manifest(
@@ -125,8 +126,7 @@ pub async fn store_package_manifest(
     election_event_id: &str,
     returns: &StoredReturns<'_>,
     all_servers: &[u8],
-    requester: &ReportRequester,
-) -> Result<Option<DocumentAnnotations>> {
+) -> Result<Option<(DocumentAnnotations, StoredManifest)>> {
     let stamp =
         configuration_stamp_without_template(hasura_transaction, tenant_id, election_event_id)
             .await?;
@@ -134,16 +134,15 @@ pub async fn store_package_manifest(
         return Ok(None);
     };
     let mut annotations = DocumentAnnotations::default();
-    attach_report_manifest(
+    let stored = attach_report_manifest(
         hasura_transaction,
         tenant_id,
         election_event_id,
         &written,
-        requester,
         &mut annotations,
     )
     .await?;
-    Ok(Some(annotations))
+    Ok(Some((annotations, stored)))
 }
 
 /// Links the hash manifest the `archive` was stored with from the returns'

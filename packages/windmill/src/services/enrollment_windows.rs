@@ -31,7 +31,9 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_pending::{
+    bounded_text, PendingStatement, PendingStatementBody,
+};
 use crate::services::post_scope::post_label;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -251,7 +253,6 @@ pub async fn refresh(
             report.problems.len()
         );
         if let Err(err) = log_problems(
-            hasura_transaction,
             tenant_id,
             election_event_id,
             election_event.bulletin_board_reference.clone(),
@@ -371,64 +372,29 @@ pub async fn refresh_in_savepoint(
     }
 }
 
+/// Queues the problems for the electoral log, in a transaction of its own: they
+/// stand whether or not the caller's schedule change does.
 async fn log_problems(
-    hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     bulletin_board_reference: Option<serde_json::Value>,
     problems: String,
 ) -> Result<()> {
-    let board = get_election_event_board(bulletin_board_reference)
+    get_election_event_board(bulletin_board_reference)
         .ok_or_else(|| anyhow!("The event has no bulletin board"))?;
-    let text = format!(
-        "Registrations are refused for {POST_ATTRIBUTE} options whose enrollment configuration can't be checked \
-         to one Post: {problems}"
-    );
-    // Best-effort (its caller only logs a failure): while the board's signer is
-    // unavailable the entry is queued unsigned, for the batch task to sign,
-    // instead of lost.
-    let queue = |text: String| {
-        crate::services::electoral_log_pending::PendingStatement::new(
-            tenant_id,
-            election_event_id,
-            crate::services::electoral_log_pending::PendingStatementBody::EnrollmentProblems {
-                problems: text,
-            },
-        )
-    };
-    let electoral_log = match ElectoralLog::new(
-        hasura_transaction,
+    PendingStatement::new(
         tenant_id,
-        Some(election_event_id),
-        &board,
+        election_event_id,
+        PendingStatementBody::EnrollmentProblems {
+            problems: bounded_text(&format!(
+                "Registrations are refused for {POST_ATTRIBUTE} options whose enrollment configuration can't be checked \
+                 to one Post: {problems}"
+            )),
+        },
     )
+    .queue()
     .await
-    {
-        Ok(electoral_log) => electoral_log,
-        Err(error) if electoral_log::signer::is_signer_unavailable(&error) => {
-            return queue(text).queue().await.map(|_| ());
-        }
-        Err(error) => return Err(error),
-    };
-    match electoral_log
-        .post_keycloak_event(
-            election_event_id.to_string(),
-            PROBLEM_LOG_EVENT_TYPE.to_string(),
-            text.clone(),
-            None,
-            None,
-        )
-        .await
-    {
-        // Unavailable, or its log has entries waiting or is busy: queued behind them.
-        Err(error)
-            if electoral_log::signer::is_signer_unavailable(&error)
-                || crate::services::electoral_log_deferral::is_scope_gated(&error) =>
-        {
-            queue(text).queue().await.map(|_| ())
-        }
-        result => result,
-    }
+    .map(|_| ())
 }
 
 /// The attribute's entries keyed by `embassy` option value. Without any

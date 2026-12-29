@@ -25,6 +25,7 @@ use crate::services::database::get_hasura_pool;
 use crate::services::reports::generation::{
     log_sealed_manifests, seal_tally_outputs, ReportRequester,
 };
+use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::tasks::render_document_pdf::get_results_event_pdf_config;
 
 use rusqlite::Connection as SqliteConnection;
@@ -306,14 +307,6 @@ pub async fn post_tally_task_impl(
     // The archive with the PDFs is a delivery of its own: its hash
     // manifests list them.
     let sealed = seal_tally_outputs(tally_path.path())?;
-    log_sealed_manifests(
-        &hasura_transaction,
-        &tenant_id,
-        &election_event_id,
-        &sealed,
-        &ReportRequester::default(),
-    )
-    .await?;
 
     // Create the archive again
     let (_tar_file_temp_path, tar_file_str, file_size) =
@@ -501,10 +494,20 @@ pub async fn post_tally_task_impl(
     )
     .await?;
 
+    log_sealed_manifests(
+        &hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &sealed,
+        &ReportRequester::default(),
+    )
+    .await?;
+
     hasura_transaction
         .commit()
         .await
         .with_context(|| "error comitting transaction")?;
+    kick_audit_log_outbox();
 
     Ok(())
 }

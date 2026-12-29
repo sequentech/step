@@ -17,7 +17,7 @@ use crate::services::audit_log::{
 use crate::services::celery_app::get_celery_app;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::{get_election_event_status, SkippedElection};
-use crate::services::electoral_log::*;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::initialization_scope::post_display_name;
 use crate::services::tasks_execution::{
     post as post_task_execution, update_fail as update_task_execution_fail,
@@ -1377,32 +1377,8 @@ pub async fn update_publish_ballot(
         .with_context(|| "error updating election status")?;
     }
 
-    let board_name = get_election_event_board(election_event.bulletin_board_reference.clone())
+    get_election_event_board(election_event.bulletin_board_reference.clone())
         .with_context(|| "missing bulletin board")?;
-
-    // let electoral_log = ElectoralLog::new(board_name.as_str()).await?;
-    let electoral_log = ElectoralLog::for_admin_user(
-        hasura_transaction,
-        &board_name,
-        &tenant_id,
-        &election_event.id,
-        &user_id,
-        Some(username.clone()),
-        Some(election_ids.clone()),
-        None,
-    )
-    .await?;
-    electoral_log
-        .post_election_published(
-            election_event_id.clone(),
-            Some(election_ids.clone()),
-            ballot_publication_id.clone(),
-            design_check.map(super::design_check::DesignCheck::published),
-            Some(user_id),
-            Some(username),
-        )
-        .await
-        .map_err(|e| anyhow!("error posting to the electoral log: {e}"))?;
 
     sync_enrollment_pages(
         hasura_transaction,
@@ -1411,7 +1387,27 @@ pub async fn update_publish_ballot(
         election_event.presentation.clone(),
     )
     .await;
-    Ok(())
+
+    // After the pages: a registration problem they find is recorded in the same
+    // log, on its own connection, and would wait for this entry's transaction.
+    ActionLog::for_admin_user(
+        hasura_transaction,
+        &tenant_id,
+        &election_event.id,
+        &user_id,
+        Some(username.clone()),
+        Some(election_ids.clone()),
+        None,
+    )
+    .await?
+    .election_published(
+        Some(election_ids),
+        ballot_publication_id,
+        design_check.map(super::design_check::DesignCheck::published),
+        Some(user_id),
+        Some(username),
+    )
+    .await
 }
 
 /// The enrollment pages (event realm) follow the published configuration:

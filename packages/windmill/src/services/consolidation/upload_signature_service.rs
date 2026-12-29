@@ -522,5 +522,6 @@ pub async fn upload_transmission_package_signature_service(
         .commit()
         .await
         .with_context(|| "error comitting transaction")?;
+    crate::tasks::audit_log_outbox::kick_audit_log_outbox();
     Ok(())
 }

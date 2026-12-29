@@ -9,10 +9,15 @@ use crate::postgres::election_event::{get_all_tenant_election_events, ElectionEv
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log_pending::{PendingOrigin, PendingStatement};
 use crate::services::users::get_users_by_username;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
-use electoral_log::messages::newtypes::{ExtApiName, ExtApiRequestDirection};
+use electoral_log::messages::draft::MessageDraft;
+use electoral_log::messages::message::Message;
+use electoral_log::messages::newtypes::{
+    ElectionIdString, EventIdString, ExtApiName, ExtApiRequestDirection,
+};
 use sequent_core::ballot::Annotations;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::types::hasura::core::ElectionEvent;
@@ -318,6 +323,10 @@ pub async fn set_datafix_reconciliation_state(
     .await
 }
 
+/// Queues the entry of a Datafix call, once the call and what it changed are
+/// done. Like a refused ballot's, it goes signed to the event queue, never
+/// waiting for the log; when it can't be signed or queued there, it goes to the
+/// outbox under the same delivery ID, so it is stored once.
 #[instrument(skip_all, fields(direction = %direction), err)]
 pub async fn post_operation_result_to_electoral_log(
     hasura_transaction: &Transaction<'_>,
@@ -330,25 +339,48 @@ pub async fn post_operation_result_to_electoral_log(
 ) -> Result<()> {
     let slug = std::env::var("ENV_SLUG").map_err(|err| anyhow!("Missing ENV_SLUG: {err}"))?;
     let board_name = get_event_board(tenant_id, election_event_id, &slug);
-    let electoral_log = ElectoralLog::new(
-        hasura_transaction,
-        tenant_id,
-        Some(election_event_id),
-        &board_name,
-    )
-    .await?;
-
-    electoral_log
+    let delivery_id = PendingOrigin::Action.delivery_id();
+    let user_id = user_id.map(str::to_string);
+    let username = Some(username.to_string());
+    let queued = async {
+        ElectoralLog::new(
+            hasura_transaction,
+            tenant_id,
+            Some(election_event_id),
+            &board_name,
+        )
+        .await?
         .post_external_api_request(
-            tenant_id.to_string(),
-            election_event_id.to_string(),
-            None,
-            user_id.map(str::to_string),
-            Some(username.to_string()),
+            &delivery_id,
+            tenant_id,
+            election_event_id,
+            user_id.clone(),
+            username.clone(),
+            direction.clone(),
+            ExtApiName::Datafix,
+            operation.clone(),
+        )
+        .await
+    }
+    .await;
+    let Err(failure) = queued else {
+        return Ok(());
+    };
+    warn!("A Datafix call's entry goes to the outbox instead: {failure:#}");
+    let draft = MessageDraft::of_the_system(|sd| {
+        Message::external_api_request_message(
+            EventIdString(election_event_id.to_string()),
+            ElectionIdString(None),
+            sd,
+            user_id,
+            username,
             direction,
             ExtApiName::Datafix,
             operation,
         )
+    })?;
+    PendingStatement::of_action(tenant_id, election_event_id, draft, None)
+        .queue_as(&delivery_id)
         .await
 }
 

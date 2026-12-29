@@ -16,8 +16,7 @@ use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDat
 use crate::services::audit_log::{AdminAction, AdminChange, AuditActor, AuditObject, FieldChange};
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
-use crate::services::electoral_log::ElectoralLog;
-use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::external::reconciliation::apply::{apply_voter_changes, VoterApplyOutcome};
 use crate::services::external::reconciliation::bulk_create::apply_voters_added_bulk;
 use crate::services::external::reconciliation::diff::{DiffItem, ReconciliationApplyEnvelope};
@@ -449,30 +448,6 @@ async fn run_apply_reconciliation_patch(
         .map_err(|err| format!("Error flushing reconciliation audit artifact: {err}"))?;
     let artifact = std::fs::read(audit_temp.path())
         .map_err(|err| format!("Error reading reconciliation audit artifact: {err}"))?;
-    let slug = std::env::var("ENV_SLUG").map_err(|err| format!("Missing ENV_SLUG: {err}"))?;
-    let board_name = get_event_board(&body.tenant_id, &body.election_event_id, &slug);
-    let electoral_log = ElectoralLog::new(
-        &hasura_transaction,
-        &body.tenant_id,
-        Some(&body.election_event_id),
-        &board_name,
-    )
-    .await
-    .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?;
-    electoral_log
-        .post_external_reconciliation(
-            body.election_event_id.clone(),
-            ExternalReconciliationKind::ChangesApplied,
-            envelope.sequence,
-            envelope.generated_at,
-            envelope.source_sha256.clone(),
-            None,
-            Some(artifact),
-            Some(body.applied_by_user_id.clone()),
-            body.applied_by_username.clone(),
-        )
-        .await
-        .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
     if let ReconciliationPatchSource::Datafix { .. } = &body.source {
         set_datafix_reconciliation_state(
@@ -485,6 +460,26 @@ async fn run_apply_reconciliation_patch(
         .await
         .map_err(|err| format!("Error storing Datafix reconciliation state: {err:?}"))?;
     }
+
+    ActionLog::for_the_system(
+        &hasura_transaction,
+        &body.tenant_id,
+        &body.election_event_id,
+    )
+    .await
+    .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?
+    .external_reconciliation(
+        ExternalReconciliationKind::ChangesApplied,
+        envelope.sequence,
+        envelope.generated_at,
+        envelope.source_sha256.clone(),
+        None,
+        Some(artifact),
+        Some(body.applied_by_user_id.clone()),
+        body.applied_by_username.clone(),
+    )
+    .await
+    .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
     keycloak_transaction
         .commit()

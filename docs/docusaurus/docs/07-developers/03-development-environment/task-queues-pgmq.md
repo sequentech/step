@@ -275,21 +275,25 @@ in `step_queue.electoral_log_waiting`, which only the worker role writes. Run th
 queue setup again after upgrading: it creates that table and the deferral-header
 indexes.
 
-While an event's log has waiting entries, actions that must record a direct entry
-in that log fail visibly (election open, close and publish, secret-attribute
-actions, readiness, ceremonies, configuration imports, among others) with "the
-electoral log of `<tenant>/<event>` has N entries waiting for its signer; this
-entry is refused until they are stored". They work again once the waiting entries
-are stored after the key service is back. Watch the "Electoral-log events wait for
-their signer" log line: it reports the count and the oldest wait, and becomes an
-error after `ELECTORAL_LOG_DEFER_ALERT_SECS`. Do not discard waiting or
+While an event's log has waiting entries, what must write straight to that log fails
+visibly after 15 seconds (secret-attribute actions, a tally of sealed ballot boxes and
+the first opening of voting with a cast vote seal, among others) with "the electoral log
+of `<tenant>/<event>` has N entries waiting (for its signer, its tenant, a retry, or in
+a batch's hands); this entry is refused until they are stored (the log keeps its order)".
+It works again once the waiting entries are stored after the key service is back. Other
+actions (voting status, publications, ceremonies, imports) go on: their entries wait too.
+Watch the "Electoral-log events wait for their signer" log line: it reports the count and
+the oldest wait, and becomes an error after `ELECTORAL_LOG_DEFER_ALERT_SECS`. Do not discard waiting or
 dead-lettered entries to unblock a log unless losing them is intended.
 
-Unsigned electoral-log statements that best-effort producers (Windmill and Harvest:
-refused-ballot audits, ballot-publication failures, enrollment problems) record while
-the signer is unavailable go to `sequent_backend.electoral_log_outbox` with an
-HMAC-SHA256 under the tenant's `electoral-log-pending-mac:<tenant id>` vault secret. The relay and
-the batch task refuse a statement without a valid MAC, so it is never signed.
+An action on an election event writes its entry to `sequent_backend.electoral_log_outbox`
+in its own transaction ([Writing an electoral-log
+entry](../13-electoral-log/06-electoral-log-writing-entries.md)). So do a ballot
+publication's failure and an enrollment window's problems, in a transaction of their own,
+and a refused ballot or a Datafix request when its entry can't be signed or queued. Each
+row has an HMAC-SHA256 under the tenant's `electoral-log-pending-mac:<tenant id>` vault
+secret. The relay and the batch task refuse a statement without a valid MAC, so it is
+never signed.
 
 Trust boundary: the MAC key lives in the vault, encrypted under `MASTER_SECRET`; the
 encrypted vault is in the database, the master key is not. A database-only compromise
@@ -301,14 +305,12 @@ boundary and trusted; nothing here protects against them. The per-install genera
 requirements are implemented: master-key custody in the HSM is later work within
 meta#15035.
 
-Certificate-authority imports and deletions sign their electoral-log entry with the
-administrator's key and write it to `sequent_backend.electoral_log_outbox` in their
-own transaction (a Hasura migration): if it can't be written, the action fails and
-nothing is saved; if the action rolls back, there is no entry. The audit-log outbox's
-beat relays committed entries to the electoral log, announcing the administrator's
-key in the tenant's log first. An entry whose key the tenant's log doesn't announce
-waits (alert class `electoral-log-admin-key-unannounced`) and holds its log's direct
-posts; an operator may cancel it with `cancel_waiting_entry` (naming who and why;
+An administrator's entry is signed with the administrator's key when it is written: if it
+can't be, the action fails and nothing is saved; if the action rolls back, there is no
+entry. The audit-log outbox's beat relays committed entries to the electoral log,
+announcing the administrator's key in the tenant's log first. An entry whose key the
+tenant's log doesn't announce waits (alert class `electoral-log-admin-key-unannounced`)
+and holds its log's direct writes; an operator may cancel it with `cancel_waiting_entry` (naming who and why;
 logged under `electoral-log-entry-cancelled`). An outbox row that keeps failing to be
 relayed is reported under `electoral-log-outbox-stuck`.
 
@@ -316,9 +318,9 @@ Every outbox row, administrator-signed too, carries a MAC under the tenant's
 `electoral-log-pending-mac:<tenant id>` key, written in the action's transaction over the
 row's delivery ID and statement: a copy of a row under another delivery ID, or a changed
 payload, never verifies. When a row was written is the database's (a trigger sets and
-keeps `created_at`; the batch task checks the statement's time against it). An
-administrator's signature may be in one outbox row only: a second row with the same
-signed statement is refused at insert.
+keeps `created_at`; the batch task checks the statement's time against it). A certificate
+action's signature may be in one outbox row only: a second row with the same signed
+statement is refused at insert.
 
 A row the relay can never move as it is (unreadable, a MAC or announcement that doesn't
 verify, a statement of another log than its row) is dead-lettered at once: kept, logged
@@ -329,15 +331,14 @@ entries go on. Once its cause is fixed (a restored vault key, say), replay it wi
 stored after those relayed meanwhile. Other failures (the database, the vault, the board)
 hold the log and are retried, with `electoral-log-outbox-stuck` after five attempts.
 
-After a certificate import or deletion commits, the action relays the outbox itself,
-waiting at most 5 seconds, and asks for a batch dispatch; beat does both every 5 seconds
-anyway. With the signer up, the entry is stored within seconds (the relay, then one
-batch). Until then, a direct post to that event's log (opening voting, say) is refused
-with: "the electoral log of `<tenant id>/<election event id>` has `N` entries waiting
-for its signer; this entry is refused until they are stored (the log keeps its order)".
-Try again after a few seconds; if it persists, the signer is unavailable (its alerts
-say why) or the entry is held (`electoral-log-outbox-stuck`,
-`electoral-log-outbox-dead-letter`, `electoral-log-admin-key-unannounced`).
+After an action commits it asks a worker to relay the outbox, and the relay asks for a
+batch dispatch; beat does both every 5 seconds anyway. A certificate import or deletion
+relays the outbox itself, waiting at most 5 seconds. With the signer up, the entry is
+stored within seconds (the relay, then one batch). Until then, a direct write to that
+event's log waits, up to 15 seconds, and is then refused with the message above. If it
+persists, the signer is unavailable (its alerts say why) or the entry is held
+(`electoral-log-outbox-stuck`, `electoral-log-outbox-dead-letter`,
+`electoral-log-admin-key-unannounced`).
 
 Harvest connects as the producer role and posts some entries itself, so the setup
 grants that role `SELECT (scope)` on `step_queue.electoral_log_waiting`: it can tell
@@ -346,9 +347,8 @@ run the queue setup, then the workers, then Harvest. A worker of an earlier rele
 dead-letters a pending statement's reference (it reads it as a malformed record);
 its scope stays held until that dead letter is replayed by an updated worker.
 
-Not gated, by design: the ballot-box sequencer, the signing-log and audit-log
-outboxes, sealed ballot boxes, CSV imports of a log, and logs made from a signer
-alone (the batch task, tenant logs).
+The ballot-box sequencer, the ballot-box seals and the signing-log and audit-log outboxes
+write nothing while the log has waiting entries either, and try again by themselves.
 
 A waiting row past due whose copy is no longer on the event queue holds its log:
 the dispatcher logs it with the alert class `electoral-log-orphan-waiting`. Replay

@@ -532,15 +532,21 @@ pub async fn ensure_tenant_log_as(
     policy: ElectoralLogSignerPolicy,
 ) -> Result<TenantLog> {
     let board = tenant_board(tenant_id)?;
-    // Callers creating the same log take turns, so one key is saved.
-    hasura_transaction
-        .execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-            &[&format!("tenant-log:{tenant_id}")],
-        )
-        .await
-        .context("Error taking the tenant log lock")?;
-    if let Some(identity) = tenant_log_identity(hasura_transaction, tenant_id, &board).await? {
+    let mut identity = tenant_log_identity(hasura_transaction, tenant_id, &board).await?;
+    if identity.is_none() {
+        // Callers creating the same log take turns, so one key is saved. Once it
+        // is made nobody waits: each tenant's actions read it in their own
+        // transactions, some of them long.
+        hasura_transaction
+            .execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                &[&format!("tenant-log:{tenant_id}")],
+            )
+            .await
+            .context("Error taking the tenant log lock")?;
+        identity = tenant_log_identity(hasura_transaction, tenant_id, &board).await?;
+    }
+    if let Some(identity) = identity {
         if policy == ElectoralLogSignerPolicy::EXTERNAL
             && matches!(identity, BoardIdentity::Software(_))
         {

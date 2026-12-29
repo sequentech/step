@@ -7,7 +7,7 @@ use crate::postgres::election_event::update_election_event_status;
 use crate::services::celery_app::try_get_celery_app;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status;
-use crate::services::electoral_log::*;
+use crate::services::electoral_log_action::ActionLog;
 use crate::tasks::publish_electoral_log_checkpoint::publish_electoral_log_checkpoint;
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
@@ -21,7 +21,6 @@ use sequent_core::types::hasura::core::Election;
 use sequent_core::types::hasura::core::ElectionEvent;
 use sequent_core::types::hasura::core::VotingChannels;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::HashSet;
 use tracing::info;
 use tracing::instrument;
@@ -69,9 +68,6 @@ pub async fn update_election_status(
         get_election_event_status(election_event.status.clone()).unwrap_or(Default::default());
 
     let voting_channels = resolve_voting_channels(&election_event, voting_channels)?;
-    // The board entries go once every channel changed and the close made
-    // its seals, so a refusal or a failed seal hook can't leave an entry on
-    // the log that the database rolled back (VOTE-FREEZE).
     let mut changed_channels = vec![];
     for voting_channel in &voting_channels {
         if election_event_status::change_election_voting_status(
@@ -113,35 +109,6 @@ pub async fn update_election_status(
         event_changed.push((voting_channel, next_event_status));
     }
     let channels_changed = !changed_channels.is_empty();
-    for (voting_channel, next_event_status) in event_changed {
-        update_board_on_status_change(
-            &hasura_transaction,
-            &tenant_id,
-            user_id,
-            username,
-            election_event.id.to_string(),
-            election_event.bulletin_board_reference.clone(),
-            next_event_status,
-            voting_channel,
-            None,
-            Some(vec![election_id.to_string()]),
-        )
-        .await?;
-    }
-    for voting_channel in changed_channels {
-        election_event_status::post_election_status_change(
-            hasura_transaction,
-            &tenant_id,
-            user_id,
-            username,
-            election_event_id,
-            election_id,
-            election_event.bulletin_board_reference.clone(),
-            voting_status,
-            voting_channel,
-        )
-        .await?;
-    }
     // The event's voting status follows the Post's, past the checks above.
     crate::postgres::trusted_write(hasura_transaction).await?;
     update_election_event_status(
@@ -152,6 +119,35 @@ pub async fn update_election_status(
     )
     .await
     .with_context(|| "Error updating election event status")?;
+
+    if channels_changed || !event_changed.is_empty() {
+        let log = status_change_log(
+            hasura_transaction,
+            &election_event,
+            user_id,
+            username,
+            &[election_id.to_string()],
+        )
+        .await?;
+        for (voting_channel, next_event_status) in event_changed {
+            log.record(
+                next_event_status,
+                voting_channel,
+                None,
+                Some(vec![election_id.to_string()]),
+            )
+            .await?;
+        }
+        for voting_channel in changed_channels {
+            log.record(
+                voting_status.clone(),
+                voting_channel,
+                Some(election_id.to_string()),
+                None,
+            )
+            .await?;
+        }
+    }
 
     if let Some(reason) = voting_checkpoint_reason(voting_status).filter(|_| channels_changed) {
         queue_voting_checkpoint(&tenant_id, election_event_id, reason).await;
@@ -217,96 +213,89 @@ pub fn resolve_voting_channels(
     })
 }
 
-#[instrument(err)]
-pub async fn update_board_on_status_change(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
+/// Records the entries of a voting status change, signed by the administrator
+/// who made it, or by the system for a scheduled one.
+pub struct StatusChangeLog<'a> {
+    log: ActionLog<'a>,
+    user_id: Option<String>,
+    username: Option<String>,
+}
+
+/// The [`StatusChangeLog`] of a change to `election_event` made by `user_id`,
+/// if a person made it. Make it once the change and its seals are written, as
+/// [`ActionLog`] asks.
+#[instrument(skip(hasura_transaction, election_event), err)]
+pub async fn status_change_log<'a>(
+    hasura_transaction: &'a Transaction<'a>,
+    election_event: &ElectionEvent,
     user_id: Option<&str>,
     username: Option<&str>,
-    election_event_id: String,
-    board_reference: Option<Value>,
-    voting_status: VotingStatus,
-    voting_channel: VotingStatusChannel,
-    election_id: Option<String>,
-    elections_ids: Option<Vec<String>>,
-) -> Result<()> {
-    let board_name =
-        get_election_event_board(board_reference).with_context(|| "missing bulletin board")?;
-    let elections_ids_vec = match election_id.clone() {
-        Some(election_id) => Some(vec![election_id]),
-        None => elections_ids.clone(),
+    election_ids: &[String],
+) -> Result<StatusChangeLog<'a>> {
+    get_election_event_board(election_event.bulletin_board_reference.clone())
+        .with_context(|| "missing bulletin board")?;
+    let log = match user_id {
+        Some(user_id) => {
+            ActionLog::for_admin_user(
+                hasura_transaction,
+                &election_event.tenant_id,
+                &election_event.id,
+                user_id,
+                username.map(str::to_string),
+                Some(election_ids.to_vec()),
+                None,
+            )
+            .await?
+        }
+        None => {
+            ActionLog::for_the_system(
+                hasura_transaction,
+                &election_event.tenant_id,
+                &election_event.id,
+            )
+            .await?
+        }
     };
+    Ok(StatusChangeLog {
+        log,
+        user_id: user_id.map(str::to_string),
+        username: username.map(str::to_string),
+    })
+}
 
-    let electoral_log = if let Some(user_id) = user_id {
-        ElectoralLog::for_admin_user(
-            hasura_transaction,
-            &board_name,
-            tenant_id,
-            &election_event_id,
-            user_id,
-            username.map(|val| val.to_string()),
-            elections_ids_vec,
-            None,
-        )
-        .await?
-    } else {
-        ElectoralLog::new(
-            hasura_transaction,
-            tenant_id,
-            Some(&election_event_id),
-            board_name.as_str(),
-        )
-        .await?
-    };
-
-    let maybe_election_id = match election_id {
-        Some(election_id) => Some(election_id),
-        None => None,
-    };
-    match voting_status {
-        VotingStatus::NOT_STARTED => {
-            // Nothing to do?
+impl StatusChangeLog<'_> {
+    /// Records that voting changed to `voting_status` in `voting_channel`: at
+    /// the Post `election_id`, or at the event and its Posts `elections_ids`.
+    #[instrument(skip(self), err)]
+    pub async fn record(
+        &self,
+        voting_status: VotingStatus,
+        voting_channel: VotingStatusChannel,
+        election_id: Option<String>,
+        elections_ids: Option<Vec<String>>,
+    ) -> Result<()> {
+        let channel = VotingChannelString(voting_channel.to_string());
+        let (user_id, username) = (self.user_id.clone(), self.username.clone());
+        match voting_status {
+            VotingStatus::NOT_STARTED => Ok(()),
+            VotingStatus::OPEN => {
+                self.log
+                    .election_open(election_id, elections_ids, channel, user_id, username)
+                    .await
+            }
+            VotingStatus::PAUSED => {
+                self.log
+                    .election_pause(election_id, channel, user_id, username)
+                    .await
+            }
+            VotingStatus::CLOSED => {
+                self.log
+                    .election_close(election_id, elections_ids, channel, user_id, username)
+                    .await
+            }
         }
-        VotingStatus::OPEN => {
-            electoral_log
-                .post_election_open(
-                    election_event_id,
-                    maybe_election_id,
-                    elections_ids,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-        VotingStatus::PAUSED => {
-            electoral_log
-                .post_election_pause(
-                    election_event_id,
-                    maybe_election_id,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-        VotingStatus::CLOSED => {
-            electoral_log
-                .post_election_close(
-                    election_event_id,
-                    maybe_election_id,
-                    elections_ids,
-                    VotingChannelString(voting_channel.to_string()),
-                    user_id.map(|id| id.to_string()),
-                    username.map(|username| username.to_string()),
-                )
-                .await
-                .with_context(|| "error posting to the electoral log")?;
-        }
-    };
-    Ok(())
+        .with_context(|| "Error recording the voting status change in the electoral log")
+    }
 }
 
 /// How the event's status in a channel follows a change of one of its Posts
@@ -375,12 +364,13 @@ pub fn voting_checkpoint_reason(status: &VotingStatus) -> Option<ElectoralLogChe
 }
 
 /// Queue the publication of a checkpoint of the event's electoral log after voting
-/// opened or closed and the change was logged.
+/// opened or closed.
 ///
 /// Best effort, and the change never waits for it: periodic checkpoints cover the
 /// log while voting is open, and every completed tally publishes another checkpoint
-/// and audits all of them. Like the change's log entries, the publication happens
-/// even if the caller's transaction later rolls back.
+/// and audits all of them. The publication waits for the change's own entries to be
+/// stored; if the caller's transaction rolls back there are none, and the checkpoint
+/// covers the log as it is.
 pub async fn queue_voting_checkpoint(
     tenant_id: &str,
     election_event_id: &str,

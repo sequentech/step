@@ -28,8 +28,8 @@ use tracing::{info, instrument};
 use crate::postgres::configuration_packages;
 use crate::postgres::tenant::get_tenant_by_id;
 use crate::services::browser_package_policy::{admit_with_policy, freshness, BrowserPolicy};
-use crate::services::electoral_log::{ElectoralLog, ElectoralLogAdminContext};
-use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log::ElectoralLogAdminContext;
+use crate::services::electoral_log_action::ActionLog;
 use crate::services::import::rejection::reject;
 use electoral_log::messages::newtypes::{
     ConfigurationDesignDigest, ConfigurationPackageAction, ConfigurationPackageDetails,
@@ -403,7 +403,7 @@ pub async fn admit_document_as(
     Ok((importable, Some(verified)))
 }
 
-/// The electoral log entry of an import, posted to the new event's board.
+/// The electoral log entry of an import, recorded with the new event.
 pub async fn log_import(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -411,18 +411,9 @@ pub async fn log_import(
     package: &VerifiedPackage,
     initiator: Option<&ElectoralLogAdminContext>,
 ) -> Result<()> {
-    let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
-    let board_name = get_event_board(tenant_id, election_event_id, &slug);
-    let electoral_log = ElectoralLog::new(
-        hasura_transaction,
-        tenant_id,
-        Some(election_event_id),
-        board_name.as_str(),
-    )
-    .await?;
-    electoral_log
-        .post_configuration_package(
-            election_event_id.to_string(),
+    ActionLog::for_the_system(hasura_transaction, tenant_id, election_event_id)
+        .await?
+        .configuration_package(
             import_log_details(package),
             initiator.map(|initiator| initiator.user_id.clone()),
             initiator.and_then(|initiator| initiator.username.clone()),

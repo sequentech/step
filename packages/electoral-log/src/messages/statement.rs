@@ -13,7 +13,7 @@ use strum_macros::Display;
 
 use crate::messages::newtypes::{CertificateAuthEventAction, *};
 
-#[derive(BorshSerialize, BorshDeserialize, Deserialize, Serialize, Debug)]
+#[derive(BorshSerialize, BorshDeserialize, Deserialize, Serialize, Debug, Clone)]
 pub struct Statement {
     pub head: StatementHead,
     pub body: StatementBody,
@@ -676,7 +676,7 @@ fn checkpoint_reason_description(reason: ElectoralLogCheckpointReason) -> &'stat
     }
 }
 
-#[derive(BorshSerialize, BorshDeserialize, Deserialize, Serialize, Debug)]
+#[derive(BorshSerialize, BorshDeserialize, Deserialize, Serialize, Debug, Clone)]
 pub enum StatementBody {
     // NOT IMPLEMENTED YET, but please feel free
     // "Emisión de voto (sólo como registro que el sistema almacenó correctamente el voto)

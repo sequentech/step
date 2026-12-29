@@ -101,6 +101,7 @@ pub async fn enforce_signed_closes_task(
         .await
         .with_context(|| "Error releasing pglock")?;
     res?;
+    crate::tasks::audit_log_outbox::kick_audit_log_outbox();
     crate::tasks::signing_log_outbox::kick_signing_log_outbox();
     crate::tasks::seal_ballot_boxes::kick_ballot_box_sealer();
     Ok(())

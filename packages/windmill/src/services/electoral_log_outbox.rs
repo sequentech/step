@@ -5,27 +5,32 @@
 //! The transactional outbox of electoral-log entries an action records in its
 //! own (Hasura) transaction.
 //!
-//! **Writing.** An action that must be recorded with its administrator's own
-//! signature (a certificate-authority import or deletion) first takes its log
-//! scope's Hasura lock H(S) exclusive ([`lock_scope`]), then signs the entry
-//! (the administrator's vault key, at that moment) and writes it to
-//! `sequent_backend.electoral_log_outbox`, with the announcement of the
-//! administrator's key signed by the tenant log's system key; it keeps H(S)
-//! until it commits. If it rolls back, neither exists; if it commits, both do.
-//! Nothing depends on timing.
+//! **Writing.** An action takes its log scope's Hasura lock H(S) exclusive
+//! ([`lock_scope`]), then makes the entry and writes it to
+//! `sequent_backend.electoral_log_outbox`. An administrator's action signs it
+//! at that moment with their vault key, and the row also carries the
+//! announcement of that key, signed by the tenant log's system key. It keeps
+//! H(S) until it commits. If it rolls back, no entry exists; if it commits, it
+//! does. Nothing depends on timing. Actions write through
+//! [`crate::services::electoral_log_action::ActionLog`]; a producer with no
+//! change of its own writes through [`PendingStatement::queue`].
 //!
 //! **Order (P2).** A direct post to scope S ([`outbox_gate`], from
 //! `append_gated`, on its own Hasura connection and transaction, never its
 //! caller's) takes H(S) shared with a lock timeout, and is refused while S has
 //! an outbox row neither relayed nor cancelled; only then does it take the
 //! task-queue gate (Q(S) shared, and the waiting table), and it keeps both
-//! until its append is done. So a direct post either comes before a certificate
-//! action's entry (the action waits for it to append) or is refused until that
-//! entry is stored. The relay commits the entry's waiting row before it marks
-//! the outbox row relayed, so there is no moment with neither. Lock order: a
-//! direct post H(S) shared, then Q(S) shared, then the board; a certificate
-//! action H(S) exclusive only; the relay its own relay lock, an outbox row, then
-//! Q(S) exclusive, never H; the batch task Q only. No cycle.
+//! until its append is done. So a direct post either comes before an action's
+//! entry (the action waits for it to append) or is refused until that entry is
+//! stored. The relay commits the entry's waiting row before it marks the outbox
+//! row relayed, so there is no moment with neither. Lock order: a direct post
+//! H(S) shared, then Q(S) shared, then the board; an action H(S) exclusive
+//! only; the relay its own relay lock, an outbox row, then Q(S) exclusive, never
+//! H; the batch task Q only. No cycle. An action that has recorded an entry
+//! must not wait, before it commits, for anything that posts to the same log on
+//! another connection: that post waits for this action. Both waits are bounded
+//! ([`OUTBOX_GATE_LOCK_TIMEOUT`], [`WRITE_LOCK_TIMEOUT`]), so such a mistake is
+//! refused rather than stuck.
 //!
 //! **Relaying** ([`relay_electoral_log_outbox`], with beat, after the audit-log
 //! outbox and independently of it): one relay at a time (a try-lock; another
@@ -43,8 +48,8 @@
 //! written in the action's own transaction: an administrator-signed row too,
 //! so a copy under another delivery ID, or a changed payload, never verifies.
 //! When a row was written is the database's (a trigger sets `created_at` and
-//! keeps it), and the batch task checks the statement's time against it. An
-//! administrator's signature may be in one row only (a unique index): a
+//! keeps it), and the batch task checks the statement's time against it. A
+//! certificate event's signature may be in one row only (a unique index): a
 //! second row with the same signed statement is refused at insert.
 //!
 //! **Dead letters.** A row that can never be relayed as it is (unreadable, a
@@ -85,9 +90,12 @@ const RELAY_PASS_LIMIT: usize = 200;
 pub const ALERT_OUTBOX_STUCK: &str = "electoral-log-outbox-stuck";
 /// How long a direct post waits for its scope's Hasura lock before it is refused.
 pub const OUTBOX_GATE_LOCK_TIMEOUT: &str = "5s";
+/// How long an action waits for its scope's Hasura lock before it is refused:
+/// longer than any append that holds it.
+pub const WRITE_LOCK_TIMEOUT: &str = "30s";
 /// Alert class of an outbox row that can never be relayed as it is.
 pub const ALERT_OUTBOX_DEAD_LETTER: &str = "electoral-log-outbox-dead-letter";
-/// How long a certificate action waits, after it commits, for the relay.
+/// How long an action waits, after it commits, for the relay.
 pub const RELAY_KICK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A failure no retry can mend: the row is dead-lettered, not retried.
@@ -115,7 +123,7 @@ pub fn is_permanent_relay_failure(error: &anyhow::Error) -> bool {
 }
 
 /// Takes the log scope's lock H(S) in the action database's transaction:
-/// exclusive for a certificate action, shared for a direct post.
+/// exclusive for an action, shared for a direct post.
 pub async fn lock_scope<C: GenericClient + Sync>(
     client: &C,
     scope: &str,
@@ -145,6 +153,25 @@ pub async fn lock_scope<C: GenericClient + Sync>(
         }
         Err(error) => Err(anyhow::Error::new(error).context("The electoral log's scope is busy")),
     }
+}
+
+/// Takes H(S) exclusive for a transaction that writes an entry of the scope,
+/// waiting at most [`WRITE_LOCK_TIMEOUT`]. The transaction's own lock timeout is
+/// put back afterwards.
+pub async fn lock_scope_to_write(hasura_transaction: &Transaction<'_>, scope: &str) -> Result<()> {
+    let set_timeout = |timeout: String| async move {
+        hasura_transaction
+            .query_one(
+                "SELECT current_setting('lock_timeout'), set_config('lock_timeout', $1, true)",
+                &[&timeout],
+            )
+            .await
+            .context("Error setting the scope lock's timeout")
+    };
+    let before: String = set_timeout(WRITE_LOCK_TIMEOUT.to_string()).await?.get(0);
+    lock_scope(&**hasura_transaction, scope, true).await?;
+    set_timeout(before).await?;
+    Ok(())
 }
 
 /// The direct-post gate's half in the action database: takes H(S) shared (a
@@ -259,11 +286,9 @@ pub fn checked_announcement(
 }
 
 /// Writes an administrator-signed entry, and its key's announcement, to the
-/// outbox in the action's own transaction, which must hold the scope's lock
-/// exclusive, with its MAC under the tenant's pending-statement key (made the
-/// first time, in this transaction) over its delivery ID and statement. A
-/// second row of the same signed statement is refused (unique index).
-/// Returns its delivery ID.
+/// outbox in the action's own transaction ([`insert_outbox_row`]). A second row
+/// of the same signed certificate event is refused (unique index). Returns its
+/// delivery ID.
 pub async fn write_outbox_entry(
     hasura_transaction: &Transaction<'_>,
     statement: &PendingStatement,
@@ -274,18 +299,46 @@ pub async fn write_outbox_entry(
         "Only administrator-signed entries go through this outbox path"
     );
     let delivery_id = statement.origin.delivery_id();
+    insert_outbox_row(
+        hasura_transaction,
+        &delivery_id,
+        statement,
+        Some(announcement),
+    )
+    .await?;
+    Ok(delivery_id)
+}
+
+/// Writes an entry's row in the caller's transaction, which must hold the
+/// scope's lock exclusive, with its MAC under the tenant's pending-statement
+/// key (made the first time, in this transaction) over its delivery ID and
+/// statement. An administrator-signed entry comes with the announcement of its
+/// key. Refused if the batch task could never sign it. A delivery ID already
+/// written adds nothing.
+pub async fn insert_outbox_row(
+    hasura_transaction: &Transaction<'_>,
+    delivery_id: &str,
+    statement: &PendingStatement,
+    announcement: Option<&[u8]>,
+) -> Result<()> {
+    ensure!(
+        statement.statement.admin().is_some() == announcement.is_some(),
+        "An entry comes with the announcement of the administrator's key exactly when they signed it"
+    );
+    statement.check_before_writing(delivery_id)?;
     let payload = serde_json::to_value(statement).context("Error serializing an outbox entry")?;
     let key = crate::services::vault::get_or_create_pending_mac_key(
         hasura_transaction,
         &statement.tenant_id,
     )
     .await?;
-    let mac = crate::services::electoral_log_pending::pending_mac(&key, &delivery_id, statement)?;
+    let mac = crate::services::electoral_log_pending::pending_mac(&key, delivery_id, statement)?;
     hasura_transaction
         .execute(
             "INSERT INTO sequent_backend.electoral_log_outbox \
              (delivery_id, tenant_id, election_event_id, payload, announcement, mac) \
-             VALUES ($1, $2::text::uuid, $3::text::uuid, $4, $5, $6)",
+             VALUES ($1, $2::text::uuid, $3::text::uuid, $4, $5, $6) \
+             ON CONFLICT (delivery_id) DO NOTHING",
             &[
                 &delivery_id,
                 &statement.tenant_id,
@@ -297,7 +350,7 @@ pub async fn write_outbox_entry(
         )
         .await
         .context("Error writing the electoral-log outbox entry")?;
-    Ok(delivery_id)
+    Ok(())
 }
 
 /// One outbox row, as the relay reads it.

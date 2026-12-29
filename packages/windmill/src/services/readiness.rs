@@ -21,7 +21,7 @@ use crate::services::ballot_styles::design_check::{
     check_active_publication_designs, coverage_problems,
 };
 use crate::services::database::get_keycloak_pool;
-use crate::services::electoral_log::ElectoralLog;
+use crate::services::electoral_log_action::ActionLog;
 use anyhow::{ensure, Context, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::message::Message;
@@ -899,12 +899,13 @@ impl crate::ports::readiness::ReadinessRecorder for EventRecorder<'_, '_> {
     async fn record(&self, report: &ReadinessReport) -> Result<()> {
         let event =
             election_event::get_election_event_by_id(self.tx, self.tenant, self.official).await?;
-        let board = crate::services::election_event_board::get_election_event_board(
+        crate::services::election_event_board::get_election_event_board(
             event.bulletin_board_reference,
         )
         .context("Official event has no log")?;
-        let log = ElectoralLog::new(self.tx, self.tenant, Some(self.official), &board).await?;
-        log.post_readiness_verified(self.official, report, self.actor)
+        ActionLog::for_the_system(self.tx, self.tenant, self.official)
+            .await?
+            .readiness_verified(report, self.actor)
             .await
     }
 }

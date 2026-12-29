@@ -267,6 +267,7 @@ pub async fn generate_report(
         .commit()
         .await
         .with_context(|| "Failed to commit Hasura transaction")?;
+    crate::tasks::audit_log_outbox::kick_audit_log_outbox();
 
     if let (Some(summary), Some(task)) = (signing_request, &task_execution) {
         let logs = serde_json::to_value(append_general_log(

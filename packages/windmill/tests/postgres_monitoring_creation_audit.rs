@@ -5,23 +5,23 @@
 
 #[path = "support/event_database.rs"]
 mod event_database;
+#[path = "support/recorded_entries.rs"]
+mod recorded_entries;
 #[path = "support/schema.rs"]
 mod schema;
 
 use deadpool_postgres::Transaction;
-use electoral_log::messages::message::Message;
 use electoral_log::messages::newtypes::MonitoringDashboardMode;
 use electoral_log::messages::statement::StatementBody;
-use electoral_log::LogQuery;
 use event_database::{run, EventDatabase};
+use recorded_entries::recorded_entries;
 use sequent_core::monitoring::revision::DashboardMode;
 use serde_json::json;
 use std::sync::Once;
 use uuid::Uuid;
 use voting_crypto::signing::VerificationKey;
-use voting_crypto::RecordDeserialize;
 use windmill::services::electoral_log_board::{
-    create_protocol_manager_keys, get_board_client, get_board_signing_key,
+    create_protocol_manager_keys, get_board_signing_key,
 };
 use windmill::services::monitoring::audit::initialize_new_event;
 use windmill::services::monitoring::config_store::{get_live_config, EventRef};
@@ -90,14 +90,11 @@ fn creation_defaults_are_signed_by_the_existing_system_key_and_recorded_once() {
         read.rollback().await.unwrap();
         tx.commit().await.unwrap();
 
-        let board = get_board_client().await.unwrap();
-        let entries = board
-            .query(&database.board, &LogQuery::default())
-            .await
-            .unwrap();
+        let tx = client.transaction().await.unwrap();
+        let mut entries = recorded_entries(&tx, event.election_event_id, &key).await;
         assert_eq!(entries.len(), 1);
-        assert!(entries[0].user_id.is_none());
-        let message = Message::record_deserialize(&entries[0].message).unwrap();
+        let message = entries.remove(0);
+        assert!(message.user_id.is_none());
         let system = VerificationKey::from_sk(&key).unwrap();
         message.verify(&system).unwrap();
         assert_eq!(
@@ -115,18 +112,15 @@ fn creation_defaults_are_signed_by_the_existing_system_key_and_recorded_once() {
         assert_eq!(details.preset.unwrap().id.0, "comelec");
         assert_eq!(details.revisions.len(), live.documents.len());
 
-        let tx = client.transaction().await.unwrap();
         initialize_new_event(&tx, &tenant, &event_id).await.unwrap();
         assert_eq!(get_live_config(&tx, event).await.unwrap().unwrap(), live);
-        tx.commit().await.unwrap();
         assert_eq!(
-            board
-                .query(&database.board, &LogQuery::default())
+            recorded_entries(&tx, event.election_event_id, &key)
                 .await
-                .unwrap()
                 .len(),
             1
         );
+        tx.commit().await.unwrap();
         database.drop().await;
     });
 }
@@ -167,14 +161,18 @@ fn missing_system_identity_refuses_defaults_and_allows_creation_to_roll_back() {
             .await
             .is_err());
         assert!(initialize_new_event(&tx, &tenant, "invalid").await.is_err());
+        assert_eq!(
+            tx.query_one(
+                "SELECT count(*) FROM sequent_backend.electoral_log_outbox
+                  WHERE election_event_id = $1",
+                &[&event.election_event_id]
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+            0
+        );
         tx.rollback().await.unwrap();
-        assert!(get_board_client()
-            .await
-            .unwrap()
-            .query(&database.board, &LogQuery::default())
-            .await
-            .unwrap()
-            .is_empty());
         database.drop().await;
     });
 }

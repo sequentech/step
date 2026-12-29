@@ -11,7 +11,7 @@ use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::document_password::read_password;
 use crate::services::documents::upload_and_return_document_with_annotations;
 use crate::services::electoral_log::{
-    prepare_voter_password_change, ElectoralLogAdminContext, PreparedVoterPasswordChangeLog,
+    record_voter_password_change, ElectoralLogAdminContext, PreparedVoterPasswordChangeLog,
     VoterPasswordChangeSource,
 };
 use crate::services::pdf_encryption::encrypt_pdf;
@@ -24,6 +24,7 @@ use crate::services::tasks_execution::{
     update_complete_with_annotations, update_fail_preserving_annotations,
 };
 use crate::services::tasks_semaphore::acquire_semaphore;
+use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use anyhow::{anyhow, Context, Result};
 use celery::error::TaskError;
 use chrono::Duration;
@@ -111,6 +112,8 @@ struct VoterInformationLetterTaskAnnotations {
     document_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voter_id: Option<String>,
+    /// The password change's entry, in a task an earlier release saved with it:
+    /// it is posted when the task runs again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     password_change_audit: Option<VoterPasswordChangeAuditDelivery>,
 }
@@ -122,14 +125,11 @@ struct VoterPasswordChangeAuditDelivery {
 }
 
 impl VoterInformationLetterTaskAnnotations {
-    fn pending(document_id: &str, voter_id: &str, log: PreparedVoterPasswordChangeLog) -> Self {
+    fn of_letter(document_id: &str, voter_id: &str) -> Self {
         Self {
             document_id: Some(document_id.to_string()),
             voter_id: Some(voter_id.to_string()),
-            password_change_audit: Some(VoterPasswordChangeAuditDelivery {
-                delivered: false,
-                log,
-            }),
+            password_change_audit: None,
         }
     }
 
@@ -146,6 +146,7 @@ impl VoterInformationLetterTaskAnnotations {
     }
 }
 
+/// Completes the task, once a password change's entry saved with it is posted.
 async fn deliver_audit_and_complete(
     task_execution: &TasksExecution,
     mut annotations: VoterInformationLetterTaskAnnotations,
@@ -153,7 +154,7 @@ async fn deliver_audit_and_complete(
     let mut annotations_changed = false;
     if let Some(audit) = annotations.password_change_audit.as_mut() {
         if !audit.delivered {
-            // Prepared by an earlier release (no scope): given its log's scope here.
+            // Prepared without its log's scope: given it here.
             if let Some(election_event_id) = task_execution.election_event_id.as_deref() {
                 audit
                     .log
@@ -289,17 +290,19 @@ async fn generate(
             access.voter_secret_attributes = true;
         }
     }
-    if let Some(stamp) = &stamp {
-        attach_report_manifest(
-            &hasura_transaction,
-            tenant_id,
-            election_event_id,
-            &letter_manifest(stamp, &document_name, &path)?,
-            &ReportRequester::from(password_change_initiator),
-            &mut document_annotations,
-        )
-        .await?;
-    }
+    let manifest = match &stamp {
+        Some(stamp) => Some(
+            attach_report_manifest(
+                &hasura_transaction,
+                tenant_id,
+                election_event_id,
+                &letter_manifest(stamp, &document_name, &path)?,
+                &mut document_annotations,
+            )
+            .await?,
+        ),
+        None => None,
+    };
     upload_and_return_document_with_annotations(
         &hasura_transaction,
         &path,
@@ -333,7 +336,25 @@ async fn generate(
         .await
         .context("Failed to assign the generated voter credential")?;
 
-    let prepared_audit = prepare_voter_password_change(
+    let annotations = VoterInformationLetterTaskAnnotations::of_letter(document_id, voter_id);
+    merge_task_execution_annotations(
+        &hasura_transaction,
+        tenant_id,
+        &task_execution.id,
+        &serde_json::to_value(&annotations)?,
+    )
+    .await
+    .context("Failed to persist the Voter Information Letter task state")?;
+
+    if let Some(manifest) = manifest {
+        manifest
+            .log(
+                &hasura_transaction,
+                &ReportRequester::from(password_change_initiator),
+            )
+            .await?;
+    }
+    record_voter_password_change(
         &hasura_transaction,
         tenant_id,
         election_event_id,
@@ -342,25 +363,14 @@ async fn generate(
         password_change_initiator,
         VoterPasswordChangeSource::VoterInformationLetter,
     )
-    .await
-    .context("Failed to prepare the voter password-change electoral-log entry")?;
-    let pending_annotations =
-        VoterInformationLetterTaskAnnotations::pending(document_id, voter_id, prepared_audit);
-    let pending_annotations_value = serde_json::to_value(&pending_annotations)?;
-    merge_task_execution_annotations(
-        &hasura_transaction,
-        tenant_id,
-        &task_execution.id,
-        &pending_annotations_value,
-    )
-    .await
-    .context("Failed to persist pending Voter Information Letter audit state")?;
+    .await?;
 
     hasura_transaction
         .commit()
         .await
         .context("Failed to commit Voter Information Letter document")?;
-    deliver_audit_and_complete(task_execution, pending_annotations).await
+    kick_audit_log_outbox();
+    deliver_audit_and_complete(task_execution, annotations).await
 }
 
 #[instrument(skip_all, err)]

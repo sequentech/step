@@ -8,8 +8,8 @@ use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log::{
-    post_voter_password_change, ElectoralLog, ElectoralLogAdminContext, ScopeAdmission,
-    VoterPasswordChangeSource,
+    log_voter_password_change, ElectoralLog, ElectoralLogAdminContext, ScopeAdmission,
+    VoterPasswordChangeSource, DIRECT_WRITE_WAIT,
 };
 use crate::services::electoral_log_deferral::scope_key;
 use crate::services::external;
@@ -376,7 +376,8 @@ async fn discard_voter_ballots(
         admin,
         signer: &signer,
     };
-    let admission = ScopeAdmission::admit(&scope_key(tenant_id, election_event_id)).await?;
+    let scope = scope_key(tenant_id, election_event_id);
+    let admission = ScopeAdmission::admit_within(&scope, DIRECT_WRITE_WAIT).await?;
     let discarded =
         reject_voter_ballots_outside_sealed_boxes(&ballot_box.store, &ballot_box.board, &discard)
             .await;
@@ -659,7 +660,7 @@ async fn run_datafix_voter_edit(
         .map(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"));
 
     let password_entry_error = match password_change_initiator {
-        Some(admin) => post_voter_password_change(
+        Some(admin) => log_voter_password_change(
             &body.tenant_id,
             &body.election_event_id,
             &body.user_id,

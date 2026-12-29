@@ -1547,16 +1547,18 @@ impl TemplateRenderer for ActivityLogsTemplate {
                 })
                 .transpose()?;
             let mut annotations = DocumentAnnotations::default();
+            let mut stored_manifest = None;
             if let Some(written) = &report_manifest {
-                attach_report_manifest(
-                    hasura_transaction,
-                    tenant_id,
-                    election_event_id,
-                    written,
-                    &ReportRequester::named(self.requested_by()),
-                    &mut annotations,
-                )
-                .await?;
+                stored_manifest = Some(
+                    attach_report_manifest(
+                        hasura_transaction,
+                        tenant_id,
+                        election_event_id,
+                        written,
+                        &mut annotations,
+                    )
+                    .await?,
+                );
             }
 
             let _document = upload_and_return_document_with_annotations(
@@ -1618,6 +1620,15 @@ impl TemplateRenderer for ActivityLogsTemplate {
                     )
                     .await
                     .map_err(|err| anyhow!("Error sending email: {err:?}"))?;
+            }
+
+            if let Some(stored) = stored_manifest {
+                stored
+                    .log(
+                        hasura_transaction,
+                        &ReportRequester::named(self.requested_by()),
+                    )
+                    .await?;
             }
 
             Ok(())

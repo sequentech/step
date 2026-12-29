@@ -42,6 +42,7 @@ use velvet::cli::state::State;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
 use velvet::pipes::generate_reports::ElectionReportDataComputed;
 use velvet::pipes::pipe_name::PipeNameOutputDir;
+use velvet::pipes::report_manifest::SealedManifests;
 
 /// The results tables store counts as i64: a larger count fails the save
 /// instead of being written as a negative number.
@@ -432,6 +433,7 @@ pub async fn process_results_tables(
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     force_new_id: bool,
     execution_complete: bool,
+    sealed_manifests: &mut Vec<SealedManifests>,
 ) -> Result<Option<String>> {
     let results_event_id_opt = generate_results_id_if_necessary(
         hasura_transaction,
@@ -495,6 +497,7 @@ pub async fn process_results_tables(
             tally_type_enum,
             sqlite_transaction_opt,
             execution_complete,
+            sealed_manifests,
         )
         .await?;
         // Every file the results rows of this results event now list (its
@@ -542,7 +545,17 @@ pub async fn process_results_tables(
     }
 }
 
-#[instrument(skip(hasura_transaction, state_opt, previous_execution, areas))]
+/// Stores a tally's results and their files. The hash manifests of its archives
+/// are added to `sealed_manifests`, for the caller to record in the electoral
+/// log ([`crate::services::reports::generation::log_sealed_manifests`]) before it
+/// commits.
+#[instrument(skip(
+    hasura_transaction,
+    state_opt,
+    previous_execution,
+    areas,
+    sealed_manifests
+))]
 pub async fn populate_results_tables(
     hasura_transaction: &Transaction<'_>,
     base_tally_path: &PathBuf,
@@ -558,6 +571,7 @@ pub async fn populate_results_tables(
     is_empty: bool,
     force_new_id: bool,
     execution_complete: bool,
+    sealed_manifests: &mut Vec<SealedManifests>,
 ) -> Result<(Option<String>, Option<TallySessionDocuments>)> {
     let velvet_output_dir = base_tally_path.join("output");
     let base_database_path = velvet_output_dir.join(PipeNameOutputDir::GenerateDatabase.as_ref());
@@ -586,6 +600,7 @@ pub async fn populate_results_tables(
                         Some(&sqlite_transaction),
                         force_new_id,
                         execution_complete,
+                        sealed_manifests,
                     )
                     .await
                 })?;
@@ -612,6 +627,7 @@ pub async fn populate_results_tables(
                         None,
                         force_new_id,
                         execution_complete,
+                        sealed_manifests,
                     )
                     .await
                 })?;

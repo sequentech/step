@@ -8,6 +8,7 @@
 use crate::services::audit_log_writer::{post_audit_log_outboxes, KeycloakUsernames};
 use crate::services::celery_app::try_get_celery_app;
 use crate::services::database::get_hasura_pool;
+use crate::tasks::electoral_log::kick_electoral_log_batch_dispatcher;
 use crate::types::error::Result;
 use anyhow::anyhow;
 use celery::error::TaskError;
@@ -49,6 +50,10 @@ pub async fn post_audit_log_outbox() -> Result<()> {
         .await
     }
     .await;
+    // Until the relayed entries are stored, other writes to their logs wait.
+    if matches!(relay, Ok(relayed) if relayed > 0) {
+        kick_electoral_log_batch_dispatcher();
+    }
     match (audit, relay) {
         (Ok(_), Ok(_)) => Ok(()),
         (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error.into()),

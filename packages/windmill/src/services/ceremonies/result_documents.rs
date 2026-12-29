@@ -24,9 +24,7 @@ use crate::{
         compress::create_archive_from_folder,
         documents::{upload_and_return_document, upload_and_return_document_with_annotations},
         folders::copy_to_temp_dir,
-        reports::generation::{
-            folder_annotations, log_sealed_manifests, seal_tally_outputs, ReportRequester,
-        },
+        reports::generation::{folder_annotations, seal_tally_outputs},
     },
 };
 use anyhow::{anyhow, Context, Result};
@@ -55,7 +53,7 @@ use velvet::pipes::generate_reports::{
     OUTPUT_ALL_AREAS_JSON, OUTPUT_HTML, OUTPUT_JSON, OUTPUT_PDF,
 };
 use velvet::pipes::pipe_inputs::{PREFIX_ALL_AREAS, PREFIX_CONTEST, PREFIX_ELECTION};
-use velvet::pipes::report_manifest::read_folder_manifest;
+use velvet::pipes::report_manifest::{read_folder_manifest, SealedManifests};
 use voting_crypto::hash::hash_b64;
 
 use crate::domain::tally_ceremony::{EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_ID_ANNOTATION};
@@ -238,6 +236,7 @@ pub trait GenerateResultDocuments {
         rename_map: Option<HashMap<String, String>>,
         tally_type_enum: TallyType,
         sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+        sealed_manifests: &mut Vec<SealedManifests>,
     ) -> Result<ResultDocuments>;
 }
 
@@ -275,6 +274,7 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
         rename_map: Option<HashMap<String, String>>,
         tally_type_enum: TallyType,
         sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+        sealed_manifests: &mut Vec<SealedManifests>,
     ) -> Result<ResultDocuments> {
         let tenant_id_clone = tenant_id.to_string();
         let election_event_id_clone = election_event_id.to_string();
@@ -301,14 +301,7 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
 
             // Await the result
             let (original_result, sealed) = original_handle.await??;
-            log_sealed_manifests(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &sealed,
-                &ReportRequester::default(),
-            )
-            .await?;
+            sealed_manifests.extend(sealed);
 
             let (_original_tarfile_temp_path, original_tarfile_path, original_tarfile_size) =
                 original_result;
@@ -386,14 +379,7 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
 
             // Await the result
             let (result, sealed) = handle.await??;
-            log_sealed_manifests(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &sealed,
-                &ReportRequester::default(),
-            )
-            .await?;
+            sealed_manifests.extend(sealed);
 
             let (_tarfile_temp_path, tarfile_path, tarfile_size) = result;
 
@@ -537,6 +523,7 @@ impl GenerateResultDocuments for ElectionReportDataComputed {
         rename_map: Option<HashMap<String, String>>,
         tally_type_enum: TallyType,
         sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+        sealed_manifests: &mut Vec<SealedManifests>,
     ) -> Result<ResultDocuments> {
         let tenant_id = self
             .reports
@@ -663,6 +650,7 @@ impl GenerateResultDocuments for ReportDataComputed {
         rename_map: Option<HashMap<String, String>>,
         tally_type_enum: TallyType,
         sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+        sealed_manifests: &mut Vec<SealedManifests>,
     ) -> Result<ResultDocuments> {
         let documents = generic_save_documents(
             document_paths,
@@ -905,7 +893,9 @@ async fn tally_report_needs_approval(
         .is_required())
 }
 
-#[instrument(skip(hasura_transaction, results, areas), err)]
+/// Stores the files of a tally's results. The hash manifests of its archives are
+/// added to `sealed_manifests`, for the electoral log.
+#[instrument(skip(hasura_transaction, results, areas, sealed_manifests), err)]
 pub async fn save_result_documents(
     hasura_transaction: &Transaction<'_>,
     results: Vec<ElectionReportDataComputed>,
@@ -919,6 +909,7 @@ pub async fn save_result_documents(
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     execution_complete: bool,
+    sealed_manifests: &mut Vec<SealedManifests>,
 ) -> Result<()> {
     // Reports that need signatures are held before anything is stored or
     // archived.
@@ -976,6 +967,7 @@ pub async fn save_result_documents(
             Some(rename_map),
             tally_type_enum.clone(),
             sqlite_transaction_opt,
+            sealed_manifests,
         )
         .await?;
 
@@ -994,6 +986,7 @@ pub async fn save_result_documents(
                 None,
                 tally_type_enum.clone(),
                 sqlite_transaction_opt,
+                sealed_manifests,
             )
             .await?;
         let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
@@ -1017,6 +1010,7 @@ pub async fn save_result_documents(
                     None,
                     tally_type_enum.clone(),
                     sqlite_transaction_opt,
+                    sealed_manifests,
                 )
                 .await?;
         }
