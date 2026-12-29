@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Ballot sets, results and recordings
+/data/
+/k8s-metrics/
+# Credentials, client endpoints and voter files
+*.env
+!/environments/example.env
+/voters/
+*.json
+*.key
+*.crt
+*.pem

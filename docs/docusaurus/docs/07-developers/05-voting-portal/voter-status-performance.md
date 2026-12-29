@@ -13,6 +13,8 @@ Measure real voting journeys with **k6** or **Chromium** through `step-cli load`
 | k6 | Authenticated HTTP journey through cast acceptance | Native encryption; no browser needed |
 | Chromium | Full portal, including rendering and WASM encryption | Census and publication |
 
+To measure an event that already exists, with SAML logins and the cluster and database metrics next to the results, use the [load test for deployed events](https://github.com/sequentech/step/tree/release/10.1/scripts/load-test) instead. Its README has the full procedure.
+
 ## What a run exercises
 
 1. Authenticate each voter through Keycloak authorization, username/password login and PKCE token exchange.
