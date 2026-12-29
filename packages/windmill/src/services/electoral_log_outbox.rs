@@ -333,6 +333,27 @@ pub async fn record_log_event(
     Ok(())
 }
 
+/// Commits `transaction`, which stored `entry`, and dispatches the entry. For
+/// a change that is partly saved elsewhere before this commit (voters in
+/// Keycloak): that part stays if the commit fails, so the entry is then
+/// recorded on its own. The failed commit is still the result.
+#[instrument(skip_all, err)]
+pub async fn commit_or_record_alone(
+    transaction: Transaction<'_>,
+    entry: PendingLogEvent,
+) -> Result<()> {
+    let Err(commit_error) = transaction.commit().await else {
+        dispatch_log_events([entry]);
+        return Ok(());
+    };
+    let input = entry.input;
+    let (tenant_id, election_event_id) = (input.tenant_id.clone(), input.election_event_id.clone());
+    if let Err(err) = record_log_event(&tenant_id, &election_event_id, input).await {
+        error!("Unable to record the entry of a change saved elsewhere: {err:#}");
+    }
+    Err(commit_error).context("Error committing the transaction of an entry")
+}
+
 /// The `enqueue_electoral_log_event` Celery message body of an event.
 pub fn celery_body(input: &LogEventInput) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&serde_json::json!([

@@ -3510,6 +3510,7 @@ mod queued_entry_tests {
 #[cfg(test)]
 mod outbox_tests {
     use super::*;
+    use crate::services::electoral_log_outbox::commit_or_record_alone;
     use crate::services::insert_cast_vote::hash_voter_id;
     use strand::hash::HashWrapper;
 
@@ -3567,6 +3568,55 @@ mod outbox_tests {
             .map(|row| row.get(0))
             .collect();
         assert_eq!(ids, [kept.id]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn the_entry_of_a_change_saved_elsewhere_survives_a_failed_commit() -> Result<()> {
+        let mut client = outbox_client().await?;
+        let (tenant, election_event) = (Uuid::new_v4(), Uuid::new_v4());
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let event = ElectoralLog::for_system_with_signing_key("board", &system_sk)
+            .tally_close_event(
+                &tenant.to_string(),
+                election_event.to_string(),
+                None,
+                None,
+                None,
+            )?;
+
+        let transaction = client.transaction().await?;
+        let entry = store_event(&transaction, event).await?;
+        // Checked at the commit, which it makes fail.
+        transaction
+            .batch_execute(
+                "CREATE TEMP TABLE twin (
+                     id INT PRIMARY KEY,
+                     other INT REFERENCES twin DEFERRABLE INITIALLY DEFERRED
+                 );
+                 INSERT INTO twin VALUES (1, 2)",
+            )
+            .await?;
+        assert!(commit_or_record_alone(transaction, entry.clone())
+            .await
+            .is_err());
+
+        let rows = client
+            .query(
+                "DELETE FROM sequent_backend.electoral_log_outbox
+                 WHERE tenant_id = $1 AND election_event_id = $2 RETURNING id, input",
+                &[&tenant, &election_event],
+            )
+            .await?;
+        let [row] = rows.as_slice() else {
+            panic!("{} outbox rows instead of one", rows.len());
+        };
+        assert_ne!(row.get::<_, Uuid>(0), entry.id);
+        assert_eq!(
+            row.get::<_, serde_json::Value>(1),
+            serde_json::to_value(&entry.input)?
+        );
         Ok(())
     }
 
