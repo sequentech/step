@@ -26,8 +26,12 @@ token. Wildcard Web Origins let any site call the APIs with a token it obtained,
 and a wildcard `account-console` redirect URI could send a user's account
 session to any site.
 
-Confidential clients such as `ivr-voting`, `ivr-service`, `api-key-client` and
-`service-account` are not changed.
+`api-key-client` is confidential and only accepts the password grant with its
+secret. Browser logins are off for it: the standard flow is disabled and it does
+not override the realm's browser flow.
+
+Other confidential clients, such as `ivr-voting`, `ivr-service` and
+`service-account`, are not changed.
 
 ## Scripts and the CLI
 

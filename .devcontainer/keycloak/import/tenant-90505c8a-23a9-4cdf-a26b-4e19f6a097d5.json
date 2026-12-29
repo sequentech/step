@@ -4556,7 +4556,7 @@
       "notBefore": 0,
       "bearerOnly": false,
       "consentRequired": false,
-      "standardFlowEnabled": true,
+      "standardFlowEnabled": false,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": true,
@@ -4582,8 +4582,7 @@
         "default.acr.values": "gold"
       },
       "authenticationFlowBindingOverrides": {
-        "direct_grant": "7191847e-d249-4a3d-b513-84d16d1de9a2",
-        "browser": "7191847e-d249-4a3d-b513-84d16d1de9a2"
+        "direct_grant": "7191847e-d249-4a3d-b513-84d16d1de9a2"
       },
       "fullScopeAllowed": true,
       "nodeReRegistrationTimeout": -1,
