@@ -148,3 +148,31 @@ describe("customBuildQuery: what the executions carry", () => {
         })
     })
 })
+
+describe("customBuildQuery: what the publications of the results carry", () => {
+    const PUBLICATION = "sequent_backend_tally_results_publication"
+
+    it("doesn't ask for what they have for each contest and area", () => {
+        mockBuildQuery.mockReturnValue({
+            query: parse(`{
+                items: ${PUBLICATION} {
+                    id version contest_publication_state documents manifest published_contest_ids
+                }
+                total: ${PUBLICATION}_aggregate {aggregate {count}}
+            }`),
+            variables: {limit: 50},
+        })
+
+        const {query, variables} = customBuildQuery({})("GET_LIST", PUBLICATION, buildParams())
+
+        expect(print(query)).toBe(
+            print(
+                parse(`{
+                    items: ${PUBLICATION} {id version published_contest_ids}
+                    total: ${PUBLICATION}_aggregate {aggregate {count}}
+                }`)
+            )
+        )
+        expect(variables).toEqual({limit: 50})
+    })
+})
