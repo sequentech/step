@@ -21,6 +21,8 @@ The electoral log can't be edited or erased, so every entry follows the same rul
    both are saved or neither is.
 3. **A change elsewhere** (Keycloak, VoterView, S3): the entry goes into an outbox right after the
    change succeeds, in a transaction of its own.
+   For a change saved in both, the entry goes into our transaction, which commits last. If that
+   fails, the entry of the other half is recorded on its own (`apply_reconciliation_patch`).
 4. **Nobody waits for the electoral log.** An outbox worker posts the entry in the background and
    keeps it while the log or its signer is down.
 5. **A failed entry doesn't leave the change half-done.** If the entry can't be stored after the

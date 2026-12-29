@@ -33,6 +33,7 @@ use crate::services::task_audit;
 use crate::services::tasks_execution::{update_fail, update_with_annotations};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::types::error::{Error, Result};
+use anyhow::Context;
 use celery::error::TaskError;
 use electoral_log::messages::newtypes::ExternalReconciliationKind;
 use sequent_core::services::keycloak::get_event_realm;
@@ -44,7 +45,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::future::Future;
 use std::io::{BufReader, BufWriter, Write};
-use tracing::{info, instrument};
+use std::path::Path;
+use tracing::{error, info, instrument};
 
 const VOTER_ADD_APPLY_BATCH_SIZE: usize = 5_000;
 const MAX_RECONCILIATION_ROW_FAILURE_DETAILS: usize = 1_000;
@@ -437,17 +439,12 @@ async fn run_apply_reconciliation_patch(
     )
     .await?;
 
-    // Electoral log: every apply attempt gets a run-level entry, including a
-    // run where every row failed. The artifact contains only old/new items
-    // that were actually applied.
     let mut audit_file = audit_writer
         .finish()
         .map_err(|err| format!("Error finishing reconciliation audit artifact: {err}"))?;
     audit_file
         .flush()
         .map_err(|err| format!("Error flushing reconciliation audit artifact: {err}"))?;
-    let artifact = std::fs::read(audit_temp.path())
-        .map_err(|err| format!("Error reading reconciliation audit artifact: {err}"))?;
 
     if let ReconciliationPatchSource::Datafix { .. } = &body.source {
         set_datafix_reconciliation_state(
@@ -461,36 +458,79 @@ async fn run_apply_reconciliation_patch(
         .map_err(|err| format!("Error storing Datafix reconciliation state: {err:?}"))?;
     }
 
-    ActionLog::for_the_system(
-        &hasura_transaction,
-        &body.tenant_id,
-        &body.election_event_id,
-    )
-    .await
-    .map_err(|err| format!("Error initializing reconciliation electoral log: {err:?}"))?
-    .external_reconciliation(
-        ExternalReconciliationKind::ChangesApplied,
-        envelope.sequence,
-        envelope.generated_at,
-        envelope.source_sha256.clone(),
-        None,
-        Some(artifact),
-        Some(body.applied_by_user_id.clone()),
-        body.applied_by_username.clone(),
-    )
-    .await
-    .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
+    record_changes_applied(&hasura_transaction, body, &envelope, audit_temp.path())
+        .await
+        .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
     keycloak_transaction
         .commit()
         .await
         .map_err(|err| format!("Error committing Keycloak transaction: {err}"))?;
 
-    hasura_transaction
-        .commit()
+    // The voters added to Keycloak stay from here on, whatever becomes of this
+    // commit.
+    commit_or_record_alone(hasura_transaction, body, &envelope, audit_temp.path())
         .await
         .map_err(|err| format!("Error committing transaction: {err}"))?;
     Ok((applied_voters_count, row_failures))
+}
+
+/// Records the run-level entry of an apply attempt in `hasura_transaction`,
+/// also when every row failed. `applied_items` is the JSON file of the old and
+/// new values that were actually applied.
+async fn record_changes_applied(
+    hasura_transaction: &deadpool_postgres::Transaction<'_>,
+    body: &ApplyReconciliationPatchBody,
+    envelope: &ReconciliationApplyEnvelope,
+    applied_items: &Path,
+) -> anyhow::Result<()> {
+    let artifact =
+        std::fs::read(applied_items).context("Error reading reconciliation audit artifact")?;
+    ActionLog::for_the_system(hasura_transaction, &body.tenant_id, &body.election_event_id)
+        .await?
+        .external_reconciliation(
+            ExternalReconciliationKind::ChangesApplied,
+            envelope.sequence,
+            envelope.generated_at,
+            envelope.source_sha256.clone(),
+            None,
+            Some(artifact),
+            Some(body.applied_by_user_id.clone()),
+            body.applied_by_username.clone(),
+        )
+        .await
+}
+
+/// Commits `hasura_transaction`, which recorded the run's entry
+/// ([`record_changes_applied`]). If it fails, the entry is recorded on its own:
+/// the voters are already committed in Keycloak. The failed commit is still
+/// the result.
+async fn commit_or_record_alone(
+    hasura_transaction: deadpool_postgres::Transaction<'_>,
+    body: &ApplyReconciliationPatchBody,
+    envelope: &ReconciliationApplyEnvelope,
+    applied_items: &Path,
+) -> std::result::Result<(), tokio_postgres::Error> {
+    let committed = hasura_transaction.commit().await;
+    if committed.is_err() {
+        if let Err(err) = record_changes_applied_alone(body, envelope, applied_items).await {
+            error!("Unable to record the reconciliation applied in Keycloak: {err:#}");
+        }
+    }
+    committed
+}
+
+/// [`record_changes_applied`] in a transaction of its own.
+async fn record_changes_applied_alone(
+    body: &ApplyReconciliationPatchBody,
+    envelope: &ReconciliationApplyEnvelope,
+    applied_items: &Path,
+) -> anyhow::Result<()> {
+    let mut client = get_hasura_pool().await.get().await?;
+    let transaction = client.transaction().await?;
+    record_changes_applied(&transaction, body, envelope, applied_items).await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -984,5 +1024,97 @@ mod tests {
         assert!(result.unwrap_err().contains("audit artifact"));
         assert!(recorded);
         assert_eq!(row_failures.total_count, 0);
+    }
+}
+
+#[cfg(test)]
+mod postgres_wiring_tests {
+    use super::*;
+    use crate::services::electoral_log_pending::PendingStatement;
+    use electoral_log::messages::message::SigningData;
+    use electoral_log::messages::statement::StatementBody;
+    use uuid::Uuid;
+    use voting_crypto::signing::SigningKey;
+
+    #[test]
+    #[ignore = "requires the migrated database of HASURA_DB__*"]
+    fn a_runs_entry_survives_the_failed_commit_of_its_transaction() {
+        crate::services::electoral_log_board::test_runtime().block_on(async {
+            let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+            let mut client = get_hasura_pool().await.get().await.unwrap();
+            client
+                .execute(
+                    "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+                    &[&tenant, &format!("reconciliation-{tenant}")],
+                )
+                .await
+                .unwrap();
+            let body = ApplyReconciliationPatchBody {
+                tenant_id: tenant.to_string(),
+                election_event_id: event.to_string(),
+                source: ReconciliationPatchSource::Datafix {
+                    county_mun: "1234".to_string(),
+                },
+                diff_document_id: "diff".to_string(),
+                applied_by_user_id: "admin-id".to_string(),
+                applied_by_username: Some("admin".to_string()),
+            };
+            let envelope: ReconciliationApplyEnvelope = serde_json::from_value(json!({
+                "sequence": 7,
+                "generated_at": 123,
+                "source_sha256": "abc",
+                "external_patch_document_id": null,
+                "sequent_patch_document_id": "stream-id",
+            }))
+            .unwrap();
+            let applied_items = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(applied_items.path(), b"[]").unwrap();
+
+            let transaction = client.transaction().await.unwrap();
+            record_changes_applied(&transaction, &body, &envelope, applied_items.path())
+                .await
+                .unwrap();
+            // Checked at the commit, which it makes fail.
+            transaction
+                .batch_execute(
+                    "CREATE TEMP TABLE twin (
+                         id INT PRIMARY KEY,
+                         other INT REFERENCES twin DEFERRABLE INITIALLY DEFERRED
+                     );
+                     INSERT INTO twin VALUES (1, 2)",
+                )
+                .await
+                .unwrap();
+            assert!(
+                commit_or_record_alone(transaction, &body, &envelope, applied_items.path())
+                    .await
+                    .is_err()
+            );
+
+            let rows = client
+                .query(
+                    "DELETE FROM sequent_backend.electoral_log_outbox
+                      WHERE election_event_id = $1 RETURNING payload",
+                    &[&event],
+                )
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            let pending: PendingStatement = serde_json::from_value(rows[0].get(0)).unwrap();
+            let key = SigningKey::generate().unwrap();
+            let message = pending
+                .sign(&SigningData::new(key.clone(), "", key))
+                .unwrap();
+            assert_eq!(message.artifact.as_deref(), Some(&b"[]"[..]));
+            assert_eq!(message.user_id.as_deref(), Some("admin-id"));
+            assert!(matches!(
+                message.statement.body,
+                StatementBody::ExternalReconciliation(
+                    _,
+                    ExternalReconciliationKind::ChangesApplied,
+                    ..
+                )
+            ));
+        });
     }
 }
