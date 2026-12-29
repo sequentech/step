@@ -12,8 +12,8 @@
 //! the outbox can't take yet, such as those signed by an admin, are still
 //! posted directly with `ElectoralLog::post`, some of them before the change
 //! is saved (election open, pause and close, the phone blacklist);
-//! sequentech/meta#16184 moves them to the outbox. Don't add direct writes
-//! for entries the outbox takes.
+//! later phases of sequentech/meta#16184 move them to the outbox. Don't add
+//! direct writes for entries the outbox takes.
 //!
 //! The exception is secrets: showing or writing a secret attribute is logged
 //! first, and refused if the entry fails.

@@ -262,8 +262,8 @@ which retries a few times and loses the entry if every retry fails. Until
 they can use the outbox, post them after the change succeeds and handle a
 failure as in rule 5. Don't add other ways to write an entry, such as
 publishing `enqueue_electoral_log_event` and waiting for RabbitMQ. Datafix API
-request entries (`post_external_api_request`) still do that until meta#16184
-moves them.
+request entries (`post_external_api_request`) still do that: they move to the
+outbox in phase 5 of meta#16184.
 
 A change has one entry, written after it. Whether some changes made outside
 the database should also get an "about to" entry before them, which would
