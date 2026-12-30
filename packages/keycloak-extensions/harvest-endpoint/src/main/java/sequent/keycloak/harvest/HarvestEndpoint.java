@@ -31,7 +31,6 @@ public final class HarvestEndpoint {
   private static final String SCHEME_SEPARATOR = "://";
   private static final String PATH_SEPARATOR = "/";
   private static final String USER_INFO_SEPARATOR = "@";
-  private static final String HIDDEN_URL = "<hidden, it may have credentials>";
 
   private final String baseUrl;
 
@@ -42,9 +41,9 @@ public final class HarvestEndpoint {
   /**
    * Resolves the harvest base URL from the given environment lookup.
    *
-   * @return empty when neither {@code HARVEST_INTERNAL_URL} nor {@code HARVEST_DOMAIN} is set
+   * @return empty only when no address is configured and plaintext is allowed
    * @throws IllegalStateException when the policy or the URL is invalid, or the policy requires TLS
-   *     and the URL is not {@code https}
+   *     and the URL is missing or is not {@code https}
    */
   public static Optional<HarvestEndpoint> fromEnvironment(UnaryOperator<String> environment) {
     return fromEnvironment(environment, null);
@@ -66,6 +65,10 @@ public final class HarvestEndpoint {
     } else if (!isBlank(environment.apply(ENV_HARVEST_DOMAIN))) {
       baseUrl = withScheme(environment.apply(ENV_HARVEST_DOMAIN));
     } else {
+      if (policy == HarvestTlsPolicy.REQUIRE_TLS) {
+        throw new IllegalStateException(
+            ENV_HARVEST_TLS_POLICY + "=" + policy.name() + " requires an HTTPS harvest URL");
+      }
       return Optional.empty();
     }
     while (baseUrl.endsWith(PATH_SEPARATOR)) {
@@ -75,15 +78,7 @@ public final class HarvestEndpoint {
     String scheme = parseScheme(baseUrl);
     if (policy == HarvestTlsPolicy.REQUIRE_TLS && !HTTPS_SCHEME.equals(scheme)) {
       throw new IllegalStateException(
-          ENV_HARVEST_TLS_POLICY
-              + "="
-              + policy.name()
-              + " requires an "
-              + HTTPS_SCHEME
-              + " "
-              + ENV_HARVEST_INTERNAL_URL
-              + ", got: "
-              + describe(baseUrl));
+          ENV_HARVEST_TLS_POLICY + "=" + policy.name() + " requires HTTPS, got " + scheme);
     }
     return Optional.of(new HarvestEndpoint(baseUrl));
   }
@@ -122,9 +117,8 @@ public final class HarvestEndpoint {
     try {
       uri = new URI(baseUrl);
     } catch (URISyntaxException e) {
-      // Without the cause, whose message repeats the URL.
-      throw new IllegalStateException(
-          "Invalid harvest URL: " + describe(baseUrl) + " (" + e.getReason() + ")");
+      // The parser's exception and the raw URL can both contain credentials.
+      throw new IllegalStateException("Invalid harvest URL (" + e.getReason() + ")");
     }
     String authority = uri.getRawAuthority();
     if (authority != null && authority.contains(USER_INFO_SEPARATOR)) {
@@ -133,21 +127,15 @@ public final class HarvestEndpoint {
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     if (!HTTP_SCHEME.equals(scheme) && !HTTPS_SCHEME.equals(scheme)) {
       throw new IllegalStateException(
-          "Harvest URL must use " + HTTP_SCHEME + " or " + HTTPS_SCHEME + ": " + describe(baseUrl));
+          "Harvest URL must use " + HTTP_SCHEME + " or " + HTTPS_SCHEME);
     }
     if (uri.getHost() == null) {
-      throw new IllegalStateException("Harvest URL has no host: " + describe(baseUrl));
+      throw new IllegalStateException("Harvest URL has no host");
     }
     if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-      throw new IllegalStateException(
-          "Harvest URL must not have a query or fragment: " + describe(baseUrl));
+      throw new IllegalStateException("Harvest URL must not have a query or fragment");
     }
     return scheme;
-  }
-
-  /** The URL for an error message, hidden when it may have credentials. */
-  private static String describe(String baseUrl) {
-    return baseUrl.contains(USER_INFO_SEPARATOR) ? HIDDEN_URL : baseUrl;
   }
 
   private static boolean isBlank(String value) {

@@ -171,7 +171,7 @@ provider. It fetches CA certificates per election event realm from Harvest.
 |---|---|
 | **Event CAs**, one list per event | The CAs imported in that event, fetched from Harvest |
 | **Java's CAs**, one list per Keycloak node | The public CAs, plus any file in Keycloak's `conf/truststores` folder |
-| **Global file**, optional | The PEM bundle at `KC_SPI_TRUSTSTORE_URL_URL`. Replaces Java's CAs in the answers below |
+| **Global file**, optional | The PEM bundle at `KC_SPI_TRUSTSTORE_URL_URL`. Replaces Java's CAs for clients of the truststore SPI |
 
 Keycloak's truststore provider chooses between them. In an election event realm,
 `UrlTruststoreProvider` answers:
@@ -179,12 +179,11 @@ Keycloak's truststore provider chooses between them. In an election event realm,
 | Question | Answer |
 |---|---|
 | Which CAs for a **voter's certificate**? | Only the event CAs. Without any, the certificate is refused |
-| Which CAs for an **outgoing connection**? | Java's CAs, or the global file when it is set |
+| Which CAs for an **outgoing connection using the truststore SPI**? | Java's CAs, or the global file when it is set |
 
 Keycloak asks the provider for voter certificates, reCAPTCHA, external identity
 providers and the revocation check of digital wallet credentials. SMS, AWS SES
-email and the enrollment calls to Harvest don't ask it: they always use Java's
-CAs.
+email and the Harvest clients use Java's CAs directly.
 
 #### How the event CAs are loaded
 
@@ -200,18 +199,20 @@ Results are cached in-memory keyed by realm ID. These CAs are the only ones
 trusted for the event's voter certificates. If the event has no CAs, or the
 Harvest fetch fails and nothing is cached yet, every voter certificate is
 refused. After a failed fetch, Keycloak logs a warning and tries again on the
-next request. The only exception: when neither `HARVEST_INTERNAL_URL` nor
-`HARVEST_DOMAIN` is set, event realms trust the CAs at
-`KC_SPI_TRUSTSTORE_URL_URL`, if that is set.
+next request. Only `PLAINTEXT_ALLOWED` permits both `HARVEST_INTERNAL_URL` and
+`HARVEST_DOMAIN` to be absent. In that case event realms trust the explicitly
+configured `KC_SPI_TRUSTSTORE_URL_URL` bundle, if any. With `REQUIRE_TLS`,
+the provider refuses to start without an HTTPS endpoint, even with a global bundle.
 
 Only the background refresh replaces a cached list, also an empty one. It is off
 unless `KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS` is set. If a refresh
 fails, the cached list stays in use, so a CA that was removed from the event is
 trusted until a refresh succeeds.
 
-The event's CAs are never used for Keycloak's outgoing HTTPS connections. Those
-use the JVM default truststore, or the PEM bundle at
-`KC_SPI_TRUSTSTORE_URL_URL` when it is set.
+The event's CAs are never used for outgoing HTTPS. Both the CA fetch
+(`URLConnection`) and enrollment (`HttpClient`) validate the Harvest server
+against the JVM default truststore. A private Harvest CA must be trusted there.
+Setting `KC_SPI_TRUSTSTORE_URL_URL` alone does not establish that trust.
 
 ### Harvest endpoint and TLS policy
 
@@ -222,15 +223,14 @@ records of the event listener and the `harvest` message sender.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HARVEST_INTERNAL_URL` | unset | Base URL with scheme, for example `https://harvest:8443`. It may end in a path prefix but must not have a query or fragment. Takes precedence over `HARVEST_DOMAIN`. Use the internal address, not the public one that the portals use. |
+| `HARVEST_INTERNAL_URL` | unset | Base URL with scheme, for example `https://harvest:8443`. It may end in a path prefix but must not contain credentials, a query or a fragment. Takes precedence over `HARVEST_DOMAIN`. Use the internal address, not the public one that the portals use. |
 | `HARVEST_DOMAIN` | | `host:port` of harvest. Used as `http://<HARVEST_DOMAIN>` when `HARVEST_INTERNAL_URL` is not set. A value that already has a scheme is used as it is. |
-| `HARVEST_TLS_POLICY` | `PLAINTEXT_ALLOWED` | `PLAINTEXT_ALLOWED` accepts `http` and `https`. `REQUIRE_TLS` accepts only an `https` base URL. |
+| `HARVEST_TLS_POLICY` | `PLAINTEXT_ALLOWED` | `PLAINTEXT_ALLOWED` accepts `http` and `https`. `REQUIRE_TLS` requires an explicit `https` base URL. |
 
-With `REQUIRE_TLS` and a base URL that is not `https`, Keycloak doesn't start:
-the event listener and the message sender read the address at startup, and so
-does the `url` truststore provider. The policy also applies to
-`--spi-message-sender-harvest-url`. Keycloak validates the harvest server certificate against the default
-truststore of its JVM, so the CA that issued it must be trusted there.
+With `REQUIRE_TLS`, a missing or non-HTTPS address prevents startup for the
+`url` truststore provider, event listener and Harvest message sender when
+enabled. The policy also applies to `--spi-message-sender-harvest-url`.
+Enrollment refuses requests when the address fails this check.
 
 To move an existing deployment to TLS: serve harvest over HTTPS (directly or
 through a TLS proxy in its pod, on its own port), set `HARVEST_INTERNAL_URL` to the

@@ -54,6 +54,22 @@ class HarvestEndpointTest {
   }
 
   @Test
+  void requireTlsRejectsMissingOrBlankAddress() {
+    Map<String, String> strict =
+        Map.of(HarvestEndpoint.ENV_HARVEST_TLS_POLICY, HarvestTlsPolicy.REQUIRE_TLS.name());
+    IllegalStateException error = assertThrows(IllegalStateException.class, () -> resolve(strict));
+    assertTrue(error.getMessage().contains(HarvestTlsPolicy.REQUIRE_TLS.name()));
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            resolve(
+                Map.of(
+                    HarvestEndpoint.ENV_HARVEST_TLS_POLICY, HarvestTlsPolicy.REQUIRE_TLS.name(),
+                    HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, " ",
+                    HarvestEndpoint.ENV_HARVEST_DOMAIN, "")));
+  }
+
+  @Test
   void requireTlsAcceptsHttpsHarvestUrl() {
     Optional<HarvestEndpoint> endpoint =
         resolve(
@@ -216,6 +232,8 @@ class HarvestEndpointTest {
         List.of(
             "https://user:synthetic@harvest:8400",
             "https://user:synthetic%ZZ@harvest:8400",
+            "https://user:synthetic%40harvest:8400",
+            "https://harvest:8400?token=synthetic",
             "https://user:synthetic@harvest:bad",
             "https://user:synthetic/more@harvest:8400",
             "https://user:8400/synthetic@harvest:8400?",
@@ -226,6 +244,18 @@ class HarvestEndpointTest {
               () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, url)));
       assertFalse(error.getMessage().contains("synthetic"), url);
       assertNull(error.getCause(), url);
+    }
+  }
+
+  @Test
+  void rejectsCredentialsInTheLegacyDomainWithoutRepeatingThem() {
+    for (String domain : List.of("user:synthetic@harvest:8400", "https://user:synthetic@harvest")) {
+      IllegalStateException error =
+          assertThrows(
+              IllegalStateException.class,
+              () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_DOMAIN, domain)));
+      assertFalse(error.getMessage().contains("synthetic"));
+      assertNull(error.getCause());
     }
   }
 }
