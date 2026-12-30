@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {describe, expect, it, jest} from "@jest/globals"
+import {afterEach, describe, expect, it, jest} from "@jest/globals"
 import {renderToStaticMarkup} from "react-dom/server"
 import {ResultsSqliteDataset} from "@/types/results"
 
+let mockEventTexts: Record<string, string> = {}
+
 jest.mock("react-i18next", () => ({
-    useTranslation: () => ({t: (key: string) => key.split(".").pop()}),
+    useTranslation: () => ({t: (key: string) => mockEventTexts[key] ?? key.split(".").pop()}),
 }))
 
 jest.mock("@sequentech/ui-core", () => ({
@@ -85,6 +87,10 @@ const contestPanel = (areaId?: string, results = dataset) =>
         <ContestPanel dataset={results} contestId="contest" areaId={areaId} locale="en" />
     ).join(" ")
 
+afterEach(() => {
+    mockEventTexts = {}
+})
+
 describe("ResultsPanels", () => {
     it("shows the turnout of an election", () => {
         const texts = shownTexts(
@@ -101,6 +107,32 @@ describe("ResultsPanels", () => {
         expect(text).toContain("totalVotesCounted 100 participation 25.00% eligibleVoters 400")
         expect(text).toContain("first winner 50 66.67% second 25 33.33%")
         expect(text).toContain("blankVotes: 20 · invalidVotes: 5")
+    })
+
+    it("leaves out the figures that the event gives an empty text", () => {
+        mockEventTexts = {
+            "resultsPortal.summary.participation": "",
+            "resultsPortal.summary.eligibleVoters": "",
+            "resultsPortal.resultsAndParticipation.blankVotes": "",
+        }
+
+        expect(contestPanel()).toMatch(/totalVotesCounted 100 candidate .* invalidVotes: 5$/)
+        expect(contestPanel()).not.toMatch(/400|25\.00%|: 20/)
+    })
+
+    it("has no line for the blank and invalid votes when both texts are empty", () => {
+        const line = () =>
+            renderToStaticMarkup(
+                <ContestPanel dataset={dataset} contestId="contest" locale="en" />
+            ).includes("seq-results-contest__other-votes")
+        expect(line()).toBe(true)
+
+        mockEventTexts = {
+            "resultsPortal.resultsAndParticipation.blankVotes": "",
+            "resultsPortal.resultsAndParticipation.invalidVotes": "",
+        }
+
+        expect(line()).toBe(false)
     })
 
     it("shows the option to vote blank with its share of all the ballots", () => {

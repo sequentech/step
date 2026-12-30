@@ -76,7 +76,8 @@ const dataset: ResultsSqliteDataset = {
 const table = (
     changes: Partial<ResultsSqliteDataset> = {},
     areas?: typeof north.inside,
-    event: Partial<ResultsManifest> = {}
+    event: Partial<ResultsManifest> = {},
+    texts: Record<string, string> = {}
 ) =>
     resultsTable({
         manifest: {...manifest, ...event},
@@ -85,7 +86,8 @@ const table = (
         areas,
         firstLevel: 1,
         locale: "en",
-        t,
+        t: ((key: string, options?: {defaultValue?: string}) =>
+            texts[key] ?? t(key, options)) as TFunction,
     })
 
 describe("resultsTable", () => {
@@ -106,6 +108,21 @@ describe("resultsTable", () => {
             ["Contest", undefined, "Ana", "", 30, 59, 60, 2, 3, expect.any(String)],
             ["Contest", undefined, "Leo", "", 20, 59, 60, 2, 3, expect.any(String)],
         ])
+    })
+
+    it("leaves out the columns that the event gives an empty text", () => {
+        const [titles, ana] = table({}, undefined, undefined, {
+            "resultsPortal.summary.eligibleVoters": "",
+            "resultsPortal.resultsAndParticipation.blankVotes": "",
+        })
+
+        expect(titles.slice(4)).toEqual([
+            "castVotes",
+            "totalVotesCounted",
+            "invalidVotes",
+            "publishedAt",
+        ])
+        expect(ana.slice(4)).toEqual([30, 59, 3, expect.any(String)])
     })
 
     it("has the date of the results with its time zone", () => {

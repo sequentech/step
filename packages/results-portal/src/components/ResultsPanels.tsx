@@ -62,6 +62,7 @@ interface FiguresProps {
     eligibleVoters: Count
 }
 
+/** The totals of an election or a contest, without the ones whose text is empty. */
 const Figures: React.FC<FiguresProps> = ({votes, eligibleVoters}) => {
     const {t} = useTranslation()
     const {count, share} = useFigureFormat()
@@ -69,7 +70,7 @@ const Figures: React.FC<FiguresProps> = ({votes, eligibleVoters}) => {
         ["votes", t("resultsPortal.summary.totalVotesCounted"), count(votes)],
         ["turnout", t("resultsPortal.summary.participation"), share(votes, eligibleVoters)],
         ["eligible-voters", t("resultsPortal.summary.eligibleVoters"), count(eligibleVoters)],
-    ]
+    ].filter(([, label]) => label)
 
     return (
         <Box
@@ -77,7 +78,8 @@ const Figures: React.FC<FiguresProps> = ({votes, eligibleVoters}) => {
             component="dl"
             sx={{
                 display: "grid",
-                gridTemplateColumns: {xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))"},
+                gridAutoFlow: {sm: "column"},
+                gridAutoColumns: "minmax(0, 1fr)",
                 gap: {xs: 0.5, sm: 1.5},
                 m: 0,
             }}
@@ -187,6 +189,10 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
         isBlankOrInvalid(candidate)
             ? toNumber(result?.total_ballots) || result?.total_votes
             : votesForCandidates
+    const otherVotes = [
+        [t("resultsPortal.resultsAndParticipation.blankVotes"), result?.total_blank_votes],
+        [t("resultsPortal.resultsAndParticipation.invalidVotes"), result?.total_invalid_votes],
+    ].filter(([label]) => label)
     const titleId = `contest-${contestId}`
 
     return (
@@ -323,13 +329,14 @@ export const ContestPanel: React.FC<ContestPanelProps> = ({dataset, contestId, a
                     ))}
                 </tbody>
             </Box>
-            {!contest?.is_acclaimed && (
+            {!contest?.is_acclaimed && otherVotes.length > 0 && (
                 <Typography className="seq-results-contest__other-votes" variant="body2">
-                    {t("resultsPortal.resultsAndParticipation.blankVotes")}:{" "}
-                    <strong>{count(result?.total_blank_votes)}</strong>
-                    {" · "}
-                    {t("resultsPortal.resultsAndParticipation.invalidVotes")}:{" "}
-                    <strong>{count(result?.total_invalid_votes)}</strong>
+                    {otherVotes.map(([label, votes], position) => (
+                        <React.Fragment key={label}>
+                            {position > 0 && " · "}
+                            {label}: <strong>{count(votes)}</strong>
+                        </React.Fragment>
+                    ))}
                 </Typography>
             )}
         </ResultsPanel>

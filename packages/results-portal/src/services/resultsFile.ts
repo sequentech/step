@@ -73,7 +73,7 @@ interface ResultsTableOptions {
  * A table with a row for each candidate in each contest and, with `areas`, in each area.
  * An area that contains others only has rows if some voters belong directly to it. This
  * way, each vote is in a single row. The files of different areas have the same columns,
- * so that they can be put together.
+ * so that they can be put together. A column without a title is left out.
  */
 export const resultsTable = ({
     manifest,
@@ -197,5 +197,5 @@ export const resultsTable = ({
         )
     })
 
-    return [titles, ...rows]
+    return [titles, ...rows].map((row) => row.filter((_, column) => titles[column]))
 }

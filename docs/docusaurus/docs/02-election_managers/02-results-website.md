@@ -47,6 +47,14 @@ With the `by_area` layout:
 
 The lists of areas are labelled `Area`. Name them after what they contain, such as regions and districts, with the Results Portal [text overrides](./02-reference/02-election-event/04-election_management_election-event_localization.md) `resultsPortal.areaLookup.level1` for the areas that no other contains, `resultsPortal.areaLookup.level2` for those directly inside them, and so on. The other texts of the page can be changed in the same way.
 
+This layout can also leave a figure out of the page and of the files that visitors download. Give its text an empty override, `""`, in every language of the event. The Localization screen doesn't take an empty text, so set it in the election event's configuration, under `presentation.i18n`:
+
+- `resultsPortal:resultsPortal.summary.participation`, the turnout, which is only on the page;
+- `resultsPortal:resultsPortal.summary.eligibleVoters`, the eligible voters;
+- `resultsPortal:resultsPortal.resultsAndParticipation.blankVotes` and `resultsPortal:resultsPortal.resultsAndParticipation.invalidVotes`, the blank and the invalid votes of a contest.
+
+This only changes what is shown. The figures are still in the published files that the page reads.
+
 ### Filter by type of contest
 
 With the `by_area` layout, visitors can also filter the results by type of contest, such as governors or mayors:
