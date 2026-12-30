@@ -196,8 +196,31 @@ again. A network error or a timeout (10 seconds) is retried with the backoff.
 Redirects are not followed. A delay the receiver asks for is capped at 15
 minutes. The request is signed again for every attempt.
 
-The receiver must accept repeats, by `notification_id`: the same notification
-can arrive more than once.
+### What the receiver has to check
+
+A valid signature says that the platform made the request for a tenant. It
+does not say for which election event, nor that the request is new. The
+receiver accepts a notification only when all of this holds:
+
+| Check | Why |
+|---|---|
+| The header's `alg` is `RS256`. The receiver fixes the algorithm, instead of taking it from the header. | Otherwise a token with no signature (`none`), or one signed with the public key as if it were a shared secret (`HS256`), can pass. |
+| The signature is valid for the public key that the header's `kid` names, among those the platform's operator handed over. A key, or the address of one, in the header itself is ignored. | Anyone can sign with a key of their own and send it along. |
+| `iss` and `aud` are the ones agreed. | The tenant's keys also sign for the receiver it had before, or has next. |
+| `exp` has not passed and `iat` is not in the future, with a minute's allowance for the difference between the clocks. | A request that someone recorded is not accepted later. |
+| `election_event_id` and `realm` are those of an election event the receiver expects. | The keys, the issuer and the audience are the same for all the election events of a tenant. The notifications of a test event are signed like those of the real one. |
+| `notification_id` was not received before. A repeat is answered with `2xx`, like the first, and changes nothing. | The same notification can arrive more than once, also days later when it is [sent again](#sending-again). |
+
+The answer decides what happens next, so the receiver answers
+
+- `2xx` only once it has stored the notification, since it is not sent again;
+- `401` when another signature could pass the check, as when `exp` has
+  passed;
+- `429` or `5xx` when it cannot take the notification now;
+- another `4xx` only when it will never take it.
+
+Notifications can arrive in another order than the votes were cast in:
+`voted_at` is the time of the vote.
 
 ## How it works
 
@@ -461,8 +484,10 @@ RabbitMQ does not apply it to quorum queues.
 
 ## Keys
 
-Each tenant has its own keys, which sign for all its election events. Keys
-are `RS256`: RSA of at least 2,048 bits; 3,072 bits are recommended. The
+Each tenant has its own keys, which sign for all its election events, so the
+receiver has to [check the election
+event](#what-the-receiver-has-to-check) of each notification. Keys are
+`RS256`: RSA of at least 2,048 bits; 3,072 bits are recommended. The
 platform does not create keys: the operator creates the key pair, hands the
 public key to the receiver and imports the private key into the platform's
 secrets, where it is kept under
