@@ -51,7 +51,7 @@ JSON written as a string:
 | `policy` | `enabled` or `disabled`. Default `disabled`. See [Turning notifications on and off](#turning-notifications-on-and-off). |
 | `retry_window_secs` | How long a notification is retried, counted from its vote, or from the later one that carries it. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
-| `webhook.endpoint` | Where notifications are posted. |
+| `webhook.endpoint` | Where notifications are posted: an `https` URL of a host with a public address (see [The endpoint](#the-endpoint)). |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
 | `webhook.audience` | The `aud` claim. |
 | `webhook.retryable_unauthorized_codes` | Optional. The `code`s of the `401` answers that are sent again, for example `["bad_signature", "signature_expired"]`. Without it every `401` is sent again. |
@@ -66,14 +66,6 @@ them. They are not in the election event's annotations, because those are
 copied into the ballot styles the election event publishes, which voters
 download, nor in its presentation, which voters can read.
 
-An endpoint is verified like any HTTPS server: its certificate must be valid
-for the endpoint's host and issued by an authority the platform trusts.
-Verification cannot be turned off. For an endpoint with a self-signed
-certificate, put that certificate in `webhook.trusted_certificates`, with
-its line breaks written as `\n` in the JSON. The certificate must still name
-the endpoint's host or IP address, and only this tenant's notifications
-trust it.
-
 An administrator with the `vote-notification-write` permission edits the
 settings in the admin portal, under **Settings** > **Integrations** (see the
 [administrator's guide](../02-election_managers/02-reference/user-manual/settings/settings_integrations.md#vote-notifications)).
@@ -83,6 +75,33 @@ field, a missing endpoint, a certificate that cannot be read or a new key
 that is not in the tenant's secrets. The action replaces the
 `vote_notification` entry and leaves the tenant's other settings as they
 are. Import the keys first (see [Keys](#keys)).
+
+### The endpoint
+
+The requests leave from inside the platform's network, so the endpoint has
+to be outside it: an `https` URL of a host with a public address. Settings
+with another URL, or one that names an address that is not public, are
+refused. When the URL names the host, its address is checked each time the
+platform connects to it. One that is private, loopback, link-local or
+reserved is not connected to, and the attempt is retried like any network
+error, logged as `The endpoint has no public address`. No proxy is used,
+since a proxy would connect to any address.
+
+`VOTE_NOTIFICATION_RECEIVERS`, in the environment of Harvest and Windmill,
+says which endpoints a deployment allows:
+
+| Value | Endpoints |
+|---|---|
+| `public` | The ones above. The default, also for a value that is not in this table. |
+| `any` | Also `http` ones and those in the platform's network: for development, or for a receiver deployed with the platform. |
+
+An endpoint is verified like any HTTPS server: its certificate must be valid
+for the endpoint's host and issued by an authority the platform trusts.
+Verification cannot be turned off. For an endpoint with a self-signed
+certificate, put that certificate in `webhook.trusted_certificates`, with
+its line breaks written as `\n` in the JSON. The certificate must still name
+the endpoint's host or IP address, and only this tenant's notifications
+trust it.
 
 ### Turning notifications on and off
 
@@ -548,6 +567,10 @@ each election event that must notify, set its policy to
 `vote-notification-write` permission to the roles that configure
 notifications: it replaces `election-event-write` for the key import and
 the reconciliation.
+
+The [endpoint](#the-endpoint) of a tenant configured earlier can be one that
+is not allowed any more. Its votes then stay pending until the endpoint is
+changed or the deployment allows it.
 
 Upgrade such a tenant when none of its votes is pending. The review of the
 new version settles as `not_due` the pending votes of an election event whose

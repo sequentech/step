@@ -14,6 +14,7 @@ use super::backoff::{BASE_DELAY, MAX_DELAY};
 use super::event::{notification_id, Areas, Vote};
 use super::keys::{store, testing, KeyAlgorithm, KeyConfig, PublicKey};
 use super::notify::{http_client, notify_voter, Notified, Voter};
+use super::receivers::{Receivers, RECEIVERS_ENV};
 use super::reconcile::notifications;
 use super::settings::{self, Settings, SETTINGS_KEY};
 use super::status::{self, State, Status, GRACE};
@@ -178,6 +179,8 @@ impl Fixture {
             let _env_lock = ENV_LOCK.lock().await;
             std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
             std::env::set_var("MASTER_SECRET", MASTER_SECRET);
+            // The mock endpoints are on this host.
+            std::env::set_var(RECEIVERS_ENV, Receivers::Any.to_string());
         }
         let pool = test_database_pool();
         let mut client = pool.get().await.unwrap();

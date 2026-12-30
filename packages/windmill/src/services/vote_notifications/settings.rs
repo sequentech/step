@@ -15,6 +15,7 @@
 use crate::postgres::election_event::get_election_event_presentation_values;
 use crate::postgres::tenant::get_tenant_setting;
 use crate::services::vote_notifications::keys::KeyConfig;
+use crate::services::vote_notifications::receivers::Receivers;
 use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Error, Result};
 use deadpool_postgres::Transaction;
@@ -80,6 +81,9 @@ impl Settings {
             let context = wrong_at(&err.path().to_string());
             Error::new(err.into_inner()).context(context)
         })?;
+        Receivers::allowed()
+            .check(&settings.webhook.endpoint)
+            .with_context(|| wrong_at("webhook.endpoint"))?;
         settings
             .webhook
             .trusted_certificates()

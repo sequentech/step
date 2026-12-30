@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The certificates a tenant's settings add to the ones a notification's
-//! endpoint is trusted with, against a TLS endpoint with a self-signed
-//! certificate.
+//! endpoint is trusted with, and the endpoints a deployment allows, against a
+//! TLS endpoint with a self-signed certificate.
 
 use super::notify::{endpoint_client, http_client, send};
+use super::receivers::{Receivers, RECEIVERS_ENV};
 use super::settings::Settings;
+use crate::services::vault::ENV_LOCK;
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::hash::MessageDigest;
@@ -22,7 +24,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// A self-signed certificate for `127.0.0.1`, as PEM, with its key.
+/// A self-signed certificate for this host, as PEM, with its key.
 fn self_signed() -> (String, X509, PKey<Private>) {
     let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
     let mut name = X509Name::builder().unwrap();
@@ -48,6 +50,7 @@ fn self_signed() -> (String, X509, PKey<Private>) {
     builder.append_extension(usage).unwrap();
     let san = SubjectAlternativeName::new()
         .ip("127.0.0.1")
+        .dns("localhost")
         .build(&builder.x509v3_context(None, None))
         .unwrap();
     builder.append_extension(san).unwrap();
@@ -113,6 +116,8 @@ fn settings(endpoint: &str, trusted_certificates: Option<&str>) -> Settings {
 
 #[tokio::test]
 async fn an_endpoint_with_a_self_signed_certificate_is_reached_only_when_it_is_trusted() {
+    let _env_lock = ENV_LOCK.lock().await;
+    std::env::set_var(RECEIVERS_ENV, Receivers::Any.to_string());
     let (pem, certificate, key) = self_signed();
     let (url, connections) = tls_endpoint(&certificate, &key);
     let shared = http_client().unwrap();
@@ -136,6 +141,39 @@ async fn an_endpoint_with_a_self_signed_certificate_is_reached_only_when_it_is_t
     let wrong = settings(&url, Some(&other));
     let http = endpoint_client(&shared, &wrong.webhook).unwrap();
     assert!(send(&http, &url, "a.b.c".to_string()).await.is_err());
+}
+
+#[tokio::test]
+async fn an_endpoint_in_the_platforms_network_is_reached_only_when_the_deployment_allows_it() {
+    let _env_lock = ENV_LOCK.lock().await;
+    let (pem, certificate, key) = self_signed();
+    let (url, connections) = tls_endpoint(&certificate, &key);
+    let by_name = url.replace("127.0.0.1", "localhost");
+    let with_certificate = json!({"webhook": {
+        "endpoint": by_name, "issuer": "i", "audience": "a", "trusted_certificates": pem,
+    }});
+    let without = json!({"webhook": {"endpoint": by_name, "issuer": "i", "audience": "a"}});
+
+    std::env::remove_var(RECEIVERS_ENV);
+    for endpoint in [url.as_str(), "http://receiver.invalid/"] {
+        let refused = json!({"webhook": {"endpoint": endpoint, "issuer": "i", "audience": "a"}});
+        let error = Settings::parse(&refused).unwrap_err();
+        assert!(error.to_string().ends_with("webhook.endpoint"), "{error}");
+        assert!(!format!("{error:#}").contains(endpoint), "{error:#}");
+    }
+    // The name is allowed until its address is known.
+    for settings in [&with_certificate, &without] {
+        let webhook = Settings::parse(settings).unwrap().webhook;
+        let http = endpoint_client(&http_client().unwrap(), &webhook).unwrap();
+        let error = send(&http, &by_name, "a.b.c".to_string())
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("no public address"),
+            "{error:#}"
+        );
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 0);
 }
 
 #[test]

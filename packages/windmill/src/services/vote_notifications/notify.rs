@@ -20,6 +20,7 @@ use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
 use crate::services::vote_notifications::carriers::{carriers, Carriers};
 use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
+use crate::services::vote_notifications::receivers::Receivers;
 use crate::services::vote_notifications::settings::{self, EventPolicies, Settings};
 use crate::services::vote_notifications::slots::{with_connection, Slots};
 use crate::services::vote_notifications::status::{State, Status, CLAIM};
@@ -48,8 +49,9 @@ const WAITING: &str = "waiting";
 /// Another decision took the carrier.
 const SUPERSEDED: &str = "superseded";
 
-/// The HTTP client notifications are sent with. Redirects are not followed:
-/// a signed notification goes to the configured endpoint only.
+/// The HTTP client notifications are sent with. It connects only to the
+/// endpoints the deployment allows. Redirects are not followed: a signed
+/// notification goes to the configured endpoint only.
 pub(crate) fn http_client() -> Result<reqwest::Client> {
     client_builder()
         .build()
@@ -57,7 +59,8 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
 }
 
 fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+    Receivers::allowed()
+        .limit(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()))
 }
 
 /// The HTTP client for a tenant's endpoint: the shared one, or, when the
