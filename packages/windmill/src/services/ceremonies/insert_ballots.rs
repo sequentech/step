@@ -38,7 +38,7 @@ use base64::{
 use chrono::{DateTime, Utc};
 use csv::WriterBuilder;
 use deadpool_postgres::Transaction;
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use sequent_core::ballot::{
     ContestEncryptionPolicy, DelegatedVotingPolicy, ElectionPresentation, HashableBallot,
     WeightedVotingPolicy,
@@ -54,6 +54,7 @@ use sequent_core::types::keycloak::MIN_WEIGHT_BATCH_ANONYMITY;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use strand::backend::ristretto::RistrettoCtx;
 use strand::elgamal::Ciphertext;
 use strand::serialization::StrandDeserialize;
@@ -646,23 +647,42 @@ pub async fn insert_ballots_messages(
     run_in_order_bounded(tasks, get_worker_threads()).await
 }
 
-/// Awaits the spawned `tasks` with at most `limit` of them started and not
-/// yet awaited at once, starting the next as soon as one finishes. Returns
-/// their results in the order of `tasks`, or the first error in that order.
-/// A task is only started (spawned) when the iterator yields it.
+/// Awaits the spawned `tasks`, at most `limit` at once, starting the next as
+/// soon as any of them finishes, whatever its position. Returns their results
+/// in the order of `tasks`. After an error no more tasks are started, the ones
+/// running are awaited, and the first error in the order of `tasks` is
+/// returned. A task is only started (spawned) when the iterator yields it.
 pub async fn run_in_order_bounded<T, I>(tasks: I, limit: usize) -> Result<Vec<T>>
 where
     I: IntoIterator<Item = JoinHandle<Result<T>>>,
 {
-    futures::stream::iter(tasks)
-        .buffered(limit.max(1))
-        .map(|joined| {
-            joined
+    let mut tasks = tasks.into_iter().enumerate();
+    let failed = AtomicBool::new(false);
+    // `take_while` would take, and so start, one more task before it stops.
+    let until_failure = std::iter::from_fn(|| {
+        if failed.load(Ordering::Relaxed) {
+            return None;
+        }
+        tasks.next()
+    });
+    let mut results: Vec<(usize, Result<T>)> = futures::stream::iter(until_failure)
+        .map(|(index, task)| async move {
+            let result = task
+                .await
                 .map_err(anyhow::Error::from)
-                .and_then(|result| result)
+                .and_then(|result| result);
+            (index, result)
         })
-        .try_collect()
-        .await
+        .buffer_unordered(limit.max(1))
+        .inspect(|(_, result)| {
+            if result.is_err() {
+                failed.store(true, Ordering::Relaxed);
+            }
+        })
+        .collect()
+        .await;
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// The position on the board of the first Ballots message of each batch, so
@@ -740,73 +760,108 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
         use std::time::Duration;
+        use tokio::time::Instant;
 
-        /// Spawns `count` tasks that each sleep a little (longer for lower
-        /// indexes, so they finish out of order) and record how many run at
-        /// once. Task `fail` returns an error.
-        async fn run(
-            count: usize,
-            limit: usize,
-            fail: Option<usize>,
-        ) -> (anyhow::Result<Vec<usize>>, usize, usize) {
+        struct Run {
+            result: anyhow::Result<Vec<usize>>,
+            elapsed: Duration,
+            started: usize,
+            most_running: usize,
+            still_running: usize,
+        }
+
+        /// Runs one task per entry of `millis`, each taking that long. The
+        /// tasks in `failing` then return an error. The tests pause the
+        /// clock, so the order in which tasks finish is always the same.
+        async fn run(millis: &[u64], limit: usize, failing: &[usize]) -> Run {
+            let started = AtomicUsize::new(0);
             let running = Arc::new(AtomicUsize::new(0));
-            let most = Arc::new(AtomicUsize::new(0));
-            let started = Arc::new(AtomicUsize::new(0));
-            let tasks = (0..count).map(|index| {
-                let (running, most, started) = (running.clone(), most.clone(), started.clone());
+            let most_running = Arc::new(AtomicUsize::new(0));
+            let tasks = millis.iter().enumerate().map(|(index, millis)| {
                 started.fetch_add(1, Ordering::SeqCst);
+                let duration = Duration::from_millis(*millis);
+                let fails = failing.contains(&index);
+                let (running, most_running) = (running.clone(), most_running.clone());
                 tokio::spawn(async move {
                     let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                    most.fetch_max(now, Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(((count - index) % 4) as u64)).await;
+                    most_running.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(duration).await;
                     running.fetch_sub(1, Ordering::SeqCst);
-                    if Some(index) == fail {
+                    if fails {
                         return Err(anyhow!("task {index} failed"));
                     }
                     Ok(index)
                 })
             });
+            let clock = Instant::now();
             let result = run_in_order_bounded(tasks, limit).await;
-            (
+            Run {
                 result,
-                most.load(Ordering::SeqCst),
-                started.load(Ordering::SeqCst),
-            )
+                elapsed: clock.elapsed(),
+                started: started.load(Ordering::SeqCst),
+                most_running: most_running.load(Ordering::SeqCst),
+                still_running: running.load(Ordering::SeqCst),
+            }
         }
 
-        #[tokio::test]
+        fn uneven_millis(count: u64) -> Vec<u64> {
+            (0..count).map(|index| 1 + (count - index) % 4).collect()
+        }
+
+        #[tokio::test(start_paused = true)]
         async fn results_keep_the_input_order() {
-            let (result, _, _) = run(50, 4, None).await;
-            assert_eq!(result.unwrap(), (0..50).collect::<Vec<_>>());
+            let run = run(&uneven_millis(50), 4, &[]).await;
+            assert_eq!(run.result.unwrap(), (0..50).collect::<Vec<_>>());
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn no_more_than_the_limit_run_at_once() {
-            let (result, most, _) = run(50, 3, None).await;
-            assert!(result.is_ok());
-            assert!(most <= 3, "{most} tasks ran at once");
+            let run = run(&uneven_millis(50), 3, &[]).await;
+            assert!(run.result.is_ok());
+            assert_eq!(run.most_running, 3);
         }
 
-        #[tokio::test]
-        async fn the_first_error_stops_starting_tasks() {
-            let (result, _, started) = run(50, 4, Some(10)).await;
-            assert_eq!(result.unwrap_err().to_string(), "task 10 failed");
-            // Task 10 and at most the limit's worth after it were started.
-            assert!(started <= 10 + 4 + 1, "{started} tasks started");
+        /// The short tasks run one after another beside the long one, instead
+        /// of waiting for it.
+        #[tokio::test(start_paused = true)]
+        async fn a_long_task_does_not_hold_back_the_next_ones() {
+            let run = run(&[1_000, 100, 100, 100, 100], 2, &[]).await;
+            assert_eq!(run.result.unwrap(), vec![0, 1, 2, 3, 4]);
+            assert!(
+                run.elapsed < Duration::from_millis(1_050),
+                "{:?}",
+                run.elapsed
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn no_task_starts_after_an_error() {
+            let run = run(&[100, 10, 100, 100, 1, 1, 1, 1], 4, &[1]).await;
+            assert_eq!(run.result.unwrap_err().to_string(), "task 1 failed");
+            assert_eq!(run.started, 4);
+        }
+
+        /// Task 2 fails first, but the error is the one of task 0. No task is
+        /// left running, so none can post to the board afterwards.
+        #[tokio::test(start_paused = true)]
+        async fn the_error_is_the_first_in_input_order() {
+            let run = run(&[50, 100, 10, 200, 1], 4, &[0, 2]).await;
+            assert_eq!(run.result.unwrap_err().to_string(), "task 0 failed");
+            assert_eq!(run.still_running, 0);
         }
 
         #[tokio::test]
         async fn no_tasks_give_no_results() {
-            let (result, _, started) = run(0, 4, None).await;
-            assert!(result.unwrap().is_empty());
-            assert_eq!(started, 0);
+            let run = run(&[], 4, &[]).await;
+            assert!(run.result.unwrap().is_empty());
+            assert_eq!(run.started, 0);
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn a_zero_limit_runs_one_at_a_time() {
-            let (result, most, _) = run(5, 0, None).await;
-            assert_eq!(result.unwrap(), (0..5).collect::<Vec<_>>());
-            assert_eq!(most, 1);
+            let run = run(&uneven_millis(5), 0, &[]).await;
+            assert_eq!(run.result.unwrap(), (0..5).collect::<Vec<_>>());
+            assert_eq!(run.most_running, 1);
         }
     }
 
