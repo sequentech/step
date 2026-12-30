@@ -9,7 +9,7 @@ use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use rocket::http::Status;
-use rocket::serde::json::Json;
+use rocket::serde::json::{self, Json};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
@@ -238,6 +238,23 @@ fn valid_kid(kid: &str) -> bool {
     !kid.is_empty() && kid.len() <= MAX_KID_LENGTH && kid.chars().all(allowed)
 }
 
+/// The key of an import. Rocket logs the whole body of a request it cannot
+/// read, so such an import is refused here, without its private key.
+fn key_to_import(
+    input: Result<Json<ImportVoteNotificationKeyInput>, json::Error<'_>>,
+) -> Result<ImportVoteNotificationKeyInput, RouteError> {
+    input.map(Json::into_inner).map_err(|_| {
+        ErrorResponse::new(
+            Status::BadRequest,
+            &format!(
+                "An import needs a kid, the alg {}, an active_from such as 2026-02-01T00:00:00Z and a private_key",
+                KeyAlgorithm::RS256
+            ),
+            ErrorCode::InvalidVoteNotificationKey,
+        )
+    })
+}
+
 /// Imports a signing key for the tenant's vote notifications: stores its
 /// private key in the secrets and answers with the key's entry for the
 /// settings and its public key. The private key is never logged.
@@ -245,10 +262,10 @@ fn valid_kid(kid: &str) -> bool {
 #[post("/import-vote-notification-key", format = "json", data = "<input>")]
 pub async fn import_vote_notification_key(
     claims: JwtClaims,
-    input: Json<ImportVoteNotificationKeyInput>,
+    input: Result<Json<ImportVoteNotificationKeyInput>, json::Error<'_>>,
 ) -> Result<Json<VoteNotificationPublicKey>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
-    let body = input.into_inner();
+    let body = key_to_import(input)?;
     if !valid_kid(&body.kid) {
         return Err(ErrorResponse::new(
             Status::BadRequest,
@@ -487,5 +504,29 @@ mod tests {
         assert!(valid_kid(&long[1..]));
         assert!(valid_kid("2026-02"));
         assert!(valid_kid("k_1.a"));
+    }
+
+    #[test]
+    fn refuses_an_import_it_cannot_read_without_its_private_key() {
+        let read = |active_from: &str| {
+            let body = serde_json::json!({
+                "kid": "2026-02",
+                "alg": "RS256",
+                "active_from": active_from,
+                "private_key": "a private key",
+            })
+            .to_string();
+            let input = serde_json::from_str(&body)
+                .map(Json)
+                .map_err(|error| json::Error::Parse(&body, error));
+            key_to_import(input).map(|key| key.kid).map_err(|refused| {
+                (refused.0, serde_json::to_string(&*refused.1).unwrap())
+            })
+        };
+        assert_eq!(read("2026-02-01T00:00:00Z"), Ok("2026-02".to_string()));
+        let (status, answer) = read("2026-02-01").unwrap_err();
+        assert_eq!(status, Status::BadRequest);
+        assert!(answer.contains("active_from"), "{answer}");
+        assert!(!answer.contains("a private key"), "{answer}");
     }
 }
