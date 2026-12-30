@@ -165,14 +165,7 @@ jobs:
       - name: Login to Artifact Registry (prod)
         uses: docker/login-action@v3
         with:
-          registry: us-east1-docker.pkg.dev
-          username: oauth2accesstoken
-          password: ${{ steps.gcp-auth.outputs.access_token }}
-
-      - name: Login to Artifact Registry (prod, europe-west1)
-        uses: docker/login-action@v3
-        with:
-          registry: europe-west1-docker.pkg.dev
+          registry: europe-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.gcp-auth.outputs.access_token }}
 
@@ -182,22 +175,23 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ca-central-1
+          aws-region: eu-west-1
 
       - name: Login to Amazon ECR (root account)
         if: inputs.registries != 'without-root'
+        id: root-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Push to ECR and Artifact Registry
         env:
           TAG: ${{ matrix.tag }}
           ECR_REGISTRY: ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}
-          ROOT_ECR_REGISTRY: ${{ (inputs.registries != 'without-root') && vars.AWS_ECR_REGISTRY || '' }}
+          ROOT_ECR_REGISTRY: ${{ steps.root-ecr.outputs.registry }}
         run: |
           ecr="docker://$ECR_REGISTRY/$SERVICE"
           dev="docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$SERVICE"
-          prod="docker://us-east1-docker.pkg.dev/sequent-production/sequent/$SERVICE"
-          prod_euw1="docker://europe-west1-docker.pkg.dev/sequent-production/sequent/$SERVICE"
+          # The primary of the production registry; its us copy follows by itself.
+          prod="docker://europe-docker.pkg.dev/sequent-production/sequent/$SERVICE"
           root=()
           if [ -n "$ROOT_ECR_REGISTRY" ]; then
             root=("docker://$ROOT_ECR_REGISTRY/$SERVICE:$SHORT_SHA" "docker://$ROOT_ECR_REGISTRY/$SERVICE:$TAG")
@@ -205,12 +199,12 @@ jobs:
           # "$ecr:$TAG" is what the plan job reads as "this tag has its image", so
           # it goes last: a push that fails half way leaves the tag unpublished
           # there, and the next scheduled run retries it. It is listed as
-          # immutable so that it comes after the Artifact Registry copies.
+          # immutable so that it comes after the Artifact Registry copy.
           image="$RUNNER_TEMP/image"
           # The manifest lists the hashes of all release tags, so a retry after a
           # newer release builds another digest, which the immutable tags refuse.
           # Finish with the image that is already published instead.
-          for published in "$prod:$TAG" "$prod_euw1:$TAG" "$ecr:$TAG"; do
+          for published in "$prod:$TAG" "$ecr:$TAG"; do
             if skopeo inspect --raw "$published" >/dev/null 2>&1; then
               echo "$published exists: copying it to the other registries instead of the new build"
               image="$RUNNER_TEMP/published"
@@ -222,5 +216,5 @@ jobs:
             "$ecr:$SHORT_SHA" \
             "${root[@]}" \
             "$dev:$SHORT_SHA" "$dev:$TAG" \
-            --immutable "$prod:$TAG" "$prod_euw1:$TAG" "$ecr:$TAG"
+            --immutable "$prod:$TAG" "$ecr:$TAG"
           echo "- \`$SERVICE:$TAG\` pushed (commit \`$SHORT_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
