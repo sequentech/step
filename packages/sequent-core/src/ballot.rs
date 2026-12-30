@@ -1159,10 +1159,34 @@ pub enum ResultsWebsiteLayout {
     ByArea,
 }
 
-impl ResultsWebsiteLayout {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
+/// Whether the visitors of a results website choose a type of contest.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ResultsWebsiteContestTypeFilter {
+    /// They see the contests of every type until they choose one.
+    #[default]
+    Optional,
+    /// They don't see any contest until they choose its type.
+    Required,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(
@@ -1181,12 +1205,14 @@ pub struct ResultsWebsitePolicy {
     pub status: ResultsWebsiteStatus,
     pub access: ResultsWebsiteAccess,
     pub visibility_scope: ResultsWebsiteVisibilityScope,
-    #[serde(default, skip_serializing_if = "ResultsWebsiteLayout::is_default")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub layout: ResultsWebsiteLayout,
     /// The key of the contests' annotation with their type, which visitors can
     /// filter the results by. Only the layout by area has that filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contest_type_annotation: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub contest_type_filter: ResultsWebsiteContestTypeFilter,
     /// The last level of the tree of areas to publish, from 1 for the areas
     /// that no other contains. The results of the areas below it are only
     /// published added to those of the area at that level that contains them.

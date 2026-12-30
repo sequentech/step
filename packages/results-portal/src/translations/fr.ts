@@ -62,6 +62,7 @@ const frenchTranslation: TranslationType = {
             areaLookup: {
                 contestTypes: "Types de scrutin",
                 allContestTypes: "Tous les scrutins",
+                chooseContestType: "Choisissez un type de scrutin pour voir ses résultats.",
                 title: "Trouvez votre secteur",
                 area: "Secteur",
                 areaInside: "Secteur de {{area}}",

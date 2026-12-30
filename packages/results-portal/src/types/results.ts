@@ -61,6 +61,7 @@ export interface ResultsAreaLookup {
     roots: Array<{id: string; label: string; contest_types?: string[]}>
     areas_per_results_file: number
     contest_types?: string[]
+    contest_type_filter?: "optional" | "required"
     dataset: Partial<ResultsSqliteDataset>
 }
 

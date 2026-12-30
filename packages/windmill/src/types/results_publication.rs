@@ -4,7 +4,8 @@
 
 use anyhow::{anyhow, Result};
 use sequent_core::ballot::{
-    ResultsWebsiteAccess, ResultsWebsitePolicy, ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
+    ResultsWebsiteAccess, ResultsWebsiteContestTypeFilter, ResultsWebsitePolicy,
+    ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
 };
 use sequent_core::types::hasura::core::TasksExecution;
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,8 @@ pub struct ResultsManifestAreaLookup {
     /// have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contest_types: Vec<String>,
+    #[serde(default)]
+    pub contest_type_filter: ResultsWebsiteContestTypeFilter,
     /// Rows of the results database about the event as a whole.
     pub dataset: Value,
 }

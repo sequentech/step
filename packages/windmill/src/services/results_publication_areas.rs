@@ -14,7 +14,7 @@ use crate::types::results_publication::{ResultsManifestAreaLookup, ResultsManife
 use anyhow::Result;
 use flate2::{write::GzEncoder, Compression};
 use rusqlite::{params, types::ValueRef, Connection, OptionalExtension, Params};
-use sequent_core::ballot::WeightedVotingPolicy;
+use sequent_core::ballot::{ResultsWebsiteContestTypeFilter, WeightedVotingPolicy};
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::hasura::core::Area as EventArea;
 use serde::Serialize;
@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::iter::successors;
 use std::path::Path;
+use tracing::warn;
 
 /// Up to this many areas are listed in a single file, which lets visitors
 /// search all of them at once.
@@ -214,6 +215,7 @@ pub fn add_contest_types(database: &Path, tally: &Path, annotation: &str) -> Res
 pub fn build_area_lookup(
     database: &Path,
     public_path: String,
+    mut contest_type_filter: ResultsWebsiteContestTypeFilter,
     mut store: impl FnMut(String, Vec<u8>) -> Result<()>,
 ) -> Result<ResultsManifestAreaLookup> {
     let conn = Connection::open(database)?;
@@ -282,12 +284,26 @@ pub fn build_area_lookup(
     let all_contests = whole_contests(&contest_tables, &contests);
     store("contests.json".to_string(), gzip_json(&all_contests)?)?;
 
+    // Nobody could see a contest without a type if they had to choose one first.
+    let has_type = |contest_id| {
+        contest_types
+            .iter()
+            .any(|(_, with_type)| with_type.contains(contest_id))
+    };
+    if contest_type_filter == ResultsWebsiteContestTypeFilter::Required
+        && !contests.iter().all(has_type)
+    {
+        warn!("Some contests have no type: visitors can see the results without choosing one");
+        contest_type_filter = ResultsWebsiteContestTypeFilter::Optional;
+    }
+
     Ok(ResultsManifestAreaLookup {
         public_path,
         first_level,
         roots,
         areas_per_results_file: AREAS_PER_RESULTS_FILE,
         contest_types: types_of(&contests),
+        contest_type_filter,
         dataset: Value::Object(event_results(&conn, &contest_tables)?),
     })
 }
@@ -680,8 +696,16 @@ mod tests {
     fn build(
         database: &NamedTempFile,
     ) -> Result<(ResultsManifestAreaLookup, HashMap<String, Value>)> {
+        build_with_filter(database, ResultsWebsiteContestTypeFilter::Optional)
+    }
+
+    fn build_with_filter(
+        database: &NamedTempFile,
+        filter: ResultsWebsiteContestTypeFilter,
+    ) -> Result<(ResultsManifestAreaLookup, HashMap<String, Value>)> {
         let mut files = HashMap::new();
-        let lookup = build_area_lookup(database.path(), "folder".to_string(), |name, body| {
+        let folder = "folder".to_string();
+        let lookup = build_area_lookup(database.path(), folder, filter, |name, body| {
             files.insert(name, serde_json::from_reader(GzDecoder::new(&body[..]))?);
             Ok(())
         })?;
@@ -1056,6 +1080,37 @@ mod tests {
 
             assert_eq!(serde_json::to_value(lookup)?.get("contest_types"), None);
             assert_eq!(files["results-0.json"]["contest"][0].get("type"), None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_type_only_has_to_be_chosen_when_every_contest_has_one() -> Result<()> {
+        use ResultsWebsiteContestTypeFilter::{Optional, Required};
+
+        for (annotations, wanted_filter, expected_filter) in [
+            (r#"{"office": "mayor"}"#, Required, Required),
+            (r#"{"office": "mayor"}"#, Optional, Optional),
+            (r#"{"other": "mayor"}"#, Required, Optional),
+        ] {
+            let database = database(
+                "INSERT INTO area VALUES ('north', 'North', NULL, NULL);
+                INSERT INTO results_area_contest VALUES
+                    ('election', 'contest-1', 'north', 50, 40, NULL),
+                    ('election', 'contest-2', 'north', 50, 40, NULL);",
+            )?;
+            add_types(
+                &database,
+                &format!(
+                    r#"CREATE TABLE contest (id TEXT, annotations TEXT);
+                    INSERT INTO contest VALUES
+                        ('contest-1', '{{"office": "judge"}}'), ('contest-2', '{annotations}');"#
+                ),
+            )?;
+
+            let (lookup, _) = build_with_filter(&database, wanted_filter)?;
+
+            assert_eq!(lookup.contest_type_filter, expected_filter, "{annotations}");
         }
         Ok(())
     }

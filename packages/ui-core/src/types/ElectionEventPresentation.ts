@@ -142,12 +142,18 @@ export enum EResultsWebsiteLayout {
     BY_AREA = "by_area",
 }
 
+export enum EResultsWebsiteContestTypeFilter {
+    OPTIONAL = "optional",
+    REQUIRED = "required",
+}
+
 export interface IResultsWebsitePolicy {
     status: EResultsWebsiteStatus
     access: EResultsWebsiteAccess
     visibility_scope: EResultsWebsiteVisibilityScope
     layout?: EResultsWebsiteLayout
     contest_type_annotation?: string
+    contest_type_filter?: EResultsWebsiteContestTypeFilter
     last_area_level?: number
 }
 
@@ -171,6 +177,7 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             visibility_scope: visibilityScope,
             layout,
             contest_type_annotation: contestTypeAnnotation,
+            contest_type_filter: contestTypeFilter,
             last_area_level: lastAreaLevel,
         } = parsed
         if (status !== EResultsWebsiteStatus.ENABLED && status !== EResultsWebsiteStatus.DISABLED) {
@@ -196,6 +203,9 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             ...(layout === EResultsWebsiteLayout.BY_AREA && {layout}),
             ...(typeof contestTypeAnnotation === "string" && {
                 contest_type_annotation: contestTypeAnnotation,
+            }),
+            ...(contestTypeFilter === EResultsWebsiteContestTypeFilter.REQUIRED && {
+                contest_type_filter: contestTypeFilter,
             }),
             ...(typeof lastAreaLevel === "number" && {last_area_level: lastAreaLevel}),
         }

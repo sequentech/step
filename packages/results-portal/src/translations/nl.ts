@@ -62,6 +62,7 @@ const dutchTranslation: TranslationType = {
             areaLookup: {
                 contestTypes: "Soorten stemmingen",
                 allContestTypes: "Alle stemmingen",
+                chooseContestType: "Kies een soort stemming om de resultaten te bekijken.",
                 title: "Vind uw gebied",
                 area: "Gebied",
                 areaInside: "Gebied in {{area}}",

@@ -4,6 +4,7 @@
 
 import {
     EPublicBallotLookupPolicy,
+    EResultsWebsiteContestTypeFilter,
     EResultsWebsiteLayout,
     ESupportMaterialsPolicy,
     IElectionEventPresentation,
@@ -65,6 +66,17 @@ describe("parseResultsWebsitePolicy", () => {
     it("keeps the annotation with the type of the contests", () => {
         const withTypes = {...policy, contest_type_annotation: "office"}
         expect(parseResultsWebsitePolicy(JSON.stringify(withTypes))).toEqual(withTypes)
+    })
+
+    it("keeps whether visitors have to choose a type of contest", () => {
+        const required = {
+            ...policy,
+            contest_type_filter: EResultsWebsiteContestTypeFilter.REQUIRED,
+        }
+        expect(parseResultsWebsitePolicy(JSON.stringify(required))).toEqual(required)
+        expect(
+            parseResultsWebsitePolicy(JSON.stringify({...policy, contest_type_filter: "unknown"}))
+        ).toEqual(policy)
     })
 
     it("keeps the last level of areas to publish", () => {

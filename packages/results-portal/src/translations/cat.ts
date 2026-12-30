@@ -62,6 +62,7 @@ const catalanTranslation: TranslationType = {
             areaLookup: {
                 contestTypes: "Tipus de votació",
                 allContestTypes: "Totes les votacions",
+                chooseContestType: "Triï un tipus de votació per veure'n els resultats.",
                 title: "Trobi la seva àrea",
                 area: "Àrea",
                 areaInside: "Àrea de {{area}}",

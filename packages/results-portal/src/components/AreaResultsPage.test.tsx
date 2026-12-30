@@ -119,7 +119,11 @@ const manifest = {
     contests: [],
 } as unknown as ResultsManifest
 
-const render = (address: string, contestTypes: string[] | null = ["governor", "mayor"]) => {
+const render = (
+    address: string,
+    contestTypes: string[] | null = ["governor", "mayor"],
+    settings: Partial<ResultsAreaLookup> = {}
+) => {
     const lookup: ResultsAreaLookup = {
         public_path: "results/v1-areas",
         first_level: 1,
@@ -130,13 +134,14 @@ const render = (address: string, contestTypes: string[] | null = ["governor", "m
         areas_per_results_file: 32,
         contest_types: contestTypes ?? undefined,
         dataset: {},
+        ...settings,
     }
     const html = renderToStaticMarkup(
         <MemoryRouter initialEntries={[`/event${address}`]}>
             <AreaResultsPage
                 manifest={manifest}
                 lookup={lookup}
-                dataset={EMPTY_RESULTS_DATASET}
+                dataset={{...EMPTY_RESULTS_DATASET, ...lookup.dataset}}
                 onFileMissing={async () => undefined}
             />
         </MemoryRouter>
@@ -153,6 +158,10 @@ const render = (address: string, contestTypes: string[] | null = ["governor", "m
             .map(([, , text]) => text),
         firstAreas: Array.from(html.matchAll(/\[(\w+)\]/g), ([, label]) => label),
         contests: Array.from(html.matchAll(/<p>([^<]*)/g), ([, contest]) => contest),
+        messages: Array.from(
+            html.matchAll(/seq-results-page__(?:invitation|empty)[^>]*>([^<]*)/g),
+            ([, message]) => message
+        ),
     }
 }
 
@@ -222,5 +231,58 @@ describe("AreaResultsPage", () => {
     it("doesn't offer the types that the chosen first area doesn't have", () => {
         expect(render("?root=south&area=south").disabled).toEqual(["Mayors"])
         expect(render("?root=north&area=north").disabled).toEqual([])
+    })
+
+    describe("when visitors have to choose a type", () => {
+        const renderRequired = (address: string, contestTypes?: string[]) =>
+            render(address, contestTypes, {
+                contest_type_filter: "required",
+                dataset: {
+                    contest: [{id: "president", type: "governor"}],
+                    results_contest: [{election_id: "election", contest_id: "president"}],
+                },
+            })
+
+        it.each(["", "?type=unknown", "?root=north&area=north", "?root=north&area=town"])(
+            "asks for one instead of showing every contest of %j",
+            (address) => {
+                expect(renderRequired(address)).toMatchObject({
+                    types: ["governor", "Mayors"],
+                    chosen: undefined,
+                    contests: [],
+                    messages: ["chooseContestType"],
+                })
+            }
+        )
+
+        it("shows the contests of the chosen one", () => {
+            expect(renderRequired("?type=governor")).toMatchObject({
+                chosen: "governor",
+                contests: ["president"],
+                messages: ["invitation"],
+            })
+            expect(renderRequired("?root=north&area=town&type=mayor")).toMatchObject({
+                chosen: "Mayors",
+                contests: ["mayor-of-town"],
+                messages: [],
+            })
+        })
+
+        it("doesn't ask for it when there is only one", () => {
+            expect(renderRequired("?root=north&area=town", ["mayor"])).toMatchObject({
+                types: [],
+                contests: ["governor-of-north", "mayor-of-town", "referendum"],
+                messages: [],
+            })
+        })
+
+        it("lets them download every contest without choosing one", async () => {
+            renderRequired("?root=north&area=town")
+
+            expect(await mockDownload.readTable?.()).toEqual({
+                contests: ["governor-of-north", "mayor-of-town", "referendum"],
+                areas: ["town"],
+            })
+        })
     })
 })

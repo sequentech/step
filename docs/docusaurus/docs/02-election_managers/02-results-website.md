@@ -62,6 +62,8 @@ With the `by_area` layout, visitors can also filter the results by type of conte
 
 The page then has a button for each type, in the order of the contests, when there are at least two. Choosing one leaves out the contests of other types, and the areas to choose from first that don't have any of that type. Contests without the annotation are only shown under `All contests`.
 
+Until visitors choose a type, the page shows the contests of all of them. To show contests only once a type is chosen, also set `contest_type_filter` in the policy to `required` instead of the default, `optional`. The page then has no `All contests` button, and asks visitors to choose a type with the text `resultsPortal.areaLookup.chooseContestType`. Nobody could see a contest without the annotation that way, so the filter stays `optional` if any of the published contests lacks it.
+
 The type of a contest is the one it had when the tally ran. The other annotations are not published.
 
 ### Download the results
@@ -72,7 +74,7 @@ With the `by_area` layout, visitors can save the results as a CSV or a TXT file,
 - With an area chosen, it has the results in each of the areas inside it that contain no others. An area that does contain others has rows of its own only when some voters belong directly to it. Each vote is in a single row, so the rows can be added up.
 - With `The whole contest` chosen, it has the whole results of the contests on the page.
 
-The file only has the chosen election and type of contest. Its columns are named after the texts of the page and those that start with `resultsPortal.download.`, which can also be overridden: `resultsPortal.download.fileName` is the start of the file's name, and the rest is what the visitor chose. The files of different areas have the same columns, so they can be put together.
+The file only has the chosen election and type of contest, or every type when none is chosen. Its columns are named after the texts of the page and those that start with `resultsPortal.download.`, which can also be overridden: `resultsPortal.download.fileName` is the start of the file's name, and the rest is what the visitor chose. The files of different areas have the same columns, so they can be put together.
 
 The browser prepares the file when a visitor asks for it. The website stays as light for everyone else.
 

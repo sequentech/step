@@ -127,6 +127,9 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
     const contestTypes = lookup.contest_types ?? []
     const contestType =
         contestTypes.find((type) => type === params.get(CONTEST_TYPE_PARAM)) ?? ALL_CONTEST_TYPES
+    const isTypeRequired = lookup.contest_type_filter === "required"
+    const isTypeMissing =
+        isTypeRequired && contestTypes.length > 1 && contestType === ALL_CONTEST_TYPES
     const hasContestType = (option: ResultsAreaLookup["roots"][number], type: string) =>
         type === ALL_CONTEST_TYPES || !!option.contest_types?.includes(type)
     const root = lookup.roots.find(({id}) => id === params.get(ROOT_PARAM))
@@ -210,7 +213,10 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
         area
             ? shown.results_area_contest.filter((row) => row.area_id === area.id)
             : dataset.results_contest
-    ).filter((row) => isOfChosenType(shown.contest.find(({id}) => id === row.contest_id)))
+    ).filter(
+        (row) =>
+            !isTypeMissing && isOfChosenType(shown.contest.find(({id}) => id === row.contest_id))
+    )
     const shownManifest: ResultsManifest = {
         ...manifest,
         contests: shownResults.map((row) => ({
@@ -313,10 +319,14 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                             className="seq-results-choices--contest-types"
                             label={t("resultsPortal.areaLookup.contestTypes")}
                             options={[
-                                {
-                                    id: ALL_CONTEST_TYPES,
-                                    label: t("resultsPortal.areaLookup.allContestTypes"),
-                                },
+                                ...(isTypeRequired
+                                    ? []
+                                    : [
+                                          {
+                                              id: ALL_CONTEST_TYPES,
+                                              label: t("resultsPortal.areaLookup.allContestTypes"),
+                                          },
+                                      ]),
                                 ...contestTypes.map((type) => ({
                                     id: type,
                                     label: contestTypeLabel(type, t),
@@ -382,7 +392,9 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                                         variant="info"
                                         sx={{p: 2}}
                                     >
-                                        {t("resultsPortal.areaLookup.invitation")}
+                                        {isTypeMissing
+                                            ? t("resultsPortal.areaLookup.chooseContestType")
+                                            : t("resultsPortal.areaLookup.invitation")}
                                     </Paper>
                                 )}
                             </Box>
@@ -444,9 +456,11 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                                     variant="info"
                                     sx={{p: 2}}
                                 >
-                                    {area && area.inside.length > 0
-                                        ? t("resultsPortal.areaLookup.smallerArea")
-                                        : t("resultsPortal.noResultsForSelection")}
+                                    {isTypeMissing
+                                        ? t("resultsPortal.areaLookup.chooseContestType")
+                                        : area && area.inside.length > 0
+                                          ? t("resultsPortal.areaLookup.smallerArea")
+                                          : t("resultsPortal.noResultsForSelection")}
                                 </Paper>
                             )}
                         </Stack>

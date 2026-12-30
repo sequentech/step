@@ -53,8 +53,9 @@ use electoral_log::messages::newtypes::{
 use futures::{StreamExt, TryStreamExt};
 use rusqlite::{params_from_iter, Connection, OptionalExtension, ToSql};
 use sequent_core::ballot::{
-    ElectionEventPresentation, ElectionPresentation, ResultsWebsiteAccess, ResultsWebsiteLayout,
-    ResultsWebsitePolicy, ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
+    ElectionEventPresentation, ElectionPresentation, ResultsWebsiteAccess,
+    ResultsWebsiteContestTypeFilter, ResultsWebsiteLayout, ResultsWebsitePolicy,
+    ResultsWebsiteStatus, ResultsWebsiteVisibilityScope,
 };
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::jwt::JwtClaims;
@@ -1317,6 +1318,7 @@ async fn add_missing_containers(
 async fn publish_area_lookup(
     publication: &TallyResultsPublication,
     database: &Path,
+    contest_type_filter: ResultsWebsiteContestTypeFilter,
 ) -> Result<ResultsManifestAreaLookup> {
     let public_path = area_lookup_public_path(publication);
     let bucket = s3::get_public_bucket()?;
@@ -1326,7 +1328,7 @@ async fn publish_area_lookup(
         let database = database.to_path_buf();
         let public_path = public_path.clone();
         move || {
-            build_area_lookup(&database, public_path, |name, file| {
+            build_area_lookup(&database, public_path, contest_type_filter, |name, file| {
                 sender
                     .blocking_send((name, file))
                     .context("The upload of the results by area stopped")
@@ -1414,7 +1416,9 @@ async fn publish_public_artifacts(
         }
         // The contests are in the files of the areas that have them.
         let artifacts = ResultsManifestArtifacts {
-            area_lookup: Some(publish_area_lookup(publication, sqlite.path()).await?),
+            area_lookup: Some(
+                publish_area_lookup(publication, sqlite.path(), policy.contest_type_filter).await?,
+            ),
             ..Default::default()
         };
         (Vec::new(), artifacts)
@@ -2499,6 +2503,7 @@ mod tests {
             visibility_scope: ResultsWebsiteVisibilityScope::AreaBased,
             layout: ResultsWebsiteLayout::ByContest,
             contest_type_annotation: None,
+            contest_type_filter: ResultsWebsiteContestTypeFilter::Optional,
             last_area_level: None,
         };
         let presentation = ElectionEventPresentation {
@@ -2532,6 +2537,7 @@ mod tests {
         let mut policy_by_area = policy.clone();
         policy_by_area["layout"] = json!("by_area");
         policy_by_area["contest_type_annotation"] = json!("office");
+        policy_by_area["contest_type_filter"] = json!("required");
         policy_by_area["last_area_level"] = json!(3);
 
         assert_eq!(policy_of_an_event_with(policy.clone())?, policy);
@@ -3117,12 +3123,14 @@ mod tests {
 
         // For everybody, with the layout by area.
         let mut files = HashMap::new();
-        let area_lookup = build_area_lookup(database.path(), String::new(), |name, file| {
-            let mut content = Vec::new();
-            GzDecoder::new(&file[..]).read_to_end(&mut content)?;
-            files.insert(name, content);
-            Ok(())
-        })?;
+        let filter = ResultsWebsiteContestTypeFilter::Optional;
+        let area_lookup =
+            build_area_lookup(database.path(), String::new(), filter, |name, file| {
+                let mut content = Vec::new();
+                GzDecoder::new(&file[..]).read_to_end(&mut content)?;
+                files.insert(name, content);
+                Ok(())
+            })?;
         assert!(!has_hidden_areas(&serde_json::to_vec(&area_lookup)?));
         for (name, content) in &files {
             assert!(!has_hidden_areas(content), "{name}");

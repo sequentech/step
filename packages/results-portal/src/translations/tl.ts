@@ -62,6 +62,7 @@ const tagalogTranslation: TranslationType = {
             areaLookup: {
                 contestTypes: "Mga uri ng paligsahan",
                 allContestTypes: "Lahat ng paligsahan",
+                chooseContestType: "Pumili ng uri ng paligsahan para makita ang mga resulta nito.",
                 title: "Hanapin ang iyong lugar",
                 area: "Lugar",
                 areaInside: "Lugar sa {{area}}",

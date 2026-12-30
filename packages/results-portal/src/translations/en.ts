@@ -63,6 +63,7 @@ const englishTranslation = {
             areaLookup: {
                 contestTypes: "Types of contests",
                 allContestTypes: "All contests",
+                chooseContestType: "Choose a type of contest to see its results.",
                 title: "Find your area",
                 area: "Area",
                 areaInside: "Area in {{area}}",

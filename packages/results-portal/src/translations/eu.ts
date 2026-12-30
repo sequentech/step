@@ -62,6 +62,7 @@ const basqueTranslation: TranslationType = {
             areaLookup: {
                 contestTypes: "Bozketa motak",
                 allContestTypes: "Bozketa guztiak",
+                chooseContestType: "Aukeratu bozketa mota bat, haren emaitzak ikusteko.",
                 title: "Aurkitu zure eremua",
                 area: "Eremua",
                 areaInside: "Eremua ({{area}})",
