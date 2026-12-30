@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import boto3
 import sync
@@ -253,8 +256,9 @@ class SyncTest(unittest.TestCase):
         started = sync.now() - datetime.timedelta(seconds=sync.LEASE_SECONDS + 1)
         state["pending"] = {"step_version": "v10.0.2", "run_id": "dead",
                             "started_at": started.isoformat(),
-                            "files": {"public/public-assets/a.hbs": sha(b"A2"),
-                                      "public/public-assets/new.hbs": sha(b"N2")}}
+                            "targets": state["targets"],
+                            "files": {"public/public-assets/a.hbs": [sha(b"A2")],
+                                      "public/public-assets/new.hbs": [sha(b"N2")]}}
         self.put(STATE_KEY, json.dumps(state).encode())
         result = self.run_sync(v1)
         self.assertFalse(result.up_to_date)
@@ -262,6 +266,53 @@ class SyncTest(unittest.TestCase):
         self.assertFalse(self.exists("public/public-assets/new.hbs"))
         self.assertNotIn("pending", self.state())
         self.assertEqual(self.state()["files"]["public/public-assets/a.hbs"]["status"], "managed")
+
+    def interrupted_sync(self, image, public=PUBLIC):
+        """A run that takes the lease and dies before it writes an object; the lease is then stale."""
+        with mock.patch.object(sync, "upload", side_effect=sync.SyncError("died")):
+            with self.assertRaises(sync.SyncError):
+                self.run_sync(image, public=public)
+        state = self.state()
+        state["pending"]["started_at"] = "2020-01-01T00:00:00+00:00"
+        self.put(STATE_KEY, json.dumps(state).encode())
+
+    def test_lease_for_another_target_owns_nothing_in_this_one(self):
+        path = "public/public-assets/new.hbs"
+        v1 = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
+        self.run_sync(v1)
+        self.put(path, b"N2")
+        self.interrupted_sync(self.image("v10.0.2", {"public/public-assets/a.hbs": b"A1", path: b"N2"}),
+                              public=f"{BUCKET}/other")
+        result = self.run_sync(v1)
+        self.assertEqual(self.get(path), b"N2")
+        self.assertEqual(result.deleted, [])
+        self.assertNotIn("pending", self.state())
+
+    def test_interrupted_rollback_still_knows_the_interrupted_upgrade(self):
+        path = "public/public-assets/a.hbs"
+        v1 = self.image("v10.0.1", {path: b"A1"})
+        self.run_sync(v1)
+        self.interrupted_sync(self.image("v10.0.2", {path: b"A2"}))
+        self.put(path, b"A2")
+        self.interrupted_sync(v1)
+        result = self.run_sync(v1)
+        self.assertEqual(self.get(path), b"A1")
+        self.assertEqual(result.customized, [])
+        self.assertEqual(self.state()["files"][path], {"sha256": sha(b"A1"), "status": "managed"})
+
+    def test_kept_file_the_version_no_longer_ships_is_not_offered_for_forcing(self):
+        gone, kept = "public/public-assets/gone.hbs", "public/public-assets/a.hbs"
+        self.run_sync(self.image("v10.0.1", {gone: b"G1", kept: b"A1"}))
+        self.put(gone, b"edited")
+        self.put(kept, b"edited")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = self.run_sync(self.image("v10.0.2", {kept: b"A2"}))
+        self.assertEqual(self.get(gone), b"edited")
+        self.assertEqual(sorted(result.customized), [kept, gone])
+        self.assertIn(f"S3_DEFAULTS_FORCE_PATHS={kept}", out.getvalue())
+        self.assertNotIn(f"S3_DEFAULTS_FORCE_PATHS={gone}", out.getvalue())
+        self.assertIn(f"kept customized {gone} (v10.0.2 no longer has it", out.getvalue())
 
     def test_customized_file_equal_to_a_new_default_stays_customized(self):
         self.put("public/public-assets/b.hbs", b"C")
