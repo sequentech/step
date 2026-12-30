@@ -51,7 +51,8 @@ public final class HarvestEndpoint {
 
   /**
    * As {@link #fromEnvironment(UnaryOperator)}, with a provider's own harvest URL or domain, which
-   * takes precedence over the environment when it is set. The TLS policy applies to it too.
+   * takes precedence over the environment when it is set. The TLS policy applies to it too. A blank
+   * provider URL keeps the legacy message sender from falling back to {@code HARVEST_DOMAIN}.
    */
   public static Optional<HarvestEndpoint> fromEnvironment(
       UnaryOperator<String> environment, String configuredUrl) {
@@ -62,7 +63,7 @@ public final class HarvestEndpoint {
       baseUrl = withScheme(configuredUrl);
     } else if (!isBlank(environment.apply(ENV_HARVEST_INTERNAL_URL))) {
       baseUrl = environment.apply(ENV_HARVEST_INTERNAL_URL).trim();
-    } else if (!isBlank(environment.apply(ENV_HARVEST_DOMAIN))) {
+    } else if (configuredUrl == null && !isBlank(environment.apply(ENV_HARVEST_DOMAIN))) {
       baseUrl = withScheme(environment.apply(ENV_HARVEST_DOMAIN));
     } else {
       if (policy == HarvestTlsPolicy.REQUIRE_TLS) {

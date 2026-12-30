@@ -302,6 +302,26 @@ class HarvestMessageSenderProviderTest {
   }
 
   @Test
+  void blankProviderUrlStillDisablesTheLegacyHarvestDomainFallback() {
+    org.keycloak.Config.Scope scope = org.mockito.Mockito.mock(org.keycloak.Config.Scope.class);
+    Map<String, String> legacy = Map.of("HARVEST_DOMAIN", "harvest:8400");
+    HarvestMessageSenderProviderFactory factory = new HarvestMessageSenderProviderFactory();
+
+    factory.init(scope, legacy::get);
+    assertTrue(factory.create(null).delivers(MessageChannel.WHATSAPP));
+
+    org.mockito.Mockito.when(scope.get("url")).thenReturn(" ");
+    factory.init(scope, legacy::get);
+    MessageSenderProvider disabled = factory.create(null);
+    assertTrue(disabled.getChannels().isEmpty());
+    assertEquals(MessageAttemptState.FAILED, disabled.send(otp()).attemptState());
+
+    Map<String, String> strict =
+        Map.of("HARVEST_DOMAIN", "harvest:8400", "HARVEST_TLS_POLICY", "REQUIRE_TLS");
+    assertThrows(IllegalStateException.class, () -> factory.init(scope, strict::get));
+  }
+
+  @Test
   void theTlsPolicyAppliesToTheEnvironmentAndToTheProvidersOwnUrl() {
     org.keycloak.Config.Scope ownUrl = org.mockito.Mockito.mock(org.keycloak.Config.Scope.class);
     org.mockito.Mockito.when(ownUrl.get("url")).thenReturn("http://harvest:8400");
