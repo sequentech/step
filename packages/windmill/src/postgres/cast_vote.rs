@@ -1063,15 +1063,24 @@ pub async fn get_valid_cast_votes_for_notification(
         .collect()
 }
 
+/// The votes of an election event that are in one notification status.
+pub struct NotificationStatusVotes {
+    /// `None` for the votes that were not notified of.
+    pub status: Option<String>,
+    pub votes: i64,
+    /// When the oldest of them was cast.
+    pub oldest: Option<DateTime<Utc>>,
+}
+
 /// How many votes of an election event are in each notification status, or in
-/// none, and when the oldest of them was cast. Of the votes in none, the
-/// discarded ones are left out: they would not be notified of.
+/// none. Of the votes in none, the discarded ones are left out: they would not
+/// be notified of.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn count_vote_notification_states(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
-) -> Result<Vec<(Option<String>, i64, Option<DateTime<Utc>>)>> {
+) -> Result<Vec<NotificationStatusVotes>> {
     let discarded = CastVoteStatus::Discarded.to_string();
     let statement = hasura_transaction
         .prepare(
@@ -1097,11 +1106,11 @@ pub async fn count_vote_notification_states(
         .context("Error counting the election event's vote notifications")?
         .into_iter()
         .map(|row| {
-            Ok((
-                row.try_get("notification_status")?,
-                row.try_get("votes")?,
-                row.try_get("oldest")?,
-            ))
+            Ok(NotificationStatusVotes {
+                status: row.try_get("notification_status")?,
+                votes: row.try_get("votes")?,
+                oldest: row.try_get("oldest")?,
+            })
         })
         .collect()
 }

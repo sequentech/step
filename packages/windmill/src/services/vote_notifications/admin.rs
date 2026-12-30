@@ -162,12 +162,13 @@ pub async fn counts(
     election_event_id: &Uuid,
 ) -> Result<Counts> {
     let mut counts = Counts::default();
-    for (status, votes, oldest) in
+    for in_status in
         count_vote_notification_states(transaction, tenant_id, election_event_id).await?
     {
         // A status this version does not know is not counted.
-        if let Ok(status) = status.as_deref().map(Status::from_str).transpose() {
-            counts.add(status, votes, oldest);
+        let status = in_status.status.as_deref().map(Status::from_str);
+        if let Ok(status) = status.transpose() {
+            counts.add(status, in_status.votes, in_status.oldest);
         }
     }
     Ok(counts)
