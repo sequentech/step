@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use anyhow::{anyhow, Context, Result};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -400,11 +400,13 @@ pub async fn get_publication_ballot_styles(
 }
 
 /// A published ballot style of an area, with what vote notifications read
-/// to tell when its election was open.
+/// to tell when its election could be voted in.
 #[derive(Debug, Clone)]
 pub struct AreaElectionRow {
     pub election_id: Uuid,
     pub ballot_eml: Option<String>,
+    /// When a ballot style of the election was first published for the area.
+    pub first_published_at: DateTime<Utc>,
     /// The election's `status`.
     pub election_status: Option<Value>,
     pub voting_channels: Option<Value>,
@@ -416,7 +418,9 @@ pub struct AreaElectionRow {
 
 /// Each published ballot style of an area, as the voting portal lists them,
 /// with its election's status and channels, its election event's status and
-/// the area's presentation.
+/// the area's presentation. A publication replaces the earlier ones, whose
+/// ballot styles stay as deleted: they tell since when the election has had
+/// a ballot.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_area_elections_for_notification(
     hasura_transaction: &Transaction<'_>,
@@ -430,6 +434,7 @@ pub async fn get_area_elections_for_notification(
             SELECT
                 style.election_id,
                 style.ballot_eml,
+                history.first_published_at,
                 election.status AS election_status,
                 election.voting_channels,
                 event.status AS event_status,
@@ -440,6 +445,21 @@ pub async fn get_area_elections_for_notification(
                 publication.id = style.ballot_publication_id AND
                 publication.tenant_id = style.tenant_id AND
                 publication.election_event_id = style.election_event_id
+            CROSS JOIN LATERAL (
+                SELECT
+                    min(any_publication.published_at) AS first_published_at
+                FROM
+                    sequent_backend.ballot_style AS any_style
+                JOIN sequent_backend.ballot_publication AS any_publication ON
+                    any_publication.id = any_style.ballot_publication_id AND
+                    any_publication.tenant_id = any_style.tenant_id AND
+                    any_publication.election_event_id = any_style.election_event_id
+                WHERE
+                    any_style.tenant_id = style.tenant_id AND
+                    any_style.election_event_id = style.election_event_id AND
+                    any_style.area_id = style.area_id AND
+                    any_style.election_id = style.election_id
+            ) AS history
             LEFT JOIN sequent_backend.election AS election ON
                 election.id = style.election_id AND
                 election.tenant_id = style.tenant_id AND
@@ -473,6 +493,7 @@ pub async fn get_area_elections_for_notification(
             Ok(AreaElectionRow {
                 election_id: row.try_get("election_id")?,
                 ballot_eml: row.try_get("ballot_eml")?,
+                first_published_at: row.try_get("first_published_at")?,
                 election_status: row.try_get("election_status")?,
                 voting_channels: row.try_get("voting_channels")?,
                 event_status: row.try_get("event_status")?,

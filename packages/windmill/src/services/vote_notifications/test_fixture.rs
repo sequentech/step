@@ -261,7 +261,7 @@ impl Fixture {
     }
 
     /// The row of an election, which lets its voters vote again.
-    async fn open_election(&self, election: Uuid) {
+    pub(super) async fn open_election(&self, election: Uuid) {
         self.client
             .execute(
                 r#"INSERT INTO sequent_backend.election
@@ -274,15 +274,38 @@ impl Fixture {
     }
 
     /// A ballot publication with one ballot style for each
-    /// `(election, area)`.
+    /// `(election, area)`, published before any vote or not at all.
     pub(super) async fn publish(&self, published: bool, styles: &[(Uuid, Uuid)]) {
+        let published_at = published.then(|| Utc::now() - ChronoDuration::days(30));
+        self.publish_at(published_at, styles).await;
+    }
+
+    /// Publishes these ballot styles now, in place of the ones of the
+    /// election event.
+    pub(super) async fn publish_again(&self, styles: &[(Uuid, Uuid)]) {
+        for table in ["ballot_style", "ballot_publication"] {
+            self.client
+                .execute(
+                    &format!(
+                        "UPDATE sequent_backend.{table} SET deleted_at = now() \
+                         WHERE election_event_id = $1 AND deleted_at IS NULL"
+                    ),
+                    &[&self.event],
+                )
+                .await
+                .unwrap();
+        }
+        self.publish_at(Some(Utc::now()), styles).await;
+    }
+
+    async fn publish_at(&self, published_at: Option<DateTime<Utc>>, styles: &[(Uuid, Uuid)]) {
         let publication: Uuid = self
             .client
             .query_one(
                 "INSERT INTO sequent_backend.ballot_publication \
                  (tenant_id, election_event_id, is_generated, published_at) \
-                 VALUES ($1, $2, true, CASE WHEN $3 THEN now() END) RETURNING id",
-                &[&self.tenant, &self.event, &published],
+                 VALUES ($1, $2, true, $3) RETURNING id",
+                &[&self.tenant, &self.event, &published_at],
             )
             .await
             .unwrap()

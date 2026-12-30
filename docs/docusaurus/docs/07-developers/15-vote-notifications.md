@@ -283,6 +283,9 @@ without
   in the session's `authorized-election-ids` claim are kept with the vote,
   so a voter restricted to some of the area's elections is finished once
   those have a vote;
+- the elections whose ballot was first published for the area after the
+  vote: the voter could not vote in them then. Publishing the ballots again
+  changes nothing, since an election counts from its first publication;
 - the elections whose published ballot style has only acclaimed contests.
   The voting portal shows such an election and casts no ballot for it;
 - the elections that were not open on the vote's channel when the vote was
@@ -559,15 +562,19 @@ Three migrations add [the state](#the-state) to `cast_vote`:
 - `1797933600000_cast_vote_notification_id` adds `notification_id`. The
   votes settled before it have none, so a voter who was notified of then and
   votes again is notified of once more, with the same `notification_id`.
-- `1797940800000_cast_vote_notification_due_by_tenant` replaces that index
-  with `idx_cast_vote_notification_due_by_tenant`, which the review's scan
-  uses to read each tenant's votes apart.
+- `1797940800000_cast_vote_notification_due_by_tenant` builds
+  `idx_cast_vote_notification_due_by_tenant`, a partial index on the pending
+  votes. The review's scan reads each tenant's votes apart with it.
 
-The first and the last one hold the table while they read all of it, and so
-does `1795400000000_cast_vote_notification_pending_index`, which a deployment
-that never had notifications runs before them: with many votes, run them
-while there is no voting and no tally. They all give up after waiting 5
-seconds for the table, and can be run again.
+They hold the table while they read all of it: with many votes, run them
+while there is no voting and no tally. They give up after waiting 5 seconds
+for the table, and can be run again. Rolling them back writes the states into
+the annotations of the votes, where the migrations find them when they are
+applied again.
+
+`1798632000000_ballot_style_area_election_index` builds an index on
+`ballot_style`, which tells when an election was first published for an area.
+No ballot can be published while it is built. Voters read theirs meanwhile.
 
 Only a vote that is notified of names the new columns when it is stored, so
 a deployment without notifications can update Hasura and Harvest in any

@@ -234,6 +234,30 @@ async fn an_election_that_was_not_open_at_the_vote_is_not_waited_for() {
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
+async fn an_election_first_published_after_the_vote_is_not_waited_for() {
+    let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
+    let (first, added) = (fixture.election, Uuid::new_v4());
+    fixture.open_election(added).await;
+    let both = [(first, fixture.area), (added, fixture.area)];
+    let vote = fixture.vote("voter-1", first).await;
+
+    // The voter could not vote in it then.
+    fixture.publish_again(&both).await;
+    assert_eq!(fixture.completion("voter-1").await, Some(vote));
+    fixture.vote("voter-2", first).await;
+    assert_eq!(fixture.completion("voter-2").await, None);
+
+    // Publishing the same ballots again does not change what the voters
+    // could vote in.
+    fixture.publish_again(&both).await;
+    assert_eq!(fixture.completion("voter-1").await, Some(vote));
+    assert_eq!(fixture.completion("voter-2").await, None);
+    let last = fixture.vote("voter-2", added).await;
+    assert_eq!(fixture.completion("voter-2").await, Some(last));
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
