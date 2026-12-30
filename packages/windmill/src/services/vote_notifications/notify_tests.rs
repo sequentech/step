@@ -9,11 +9,11 @@ use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
 use super::notify::{http_client, lock_voter, send, Notified};
 use super::settings::SETTINGS_KEY;
-use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT};
+use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT, USERNAME_TIMEOUT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
-    is_backoff, key, one_key, username_of, verified_claims, Fixture, MockEndpoint, DAY,
-    RETRY_AFTER_SECS,
+    is_backoff, key, one_key, silent_database, username_of, verified_claims, Fixture, MockEndpoint,
+    DAY, RETRY_AFTER_SECS,
 };
 use super::webhook::{classify, Outcome, SIGNATURE_LIFETIME_SECS};
 use crate::postgres::cast_vote::set_vote_notification_state;
@@ -30,6 +30,7 @@ use sequent_core::types::vote_notification::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -657,9 +658,8 @@ async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
     let vote = fixture.vote("voter-1", fixture.election).await;
     let undecided = fixture.state(vote).await;
     let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
-    let notify = || {
-        let username = Some(username_of("voter-1"));
-        let keycloak = async || unreachable!("the task has the username");
+    let notify = |username| {
+        let keycloak = async || unreachable!("there is no username to be read");
         notify_in_slot(&fixture.pool, keycloak, &http, &voter, username)
     };
     // The only slot there is while the endpoint is down.
@@ -667,13 +667,48 @@ async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
     (0..FAILURE_LIMIT).for_each(|_| slots.record_failure());
     let taken = slots.take().await;
     assert!(taken.is_some());
-    assert_eq!(notify().await, None);
-    assert_eq!(fixture.state(vote).await, undecided);
+    // The review sends its tasks without the username.
+    for username in [Some(username_of("voter-1")), None] {
+        assert_eq!(notify(username).await, None);
+        assert_eq!(fixture.state(vote).await, undecided);
+    }
 
     drop(taken);
-    assert_eq!(notify().await, Some(Notified::Delivered));
+    let outcome = notify(Some(username_of("voter-1"))).await;
+    assert_eq!(outcome, Some(Notified::Delivered));
     assert_eq!(endpoint.bodies().len(), 1);
     assert!(slots.is_up());
+}
+
+/// The votes whose tasks have the username do not wait for it.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn usernames_that_cannot_be_read_keep_no_slot_and_no_connection_from_others() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.vote("voter-1", fixture.election).await;
+    let (_silent, keycloak) = silent_database().await;
+    let keycloak = Arc::new(keycloak);
+    let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
+    let notify = |username| {
+        let keycloak = async || keycloak.clone();
+        notify_in_slot(&fixture.pool, keycloak, &http, &voter, username)
+    };
+    // The only slot there is while the endpoint is down.
+    let slots = Slots::of(&fixture.tenant);
+    (0..FAILURE_LIMIT).for_each(|_| slots.record_failure());
+    let unknown = join_all((0..2 * CONNECTIONS).map(|_| notify(None)));
+    let known = async {
+        let known = notify(Some(username_of("voter-1")));
+        let outcome = timeout(USERNAME_TIMEOUT / 2, known).await;
+        // The others have only their time left to wait for.
+        pause();
+        outcome
+    };
+    let (unknown, known) = tokio::join!(unknown, known);
+    assert_eq!(known, Ok(Some(Notified::Delivered)));
+    assert!(unknown.iter().all(Option::is_none));
+    assert_eq!(keycloak.status().size, 0);
 }
 
 /// As when the host of the database is lost, which closes no connection.
@@ -1380,12 +1415,26 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
     let mut client = fixture.pool.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     let key = &one_key()[0];
-    assert!(store(
-        &transaction,
-        &fixture.tenant,
-        key,
-        &testing::private_key(key.alg)
-    )
-    .await
-    .is_err());
+    let private_key = testing::private_key(key.alg);
+    let again = store(&transaction, &fixture.tenant, key, &private_key).await;
+    assert_eq!(again.unwrap(), None);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn of_two_imports_of_a_key_at_once_only_one_stores_it() {
+    let fixture = Fixture::new("http://receiver.invalid/", Vec::new(), DAY).await;
+    let key = &one_key()[0];
+    let private_key = testing::private_key(key.alg);
+    let import = async || {
+        let mut client = fixture.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let stored = store(&transaction, &fixture.tenant, key, &private_key).await;
+        // The other import starts before this one ends.
+        sleep(Duration::from_millis(100)).await;
+        transaction.commit().await.unwrap();
+        stored.unwrap()
+    };
+    let (one, other) = tokio::join!(import(), import());
+    assert_eq!([one, other].iter().flatten().count(), 1);
 }

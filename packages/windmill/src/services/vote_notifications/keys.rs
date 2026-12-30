@@ -11,6 +11,7 @@
 //! configured secrets backend), under a name made of the tenant and the key
 //! ID.
 
+use crate::postgres::secret::get_secret_by_key;
 use crate::services::vault;
 use anyhow::{anyhow, bail, Context, Result};
 use aws_lc_rs::encoding::AsDer;
@@ -315,41 +316,36 @@ impl PrivateKey {
     }
 }
 
-/// Whether the tenant already has a private key called `kid`.
-#[instrument(skip(transaction), err)]
-pub async fn exists(transaction: &Transaction<'_>, tenant_id: &Uuid, kid: &str) -> Result<bool> {
-    let secret = vault::read_secret(
-        transaction,
-        &tenant_id.to_string(),
-        None,
-        &secret_name(tenant_id, kid),
-    )
-    .await
-    .with_context(|| format!("Error reading key {kid} from the secrets"))?;
-    Ok(secret.is_some())
-}
-
 /// Stores `key`, the private key `config` names, in the secrets and returns
-/// its public key. The secrets refuse a name they already hold, so a signing
-/// key is never replaced under the same key ID.
+/// its public key, or nothing when the tenant already has a key with that ID:
+/// a signing key is never replaced. An import waits for another one of the
+/// same key to end.
 #[instrument(skip(transaction, config, key), fields(kid = %config.kid), err)]
 pub async fn store(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     config: &KeyConfig,
     key: &PrivateKey,
-) -> Result<PublicKey> {
+) -> Result<Option<PublicKey>> {
     let public_key = key.public_key(config)?;
-    vault::save_secret(
-        transaction,
-        &tenant_id.to_string(),
-        None,
-        &secret_name(tenant_id, &config.kid),
-        &key.pkcs8_pem,
-    )
-    .await
-    .with_context(|| format!("Error storing key {} in the secrets", config.kid))?;
-    Ok(public_key)
+    let (tenant, name) = (tenant_id.to_string(), secret_name(tenant_id, &config.kid));
+    transaction
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&name],
+        )
+        .await
+        .context("Error taking the lock of the key")?;
+    if get_secret_by_key(transaction, &tenant, None, &name)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    vault::save_secret(transaction, &tenant, None, &name, &key.pkcs8_pem)
+        .await
+        .with_context(|| format!("Error storing key {} in the secrets", config.kid))?;
+    Ok(Some(public_key))
 }
 
 /// Keys generated for tests.

@@ -9,7 +9,9 @@ use crate::services::celery_app::{
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::users::get_username_by_id;
 use crate::services::vote_notifications::notify::{self, http_client, Notified, Voter};
-use crate::services::vote_notifications::slots::{with_connection, Slots};
+use crate::services::vote_notifications::slots::{
+    with_connection, with_username_connection, Slots,
+};
 use crate::services::vote_notifications::status::GRACE;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
@@ -95,12 +97,13 @@ pub(crate) async fn notify_in_slot(
     username: Option<String>,
 ) -> Option<Notified> {
     let slots = Slots::of(&voter.tenant_id);
-    let Some(_slot) = slots.take().await else {
-        debug!("No slot for the voter, who is left to the review");
-        return None;
-    };
+    let no_slot = || debug!("No slot for the voter, who is left to the review");
     let username = match username {
         Some(username) => Some(username),
+        None if !slots.has_any() => {
+            no_slot();
+            return None;
+        }
         // The review sends the task without the voter's username. No other
         // task depends on Keycloak's database.
         None => match username_of(keycloak, voter).await {
@@ -111,6 +114,10 @@ pub(crate) async fn notify_in_slot(
                 return None;
             }
         },
+    };
+    let Some(_slot) = slots.take().await else {
+        no_slot();
+        return None;
     };
     Some(notify::notify_voter(hasura, http, voter, username.as_deref()).await)
 }
@@ -126,7 +133,7 @@ async fn username_of(
         &voter.election_event_id.to_string(),
     );
     let keycloak = keycloak().await;
-    with_connection(&keycloak, async |client| {
+    with_username_connection(&keycloak, async |client| {
         let transaction = client.transaction().await?;
         get_username_by_id(&transaction, &realm, &voter.voter_id).await
     })

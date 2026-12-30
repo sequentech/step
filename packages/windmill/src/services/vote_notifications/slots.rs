@@ -13,9 +13,11 @@
 //!
 //! So a worker notifies up to [`SLOTS`] voters of a tenant at once, with up
 //! to [`CONNECTIONS`] database connections for all of them. While the
-//! endpoint is down it tries one voter at a time. A voter who gets no slot
-//! is left to the review: their votes are pending, and nothing was written
-//! on them.
+//! endpoint is down it tries one voter at a time. The usernames that are not
+//! in their tasks are read with connections of their own, before a slot is
+//! taken: the other votes do not wait for the identity provider's database. A
+//! voter who gets no slot is left to the review: their votes are pending, and
+//! nothing was written on them.
 
 use anyhow::{anyhow, Context, Result};
 use dashmap::DashMap;
@@ -43,6 +45,14 @@ pub(super) const CONNECTIONS: usize = 20;
 /// Longest one of those connections is held: well below
 /// [`CLAIM`](super::status::CLAIM), and much longer than a decision takes.
 const DATABASE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Connections to the identity provider's database that the usernames of a
+/// worker's tasks are read with at once: enough for the tasks a review sends.
+const USERNAME_CONNECTIONS: usize = 5;
+
+/// Longest a task waits for one of those, and holds it. While that database
+/// does not answer, the tasks a review sends every second wait this long.
+pub(super) const USERNAME_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Failed requests in a row after which the endpoint is taken to be down.
 pub(super) const FAILURE_LIMIT: usize = 20;
@@ -88,6 +98,12 @@ impl Slots {
         self.trial.clone().try_acquire_owned().ok()
     }
 
+    /// Whether [`Self::take`] can give a slot: not while the endpoint is down
+    /// and the one there is is taken.
+    pub(crate) fn has_any(&self) -> bool {
+        self.is_up() || self.trial.available_permits() > 0
+    }
+
     pub(super) fn is_up(&self) -> bool {
         self.failures.load(Ordering::Relaxed) < FAILURE_LIMIT
     }
@@ -109,27 +125,45 @@ impl Slots {
 
 /// Runs `work` with a connection of `pool`, one of the [`CONNECTIONS`]. None
 /// is held during a request.
-///
-/// What takes longer than [`DATABASE_TIMEOUT`] is given up, and its
-/// connection closed: a database whose host is lost does not close its
-/// connections, and a query on one of them can wait for hours.
 pub(crate) async fn with_connection<T>(
     pool: &Pool,
     work: impl AsyncFnOnce(&mut Client) -> Result<T>,
 ) -> Result<T> {
     static FREE: Semaphore = Semaphore::const_new(CONNECTIONS);
     let _share = FREE.acquire().await?;
+    run_within(DATABASE_TIMEOUT, pool, work).await
+}
+
+/// Runs `work` with a connection of `pool`, the identity provider's, one of
+/// the [`USERNAME_CONNECTIONS`].
+pub(crate) async fn with_username_connection<T>(
+    pool: &Pool,
+    work: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
+    static FREE: Semaphore = Semaphore::const_new(USERNAME_CONNECTIONS);
+    let _share = timeout(USERNAME_TIMEOUT, FREE.acquire())
+        .await
+        .context("No connection was free in time")??;
+    run_within(USERNAME_TIMEOUT, pool, work).await
+}
+
+/// Runs `work` with a connection of `pool`. What takes longer than `limit` is
+/// given up, and its connection closed: a database whose host is lost does
+/// not close its connections, and a query on one of them can wait for hours.
+async fn run_within<T>(
+    limit: Duration,
+    pool: &Pool,
+    work: impl AsyncFnOnce(&mut Client) -> Result<T>,
+) -> Result<T> {
     let mut client = None;
-    let done = timeout(DATABASE_TIMEOUT, async {
+    let done = timeout(limit, async {
         let client = client.insert(pool.get().await.context("Error getting DB pool")?);
         work(client).await
     })
     .await;
     done.unwrap_or_else(|_| {
         drop(client.map(Client::take));
-        Err(anyhow!(
-            "The database did not answer in {DATABASE_TIMEOUT:?}"
-        ))
+        Err(anyhow!("The database did not answer in {limit:?}"))
     })
 }
 
@@ -137,8 +171,7 @@ pub(crate) async fn with_connection<T>(
 mod tests {
     use super::*;
     use crate::services::vote_notifications::status::CLAIM;
-    use deadpool_postgres::Runtime;
-    use tokio::net::TcpListener;
+    use crate::services::vote_notifications::test_fixture::silent_database;
     use tokio::time::{sleep, Instant};
 
     fn fail(slots: &Slots, times: usize) {
@@ -195,15 +228,7 @@ mod tests {
     /// As when the host of the database is lost while a connection is made.
     #[tokio::test(start_paused = true)]
     async fn a_database_that_does_not_answer_is_given_up() {
-        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut config = deadpool_postgres::Config::new();
-        config.url = Some(format!(
-            "postgres://postgres@{}/silent",
-            silent.local_addr().unwrap()
-        ));
-        let pool = config
-            .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
-            .unwrap();
+        let (_silent, pool) = silent_database().await;
         for _ in 0..=CONNECTIONS {
             let unanswered = with_connection(&pool, async |_| Ok(()));
             let err = timeout(CLAIM, unanswered).await.unwrap().unwrap_err();

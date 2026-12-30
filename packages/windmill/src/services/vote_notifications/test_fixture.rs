@@ -26,7 +26,7 @@ use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
 use crate::services::vault::ENV_LOCK;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use deadpool_postgres::{GenericClient, Pool};
+use deadpool_postgres::{GenericClient, Pool, Runtime};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
@@ -126,6 +126,21 @@ impl MockEndpoint {
     }
 }
 
+/// A pool of a database that takes connections and never answers, as when its
+/// host is lost, with what keeps it listening.
+pub(super) async fn silent_database() -> (TcpListener, Pool) {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = deadpool_postgres::Config::new();
+    config.url = Some(format!(
+        "postgres://postgres@{}/silent",
+        silent.local_addr().unwrap()
+    ));
+    let pool = config
+        .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+        .unwrap();
+    (silent, pool)
+}
+
 /// An election event of a tenant with vote notifications, open online, that
 /// notifies of voters who cast all their ballots, with one area and one open
 /// election published for it.
@@ -170,11 +185,9 @@ impl Fixture {
         let transaction = client.transaction().await.unwrap();
         let mut public_keys = Vec::new();
         for key in &keys {
-            public_keys.push(
-                store(&transaction, &tenant, key, &testing::private_key(key.alg))
-                    .await
-                    .unwrap(),
-            );
+            let private_key = testing::private_key(key.alg);
+            let stored = store(&transaction, &tenant, key, &private_key).await;
+            public_keys.extend(stored.unwrap());
         }
         let settings = json!({
             "policy": TenantVoteNotificationPolicy::Enabled,
@@ -383,8 +396,12 @@ impl Fixture {
 
     /// The notification state of a vote.
     pub(super) async fn state(&self, vote: Uuid) -> State {
-        let row = self
-            .client
+        self.state_in(&self.client, vote).await
+    }
+
+    /// The notification state of a vote, read through `client`.
+    pub(super) async fn state_in(&self, client: &impl GenericClient, vote: Uuid) -> State {
+        let row = client
             .query_one(
                 "SELECT notification_status, notification_next_attempt_at, notification_id \
                  FROM sequent_backend.cast_vote WHERE id = $1",

@@ -21,7 +21,7 @@ use windmill::services::vote_notifications::admin::{
     counts, save_settings, stored_settings, SaveError, StoredSettings,
 };
 use windmill::services::vote_notifications::keys::{
-    exists, store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
+    store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
 };
 use windmill::services::vote_notifications::reconcile::reconcile;
 use windmill::services::vote_notifications::settings::{self, Settings};
@@ -255,23 +255,19 @@ pub async fn import_vote_notification_key(
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
     let transaction = client.transaction().await.map_err(internal)?;
-    let taken = exists(&transaction, &tenant_id, &key.kid)
-        .await
-        .map_err(internal)?;
-    if taken {
-        return Err(ErrorResponse::new(
-            Status::Conflict,
-            &format!(
-                "The tenant already has a key {}; a signing key is never replaced",
-                key.kid
-            ),
-            ErrorCode::VoteNotificationKeyExists,
-        ));
-    }
-
     let public_key = store(&transaction, &tenant_id, &key, &private_key)
         .await
-        .map_err(internal)?;
+        .map_err(internal)?
+        .ok_or_else(|| {
+            ErrorResponse::new(
+                Status::Conflict,
+                &format!(
+                    "The tenant already has a key {}; a signing key is never replaced",
+                    key.kid
+                ),
+                ErrorCode::VoteNotificationKeyExists,
+            )
+        })?;
     transaction.commit().await.map_err(internal)?;
     Ok(Json(public_key.into()))
 }

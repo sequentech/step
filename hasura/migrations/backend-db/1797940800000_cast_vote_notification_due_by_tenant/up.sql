@@ -7,9 +7,10 @@
 -- run it outside a voting period.
 SET LOCAL lock_timeout = '5s';
 
--- The drop takes the strongest lock, so it goes first: a migration that
--- cannot have it gives up before the build, and one that has it does not
--- wait for anybody else.
+-- Built by 1796400000000_cast_vote_notification_columns until this index
+-- took its place. The drop takes the strongest lock, so it goes first: a
+-- migration that cannot have it gives up before the build, and one that has
+-- it does not wait for anybody else.
 DROP INDEX IF EXISTS sequent_backend.idx_cast_vote_notification_due;
 
 -- The review_vote_notifications scan reads the due votes of each tenant

@@ -13,7 +13,7 @@ use crate::postgres::cast_vote::{
 };
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::test_database_pool;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::{Duration as ChronoDuration, SubsecRound, Utc};
 use sequent_core::ballot::VotingStatusChannel;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -416,4 +416,60 @@ async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
     // No sort between the limit and the index.
     let in_order = ("Limit", Some("idx_cast_vote_notification_due_by_tenant"));
     assert_eq!(scans, [in_order, in_order], "{plan:#}");
+}
+
+/// The migrations that made the columns of the state, each with its rollback.
+const MIGRATIONS: [[&str; 2]; 3] = [
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1797933600000_cast_vote_notification_id/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1797933600000_cast_vote_notification_id/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/down.sql"),
+    ],
+];
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_states_outlive_the_rollback_of_their_migrations() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let id = Some(Uuid::new_v4());
+    let later = (Utc::now() + ChronoDuration::hours(1)).trunc_subsecs(6);
+    let mut votes = Vec::new();
+    for state in [
+        State::default(),
+        State {
+            status: Some(Status::Pending),
+            ..State::default()
+        },
+        State::pending(None, later),
+        State::pending(id, later),
+        State::settled(Status::Delivered, id),
+        State::settled(Status::Failed, id),
+        State::settled(Status::Expired, id),
+        State::settled(Status::NotDue, None),
+    ] {
+        let voter = format!("voter-{}", votes.len());
+        let vote = fixture.vote(&voter, fixture.election).await;
+        fixture.set_state(vote, &state).await;
+        votes.push((vote, state));
+    }
+
+    let mut client = fixture.pool.get().await.unwrap();
+    // It is never committed.
+    let transaction = client.transaction().await.unwrap();
+    for [_, down] in MIGRATIONS.iter().rev() {
+        transaction.batch_execute(down).await.unwrap();
+    }
+    for [up, _] in &MIGRATIONS {
+        transaction.batch_execute(up).await.unwrap();
+    }
+    for (vote, state) in votes {
+        assert_eq!(fixture.state_in(&transaction, vote).await, state);
+    }
 }

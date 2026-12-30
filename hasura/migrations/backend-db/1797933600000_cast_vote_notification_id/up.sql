@@ -9,3 +9,11 @@ SET LOCAL lock_timeout = '5s';
 -- NULL: the vote carries none.
 ALTER TABLE sequent_backend.cast_vote
     ADD COLUMN IF NOT EXISTS notification_id uuid;
+
+-- The ID that the rollback of this migration kept in the vote's annotations.
+UPDATE sequent_backend.cast_vote
+SET notification_id = (annotations->'vote_notification'->>'notification_id')::uuid
+WHERE
+    notification_status IS NOT NULL
+    AND notification_id IS NULL
+    AND annotations->'vote_notification' ? 'notification_id';

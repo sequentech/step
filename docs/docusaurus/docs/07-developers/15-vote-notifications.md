@@ -384,6 +384,12 @@ many are due, so that they do not take the ones that casting votes needs. A
 connection that does not answer within 30 seconds is closed, as when the host
 of the database is lost, and its voter is left to the review.
 
+The usernames that the review's tasks do not carry are read with 5 more
+connections, to the identity provider's database, before the voter takes one
+of the 500 places. A username that is not read within 2 seconds leaves the
+voter to the review: the notifications of the votes that are being cast do not
+wait for that database.
+
 Run enough workers for the votes expected a second and the time the receiver
 takes. Autoscaling by CPU does not add them, since a task that waits for an
 answer uses none. `--prefetch-count` does not limit a worker's notifications:
@@ -547,12 +553,9 @@ notifications are off.
 Three migrations add [the state](#the-state) to `cast_vote`:
 
 - `1796400000000_cast_vote_notification_columns` adds `notification_status`
-  and `notification_next_attempt_at`, and the partial index
-  `idx_cast_vote_notification_due` on the pending votes. It copies the state
-  of the votes cast while the state was kept in their annotations (`pending`,
-  `delivered`; `failed` and `expired` become `failed`), and drops the index
-  `idx_cast_vote_notification_pending` of an earlier migration. Their pending
-  votes are decided on by the next review.
+  and `notification_next_attempt_at`, and copies the state of the votes cast
+  while it was kept in their annotations. Their pending votes are decided on
+  by the next review.
 - `1797933600000_cast_vote_notification_id` adds `notification_id`. The
   votes settled before it have none, so a voter who was notified of then and
   votes again is notified of once more, with the same `notification_id`.
