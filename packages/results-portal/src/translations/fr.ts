@@ -78,6 +78,15 @@ const frenchTranslation: TranslationType = {
                 wholeContest: "Tout le scrutin",
                 tryAgain: "Réessayer",
             },
+            download: {
+                title: "Télécharger les résultats",
+                fileName: "resultats",
+                contest: "Scrutin",
+                candidateId: "ID du candidat",
+                candidate: "Candidat",
+                candidateDescription: "Description du candidat",
+                publishedAt: "Date de publication",
+            },
             state: {
                 unexpectedErrorTitle: "Erreur inattendue",
                 loadErrorMessage:

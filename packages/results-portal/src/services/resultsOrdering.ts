@@ -76,10 +76,11 @@ export const orderResultContestIds = (
     const order = parseEntityPresentation<IElectionPresentation>(
         election?.presentation
     )?.contests_order
+    const contests = new Map(dataset.contest.map((contest) => [String(contest.id), contest]))
 
     return sortByPresentationOrder(ids, order, {
-        getLabel: (id) => translatedLabel(findRow(dataset.contest, id), locale, id),
-        getPresentation: (id) => findRow(dataset.contest, id)?.presentation,
+        getLabel: (id) => translatedLabel(contests.get(id), locale, id),
+        getPresentation: (id) => contests.get(id)?.presentation,
     })
 }
 

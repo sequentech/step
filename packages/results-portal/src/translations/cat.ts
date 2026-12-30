@@ -78,6 +78,15 @@ const catalanTranslation: TranslationType = {
                 wholeContest: "Tota la votació",
                 tryAgain: "Torna-ho a provar",
             },
+            download: {
+                title: "Descarrega els resultats",
+                fileName: "resultats",
+                contest: "Pregunta",
+                candidateId: "ID del candidat",
+                candidate: "Candidat",
+                candidateDescription: "Descripció del candidat",
+                publishedAt: "Data de publicació",
+            },
             state: {
                 unexpectedErrorTitle: "Error inesperat",
                 loadErrorMessage:

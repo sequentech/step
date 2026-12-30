@@ -78,6 +78,15 @@ const tagalogTranslation: TranslationType = {
                 wholeContest: "Buong paligsahan",
                 tryAgain: "Subukan muli",
             },
+            download: {
+                title: "I-download ang mga resulta",
+                fileName: "mga-resulta",
+                contest: "Paligsahan",
+                candidateId: "ID ng kandidato",
+                candidate: "Kandidato",
+                candidateDescription: "Paglalarawan ng kandidato",
+                publishedAt: "Petsa ng paglathala",
+            },
             state: {
                 unexpectedErrorTitle: "Hindi inaasahang error",
                 loadErrorMessage:

@@ -8,20 +8,22 @@ import {Box, Button, Paper, Stack, Typography} from "@mui/material"
 import {NumberFormatProvider} from "@sequentech/ui-core"
 import {Loader} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
-import {useJson} from "@/hooks/useJson"
+import {fetchJson, useJson} from "@/hooks/useJson"
 import {useSettings} from "@/providers/SettingsContextProvider"
-import {AreaOption, AreaRow, pathLabel, readAreas} from "@/services/areas"
+import {areaContent, AreaOption, AreaRow, pathLabel, readAreas} from "@/services/areas"
 import {entityClassName} from "@/services/cssClassNames"
 import {translatedLabel} from "@/services/resultLabels"
+import {resultsTable} from "@/services/resultsFile"
 import {
     getElectionEventPresentation,
     orderResultContestIds,
     orderResultElectionIds,
 } from "@/services/resultsOrdering"
-import {publicBucketUrl} from "@/services/urls"
-import {ResultsAreaLookup, ResultsManifest, ResultsSqliteDataset} from "@/types/results"
+import {joinUrl} from "@/services/urls"
+import {ResultsAreaLookup, ResultsManifest, ResultsRow, ResultsSqliteDataset} from "@/types/results"
 import {AreaPicker} from "./AreaPicker"
 import {contentStyle, ResultsPageHeader} from "./ResultsPageHeader"
+import {ResultsDownload} from "./ResultsDownload"
 import {ContestPanel, ElectionPanel} from "./ResultsPanels"
 import {StateMessage} from "./StateMessage"
 
@@ -121,7 +123,7 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
     const isAreaFound = useRef(false)
 
     const fileUrl = (name: string) =>
-        publicBucketUrl(globalSettings.PUBLIC_BUCKET_URL, `${lookup.public_path}/${name}.json`)
+        joinUrl(globalSettings.PUBLIC_BUCKET_URL, `${lookup.public_path}/${name}.json`)
     const contestTypes = lookup.contest_types ?? []
     const contestType =
         contestTypes.find((type) => type === params.get(CONTEST_TYPE_PARAM)) ?? ALL_CONTEST_TYPES
@@ -199,15 +201,16 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
         () => orderResultElectionIds(manifest, dataset, locale),
         [dataset, locale, manifest]
     )
+    const chosenElectionIds = electionIds.filter(
+        (id) => electionId === ALL_ELECTIONS || id === electionId
+    )
+    const isOfChosenType = (contest?: ResultsRow) =>
+        contestType === ALL_CONTEST_TYPES || contest?.type === contestType
     const shownResults = (
         area
             ? shown.results_area_contest.filter((row) => row.area_id === area.id)
             : dataset.results_contest
-    ).filter(
-        (row) =>
-            contestType === ALL_CONTEST_TYPES ||
-            shown.contest.find(({id}) => id === row.contest_id)?.type === contestType
-    )
+    ).filter((row) => isOfChosenType(shown.contest.find(({id}) => id === row.contest_id)))
     const shownManifest: ResultsManifest = {
         ...manifest,
         contests: shownResults.map((row) => ({
@@ -216,22 +219,56 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
             publication_state: "published",
         })),
     }
-    const panels = electionIds
-        .filter((id) => electionId === ALL_ELECTIONS || id === electionId)
-        .flatMap((id) => {
-            const contestIds = orderResultContestIds(shownManifest, shown, id, locale)
-            return !area && contestIds.length === 0
-                ? [<ElectionPanel key={id} dataset={dataset} electionId={id} locale={locale} />]
-                : contestIds.map((contestId) => (
-                      <ContestPanel
-                          key={contestId}
-                          dataset={shown}
-                          contestId={contestId}
-                          areaId={scope === ResultsScope.AREA ? area?.id : undefined}
-                          locale={locale}
-                      />
-                  ))
+    const panels = chosenElectionIds.flatMap((id) => {
+        const contestIds = orderResultContestIds(shownManifest, shown, id, locale)
+        return !area && contestIds.length === 0
+            ? [<ElectionPanel key={id} dataset={dataset} electionId={id} locale={locale} />]
+            : contestIds.map((contestId) => (
+                  <ContestPanel
+                      key={contestId}
+                      dataset={shown}
+                      contestId={contestId}
+                      areaId={scope === ResultsScope.AREA ? area?.id : undefined}
+                      locale={locale}
+                  />
+              ))
+    })
+
+    /** What the page shows, for each of the areas inside the chosen one. */
+    const readTable = async () => {
+        const isWholeContest = !area || (scope === ResultsScope.CONTEST && panels.length > 0)
+        const isLoaded = area && (isWholeContest || area.inside.length === 0)
+        const file = isLoaded
+            ? results.data
+            : await fetchJson<Partial<ResultsSqliteDataset>>(
+                  fileUrl(area ? `download${listName}` : "contests")
+              )
+        const table = {...dataset, ...file}
+        const isShown = ({id}: ResultsRow) => shownResults.some((row) => row.contest_id === id)
+
+        return resultsTable({
+            manifest,
+            dataset: {
+                ...table,
+                contest: table.contest.filter(
+                    (contest) =>
+                        isOfChosenType(contest) && (!area || !isWholeContest || isShown(contest))
+                ),
+            },
+            electionIds: chosenElectionIds,
+            areas: isWholeContest ? undefined : areaContent(area),
+            firstLevel: lookup.first_level,
+            locale,
+            t,
         })
+    }
+    const fileName = [
+        t("resultsPortal.download.fileName"),
+        root?.label,
+        area?.id !== root?.id && area?.label,
+    ]
+        .filter(Boolean)
+        .join(" - ")
 
     const presentation = getElectionEventPresentation(manifest, dataset)
     const hasFailed = failedUrl !== undefined && failedUrl === checkedUrl
@@ -348,24 +385,43 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                                     </Paper>
                                 )}
                             </Box>
-                            {area && panels.length > 0 && (
-                                <Choices
-                                    className="seq-results-choices--scope"
-                                    label={t("resultsPortal.areaLookup.resultsOf")}
-                                    options={[
-                                        {
-                                            id: ResultsScope.AREA,
-                                            label: t("resultsPortal.areaLookup.thisArea"),
-                                        },
-                                        {
-                                            id: ResultsScope.CONTEST,
-                                            label: t("resultsPortal.areaLookup.wholeContest"),
-                                        },
-                                    ]}
-                                    chosenId={scope}
-                                    onChoose={setScope}
-                                />
-                            )}
+                            <Box
+                                className="seq-results-page__tools"
+                                sx={{
+                                    display: "flex",
+                                    flexWrap: "wrap",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: 1,
+                                }}
+                            >
+                                {area && panels.length > 0 && (
+                                    <Choices
+                                        className="seq-results-choices--scope"
+                                        label={t("resultsPortal.areaLookup.resultsOf")}
+                                        options={[
+                                            {
+                                                id: ResultsScope.AREA,
+                                                label: t("resultsPortal.areaLookup.thisArea"),
+                                            },
+                                            {
+                                                id: ResultsScope.CONTEST,
+                                                label: t("resultsPortal.areaLookup.wholeContest"),
+                                            },
+                                        ]}
+                                        chosenId={scope}
+                                        onChoose={setScope}
+                                    />
+                                )}
+                                {!isLoading && !hasFailed && (
+                                    <ResultsDownload
+                                        key={area?.id}
+                                        fileName={fileName}
+                                        readTable={readTable}
+                                        onFail={() => void onFileMissing().catch(() => undefined)}
+                                    />
+                                )}
+                            </Box>
                             {hasFailed ? (
                                 <StateMessage
                                     className="seq-results-state-message--load-error"

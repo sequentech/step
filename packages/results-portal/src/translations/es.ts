@@ -78,6 +78,15 @@ const spanishTranslation: TranslationType = {
                 wholeContest: "Toda la votación",
                 tryAgain: "Volver a intentarlo",
             },
+            download: {
+                title: "Descargar los resultados",
+                fileName: "resultados",
+                contest: "Pregunta",
+                candidateId: "ID del candidato",
+                candidate: "Candidato",
+                candidateDescription: "Descripción del candidato",
+                publishedAt: "Fecha de publicación",
+            },
             state: {
                 unexpectedErrorTitle: "Error inesperado",
                 loadErrorMessage:

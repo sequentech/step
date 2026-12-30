@@ -78,6 +78,15 @@ const dutchTranslation: TranslationType = {
                 wholeContest: "De hele stemming",
                 tryAgain: "Opnieuw proberen",
             },
+            download: {
+                title: "De uitslag downloaden",
+                fileName: "uitslag",
+                contest: "Stemming",
+                candidateId: "ID van de kandidaat",
+                candidate: "Kandidaat",
+                candidateDescription: "Beschrijving van de kandidaat",
+                publishedAt: "Datum van publicatie",
+            },
             state: {
                 unexpectedErrorTitle: "Onverwachte fout",
                 loadErrorMessage:

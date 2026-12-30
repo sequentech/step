@@ -10,6 +10,14 @@ interface JsonState<T> {
     hasFailed?: boolean
 }
 
+export const fetchJson = async <T>(url: string, signal?: AbortSignal): Promise<T> => {
+    const response = await fetch(url, {signal})
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`)
+    }
+    return response.json()
+}
+
 /** Loads the JSON at `url`. The previous one is dropped as soon as `url` changes. */
 export const useJson = <T>(url: string | undefined): JsonState<T> => {
     const [state, setState] = useState<JsonState<T>>({})
@@ -20,11 +28,7 @@ export const useJson = <T>(url: string | undefined): JsonState<T> => {
         const request = new AbortController()
         const load = async () => {
             try {
-                const response = await fetch(url, {signal: request.signal})
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`)
-                }
-                setState({url, data: await response.json()})
+                setState({url, data: await fetchJson<T>(url, request.signal)})
             } catch (error) {
                 if (!request.signal.aborted) {
                     console.warn(`Unable to load ${url}`, error)

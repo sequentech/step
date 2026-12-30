@@ -6,9 +6,15 @@ import React from "react"
 import {describe, expect, it, jest} from "@jest/globals"
 import {renderToStaticMarkup} from "react-dom/server"
 import {MemoryRouter} from "react-router-dom"
-import {EMPTY_RESULTS_DATASET, ResultsAreaLookup, ResultsManifest} from "@/types/results"
+import {
+    EMPTY_RESULTS_DATASET,
+    ResultsAreaLookup,
+    ResultsManifest,
+    ResultsSqliteDataset,
+} from "@/types/results"
 
 const EVENT_TEXTS: Record<string, string> = {
+    "resultsPortal.download.fileName": "results",
     "resultsPortal.areaLookup.contestType.mayor": "Mayors",
 }
 
@@ -49,8 +55,40 @@ const mockFiles: Record<string, unknown> = {
     "results-south-0.json": {contest: [], results_area_contest: []},
 }
 
+const mockDownloads: string[] = []
+
 jest.mock("@/hooks/useJson", () => ({
     useJson: (url?: string) => ({url, data: url && mockFiles[url.split("/").pop() ?? ""]}),
+    fetchJson: async (url: string) => {
+        mockDownloads.push(url)
+        return {
+            contest: [
+                {id: "governor-of-north", type: "governor"},
+                {id: "mayor", type: "mayor"},
+            ],
+        }
+    },
+}))
+
+interface MockTable {
+    dataset: ResultsSqliteDataset
+    areas?: Array<{id: string}>
+}
+
+jest.mock("@/services/resultsFile", () => ({
+    resultsTable: ({dataset, areas}: MockTable) => ({
+        contests: dataset.contest.map(({id}) => id),
+        areas: areas?.map(({id}) => id),
+    }),
+}))
+
+const mockDownload: {fileName?: string; readTable?: () => Promise<unknown>} = {}
+
+jest.mock("./ResultsDownload", () => ({
+    ResultsDownload: (props: typeof mockDownload) => {
+        Object.assign(mockDownload, props)
+        return null
+    },
 }))
 
 jest.mock("@/services/resultsOrdering", () => ({
@@ -146,6 +184,40 @@ describe("AreaResultsPage", () => {
         expect(page.chosen).toBe("Mayors")
         expect(page.firstAreas).toEqual(["North"])
     })
+
+    it.each([
+        // Every contest, or those of the chosen type.
+        ["", "results", ["contests"], ["governor-of-north", "mayor"], undefined],
+        ["?type=mayor", "results", ["contests"], ["mayor"], undefined],
+        // The areas inside the chosen one, from their own file.
+        [
+            "?root=north&area=north&type=mayor",
+            "results - North",
+            ["download-north"],
+            ["mayor"],
+            ["north", "town"],
+        ],
+        // One without others inside is already on the page.
+        [
+            "?root=north&area=town",
+            "results - North - Town",
+            [],
+            ["governor-of-north", "mayor-of-town", "referendum"],
+            ["town"],
+        ],
+    ])(
+        "lets visitors download the results of %j",
+        async (address, name, files, contests, areas) => {
+            mockDownloads.length = 0
+            render(address)
+
+            expect(await mockDownload.readTable?.()).toEqual({contests, areas})
+            expect(mockDownload.fileName).toBe(name)
+            expect(mockDownloads).toEqual(
+                files.map((file) => `https://files.example/results/v1-areas/${file}.json`)
+            )
+        }
+    )
 
     it("doesn't offer the types that the chosen first area doesn't have", () => {
         expect(render("?root=south&area=south").disabled).toEqual(["Mayors"])

@@ -54,6 +54,9 @@ export const sortAreas = <T extends AreaOption>(areas: T[], locale: string): T[]
 export const areaPath = (area: Area | undefined): Area[] =>
     area ? [...areaPath(area.container), area] : []
 
+/** The area and all those inside it, at any level. */
+export const areaContent = (area: Area): Area[] => [area, ...area.inside.flatMap(areaContent)]
+
 export const pathLabel = (area: Area | undefined): string =>
     areaPath(area)
         .map(({label}) => label)

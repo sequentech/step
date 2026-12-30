@@ -64,6 +64,18 @@ The page then has a button for each type, in the order of the contests, when the
 
 The type of a contest is the one it had when the tally ran. The other annotations are not published.
 
+### Download the results
+
+With the `by_area` layout, visitors can save the results as a CSV or a TXT file, which has tabs instead of commas. Both open in a spreadsheet and have a row for each candidate, with their votes and the totals of the contest:
+
+- Before they choose an area, the file has the whole results of every contest.
+- With an area chosen, it has the results in each of the areas inside it that contain no others. An area that does contain others has rows of its own only when some voters belong directly to it. Each vote is in a single row, so the rows can be added up.
+- With `The whole contest` chosen, it has the whole results of the contests on the page.
+
+The file only has the chosen election and type of contest. Its columns are named after the texts of the page and those that start with `resultsPortal.download.`, which can also be overridden: `resultsPortal.download.fileName` is the start of the file's name. A column without any value is left out, such as the one for the external ids of the candidates.
+
+The browser prepares the file when a visitor asks for it. The website stays as light for everyone else.
+
 ## Publishing and routes
 
 After a tally completes, select the contests and publish from the tally screen. Event publications are available at `/:electionEventId`; election-specific publications are available at `/:electionEventId/elections/:electionId`. An election route may use an event publication only when that publication explicitly contains the requested election.
@@ -90,7 +102,7 @@ Stable selectors use the `seq-results-` prefix. Important examples include:
 
 - `.seq-results-page`, `.seq-results-page__header`, `.seq-results-summary`, `.seq-results-selector`, and `.seq-results-contest`;
 - BEM-style elements such as `.seq-results-summary__pie`, `.seq-results-contest__title`, and `.seq-results-selector__selected-result`;
-- in the `by_area` layout, `.seq-results-page--by-area`, `.seq-results-choices`, `.seq-results-lookup`, `.seq-results-area`, `.seq-results-figure`, and `.seq-results-candidate`;
+- in the `by_area` layout, `.seq-results-page--by-area`, `.seq-results-choices`, `.seq-results-lookup`, `.seq-results-area`, `.seq-results-download`, `.seq-results-figure`, and `.seq-results-candidate`;
 - fixed state classes such as `.seq-results-access--public`, `.seq-results-visibility--area_based`, and `.seq-results-contest--preferential`;
 - entity classes such as `.seq-results-event--<id>`, `.seq-results-election--<id>`, `.seq-results-contest--<id>`, `.seq-results-area--<id>`, and entity-specific row/tab classes.
 

@@ -7,6 +7,8 @@
 //! An event with many areas has too many results for every visitor to download
 //! all of them. Here they are split into small files, so that a visitor only
 //! downloads the areas to choose from and the results of the one they look up.
+//! Two other kinds of files are only for those who want to save the results: one with
+//! the contests and, for each list of areas, one with the results in all of them.
 
 use crate::types::results_publication::{ResultsManifestAreaLookup, ResultsManifestAreaRoot};
 use anyhow::Result;
@@ -79,7 +81,13 @@ const CONTEST_TABLES: &[(&str, &str, &[&str])] = &[
     (
         "candidate",
         "contest_id",
-        &["id", "contest_id", "description", "presentation"],
+        &[
+            "id",
+            "contest_id",
+            "external_id",
+            "description",
+            "presentation",
+        ],
     ),
     ("results_contest", "contest_id", RESULTS_CONTEST_COLUMNS),
     (
@@ -217,6 +225,7 @@ pub fn build_area_lookup(
             .collect::<Vec<_>>()
     };
     let area_queries = area_queries(&conn)?;
+    let own_results_queries = own_results_queries(&conn)?;
     let areas = read_areas(&conn)?;
     let (first_level, lists) = area_lists(&areas);
     let mut roots = Vec::new();
@@ -240,6 +249,12 @@ pub fn build_area_lookup(
             )?;
             listed_contests.extend(contest_ids);
         }
+        let listed = list.iter().map(|position| areas[*position].id.as_str());
+        let (_, own_results) = area_results(&conn, &own_results_queries, listed, &contest_tables)?;
+        store(
+            format!("download{list_name}.json"),
+            gzip_json(&own_results)?,
+        )?;
         if let Some(root) = root {
             roots.push(ResultsManifestAreaRoot {
                 id: root.id.clone(),
@@ -249,6 +264,8 @@ pub fn build_area_lookup(
         }
         contests.extend(listed_contests);
     }
+    let all_contests = whole_contests(&contest_tables, &contests);
+    store("contests.json".to_string(), gzip_json(&all_contests)?)?;
 
     Ok(ResultsManifestAreaLookup {
         public_path,
@@ -512,6 +529,22 @@ fn area_queries(conn: &Connection) -> Result<Vec<(&'static str, String)>> {
                 HAVING MAX(area_id = ?1)"
             );
             Ok((*table, query))
+        })
+        .collect()
+}
+
+/// The same for what visitors can download, in which each vote is only in one area:
+/// the one that the voter belongs directly to.
+fn own_results_queries(conn: &Connection) -> Result<Vec<(&'static str, String)>> {
+    AREA_TABLES
+        .iter()
+        .map(|(table, ids, counts)| {
+            let counts = existing_columns(conn, table, counts)?;
+            let columns = [*ids, &["area_id"], &counts[..]].concat().join(", ");
+            Ok((
+                *table,
+                format!("SELECT {columns} FROM {table} WHERE area_id = ?1"),
+            ))
         })
         .collect()
 }
@@ -837,12 +870,13 @@ mod tests {
 
         let (_, files) = build(&database)?;
 
-        let counts = |table: &str, columns: [&str; 3]| -> Vec<Value> {
-            let rows = files["results-0.json"][table].as_array().unwrap();
+        let counts_in = |file: &str, table: &str, columns: [&str; 3]| -> Vec<Value> {
+            let rows = files[file][table].as_array().unwrap();
             rows.iter()
                 .map(|row| json!(columns.map(|column| &row[column])))
                 .collect()
         };
+        let counts = |table: &str, columns| counts_in("results-0.json", table, columns);
         // Contest 2 is not one of the town's or the region's.
         assert_eq!(
             json!(counts(
@@ -866,6 +900,37 @@ mod tests {
             json!([
                 ["region", "candidate-1", 51],
                 ["town", "candidate-1", 50],
+                ["street-1", "candidate-1", 20],
+                ["street-2", "candidate-1", 30],
+                ["street-2", "candidate-2", 4],
+                ["elsewhere", "candidate-1", 40],
+            ])
+        );
+        // The rows of the file to download can be added up: each vote is in one of them.
+        assert_eq!(
+            json!(counts_in(
+                "download.json",
+                "results_area_contest",
+                ["area_id", "elegible_census", "total_votes"]
+            )),
+            json!([
+                ["region", 1, 1],
+                ["town", 0, 0],
+                ["street-1", 50, 30],
+                ["street-2", 60, 40],
+                ["street-2", 60, 5],
+                ["elsewhere", 70, 50],
+            ])
+        );
+        assert_eq!(
+            json!(counts_in(
+                "download.json",
+                "results_area_contest_candidate",
+                ["area_id", "candidate_id", "cast_votes"]
+            )),
+            json!([
+                ["region", "candidate-1", 1],
+                ["town", "candidate-1", 0],
                 ["street-1", "candidate-1", 20],
                 ["street-2", "candidate-1", 30],
                 ["street-2", "candidate-2", 4],
@@ -1022,7 +1087,15 @@ mod tests {
                     &files[&format!("results-{region}-{file}.json")]["results_area_contest"];
                 assert!(ids(results, "area_id").contains(&list[position][0].as_str().unwrap()));
             }
+            // To download, the results of all of them are together.
+            let download = &files[&format!("download-{region}.json")];
+            let listed = list.iter().filter_map(|area| area[0].as_str());
+            assert_eq!(
+                ids(&download["results_area_contest"], "area_id"),
+                listed.collect::<Vec<_>>()
+            );
         }
+        assert_eq!(ids(&files["contests.json"]["contest"], "id"), ["contest-2"]);
         Ok(())
     }
 

@@ -78,6 +78,15 @@ const basqueTranslation: TranslationType = {
                 wholeContest: "Bozketa osoa",
                 tryAgain: "Saiatu berriro",
             },
+            download: {
+                title: "Deskargatu emaitzak",
+                fileName: "emaitzak",
+                contest: "Galdera",
+                candidateId: "Hautagaiaren IDa",
+                candidate: "Hautagaia",
+                candidateDescription: "Hautagaiaren deskribapena",
+                publishedAt: "Argitaratze-data",
+            },
             state: {
                 unexpectedErrorTitle: "Ustekabeko errorea",
                 loadErrorMessage:

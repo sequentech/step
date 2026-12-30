@@ -78,6 +78,15 @@ const galegoTranslation: TranslationType = {
                 wholeContest: "Toda a votación",
                 tryAgain: "Tentar de novo",
             },
+            download: {
+                title: "Descargar os resultados",
+                fileName: "resultados",
+                contest: "Pregunta",
+                candidateId: "ID do candidato",
+                candidate: "Candidato",
+                candidateDescription: "Descrición do candidato",
+                publishedAt: "Data de publicación",
+            },
             state: {
                 unexpectedErrorTitle: "Erro inesperado",
                 loadErrorMessage:

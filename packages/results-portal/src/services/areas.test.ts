@@ -6,7 +6,7 @@ import {describe, expect, it, jest} from "@jest/globals"
 
 jest.mock("@sequentech/ui-core", () => ({toBCP47: (locale: string) => locale}))
 
-import {areaPath, AreaRow, readAreas, searchAreas, sortAreas} from "./areas"
+import {areaContent, areaPath, AreaRow, readAreas, searchAreas, sortAreas} from "./areas"
 
 const ROWS: AreaRow[] = [
     ["north", null, "Región Norte"],
@@ -32,6 +32,11 @@ describe("readAreas", () => {
         ])
         expect(areas[0].inside.map(({id}) => id)).toEqual(["north-1", "north-2"])
         expect(areaPath(undefined)).toEqual([])
+        expect(areaContent(areas[4]).map(({id}) => id)).toEqual([
+            "north-2",
+            "north-2-387",
+            "north-2-3870",
+        ])
     })
 })
 

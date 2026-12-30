@@ -79,6 +79,15 @@ const englishTranslation = {
                 wholeContest: "The whole contest",
                 tryAgain: "Try again",
             },
+            download: {
+                title: "Download the results",
+                fileName: "results",
+                contest: "Contest",
+                candidateId: "Candidate ID",
+                candidate: "Candidate",
+                candidateDescription: "Candidate description",
+                publishedAt: "Published on",
+            },
             state: {
                 unexpectedErrorTitle: "Unexpected error",
                 loadErrorMessage:
