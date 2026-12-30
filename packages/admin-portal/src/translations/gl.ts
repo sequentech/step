@@ -436,7 +436,8 @@ const galegoTranslation: TranslationType = {
                     title: "Reenviar notificacións",
                     help: "Envíanse as notificacións de ata 6.000 votantes por minuto, segundo a política de notificacións de votos que teña agora o evento electoral. Cada unha reinténtase durante unha xanela de reintentos completa. As que xa se intentaran conservan o seu ID, para que o receptor saiba que son as mesmas.",
                     failed: "O receptor rexeitounas, ou o votante non tiña nome de usuario.",
-                    expired: "Non se entregaron dentro da xanela de reintentos.",
+                    expired:
+                        "Non se entregaron, ou non se confirmou o voto, dentro da xanela de reintentos.",
                     off: "Votos emitidos mentres as notificacións estaban desactivadas, ou coa notificación pendente cando se desactivaron.",
                     error: "Non se puideron reenviar as notificacións: {{error}}",
                 },

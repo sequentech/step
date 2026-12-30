@@ -435,7 +435,8 @@ const basqueTranslation: TranslationType = {
                     title: "Bidali jakinarazpenak berriro",
                     help: "Minutuko gehienez 6.000 hautesleren jakinarazpenak bidaltzen dira, hauteskunde gertaerak orain duen boto jakinarazpen politikaren arabera. Bakoitza berriro saiatzeko leiho oso batean saiatzen da. Lehendik saiatutakoek beren IDa gordetzen dute, hartzaileak berberak direla jakin dezan.",
                     failed: "Hartzaileak baztertu ditu, edo hautesleak ez zuen erabiltzaile izenik.",
-                    expired: "Ez dira entregatu berriro saiatzeko leihoaren barruan.",
+                    expired:
+                        "Ez dira entregatu, edo botoa ez da berretsi, berriro saiatzeko leihoaren barruan.",
                     off: "Jakinarazpenak desgaituta zeudela emandako botoak, edo desgaitu zirenean jakinarazpena zain zutenak.",
                     error: "Ezin izan dira jakinarazpenak berriro bidali: {{error}}",
                 },

@@ -441,7 +441,8 @@ const frenchTranslation: TranslationType = {
                     title: "Renvoyer les notifications",
                     help: "Les notifications de 6 000 électeurs au plus sont envoyées par minute, selon la politique de notifications de votes actuelle de l'événement électoral. Chacune est retentée pendant toute une fenêtre de nouvelles tentatives. Celles qui avaient déjà été tentées gardent leur ID, pour que le destinataire sache que ce sont les mêmes.",
                     failed: "Refusées par le destinataire, ou l'électeur n'avait pas de nom d'utilisateur.",
-                    expired: "Non livrées pendant la fenêtre de nouvelles tentatives.",
+                    expired:
+                        "Non livrées, ou vote non confirmé, pendant la fenêtre de nouvelles tentatives.",
                     off: "Votes déposés alors que les notifications étaient désactivées, ou dont la notification était en attente lorsqu'elles l'ont été.",
                     error: "Les notifications n'ont pas pu être renvoyées : {{error}}",
                 },

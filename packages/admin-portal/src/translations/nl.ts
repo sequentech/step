@@ -440,7 +440,7 @@ const dutchTranslation: TranslationType = {
                     title: "Meldingen opnieuw verzenden",
                     help: "Per minuut worden de meldingen van maximaal 6.000 kiezers verzonden, volgens het huidige beleid voor stemmeldingen van het verkiezingsevenement. Elke melding wordt gedurende een heel herhaalvenster opnieuw geprobeerd. Een melding die al eerder is geprobeerd, houdt haar ID, zodat de ontvanger weet dat het dezelfde is.",
                     failed: "Geweigerd door de ontvanger, of de kiezer had geen gebruikersnaam.",
-                    expired: "Niet bezorgd binnen het herhaalvenster.",
+                    expired: "Niet bezorgd, of de stem niet bevestigd, binnen het herhaalvenster.",
                     off: "Stemmen uitgebracht terwijl de meldingen waren uitgeschakeld, of waarvan de melding in afwachting was toen ze werden uitgeschakeld.",
                     error: "De meldingen konden niet opnieuw worden verzonden: {{error}}",
                 },

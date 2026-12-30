@@ -438,7 +438,8 @@ const catalanTranslation: TranslationType = {
                     title: "Reenviar notificacions",
                     help: "S'envien les notificacions de fins a 6.000 votants per minut, segons la política de notificacions de vots que tingui ara l'esdeveniment electoral. Cadascuna es reintenta durant una finestra de reintents completa. Les que ja s'havien intentat conserven el seu ID, perquè el receptor sàpiga que són les mateixes.",
                     failed: "El receptor les ha rebutjat, o el votant no tenia nom d'usuari.",
-                    expired: "No s'han lliurat dins de la finestra de reintents.",
+                    expired:
+                        "No s'han lliurat, o no s'ha confirmat el vot, dins de la finestra de reintents.",
                     off: "Vots emesos mentre les notificacions estaven desactivades, o amb la notificació pendent quan es van desactivar.",
                     error: "No s'han pogut reenviar les notificacions: {{error}}",
                 },
