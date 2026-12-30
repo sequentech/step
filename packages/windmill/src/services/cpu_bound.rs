@@ -15,24 +15,28 @@
 //! board, the area contests) have to run on blocking threads instead.
 
 use crate::services::celery_app::get_worker_threads;
+use crate::services::rayon_pools::build_pool;
 use anyhow::{anyhow, Result};
-use std::sync::LazyLock;
+use rayon::ThreadPool;
+use std::sync::OnceLock;
 use tokio::runtime::{Handle, RuntimeFlavor};
+
+const BOARD_VERIFICATION_THREAD_PREFIX: &str = "board-verification";
 
 /// Threads that check bulletin board signatures. Separate from rayon's global
 /// pool, so that a large board neither waits behind nor holds up the other
 /// parallel work of the process.
-static BOARD_VERIFICATION_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(get_worker_threads().max(1))
-        .thread_name(|index| format!("board-verification-{index}"))
-        .build()
-        .expect("failed to build the board verification thread pool")
-});
+static BOARD_VERIFICATION_POOL: OnceLock<std::result::Result<ThreadPool, String>> = OnceLock::new();
 
 /// The thread pool bulletin board signatures are checked on.
-pub fn board_verification_pool() -> &'static rayon::ThreadPool {
-    &BOARD_VERIFICATION_POOL
+pub fn board_verification_pool() -> Result<&'static ThreadPool> {
+    BOARD_VERIFICATION_POOL
+        .get_or_init(|| {
+            build_pool(BOARD_VERIFICATION_THREAD_PREFIX, get_worker_threads())
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| anyhow!("Failed to build the board verification thread pool: {error}"))
 }
 
 /// Runs `work` on tokio's blocking thread pool and waits for it without
@@ -150,8 +154,9 @@ mod tests {
 
     #[test]
     fn board_verification_pool_is_not_the_global_pool() {
-        let in_pool =
-            board_verification_pool().install(|| std::thread::current().name().map(str::to_string));
+        let in_pool = board_verification_pool()
+            .unwrap()
+            .install(|| std::thread::current().name().map(str::to_string));
         assert!(in_pool.unwrap().starts_with("board-verification-"));
     }
 }

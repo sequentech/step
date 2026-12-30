@@ -993,7 +993,7 @@ async fn map_plaintext_data(
         manager_pk,
         protocol_manager::tally_keeps_message,
         b3::client::pgsql::MESSAGES_PAGE_SIZE,
-        board_verification_pool(),
+        board_verification_pool()?,
     )
     .await?;
     event!(

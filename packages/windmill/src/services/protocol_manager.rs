@@ -694,7 +694,7 @@ mod tests {
             manager.clone(),
             tally_keeps_message,
             page_size,
-            crate::services::cpu_bound::board_verification_pool(),
+            crate::services::cpu_bound::board_verification_pool()?,
         )
         .await
     }
