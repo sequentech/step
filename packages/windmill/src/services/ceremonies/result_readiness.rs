@@ -290,26 +290,45 @@ pub async fn record_result_origins(
         .iter()
         .map(|row| (row.get::<_, String>(0), row.get::<_, Option<Uuid>>(2)))
         .collect::<Vec<_>>();
-    let updates = origin_updates(
+    write_missing_origins(
+        tx,
+        &tenant,
         &references,
         execution,
         result_id,
         &complete,
         election_ids.len(),
-    )?;
-    // A later execution sharing a result ID must not promote an older
-    // document whose originating snapshot was incomplete.
-    for chunk in updates.chunks(ORIGIN_UPDATE_BATCH_ROWS) {
-        let ids: Vec<Uuid> = chunk.iter().map(|(id, _)| *id).collect();
-        let annotations: Vec<&Value> = chunk.iter().map(|(_, value)| value).collect();
-        tx.execute(ORIGIN_UPDATE, &[&tenant, &ids, &annotations])
+    )
+    .await
+}
+
+/// References whose documents' origins one statement records.
+const ORIGIN_UPDATE_BATCH_ROWS: usize = 5_000;
+
+/// Records the origin of each referenced document that has none yet: a later
+/// execution sharing a result ID must not promote an older document whose
+/// originating snapshot was incomplete. The annotations are built a batch at a
+/// time, as they take far more memory than the references. A document that is
+/// referenced again in a later batch keeps the origin it got in the first.
+async fn write_missing_origins(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    references: &[(String, Option<Uuid>)],
+    execution: &TallySessionExecution,
+    result_id: &str,
+    complete: &HashSet<String>,
+    election_count: usize,
+) -> Result<()> {
+    for batch in references.chunks(ORIGIN_UPDATE_BATCH_ROWS) {
+        let (ids, annotations): (Vec<Uuid>, Vec<Value>) =
+            origin_updates(batch, execution, result_id, complete, election_count)?
+                .into_iter()
+                .unzip();
+        tx.execute(ORIGIN_UPDATE, &[tenant, &ids, &annotations])
             .await?;
     }
     Ok(())
 }
-
-/// Documents whose origin one statement records.
-const ORIGIN_UPDATE_BATCH_ROWS: usize = 5_000;
 
 /// Adds its origin to each document that has none yet. The ids are distinct,
 /// so each document is updated at most once per statement.
@@ -485,7 +504,7 @@ pub async fn require_complete_execution_report(
 mod tests {
     use super::*;
 
-    fn execution() -> TallySessionExecution {
+    pub(super) fn execution() -> TallySessionExecution {
         serde_json::from_value(json!({
             "id": Uuid::new_v4(), "tenant_id": Uuid::new_v4(),
             "election_event_id": Uuid::new_v4(), "tally_session_id": Uuid::new_v4(),
@@ -1102,11 +1121,13 @@ CREATE TABLE sequent_backend.tasks_execution (tenant_id uuid, election_event_id 
         Ok(())
     }
 
-    /// The batched origin update writes what one update per document wrote,
-    /// in more than one statement, and leaves an existing origin alone.
+    /// The origins written a batch of references at a time are the ones one
+    /// update per reference wrote: an existing origin is left alone, and a
+    /// document referenced again keeps its first one, also when its other
+    /// reference is in a later batch.
     #[tokio::test]
     #[ignore = "requires RESULT_READINESS_TEST_DATABASE_URL pointing to an empty disposable PostgreSQL database"]
-    async fn batched_origin_updates_match_the_per_row_updates() -> Result<()> {
+    async fn batched_origins_match_one_update_per_reference() -> Result<()> {
         let config = std::env::var("RESULT_READINESS_TEST_DATABASE_URL")?.parse()?;
         let manager =
             deadpool_postgres::Manager::new(config, deadpool_postgres::tokio_postgres::NoTls);
@@ -1143,20 +1164,46 @@ CREATE TABLE sequent_backend.tasks_execution (tenant_id uuid, election_event_id 
         // The same ids under another tenant aren't touched.
         tx.execute(&insert("document"), &[&ids, &other_tenant, &annotations])
             .await?;
-        let updates: Vec<(Uuid, Value)> = ids
-            .iter()
-            .enumerate()
-            .map(|(index, id)| (*id, json!({(ORIGIN): {"new": index}})))
-            .collect();
-        for (id, origin) in &updates {
-            tx.execute("UPDATE sequent_backend.per_row SET annotations=COALESCE(annotations,'{}'::jsonb) || $3 WHERE tenant_id=$1 AND id=$2 AND NOT (COALESCE(annotations,'{}'::jsonb) ? 'tally_result_origin')", &[&tenant, id, origin]).await?;
+        let execution = super::tests::execution();
+        let result_id = Uuid::new_v4().to_string();
+        let elections = [Some(Uuid::new_v4()), Some(Uuid::new_v4()), None];
+        let complete: HashSet<String> = elections[0].iter().map(Uuid::to_string).collect();
+        let reference =
+            |index: usize, election: usize| (ids[index].to_string(), elections[election % 3]);
+        let mut references: Vec<(String, Option<Uuid>)> = vec![];
+        for index in 0..rows {
+            references.push(reference(index, index));
+            if index % 7 == 0 {
+                references.push(reference(index, index + 1));
+            }
         }
-        for chunk in updates.chunks(ORIGIN_UPDATE_BATCH_ROWS) {
-            let chunk_ids: Vec<Uuid> = chunk.iter().map(|(id, _)| *id).collect();
-            let values: Vec<&Value> = chunk.iter().map(|(_, value)| value).collect();
-            tx.execute(ORIGIN_UPDATE, &[&tenant, &chunk_ids, &values])
-                .await?;
+        references.extend(
+            (0..rows)
+                .step_by(11)
+                .map(|index| reference(index, index + 2)),
+        );
+        for reference in &references {
+            let update = origin_updates(
+                std::slice::from_ref(reference),
+                &execution,
+                &result_id,
+                &complete,
+                2,
+            )?;
+            for (id, origin) in update {
+                tx.execute("UPDATE sequent_backend.per_row SET annotations=COALESCE(annotations,'{}'::jsonb) || $3 WHERE tenant_id=$1 AND id=$2 AND NOT (COALESCE(annotations,'{}'::jsonb) ? 'tally_result_origin')", &[&tenant, &id, &origin]).await?;
+            }
         }
+        write_missing_origins(
+            &tx,
+            &tenant,
+            &references,
+            &execution,
+            &result_id,
+            &complete,
+            2,
+        )
+        .await?;
         let dump = |table: &'static str, tenant: Uuid| {
             let tx = &tx;
             async move {
@@ -1174,19 +1221,17 @@ CREATE TABLE sequent_backend.tasks_execution (tenant_id uuid, election_event_id 
         };
         let batched = dump("document", tenant).await?;
         assert_eq!(batched, dump("per_row", tenant).await?);
-        assert!(
-            batched
-                .iter()
-                .filter(|(_, value)| value
-                    .as_ref()
-                    .is_some_and(|v| v[ORIGIN].get("new").is_some()))
+        let written = |rows: &[(Uuid, Option<Value>)]| {
+            rows.iter()
+                .filter(|(_, value)| {
+                    value
+                        .as_ref()
+                        .is_some_and(|v| v[ORIGIN]["results_event_id"] == json!(result_id))
+                })
                 .count()
-                > ORIGIN_UPDATE_BATCH_ROWS
-        );
-        let untouched = dump("document", other_tenant).await?;
-        assert!(untouched.iter().all(|(_, value)| value
-            .as_ref()
-            .is_none_or(|v| v.get(ORIGIN).is_none_or(|o| o.get("new").is_none()))));
+        };
+        assert_eq!(written(&batched), rows - rows.div_ceil(5));
+        assert_eq!(written(&dump("document", other_tenant).await?), 0);
         tx.rollback().await?;
         Ok(())
     }
