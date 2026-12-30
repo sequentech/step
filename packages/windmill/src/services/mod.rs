@@ -55,6 +55,7 @@ pub mod reports;
 pub mod reports_vault;
 pub mod results_publication;
 pub mod results_publication_areas;
+pub mod results_publication_hidden_areas;
 pub mod serialize_tasks_logs;
 pub mod sql_utils;
 pub mod support_materials;

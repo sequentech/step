@@ -35,6 +35,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_path_to_error::Error;
 use std::hash::Hash;
+use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::{collections::HashMap, default::Default};
 use strand::elgamal::Ciphertext;
@@ -1186,6 +1187,12 @@ pub struct ResultsWebsitePolicy {
     /// filter the results by. Only the layout by area has that filter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contest_type_annotation: Option<String>,
+    /// The last level of the tree of areas to publish, from 1 for the areas
+    /// that no other contains. The results of the areas below it are only
+    /// published added to those of the area at that level that contains them.
+    /// Without it, the results of every area are published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_area_level: Option<NonZeroU32>,
 }
 
 fn deserialize_optional_json_string<'de, D>(

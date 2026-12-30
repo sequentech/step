@@ -29,6 +29,7 @@ use crate::services::results_publication_areas::{
     add_areas, add_contest_types, build_area_lookup, gzip_json, missing_containers,
     supports_area_lookup,
 };
+use crate::services::results_publication_hidden_areas::{areas_shown_in, hide_areas_below};
 use crate::services::tasks_execution::post;
 use crate::types::results_publication::{
     ConfigureResultsWebsitePolicyInput, ConfigureResultsWebsitePolicyOutput,
@@ -183,13 +184,13 @@ pub fn results_website_policy(
         .context("Invalid results website policy")
 }
 
-/// The results website policy in an event's stored presentation. The default one
-/// is used when there is none, or when this version can't read it.
-fn stored_results_website_policy(presentation: Option<&Value>) -> ResultsWebsitePolicy {
-    presentation
-        .and_then(|value| ElectionEventPresentation::deserialize(value).ok())
-        .and_then(|presentation| results_website_policy(&presentation).ok().flatten())
-        .unwrap_or_default()
+/// The results website policy in an event's stored presentation, or the default one when
+/// there is none. One that can't be read is an error, because the default one would
+/// publish the results of the areas that it hides.
+fn stored_results_website_policy(presentation: Option<&Value>) -> Result<ResultsWebsitePolicy> {
+    let policy = presentation.and_then(|presentation| presentation.get("results_website"));
+    let presentation = ElectionEventPresentation::deserialize(json!({"results_website": policy}))?;
+    Ok(results_website_policy(&presentation)?.unwrap_or_default())
 }
 
 pub fn is_results_website_enabled(presentation: &ElectionEventPresentation) -> Result<bool> {
@@ -248,7 +249,8 @@ pub async fn configure_results_website_policy(
     let election_event = get_election_event_by_id(tx, tenant_id, &input.election_event_id)
         .await
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
-    let current_policy = stored_results_website_policy(election_event.presentation.as_ref());
+    let current_policy = stored_results_website_policy(election_event.presentation.as_ref())
+        .map_err(|err| ResultsPublicationServiceError::BadRequest(format!("{err:#}")))?;
     let presentation = change_presentation(
         election_event.presentation.unwrap_or_default(),
         ElectionEventPresentation {
@@ -270,7 +272,7 @@ pub async fn configure_results_website_policy(
     })
 }
 
-fn table_exists(conn: &Connection, table: &str) -> bool {
+pub(super) fn table_exists(conn: &Connection, table: &str) -> bool {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
         [table],
@@ -1289,27 +1291,33 @@ fn build_manifest(
     }
 }
 
-/// Uploads the files of a website that is laid out by area while they are
-/// built, so that they are never all in memory.
-async fn publish_area_lookup(
+/// Adds the areas that contain others and that the tally left out.
+async fn add_missing_containers(
     tx: &Transaction<'_>,
     publication: &TallyResultsPublication,
-    database: &Path,
-) -> Result<ResultsManifestAreaLookup> {
+    source_path: &Path,
+) -> Result<()> {
     loop {
         let containers = get_areas_by_ids(
             tx,
             &publication.tenant_id,
             &publication.election_event_id,
-            &missing_containers(database)?,
+            &missing_containers(source_path)?,
         )
         .await?;
         if containers.is_empty() {
-            break;
+            return Ok(());
         }
-        add_areas(database, &containers)?;
+        add_areas(source_path, &containers)?;
     }
+}
 
+/// Uploads the files of a website that is laid out by area while they are
+/// built, so that they are never all in memory.
+async fn publish_area_lookup(
+    publication: &TallyResultsPublication,
+    database: &Path,
+) -> Result<ResultsManifestAreaLookup> {
     let public_path = area_lookup_public_path(publication);
     let bucket = s3::get_public_bucket()?;
     let (sender, files) = mpsc::channel(AREA_FILES_UPLOADED_AT_ONCE);
@@ -1406,7 +1414,7 @@ async fn publish_public_artifacts(
         }
         // The contests are in the files of the areas that have them.
         let artifacts = ResultsManifestArtifacts {
-            area_lookup: Some(publish_area_lookup(tx, publication, sqlite.path()).await?),
+            area_lookup: Some(publish_area_lookup(publication, sqlite.path()).await?),
             ..Default::default()
         };
         (Vec::new(), artifacts)
@@ -1492,13 +1500,13 @@ async fn publish_private_artifacts(
                 false,
             )
             .await?;
-            area_documents.insert(
-                area_id,
-                ResultsManifestArtifact {
-                    document_id: Some(document.id),
-                    public_path: None,
-                },
-            );
+            let artifact = ResultsManifestArtifact {
+                document_id: Some(document.id),
+                public_path: None,
+            };
+            for voter_area_id in areas_shown_in(source_path, &area_id)? {
+                area_documents.insert(voter_area_id, artifact.clone());
+            }
         }
 
         let artifacts = ResultsManifestArtifacts {
@@ -1668,7 +1676,14 @@ pub async fn publish_results_website_artifacts(
         get_election_event_by_id(tx, &publication.tenant_id, &publication.election_event_id)
             .await?
             .presentation;
-    let policy = stored_results_website_policy(current_presentation.as_ref());
+    let policy = stored_results_website_policy(current_presentation.as_ref())?;
+    if policy.layout == ResultsWebsiteLayout::ByArea || policy.last_area_level.is_some() {
+        add_missing_containers(tx, &publication, &source_path).await?;
+    }
+    if let Some(last_area_level) = policy.last_area_level {
+        let database = source_path.clone();
+        tokio::task::spawn_blocking(move || hide_areas_below(&database, last_area_level)).await??;
+    }
     refresh_presentation_snapshot(
         &source_path,
         &publication.election_event_id,
@@ -2454,7 +2469,10 @@ pub async fn refresh_results_publication_index_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::read::GzDecoder;
     use sequent_core::types::number_format::NumberFormatPolicy;
+    use std::io::Read;
+    use std::num::NonZeroU32;
 
     fn row_count(conn: &Connection, table: &str) -> Result<i64> {
         Ok(
@@ -2481,6 +2499,7 @@ mod tests {
             visibility_scope: ResultsWebsiteVisibilityScope::AreaBased,
             layout: ResultsWebsiteLayout::ByContest,
             contest_type_annotation: None,
+            last_area_level: None,
         };
         let presentation = ElectionEventPresentation {
             results_website: Some(serde_json::to_string(&policy)?),
@@ -2500,9 +2519,10 @@ mod tests {
             access: ResultsWebsiteAccess::Public,
             visibility_scope: ResultsWebsiteVisibilityScope::FullEvent,
         };
-        let policy_of_an_event_with = |stored_policy: Value| {
+        let policy_of_an_event_with = |stored_policy: Value| -> Result<Value> {
             let presentation = json!({"results_website": stored_policy.to_string()});
-            serde_json::to_value(input.policy(stored_results_website_policy(Some(&presentation))))
+            let current_policy = stored_results_website_policy(Some(&presentation))?;
+            Ok(serde_json::to_value(input.policy(current_policy))?)
         };
         let policy = json!({
             "status": "enabled",
@@ -2512,12 +2532,45 @@ mod tests {
         let mut policy_by_area = policy.clone();
         policy_by_area["layout"] = json!("by_area");
         policy_by_area["contest_type_annotation"] = json!("office");
+        policy_by_area["last_area_level"] = json!(3);
 
         assert_eq!(policy_of_an_event_with(policy.clone())?, policy);
         assert_eq!(
             policy_of_an_event_with(policy_by_area.clone())?,
             policy_by_area
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_is_not_taken_for_the_default_one() -> Result<()> {
+        let policy = |last_area_level: Value| {
+            let policy = json!({
+                "status": "enabled",
+                "access": "public",
+                "visibility_scope": "full_event",
+                "last_area_level": last_area_level,
+            });
+            // The rest of the presentation doesn't matter.
+            json!({"locked_down": "a-newer-lockdown", "results_website": policy.to_string()})
+        };
+
+        for unreadable in [json!(0), json!(-1), json!(2.5), json!("2")] {
+            assert!(stored_results_website_policy(Some(&policy(unreadable))).is_err());
+        }
+        let unfinished = json!({"results_website": "{"});
+        assert!(stored_results_website_policy(Some(&unfinished)).is_err());
+
+        let last_area_level = |presentation: Option<&Value>| {
+            anyhow::Ok(stored_results_website_policy(presentation)?.last_area_level)
+        };
+        assert_eq!(
+            last_area_level(Some(&policy(json!(2))))?,
+            NonZeroU32::new(2)
+        );
+        for without_level in [None, Some(&json!({})), Some(&policy(Value::Null))] {
+            assert_eq!(last_area_level(without_level)?, None);
+        }
         Ok(())
     }
 
@@ -2954,6 +3007,145 @@ mod tests {
         assert_eq!(row_count(&conn, "results_area_contest")?, AREA_COUNT);
         assert_eq!(row_count(&conn, "area")?, AREA_COUNT + 2);
         assert_eq!(row_count(&conn, "area WHERE id IN ('region', 'town')")?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_areas_are_in_none_of_the_published_files() -> Result<()> {
+        const HIDDEN: &str = "MUST-NEVER-BE-PUBLISHED";
+        let source = generate_temp_file("results-publication-source", ".sqlite")?;
+        Connection::open(source.path())?.execute_batch(
+            r#"
+                CREATE TABLE election_event (id TEXT, presentation TEXT);
+                CREATE TABLE election (id TEXT, election_event_id TEXT, presentation TEXT);
+                CREATE TABLE contest (
+                    id TEXT, election_id TEXT, presentation TEXT, counting_algorithm TEXT,
+                    winning_candidates_num INTEGER, is_acclaimed BOOLEAN
+                );
+                CREATE TABLE candidate (id TEXT, contest_id TEXT, presentation TEXT);
+                CREATE TABLE area (
+                    id TEXT, election_event_id TEXT, name TEXT, description TEXT, parent_id TEXT
+                );
+                CREATE TABLE results_election (
+                    election_id TEXT, results_event_id TEXT, total_voters INTEGER
+                );
+                CREATE TABLE results_contest (
+                    election_id TEXT, contest_id TEXT, results_event_id TEXT, total_votes INTEGER
+                );
+                CREATE TABLE results_contest_candidate (
+                    election_id TEXT, contest_id TEXT, candidate_id TEXT, results_event_id TEXT,
+                    cast_votes INTEGER
+                );
+                CREATE TABLE results_election_area (
+                    election_id TEXT, area_id TEXT, results_event_id TEXT, name TEXT
+                );
+                CREATE TABLE results_area_contest (
+                    election_id TEXT, contest_id TEXT, area_id TEXT, results_event_id TEXT,
+                    total_votes INTEGER, total_auditable_votes INTEGER,
+                    total_valid_votes INTEGER, total_blank_votes INTEGER,
+                    labels TEXT, annotations TEXT
+                );
+                CREATE TABLE results_area_contest_candidate (
+                    election_id TEXT, contest_id TEXT, candidate_id TEXT, area_id TEXT,
+                    results_event_id TEXT, cast_votes INTEGER, cast_votes_percent REAL,
+                    winning_position INTEGER, labels TEXT
+                );
+
+                INSERT INTO election_event VALUES ('event-1', '{}');
+                INSERT INTO election VALUES ('election-1', 'event-1', '{}');
+                INSERT INTO contest VALUES
+                    ('contest-1', 'election-1', '{}', 'plurality-at-large', 1, NULL);
+                INSERT INTO candidate VALUES ('candidate-1', 'contest-1', '{}');
+                INSERT INTO area VALUES
+                    ('region', 'event-1', 'Region', NULL, NULL),
+                    ('town', 'event-1', 'Town', NULL, 'region'),
+                    ('1-MUST-NEVER-BE-PUBLISHED', 'event-1', 'Street MUST-NEVER-BE-PUBLISHED', NULL, 'town'),
+                    ('2-MUST-NEVER-BE-PUBLISHED', 'event-1', NULL, 'MUST-NEVER-BE-PUBLISHED', 'town'),
+                    ('island', 'event-1', 'Island', NULL, NULL);
+                INSERT INTO results_election VALUES ('election-1', 'results-event-1', 60);
+                INSERT INTO results_contest VALUES
+                    ('election-1', 'contest-1', 'results-event-1', 60);
+                INSERT INTO results_contest_candidate VALUES
+                    ('election-1', 'contest-1', 'candidate-1', 'results-event-1', 55);
+                INSERT INTO results_election_area
+                    SELECT 'election-1', id, 'results-event-1', name FROM area;
+                INSERT INTO results_area_contest
+                    SELECT 'election-1', 'contest-1', id, 'results-event-1', 10 * rowid,
+                        0, 10 * rowid, 0, NULL, NULL
+                    FROM area WHERE id <> 'region';
+                INSERT INTO results_area_contest_candidate
+                    SELECT 'election-1', 'contest-1', 'candidate-1', id, 'results-event-1',
+                        9 * rowid, 0.9, 1, NULL
+                    FROM area WHERE id <> 'region';
+            "#,
+        )?;
+        let publication = test_publication();
+        let published = |area_id: Option<&str>| {
+            copy_filtered_sqlite(
+                source.path(),
+                &publication,
+                &publication.published_contest_ids,
+                area_id,
+            )
+        };
+        let has_hidden_areas = |content: &[u8]| {
+            content
+                .windows(HIDDEN.len())
+                .any(|bytes| bytes == HIDDEN.as_bytes())
+        };
+        assert!(has_hidden_areas(&fs::read(published(None)?.path())?));
+
+        hide_areas_below(source.path(), NonZeroU32::new(2).context("No level")?)?;
+
+        // For everybody, with the layout by contest.
+        let database = published(None)?;
+        assert!(!has_hidden_areas(&fs::read(database.path())?));
+        let conn = Connection::open(database.path())?;
+        assert_eq!(row_count(&conn, "area")?, 3);
+        for (table, count, published_counts) in [
+            ("results_contest", "total_votes", vec![60]),
+            ("results_contest_candidate", "cast_votes", vec![55]),
+            ("results_area_contest", "total_votes", vec![90, 50]),
+            ("results_area_contest_candidate", "cast_votes", vec![81, 45]),
+        ] {
+            let counts: Vec<i64> = conn
+                .prepare(&format!("SELECT {count} FROM {table}"))?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(counts, published_counts, "{table}");
+        }
+
+        // For everybody, with the layout by area.
+        let mut files = HashMap::new();
+        let area_lookup = build_area_lookup(database.path(), String::new(), |name, file| {
+            let mut content = Vec::new();
+            GzDecoder::new(&file[..]).read_to_end(&mut content)?;
+            files.insert(name, content);
+            Ok(())
+        })?;
+        assert!(!has_hidden_areas(&serde_json::to_vec(&area_lookup)?));
+        for (name, content) in &files {
+            assert!(!has_hidden_areas(content), "{name}");
+        }
+        assert_eq!(
+            serde_json::from_slice::<Value>(&files["areas.json"])?,
+            json!([
+                ["region", null, "Region"],
+                ["town", 0, "Town"],
+                ["island", null, "Island"],
+            ])
+        );
+
+        // For the voters of an area.
+        let area_ids = query_area_ids(
+            source.path(),
+            &publication.published_contest_ids,
+            &publication.results_event_id,
+        )?;
+        assert_eq!(area_ids, ["island", "town"]);
+        assert!(!has_hidden_areas(&fs::read(
+            published(Some("town"))?.path()
+        )?));
         Ok(())
     }
 

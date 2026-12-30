@@ -67,6 +67,11 @@ describe("parseResultsWebsitePolicy", () => {
         expect(parseResultsWebsitePolicy(JSON.stringify(withTypes))).toEqual(withTypes)
     })
 
+    it("keeps the last level of areas to publish", () => {
+        const withLastLevel = {...policy, last_area_level: 3}
+        expect(parseResultsWebsitePolicy(JSON.stringify(withLastLevel))).toEqual(withLastLevel)
+    })
+
     it.each([undefined, null, "by_contest", "unknown"])("has the default layout for %p", (code) => {
         expect(parse(code)).toEqual(policy)
     })

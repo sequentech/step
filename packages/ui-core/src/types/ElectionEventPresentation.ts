@@ -148,6 +148,7 @@ export interface IResultsWebsitePolicy {
     visibility_scope: EResultsWebsiteVisibilityScope
     layout?: EResultsWebsiteLayout
     contest_type_annotation?: string
+    last_area_level?: number
 }
 
 export const defaultResultsWebsitePolicy = (): IResultsWebsitePolicy => ({
@@ -170,6 +171,7 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             visibility_scope: visibilityScope,
             layout,
             contest_type_annotation: contestTypeAnnotation,
+            last_area_level: lastAreaLevel,
         } = parsed
         if (status !== EResultsWebsiteStatus.ENABLED && status !== EResultsWebsiteStatus.DISABLED) {
             return undefined
@@ -195,6 +197,7 @@ export const parseResultsWebsitePolicy = (value: unknown): IResultsWebsitePolicy
             ...(typeof contestTypeAnnotation === "string" && {
                 contest_type_annotation: contestTypeAnnotation,
             }),
+            ...(typeof lastAreaLevel === "number" && {last_area_level: lastAreaLevel}),
         }
     } catch {
         return undefined

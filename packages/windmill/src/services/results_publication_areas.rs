@@ -135,23 +135,30 @@ pub fn supports_area_lookup(database: &Path) -> Result<bool> {
     if weighting.unwrap_or_default() != WeightedVotingPolicy::DISABLED_WEIGHTED_VOTING {
         return Ok(false);
     }
+    Ok(preferential_algorithms(&conn)?.is_empty())
+}
 
+/// The counting algorithms of the contests that are preferential.
+pub fn preferential_algorithms(conn: &Connection) -> Result<Vec<String>> {
     let mut statement = conn.prepare("SELECT DISTINCT counting_algorithm FROM contest")?;
     let algorithms = statement
         .query_map([], |row| row.get::<_, Option<String>>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(!algorithms
+    Ok(algorithms
         .into_iter()
         .flatten()
-        .filter_map(|algorithm| algorithm.parse::<CountingAlgType>().ok())
-        .any(|algorithm| algorithm.is_preferential()))
+        .filter(|algorithm| {
+            algorithm
+                .parse::<CountingAlgType>()
+                .is_ok_and(|algorithm| algorithm.is_preferential())
+        })
+        .collect())
 }
 
-/// The areas that contain those in `database` and that are missing from it. The
-/// tally leaves out the areas that no contest applies to, even when they contain
-/// others.
-pub fn missing_containers(database: &Path) -> Result<Vec<String>> {
-    let conn = Connection::open(database)?;
+/// The areas that contain those in `tally` and that are missing from it. The tally
+/// leaves out the areas that no contest applies to, even when they contain others.
+pub fn missing_containers(tally: &Path) -> Result<Vec<String>> {
+    let conn = Connection::open(tally)?;
     if existing_columns(&conn, "area", &["parent_id"])?.is_empty() {
         return Ok(Vec::new());
     }
@@ -163,12 +170,20 @@ pub fn missing_containers(database: &Path) -> Result<Vec<String>> {
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn add_areas(database: &Path, areas: &[EventArea]) -> Result<()> {
-    let conn = Connection::open(database)?;
+pub fn add_areas(tally: &Path, areas: &[EventArea]) -> Result<()> {
+    let conn = Connection::open(tally)?;
     for area in areas {
         conn.execute(
-            "INSERT INTO area (id, name, description, parent_id) VALUES (?1, ?2, ?3, ?4)",
-            params![area.id, area.name, area.description, area.parent_id],
+            "INSERT INTO area (id, tenant_id, election_event_id, name, description, parent_id)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                area.id,
+                area.tenant_id,
+                area.election_event_id,
+                area.name,
+                area.description,
+                area.parent_id
+            ],
         )?;
     }
     Ok(())
@@ -312,6 +327,15 @@ fn select(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Row>>
     Ok(found)
 }
 
+pub fn columns_of(conn: &Connection, table: &str) -> Result<Vec<String>> {
+    let statement = conn.prepare(&format!("SELECT * FROM {table}"))?;
+    Ok(statement
+        .column_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect())
+}
+
 /// The columns in `columns` that the table has. One that a later version added
 /// is missing from the results of an earlier tally.
 fn existing_columns<'a>(
@@ -319,12 +343,11 @@ fn existing_columns<'a>(
     table: &str,
     columns: &[&'a str],
 ) -> Result<Vec<&'a str>> {
-    let statement = conn.prepare(&format!("SELECT * FROM {table}"))?;
-    let existing = statement.column_names();
+    let existing = columns_of(conn, table)?;
     Ok(columns
         .iter()
         .copied()
-        .filter(|column| existing.contains(column))
+        .filter(|column| existing.iter().any(|name| name == column))
         .collect())
 }
 
@@ -614,6 +637,7 @@ fn event_results(conn: &Connection, contest_tables: &ContestTables) -> Result<Ro
 mod tests {
     use super::*;
     use flate2::read::GzDecoder;
+    use sequent_core::sqlite::area::create_area_sqlite;
     use tempfile::NamedTempFile;
 
     const SCHEMA: &str = r#"
@@ -727,8 +751,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn the_areas_that_contain_the_published_ones_are_added() -> Result<()> {
+    #[tokio::test]
+    async fn the_areas_that_contain_the_published_ones_are_added() -> Result<()> {
         let area = |id: &str, description: &str, parent_id: Option<&str>| EventArea {
             id: id.to_string(),
             tenant_id: "tenant".to_string(),
@@ -748,12 +772,16 @@ mod tests {
             area("town", "Region · Town", Some("region")),
             area("empty-town", "Region · Empty town", Some("region")),
         ];
-        let database = database(
-            "INSERT INTO area VALUES
-                ('street', 'a', 'Region · Town · Street', 'town'),
-                ('avenue', 'b', 'Region · Town · Avenue', 'town'),
-                ('orphan', 'c', NULL, 'deleted');",
-        )?;
+        let database = database("DROP TABLE area;")?;
+        let mut conn = Connection::open(database.path())?;
+        let tally = conn.transaction()?;
+        let tallied_areas = vec![
+            area("street", "Region · Town · Street", Some("town")),
+            area("avenue", "Region · Town · Avenue", Some("town")),
+            area("orphan", "Orphan", Some("deleted")),
+        ];
+        create_area_sqlite(&tally, tallied_areas).await?;
+        tally.commit()?;
 
         let mut added = Vec::new();
         for _ in 0..3 {
@@ -775,7 +803,7 @@ mod tests {
         assert_eq!(
             build(&database)?.1["areas.json"],
             json!([
-                ["orphan", null, "c"],
+                ["orphan", null, "Orphan"],
                 ["region", null, "Region"],
                 ["town", 1, "Town"],
                 ["street", 2, "Street"],

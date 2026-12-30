@@ -76,6 +76,26 @@ The file only has the chosen election and type of contest. Its columns are named
 
 The browser prepares the file when a visitor asks for it. The website stays as light for everyone else.
 
+## Last level of areas to publish
+
+By default, the results of every area are published. To stop at a level, for example so that nobody can see the results of a single polling station, set `last_area_level` in the policy. It is a whole number from 1: level 1 is the areas that no other contains, level 2 those directly inside them, and so on. With regions, districts, towns and polling stations, this publishes the results down to the towns:
+
+```json
+"results_website": "{\"status\":\"enabled\",\"access\":\"public\",\"visibility_scope\":\"full_event\",\"last_area_level\":3}"
+```
+
+Like the layout, it isn't shown in the data screen, which keeps it when the policy is saved. It works with both layouts, and with public and authenticated access:
+
+- The votes in the areas below that level are added to those of the area at that level that contains them. Nothing published says that those areas exist: neither the database that the browser downloads nor the lists, the search and the downloads of the `by_area` layout have their names or their results.
+- The whole results of each contest don't change.
+- The votes of a preferential contest are counted in rounds, so the results of several areas can't be added up. In an area where that would be needed, the contest is left out. Its whole results are still published.
+- Area-based voters whose area is below that level receive the results of the area at that level that contains theirs.
+- An area at that level with a single area inside it has the same results as the one inside. If those can't be public, stop at a higher level.
+
+The Admin Portal still shows the results of every area.
+
+Set it before publishing the results. If they are already published, publish them again after the change: the files of the earlier version are deleted, but browsers and a CDN may keep them for up to a day. A policy with any other value can't be read, so the results aren't published until it is corrected.
+
 ## Publishing and routes
 
 After a tally completes, select the contests and publish from the tally screen. Event publications are available at `/:electionEventId`; election-specific publications are available at `/:electionEventId/elections/:electionId`. An election route may use an event publication only when that publication explicitly contains the requested election.
