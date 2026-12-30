@@ -3581,12 +3581,14 @@ mod tests {
             streamed: bool,
         }
 
-        /// Keeps what is uploaded; optionally waits `latency` per upload and
-        /// refuses the key `fail_key`.
+        /// Keeps what is uploaded; optionally waits `latency` per upload,
+        /// holds uploads until `release` lets them go and refuses the key
+        /// `fail_key`.
         #[derive(Default)]
         struct RecordingSink {
             received: Mutex<Vec<Received>>,
             latency: Duration,
+            release: Option<tokio::sync::Semaphore>,
             fail_key: Option<String>,
             running: AtomicUsize,
             most_running: AtomicUsize,
@@ -3610,6 +3612,9 @@ mod tests {
                 self.most_running.fetch_max(now, Ordering::SeqCst);
                 if !self.latency.is_zero() {
                     tokio::time::sleep(self.latency).await;
+                }
+                if let Some(release) = &self.release {
+                    release.acquire().await?.forget();
                 }
                 self.running.fetch_sub(1, Ordering::SeqCst);
                 if self.fail_key.as_deref() == Some(upload.key.as_str()) {
@@ -3881,6 +3886,36 @@ mod tests {
             );
         }
 
+        /// Queuing the documents of later batches, and with it their database
+        /// writes, doesn't wait for the uploads of earlier ones.
+        #[tokio::test]
+        async fn documents_are_queued_before_any_upload_finishes() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 20, 10);
+            let sink = Arc::new(RecordingSink {
+                release: Some(tokio::sync::Semaphore::new(0)),
+                ..Default::default()
+            });
+            let mut uploader = DocumentUploader::start(
+                sink.clone(),
+                2,
+                files.len(),
+                RESULT_DOCUMENTS_IN_FLIGHT_BYTES,
+            );
+            for (index, path) in files.iter().enumerate() {
+                let queued = uploader.send(upload_of(path, index, None));
+                tokio::time::timeout(Duration::from_secs(30), queued)
+                    .await
+                    .expect("queuing a document waited for an upload")
+                    .unwrap();
+            }
+            assert!(sink.received.lock().unwrap().is_empty());
+
+            sink.release.as_ref().unwrap().add_permits(files.len());
+            let totals = uploader.finish().await.unwrap();
+            assert_eq!(totals.documents, files.len() as u64);
+        }
+
         /// Timing model of the documents phase without S3: batches of
         /// [`RESULT_DOCUMENTS_FLUSH_ROWS`] rows (two documents each), each
         /// costing `database` of database writes, and uploads costing
@@ -3938,6 +3973,7 @@ mod tests {
         /// 20,000 small files, 1 ms per upload, 40 ms of database writes per
         /// batch of 1,000 documents.
         #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+        #[ignore = "compares wall-clock times, which depend on the load of the machine"]
         async fn queued_uploads_overlap_the_database_writes() {
             let folder = tempfile::tempdir().unwrap();
             let files = write_files(folder.path(), 20_000, 300);

@@ -782,19 +782,29 @@ fn instant_runoff_parents_read_ballots_only_to_run_a_runoff() -> Result<()> {
     let contest_id = election.contest_list[2].id.to_string();
     let reads = reads_per_file(fixture._root.path());
     let tree = build_tree(&[1, 3, 3]);
-    for area in 0..tree.len() {
+    let runoff_files: Vec<&PathBuf> = fixture
+        .ballot_files
+        .iter()
+        .filter(|path| path.to_string_lossy().contains(&contest_id))
+        .collect();
+    // One area has no ballots.
+    assert_eq!(runoff_files.len(), tree.len() - 1);
+    for path in runoff_files {
+        let area = tree
+            .iter()
+            .position(|(id, _)| path.to_string_lossy().contains(&id.to_string()))
+            .expect("the area of a ballots file");
         let in_runoff_district =
             area == DISTRICT_PROCESSING_ALL || tree[area].1 == Some(DISTRICT_PROCESSING_ALL);
-        let Some((path, count)) = reads.iter().find(|(path, _)| {
-            let path = path.to_string_lossy();
-            path.contains(&contest_id) && path.contains(&tree[area].0.to_string())
-        }) else {
-            continue;
-        };
         // Once for the area, once for the contest's runoff, and once more for
         // the district's runoff.
         let expected = if in_runoff_district { 3 } else { 2 };
-        assert_eq!(*count, expected, "reads of {}", path.display());
+        assert_eq!(
+            reads.get(path),
+            Some(&expected),
+            "reads of {}",
+            path.display()
+        );
     }
     Ok(())
 }

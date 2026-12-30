@@ -382,12 +382,28 @@ fn small_shape() -> Shape {
     }
 }
 
+/// Whether serde_json keeps map keys in insertion order, as it does when a
+/// crate in the build (windmill's dependencies do) enables its
+/// `preserve_order` feature. Report JSON then lists keys in another order.
+pub(super) fn maps_preserve_order() -> bool {
+    let mut map = Map::new();
+    map.insert("b".to_string(), json!(1));
+    map.insert("a".to_string(), json!(2));
+    serde_json::to_string(&map).unwrap() == r#"{"b":1,"a":2}"#
+}
+
 /// Digest of every report the generate-reports pipe wrote for
-/// `small_shape()` before its rendering overhead was removed. The pipe must
-/// keep writing exactly these bytes. If a template or the report data
-/// changes on purpose, the test prints the new manifest and digest.
-const REFERENCE_DIGEST: &str =
-    "VYl2EB/LvCrxUp+ScpMrFg90NbL6yG/tccuIFVVjxl888Nz0Mqc8wio4LIdYXaJqPQ9C/8IbcFd2EgPHL/Isbw";
+/// `small_shape()` before its rendering overhead was removed, for each order
+/// of map keys. The pipe must keep writing exactly these bytes. If a template
+/// or the report data changes on purpose, the test prints the new manifest
+/// and digest; it has to run with and without `serde_json/preserve_order`.
+fn reference_digest() -> &'static str {
+    if maps_preserve_order() {
+        "lGcAs2xVJZktr2ULTeZIABF52z9ypHKy2hHWGas8EHQUk1Cfi8p5DtFHGnenUG3KRDEYsAtPd2TDE8hXCe4NNg"
+    } else {
+        "VYl2EB/LvCrxUp+ScpMrFg90NbL6yG/tccuIFVVjxl888Nz0Mqc8wio4LIdYXaJqPQ9C/8IbcFd2EgPHL/Isbw"
+    }
+}
 const REFERENCE_FILE_COUNT: usize = 74;
 
 #[test]
@@ -404,7 +420,7 @@ fn reports_are_byte_identical_to_the_reference() {
 
     assert_eq!(
         (manifest.len(), digest.as_str()),
-        (REFERENCE_FILE_COUNT, REFERENCE_DIGEST),
+        (REFERENCE_FILE_COUNT, reference_digest()),
         "report files changed:\n{listing}"
     );
 }
@@ -475,7 +491,7 @@ fn without_area_reports_only_the_contest_and_election_reports_are_rendered() {
         .collect();
 
     assert_eq!(all.len(), REFERENCE_FILE_COUNT);
-    assert_eq!(manifest_digest(&all), REFERENCE_DIGEST);
+    assert_eq!(manifest_digest(&all), reference_digest());
     assert_eq!(without_areas, expected);
     assert_eq!(
         without_areas.len(),

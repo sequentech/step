@@ -471,7 +471,8 @@ fn comparable_bytes(path: &Path) -> Result<Vec<u8>> {
         decode_mcballots::OUTPUT_DECODED_CONTEST_BALLOTS_FILE.trim_end_matches(".json");
 
     if name.starts_with(mc_ballots_stem) || name.starts_with(contest_ballots_stem) {
-        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        value.sort_all_objects();
         Ok(serde_json::to_vec(&value)?)
     } else {
         Ok(bytes)

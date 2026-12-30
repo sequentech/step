@@ -6,7 +6,9 @@
 //! copies writes the same bytes as before.
 
 use super::results_reader_tests::allocations;
-use super::synthetic_tally_tests::{manifest, manifest_digest, synthetic_tally, Shape};
+use super::synthetic_tally_tests::{
+    manifest, manifest_digest, maps_preserve_order, synthetic_tally, Shape,
+};
 use super::*;
 use crate::cli::{state::Stage, CliRun};
 use std::path::Path;
@@ -289,16 +291,6 @@ fn reports_render_as_before_with_extra_data_naming_the_user_template() {
             "rendered_user_template": "from extra data",
         },
     }));
-}
-
-/// Whether serde_json keeps map keys in insertion order, as it does when a
-/// crate in the build (windmill's dependencies do) enables its
-/// `preserve_order` feature. Report JSON then lists keys in another order.
-fn maps_preserve_order() -> bool {
-    let mut map = Map::new();
-    map.insert("b".to_string(), json!(1));
-    map.insert("a".to_string(), json!(2));
-    serde_json::to_string(&map).unwrap() == r#"{"b":1,"a":2}"#
 }
 
 /// Digests of every report the pipe wrote for a mid-sized election before
