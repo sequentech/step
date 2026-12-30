@@ -133,6 +133,30 @@ impl KeyRing {
         ring
     }
 
+    /// Reads the keys of settings that are about to be saved. A key that
+    /// cannot be read is an error unless `stored`, the keys saved before, has
+    /// it: a key that has lost its secret is left out, as in [`Self::load`],
+    /// and stops neither the other settings from being changed nor the
+    /// notifications from being turned off.
+    #[instrument(skip(transaction, configs, stored), err)]
+    pub(super) async fn load_to_save(
+        transaction: &Transaction<'_>,
+        tenant_id: &Uuid,
+        configs: &[KeyConfig],
+        stored: &[KeyConfig],
+    ) -> Result<Self> {
+        let mut ring = Self::default();
+        for config in configs {
+            match ring.load_key(transaction, tenant_id, config).await {
+                Err(err) if stored.contains(config) => {
+                    warn!(kid = %config.kid, "Vote notification key left out: {err:#}");
+                }
+                loaded => loaded.with_context(|| format!("Error loading key {}", config.kid))?,
+            }
+        }
+        Ok(ring)
+    }
+
     async fn load_key(
         &mut self,
         transaction: &Transaction<'_>,
@@ -283,23 +307,6 @@ impl PrivateKey {
             .pop()
             .ok_or_else(|| anyhow!("The key was not loaded"))
     }
-}
-
-/// The public key of every key of `configs`, read from the tenant's
-/// secrets. A key that is not there, or cannot be read, is an error.
-#[instrument(skip(transaction, configs), err)]
-pub async fn public_keys(
-    transaction: &Transaction<'_>,
-    tenant_id: &Uuid,
-    configs: &[KeyConfig],
-) -> Result<Vec<PublicKey>> {
-    let mut ring = KeyRing::default();
-    for config in configs {
-        ring.load_key(transaction, tenant_id, config)
-            .await
-            .with_context(|| format!("Error loading key {}", config.kid))?;
-    }
-    Ok(ring.public_keys())
 }
 
 /// Whether the tenant already has a private key called `kid`.

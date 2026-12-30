@@ -5,19 +5,23 @@
 //! What an administrator saves and reads, against the database of
 //! [`super::test_fixture`].
 
-use super::admin::{counts, save_settings, stored_settings, Counts, SaveError};
+use super::admin::{counts, save_settings, stored_settings, Counts, SaveError, StoredSettings};
 use super::settings::SETTINGS_KEY;
 use super::status::{State, Status};
 use super::test_fixture::{one_key, Fixture, DAY};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-async fn save(fixture: &Fixture, tenant: &Uuid, settings: &Value) -> Result<Value, SaveError> {
+async fn save(
+    fixture: &Fixture,
+    tenant: &Uuid,
+    settings: &Value,
+) -> Result<StoredSettings, SaveError> {
     let mut client = fixture.pool.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
     let saved = save_settings(&transaction, tenant, settings).await?;
     transaction.commit().await.unwrap();
-    Ok(saved.settings)
+    Ok(saved)
 }
 
 #[tokio::test]
@@ -33,7 +37,10 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
     let mut changed = stored.clone();
     changed["policy"] = json!("disabled");
     assert_eq!(
-        save(&fixture, &fixture.tenant, &changed).await.unwrap(),
+        save(&fixture, &fixture.tenant, &changed)
+            .await
+            .unwrap()
+            .settings,
         changed
     );
     let tenant_settings = fixture.tenant_settings().await;
@@ -95,6 +102,46 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
         .await
         .unwrap()
         .is_none());
+}
+
+/// As after the settings are imported into another environment: the private
+/// keys do not come with them.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_stored_key_that_has_lost_its_secret_does_not_stop_a_save() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let mut stored = fixture.tenant_settings().await[SETTINGS_KEY].clone();
+    let mut lost = stored["keys"][0].clone();
+    lost["kid"] = json!("key-lost");
+    stored["keys"].as_array_mut().unwrap().push(lost);
+    let mut disabled = stored.clone();
+    disabled["policy"] = json!("disabled");
+
+    // Also while the stored settings cannot be read in full.
+    let mut unreadable = stored.clone();
+    unreadable["extra"] = json!(1);
+    for before in [stored, unreadable] {
+        fixture
+            .set_tenant_settings(json!({ SETTINGS_KEY: before }))
+            .await;
+        let saved = save(&fixture, &fixture.tenant, &disabled).await.unwrap();
+        assert_eq!(saved.settings, disabled);
+        assert_eq!(saved.keys, fixture.public_keys);
+        assert!(!fixture.is_enabled(&fixture.tenant).await);
+    }
+
+    // It is refused once it is changed.
+    let mut changed = disabled.clone();
+    changed["keys"][1]["active_from"] = json!("2100-01-01T00:00:00Z");
+    let refused = save(&fixture, &fixture.tenant, &changed).await;
+    assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
+    // So is a second entry with the ID of a key.
+    let mut twice = disabled.clone();
+    twice["keys"][1]["kid"] = disabled["keys"][0]["kid"].clone();
+    twice["keys"][1]["active_from"] = json!("2100-01-01T00:00:00Z");
+    let refused = save(&fixture, &fixture.tenant, &twice).await;
+    assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
+    assert_eq!(fixture.tenant_settings().await[SETTINGS_KEY], disabled);
 }
 
 #[tokio::test]

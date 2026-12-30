@@ -659,7 +659,8 @@ async fn a_voter_who_gets_no_slot_is_left_as_they_are() {
     let (http, voter) = (http_client().unwrap(), fixture.voter("voter-1"));
     let notify = || {
         let username = Some(username_of("voter-1"));
-        notify_in_slot(&fixture.pool, &fixture.pool, &http, &voter, username)
+        let keycloak = async || unreachable!("the task has the username");
+        notify_in_slot(&fixture.pool, keycloak, &http, &voter, username)
     };
     // The only slot there is while the endpoint is down.
     let slots = Slots::of(&fixture.tenant);

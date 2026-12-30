@@ -16,7 +16,7 @@ use crate::postgres::election_event::get_election_event_presentation_values;
 use crate::postgres::tenant::get_tenant_setting;
 use crate::services::vote_notifications::keys::KeyConfig;
 use crate::services::vote_notifications::webhook::WebhookConfig;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Context, Error, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::types::vote_notification::{
     stored_policy, TenantVoteNotificationPolicy, VoteNotificationPolicy,
@@ -67,17 +67,23 @@ pub struct Settings {
 
 impl Settings {
     /// Reads the settings from their value: the object itself or JSON in a
-    /// string.
+    /// string. The error says where they are wrong, and only its causes can
+    /// quote them.
     pub fn parse(value: &Value) -> Result<Self> {
-        let settings: Self = match value {
-            Value::String(text) => serde_json::from_str(text),
-            other => serde_json::from_value(other.clone()),
-        }
-        .with_context(|| format!("Error reading the tenant's {SETTINGS_KEY} settings"))?;
+        let wrong_at =
+            |path: &str| format!("Error reading the tenant's {SETTINGS_KEY} settings at {path}");
+        let value: Value = match value {
+            Value::String(text) => serde_json::from_str(text).with_context(|| wrong_at("."))?,
+            other => other.clone(),
+        };
+        let settings: Self = serde_path_to_error::deserialize(value).map_err(|err| {
+            let context = wrong_at(&err.path().to_string());
+            Error::new(err.into_inner()).context(context)
+        })?;
         settings
             .webhook
             .trusted_certificates()
-            .with_context(|| format!("Error reading the tenant's {SETTINGS_KEY} settings"))?;
+            .with_context(|| wrong_at("webhook.trusted_certificates"))?;
         if settings.retry_window_secs > MAX_RETRY_WINDOW_SECS {
             bail!(
                 "{SETTINGS_KEY}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
@@ -105,6 +111,20 @@ fn tenant_enables(value: &Value) -> bool {
         other => stored_policy(Some(other), POLICY_KEY),
     };
     policy == TenantVoteNotificationPolicy::Enabled
+}
+
+/// The keys that stored settings name. It reads only the keys, so that
+/// settings that cannot be read in full can still be corrected.
+pub(super) fn stored_keys(value: &Value) -> Vec<KeyConfig> {
+    #[derive(Deserialize)]
+    struct Keys {
+        keys: Vec<KeyConfig>,
+    }
+    let read: Result<Keys, _> = match value {
+        Value::String(text) => serde_json::from_str(text),
+        other => serde_json::from_value(other.clone()),
+    };
+    read.map(|read| read.keys).unwrap_or_default()
 }
 
 /// The vote notification policies of an election event.
@@ -211,6 +231,36 @@ mod tests {
         assert!(Settings::parse(&window(MAX_RETRY_WINDOW_SECS + 1)).is_err());
         assert!(Settings::parse(&json!(format!(r#"{{{WEBHOOK}, "extra": 1}}"#))).is_err());
         assert!(Settings::parse(&json!("{}")).is_err());
+    }
+
+    /// The error is logged without its causes.
+    #[test]
+    fn an_error_says_where_the_settings_are_wrong_without_quoting_them() {
+        let wrong_key = r#"{"kid": "k", "alg": "quoted", "active_from": "2026-01-01T00:00:00Z"}"#;
+        let text = format!(r#"{{{WEBHOOK}, "keys": [{wrong_key}]}}"#);
+        let object: Value = serde_json::from_str(&text).unwrap();
+        for settings in [json!(text), object] {
+            let err = Settings::parse(&settings).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "Error reading the tenant's vote_notification settings at keys[0].alg"
+            );
+            assert!(format!("{err:#}").contains("quoted"));
+        }
+    }
+
+    #[test]
+    fn the_stored_keys_are_read_also_when_the_rest_cannot_be() {
+        let key = r#"{"kid": "k", "alg": "RS256", "active_from": "2026-01-01T00:00:00Z"}"#;
+        let text = format!(r#"{{"keys": [{key}], "extra": 1}}"#);
+        let object: Value = serde_json::from_str(&text).unwrap();
+        for settings in [json!(text), object] {
+            assert!(Settings::parse(&settings).is_err());
+            assert_eq!(stored_keys(&settings)[0].kid, "k");
+        }
+        for settings in [json!({}), json!({"keys": 1}), json!("not json")] {
+            assert!(stored_keys(&settings).is_empty(), "{settings}");
+        }
     }
 
     #[test]

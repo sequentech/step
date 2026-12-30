@@ -8,8 +8,8 @@
 
 use crate::postgres::cast_vote::count_vote_notification_states;
 use crate::postgres::tenant::{get_tenant_setting, set_tenant_setting};
-use crate::services::vote_notifications::keys::{public_keys, KeyRing, PublicKey};
-use crate::services::vote_notifications::settings::{Settings, SETTINGS_KEY};
+use crate::services::vote_notifications::keys::{KeyRing, PublicKey};
+use crate::services::vote_notifications::settings::{stored_keys, Settings, SETTINGS_KEY};
 use crate::services::vote_notifications::status::Status;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
@@ -17,7 +17,7 @@ use deadpool_postgres::Transaction;
 use serde_json::Value;
 use std::str::FromStr;
 use thiserror::Error;
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
 /// A tenant's stored settings with the public keys of the keys they name.
@@ -30,8 +30,8 @@ pub struct StoredSettings {
 
 #[derive(Debug, Error)]
 pub enum SaveError {
-    /// The settings would not be read when a notification is sent, or name
-    /// a key the tenant's secrets do not have.
+    /// The settings would not be read when a notification is sent, or add a
+    /// key the tenant's secrets do not have.
     #[error("{0:#}")]
     Invalid(anyhow::Error),
     #[error("The tenant does not exist")]
@@ -55,7 +55,8 @@ fn as_object(value: &Value) -> Result<Value> {
 /// The tenant's settings, or nothing when it has none, with the public keys
 /// that a notification could be signed with: a key that cannot be read is
 /// left out. Settings that cannot be read are returned as they are, without
-/// keys, so that they can be corrected.
+/// keys, so that they can be corrected, and the log says where they are
+/// wrong.
 #[instrument(skip(transaction), err)]
 pub async fn stored_settings(
     transaction: &Transaction<'_>,
@@ -68,7 +69,11 @@ pub async fn stored_settings(
         Ok(settings) => KeyRing::load(transaction, tenant_id, &settings.keys)
             .await
             .public_keys(),
-        Err(_) => Vec::new(),
+        // Without the error's causes, which can quote the settings.
+        Err(err) => {
+            warn!(error = %err, "The stored vote notification settings cannot be read");
+            Vec::new()
+        }
     };
     Ok(Some(StoredSettings {
         settings: as_object(&value).unwrap_or(value),
@@ -77,7 +82,7 @@ pub async fn stored_settings(
 }
 
 /// Saves the tenant's settings once they are read as they will be when a
-/// notification is sent and every key they name is in the tenant's secrets.
+/// notification is sent and every key they add is in the tenant's secrets.
 // No `err`: the error of settings that cannot be read can quote them.
 #[instrument(skip(transaction, value))]
 pub async fn save_settings(
@@ -87,9 +92,16 @@ pub async fn save_settings(
 ) -> Result<StoredSettings, SaveError> {
     let object = as_object(value).map_err(SaveError::Invalid)?;
     let settings = Settings::parse(&object).map_err(SaveError::Invalid)?;
-    let keys = public_keys(transaction, tenant_id, &settings.keys)
+    let stored = get_tenant_setting(transaction, tenant_id, SETTINGS_KEY)
         .await
-        .map_err(SaveError::Invalid)?;
+        .map_err(SaveError::Internal)?
+        .as_ref()
+        .map(stored_keys)
+        .unwrap_or_default();
+    let keys = KeyRing::load_to_save(transaction, tenant_id, &settings.keys, &stored)
+        .await
+        .map_err(SaveError::Invalid)?
+        .public_keys();
     let written = set_tenant_setting(transaction, tenant_id, SETTINGS_KEY, &object)
         .await
         .map_err(SaveError::Internal)?;

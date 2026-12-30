@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::cast_vote::get_due_vote_notification_voters;
-use crate::services::celery_app::{get_celery_app, try_get_celery_app, Queue};
+use crate::services::celery_app::{
+    get_celery_app, get_celery_connection, try_get_celery_app, Queue,
+};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::users::get_username_by_id;
 use crate::services::vote_notifications::notify::{self, http_client, Notified, Voter};
@@ -12,12 +14,14 @@ use crate::services::vote_notifications::status::GRACE;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use celery::error::TaskError;
-use celery::Celery;
 use deadpool_postgres::Pool;
 use futures::stream::{self, StreamExt, TryStreamExt};
+use lapin::options::QueueDeclareOptions;
+use lapin::types::FieldTable;
+use lapin::Channel;
 use sequent_core::services::keycloak::get_event_realm;
 use std::future::Future;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::time::{interval, timeout, timeout_at, Instant, MissedTickBehavior};
 use tracing::{debug, error, info, instrument, warn};
@@ -74,8 +78,8 @@ pub async fn notify_voter(
         election_event_id: parse(&election_event_id)?,
         voter_id,
     };
-    let (hasura, keycloak) = (get_hasura_pool().await, get_keycloak_pool().await);
-    notify_in_slot(&hasura, &keycloak, http()?, &voter, username).await;
+    let hasura = get_hasura_pool().await;
+    notify_in_slot(&hasura, get_keycloak_pool, http()?, &voter, username).await;
     Ok(())
 }
 
@@ -85,7 +89,7 @@ pub async fn notify_voter(
 #[instrument(skip_all)]
 pub(crate) async fn notify_in_slot(
     hasura: &Pool,
-    keycloak: &Pool,
+    keycloak: impl AsyncFnOnce() -> Arc<Pool>,
     http: &reqwest::Client,
     voter: &Voter,
     username: Option<String>,
@@ -97,7 +101,8 @@ pub(crate) async fn notify_in_slot(
     };
     let username = match username {
         Some(username) => Some(username),
-        // The review sends the task without the voter's username.
+        // The review sends the task without the voter's username. No other
+        // task depends on Keycloak's database.
         None => match username_of(keycloak, voter).await {
             Ok(username) => username,
             Err(err) => {
@@ -112,12 +117,16 @@ pub(crate) async fn notify_in_slot(
 
 /// The username of the voter, as the identity provider has it.
 #[instrument(skip_all)]
-async fn username_of(keycloak: &Pool, voter: &Voter) -> anyhow::Result<Option<String>> {
+async fn username_of(
+    keycloak: impl AsyncFnOnce() -> Arc<Pool>,
+    voter: &Voter,
+) -> anyhow::Result<Option<String>> {
     let realm = get_event_realm(
         &voter.tenant_id.to_string(),
         &voter.election_event_id.to_string(),
     );
-    with_connection(keycloak, async |client| {
+    let keycloak = keycloak().await;
+    with_connection(&keycloak, async |client| {
         let transaction = client.transaction().await?;
         get_username_by_id(&transaction, &realm, &voter.voter_id).await
     })
@@ -164,7 +173,9 @@ pub async fn send_notify_voter(
 pub async fn review_vote_notifications() -> Result<()> {
     let end = Instant::now() + REVIEW_TIMEOUT;
     let celery_app = get_celery_app().await;
-    let waiting = waiting_tasks(&celery_app).await?;
+    let waiting = timeout_at(end, waiting_tasks())
+        .await
+        .context("Timed out reading the length of the queue")??;
     let limit = REVIEW_LIMIT.saturating_sub(waiting);
     if limit == 0 {
         warn!(
@@ -234,23 +245,36 @@ where
 }
 
 /// The tasks in the communication queue that no worker has taken.
-#[instrument(skip_all, err)]
-async fn waiting_tasks(celery_app: &Celery) -> anyhow::Result<usize> {
+#[instrument(err)]
+async fn waiting_tasks() -> anyhow::Result<usize> {
     let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
-    let queue = vec![Queue::Communication.queue_name(&slug)];
-    let health = celery_app
-        .check_consumer_health(&queue)
+    let connection = get_celery_connection().await?;
+    let channel = connection
+        .create_channel()
         .await
-        .map_err(|err| anyhow!("Error reading the length of the queue: {err:?}"))?;
-    Ok(health
-        .iter()
-        .map(|queue| queue.message_count as usize)
-        .sum())
+        .context("Error creating RabbitMQ channel")?;
+    waiting_messages(&channel, &Queue::Communication.queue_name(&slug)).await
+}
+
+/// The messages in `queue` that no consumer has taken. A queue that cannot be
+/// read is an error; `Celery::check_consumer_health` counts none in it.
+async fn waiting_messages(channel: &Channel, queue: &str) -> anyhow::Result<usize> {
+    let options = QueueDeclareOptions {
+        passive: true,
+        ..Default::default()
+    };
+    let declared = channel
+        .queue_declare(queue, options, FieldTable::default())
+        .await
+        .with_context(|| format!("Error reading the length of {queue}"))?;
+    Ok(declared.message_count() as usize)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lapin::options::BasicPublishOptions;
+    use lapin::{BasicProperties, Connection, ConnectionProperties};
     use std::cell::RefCell;
     use tokio::time::sleep;
 
@@ -260,6 +284,39 @@ mod tests {
         std::env::set_var("AMQP_ADDR", "amqp://127.0.0.1:1");
         let id = Uuid::new_v4().to_string();
         send_notify_voter(&id, &id, &id, &None).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RabbitMQ"]
+    async fn a_queue_that_cannot_be_read_is_not_an_empty_one() {
+        let url =
+            std::env::var("ELECTORAL_LOG_TEST_AMQP_URL").expect("ELECTORAL_LOG_TEST_AMQP_URL");
+        let connection = Connection::connect(&url, ConnectionProperties::default())
+            .await
+            .unwrap();
+        let queue = format!("test_communication_{}", Uuid::new_v4());
+        // The failure closes the channel it happens in.
+        let missing = connection.create_channel().await.unwrap();
+        assert!(waiting_messages(&missing, &queue).await.is_err());
+
+        let channel = connection.create_channel().await.unwrap();
+        let options = QueueDeclareOptions {
+            exclusive: true,
+            ..Default::default()
+        };
+        channel
+            .queue_declare(&queue, options, FieldTable::default())
+            .await
+            .unwrap();
+        for waiting in 0..3 {
+            assert_eq!(waiting_messages(&channel, &queue).await.unwrap(), waiting);
+            let (options, properties) =
+                (BasicPublishOptions::default(), BasicProperties::default());
+            channel
+                .basic_publish("", &queue, options, b"task", properties)
+                .await
+                .unwrap();
+        }
     }
 
     /// Also after the broker held a task up: the others do not make up for
