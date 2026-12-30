@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id_if_exist;
-use windmill::services::celery_app::get_celery_app;
+use windmill::services::celery_app::try_get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::services::vote_notifications::admin::{
@@ -441,6 +441,8 @@ pub async fn resend_vote_notifications(
         }
     }
 
+    // Before the task is recorded, which nothing would run without a broker.
+    let celery_app = try_get_celery_app().await.map_err(internal)?;
     let executer_name = claims
         .name
         .clone()
@@ -461,7 +463,7 @@ pub async fn resend_vote_notifications(
         unsent,
         task_execution.clone(),
     );
-    if let Err(error) = get_celery_app().await.send_task(task).await {
+    if let Err(error) = celery_app.send_task(task).await {
         let message = format!("The task could not be sent: {error}");
         // Otherwise it is shown in progress with nothing to run it.
         update_fail(&task_execution, &message)
