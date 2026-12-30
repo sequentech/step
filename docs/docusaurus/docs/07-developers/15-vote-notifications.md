@@ -472,7 +472,8 @@ one second, 250 when it takes two. A task over that limit waits up to 5 seconds
 and then leaves the voter to the review, so that the other tasks of the
 queue, `send_template` and `process_cast_vote` among them, do not wait behind
 a slow receiver. While the workers cannot keep up, notifications are late,
-not lost.
+not lost: those of new votes wait behind the ones the review sends, for up to
+the 90 seconds after which these are dropped.
 
 After 20 requests in a row that have to be repeated, whether the receiver did
 not answer or asked for it, the worker takes it to be down and tries one voter
@@ -495,7 +496,8 @@ wait for that database.
 Run enough workers for the votes expected a second and the time the receiver
 takes. Autoscaling by CPU does not add them, since a task that waits for an
 answer uses none. `--prefetch-count` does not limit a worker's notifications:
-RabbitMQ does not apply it to quorum queues.
+RabbitMQ does not apply it to quorum queues. It does to classic ones, as in
+the development environment, whose worker notifies one voter at a time.
 
 ## Keys
 
