@@ -72,7 +72,8 @@ interface ResultsTableOptions {
 /**
  * A table with a row for each candidate in each contest and, with `areas`, in each area.
  * An area that contains others only has rows if some voters belong directly to it. This
- * way, each vote is in a single row.
+ * way, each vote is in a single row. The files of different areas have the same columns,
+ * so that they can be put together.
  */
 export const resultsTable = ({
     manifest,
@@ -120,9 +121,11 @@ export const resultsTable = ({
         })),
     }
 
+    const hasElections = manifest.election_ids.length > 1
+    const hasContestTypes = !!manifest.artifacts.area_lookup?.contest_types?.length
     const titles = [
-        t("resultsPortal.summary.election"),
-        t("resultsPortal.areaLookup.contestTypes"),
+        ...(hasElections ? [t("resultsPortal.summary.election")] : []),
+        ...(hasContestTypes ? [t("resultsPortal.areaLookup.contestTypes")] : []),
         t("resultsPortal.download.contest"),
         ...Array.from({length: levels}, (_, level) =>
             t(`resultsPortal.areaLookup.level${firstLevel + level}`, {
@@ -141,18 +144,21 @@ export const resultsTable = ({
     ]
     const rows = electionIds.flatMap((electionId) => {
         const election = dataset.election.find(({id}) => String(id) === electionId)
-        const electionName =
-            manifest.election_ids.length > 1
-                ? translatedLabel(election, locale, t("resultsPortal.fallbackElectionName"))
-                : undefined
+        const electionName = translatedLabel(
+            election,
+            locale,
+            t("resultsPortal.fallbackElectionName")
+        )
 
         return orderResultContestIds(shownManifest, dataset, electionId, locale).flatMap(
             (contestId): Cell[][] => {
                 const contest = contests.get(contestId)
                 const type = contest?.type
+                const typeName =
+                    type && t(`resultsPortal.areaLookup.contestType.${type}`, {defaultValue: type})
                 const contestCells = [
-                    electionName,
-                    type && t(`resultsPortal.areaLookup.contestType.${type}`, {defaultValue: type}),
+                    ...(hasElections ? [electionName] : []),
+                    ...(hasContestTypes ? [typeName] : []),
                     translatedLabel(
                         contest,
                         locale,
@@ -193,7 +199,5 @@ export const resultsTable = ({
         )
     })
 
-    // An event may have a single election, for example, or no types of contests.
-    const isUsed = titles.map((_, column) => rows.some((row) => (row[column] ?? "") !== ""))
-    return [titles, ...rows].map((row) => row.filter((_, column) => isUsed[column]))
+    return [titles, ...rows]
 }

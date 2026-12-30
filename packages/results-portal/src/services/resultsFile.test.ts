@@ -4,7 +4,12 @@
 
 import {describe, expect, it, jest} from "@jest/globals"
 import {TFunction} from "i18next"
-import {EMPTY_RESULTS_DATASET, ResultsManifest, ResultsSqliteDataset} from "@/types/results"
+import {
+    EMPTY_RESULTS_DATASET,
+    ResultsAreaLookup,
+    ResultsManifest,
+    ResultsSqliteDataset,
+} from "@/types/results"
 
 jest.mock("@sequentech/ui-core", () => ({
     toBCP47: (locale: string) => locale,
@@ -28,6 +33,7 @@ const t = ((key: string, options?: {defaultValue?: string}) =>
 const manifest = {
     election_ids: ["election"],
     contests: [],
+    artifacts: {},
     published_at: PUBLISHED_AT,
 } as unknown as ResultsManifest
 
@@ -70,10 +76,10 @@ const dataset: ResultsSqliteDataset = {
 const table = (
     changes: Partial<ResultsSqliteDataset> = {},
     areas?: typeof north.inside,
-    electionIds = manifest.election_ids
+    event: Partial<ResultsManifest> = {}
 ) =>
     resultsTable({
-        manifest: {...manifest, election_ids: electionIds},
+        manifest: {...manifest, ...event},
         dataset: {...dataset, ...changes},
         electionIds: ["election"],
         areas,
@@ -83,11 +89,13 @@ const table = (
     })
 
 describe("resultsTable", () => {
-    it("has a row for each candidate, and only the columns that the event uses", () => {
+    it("has a row for each candidate", () => {
         expect(table()).toEqual([
             [
                 "contest",
+                "candidateId",
                 "candidate",
+                "candidateDescription",
                 "castVotes",
                 "totalVotesCounted",
                 "eligibleVoters",
@@ -95,8 +103,8 @@ describe("resultsTable", () => {
                 "invalidVotes",
                 "publishedAt",
             ],
-            ["Contest", "Ana", 30, 59, 60, 2, 3, expect.any(String)],
-            ["Contest", "Leo", 20, 59, 60, 2, 3, expect.any(String)],
+            ["Contest", undefined, "Ana", "", 30, 59, 60, 2, 3, expect.any(String)],
+            ["Contest", undefined, "Leo", "", 20, 59, 60, 2, 3, expect.any(String)],
         ])
     })
 
@@ -107,7 +115,7 @@ describe("resultsTable", () => {
         expect(new Date(date.replace(" ", "T"))).toEqual(new Date("2026-12-29T12:07:32Z"))
     })
 
-    it("tells apart elections, types of contests and candidates", () => {
+    it("tells apart the elections and types of contests that the event has", () => {
         const [titles, ana, leo] = table(
             {
                 contest: [{...dataset.contest[0], type: "mayor"}],
@@ -117,7 +125,12 @@ describe("resultsTable", () => {
                 ],
             },
             undefined,
-            ["election", "other"]
+            {
+                election_ids: ["election", "other"],
+                artifacts: {
+                    area_lookup: {contest_types: ["mayor", "governor"]} as ResultsAreaLookup,
+                },
+            }
         )
 
         expect(titles.slice(0, 6)).toEqual([
