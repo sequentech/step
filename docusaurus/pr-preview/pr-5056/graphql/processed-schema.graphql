@@ -345,6 +345,10 @@ type ExportElectionEventOutput {
   task_execution: tasks_execution_type!
 }
 
+type ExportIdpAreaMappingOutput {
+  document_id: String!
+}
+
 type ExportLogsOutput {
   document_id: String!
   task_execution: tasks_execution_type
@@ -435,6 +439,10 @@ type GenerateTemplateOutput {
 type GetBallotPublicationChangesOutput {
   current: BallotPublicationStyles!
   previous: BallotPublicationStyles
+}
+
+type GetIdpAreaMappingsOutput {
+  mappings: [IdpAreaMapping!]!
 }
 
 input GetManualVerificationInput {
@@ -541,6 +549,69 @@ type GetUsersOutput {
 
 type IdOutput {
   id: String!
+}
+
+type IdpAreaMapping {
+  error: String
+  idp_alias: String!
+  key_count: Int!
+  mapped_area_count: Int!
+  mapper_id: String!
+  mapper_name: String!
+  realm_tables_supported: Boolean!
+  separator: String!
+  sources: [String!]!
+  storage: IdpAreaMappingStorage!
+  unknown_area_count: Int!
+  unmapped_area_count: Int!
+  unmapped_areas: [String!]!
+}
+
+type IdpAreaMappingChanges {
+  added_key_count: Int!
+  moved_key_count: Int!
+  removed_key_count: Int!
+}
+
+type IdpAreaMappingError {
+  kind: IdpAreaMappingErrorKind!
+  line: Int
+  value: String!
+}
+
+enum IdpAreaMappingErrorKind {
+  CONFLICTING_KEY
+  EMPTY_FILE
+  INVALID_KEY
+  MALFORMED_ROW
+  MISSING_COLUMNS
+  OVERLAPPING_RANGE
+  UNKNOWN_AREA
+}
+
+enum IdpAreaMappingExportContent {
+  MAPPING
+  UNMAPPED_AREAS
+}
+
+type IdpAreaMappingImport {
+  applied: Boolean!
+  changes: IdpAreaMappingChanges
+  error_count: Int!
+  errors: [IdpAreaMappingError!]!
+  key_count: Int!
+  mapped_area_count: Int!
+  unmapped_area_count: Int!
+}
+
+enum IdpAreaMappingImportMode {
+  APPLY
+  VALIDATE
+}
+
+enum IdpAreaMappingStorage {
+  MAPPER
+  REALM
 }
 
 type ImportCertificateAuthorityOutput {
@@ -798,6 +869,10 @@ type PrepareBallotPublicationPreviewOutput {
   document_id: String!
   error_msg: String
   task_execution: tasks_execution_type
+}
+
+type PublicLocateBallotOutput {
+  status: String!
 }
 
 type PublishBallotOutput {
@@ -1806,6 +1881,8 @@ type mutation_root {
   export_election_event(election_event_id: String, export_configurations: ExportOptions): ExportElectionEventOutput
   export_election_event_logs(election_event_id: String!, format: String!): ExportLogsOutput
   export_election_event_tasks(election_event_id: String): ExportTasksOutput
+  """export an identity provider area table as CSV"""
+  export_idp_area_mapping(content: IdpAreaMappingExportContent!, election_event_id: String!, idp_alias: String!, mapper_id: String!): ExportIdpAreaMappingOutput
   export_tally_results(election_event_id: String!, tally_session_id: String!): ExportTallyResultsOutput
   export_tasks_execution(election_event_id: String!, tenant_id: String!): ExportTasksExecutionOutput
   export_template(election_event_id: String, election_id: String, tenant_id: String!): ExportTemplateOutput
@@ -1834,6 +1911,8 @@ type mutation_root {
   import_certificate_authority(election_event_id: uuid!, pem_content: String!): ImportCertificateAuthorityOutput
   """import_election_event"""
   import_election_event(check_only: Boolean, document_id: String!, password: String, sha256: String, tenant_id: String!): OptionalImportEvent
+  """check or replace an identity provider area table"""
+  import_idp_area_mapping(document_id: String!, election_event_id: String!, idp_alias: String!, mapper_id: String!, mode: IdpAreaMappingImportMode!, sha256: String): IdpAreaMappingImport
   import_templates(document_id: String!, sha256: String, tenant_id: String!): templateOutput
   import_tenant_config(document_id: String!, import_configurations: ImportOptions, sha256: String, tenant_id: String!): ImportTenantOutput
   import_users(document_id: String!, election_event_id: String, sha256: String, tenant_id: String!): taskOutput
@@ -5157,6 +5236,8 @@ type query_root {
   getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
   get_ballot_files_urls(election_event_id: String!): jsonb!
   get_document_password(document_id: String!): DocumentPasswordOutput!
+  """list the tables that map identity provider values to areas"""
+  get_idp_area_mappings(election_event_id: String!): GetIdpAreaMappingsOutput!
   """list permissions"""
   get_permissions(body: GetPermissionsInput!): GetPermissionsOutput!
   get_realm_attributes(election_event_id: String!): GetRealmAttributesOutput!
@@ -5178,6 +5259,10 @@ type query_root {
   list_user_roles(election_event_id: String, tenant_id: String!, user_id: String!): [KeycloakRole!]!
   """log an event in immudb"""
   logEvent(body: String!, election_event_id: String!, message_type: String!, user_id: String): LogEventOutput
+  """
+  Tells anyone whether a Ballot ID is in the ballot box, when the event allows it
+  """
+  public_locate_ballot(ballot_id: String!, election_event_id: String!, election_id: String!, tenant_id: String!): PublicLocateBallotOutput!
   """
   Resolve the active results website publication for authenticated viewers
   """
@@ -8849,6 +8934,9 @@ type cast_vote {
     path: String
   ): jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String!
   tenant_id: uuid!
   voter_id_string: String
@@ -8898,6 +8986,9 @@ input cast_vote_bool_exp {
   id: uuid_comparison_exp
   labels: jsonb_comparison_exp
   last_updated_at: timestamptz_comparison_exp
+  notification_id: uuid_comparison_exp
+  notification_next_attempt_at: timestamptz_comparison_exp
+  notification_status: String_comparison_exp
   status: String_comparison_exp
   tenant_id: uuid_comparison_exp
   voter_id_string: String_comparison_exp
@@ -8955,6 +9046,9 @@ input cast_vote_insert_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String
   tenant_id: uuid
   voter_id_string: String
@@ -8971,6 +9065,9 @@ type cast_vote_max_fields {
   election_id: uuid
   id: uuid
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String
   tenant_id: uuid
   voter_id_string: String
@@ -8987,6 +9084,9 @@ type cast_vote_min_fields {
   election_id: uuid
   id: uuid
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String
   tenant_id: uuid
   voter_id_string: String
@@ -9027,6 +9127,9 @@ input cast_vote_order_by {
   id: order_by
   labels: order_by
   last_updated_at: order_by
+  notification_id: order_by
+  notification_next_attempt_at: order_by
+  notification_status: order_by
   status: order_by
   tenant_id: order_by
   voter_id_string: order_by
@@ -9074,6 +9177,12 @@ enum cast_vote_select_column {
   """column name"""
   last_updated_at
   """column name"""
+  notification_id
+  """column name"""
+  notification_next_attempt_at
+  """column name"""
+  notification_status
+  """column name"""
   status
   """column name"""
   tenant_id
@@ -9097,6 +9206,9 @@ input cast_vote_set_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String
   tenant_id: uuid
   voter_id_string: String
@@ -9126,6 +9238,9 @@ input cast_vote_stream_cursor_value_input {
   id: uuid
   labels: jsonb
   last_updated_at: timestamptz
+  notification_id: uuid
+  notification_next_attempt_at: timestamptz
+  notification_status: String
   status: String
   tenant_id: uuid
   voter_id_string: String
@@ -9159,6 +9274,12 @@ enum cast_vote_update_column {
   labels
   """column name"""
   last_updated_at
+  """column name"""
+  notification_id
+  """column name"""
+  notification_next_attempt_at
+  """column name"""
+  notification_status
   """column name"""
   status
   """column name"""
