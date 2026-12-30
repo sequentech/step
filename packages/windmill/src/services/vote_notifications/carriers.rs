@@ -29,6 +29,8 @@ pub(super) struct Carriers<'a> {
     pub due: Vec<(&'a Vote, &'a Given)>,
     /// The votes whose confirmation is awaited.
     pub unconfirmed: Vec<&'a Vote>,
+    /// The votes whose confirmation did not come within the retry window.
+    pub given_up: Vec<&'a Vote>,
     /// The votes that carry no notification.
     pub not_due: Vec<&'a Vote>,
 }
@@ -93,13 +95,17 @@ pub(super) fn carriers<'a>(
             due.push((carrier, given));
         }
     }
-    let (unconfirmed, not_due) = votes
+    let (in_progress, not_due): (Vec<&Vote>, Vec<&Vote>) = votes
         .iter()
         .filter(|vote| undecided(vote) && !due.iter().any(|(carrier, _)| carrier.id == vote.id))
-        .partition(|vote| vote.is_in_progress() && now < vote.since() + retry_window);
+        .partition(|vote| vote.is_in_progress());
+    let (unconfirmed, given_up) = in_progress
+        .into_iter()
+        .partition(|vote| now < vote.since() + retry_window);
     Carriers {
         due,
         unconfirmed,
+        given_up,
         not_due,
     }
 }
@@ -205,6 +211,9 @@ mod tests {
             }
             for vote in carriers.not_due {
                 written.push((vote.id, State::settled(Status::NotDue, None)));
+            }
+            for vote in carriers.given_up {
+                written.push((vote.id, State::settled(Status::Expired, None)));
             }
             for (id, state) in written {
                 self.vote(id).notification = state;
@@ -320,32 +329,55 @@ mod tests {
             let carriers = carriers(&voter.votes, &given, WINDOW, now);
             let ids = |votes: Vec<&Vote>| votes.iter().map(|vote| vote.id).collect::<Vec<_>>();
             let due: Vec<Uuid> = carriers.due.iter().map(|(vote, _)| vote.id).collect();
-            (due, ids(carriers.unconfirmed), ids(carriers.not_due))
+            // The later vote does not wait for it.
+            assert_eq!(due, [later]);
+            [carriers.unconfirmed, carriers.given_up, carriers.not_due].map(ids)
         };
-        // The later vote does not wait for it.
-        assert_eq!(
-            decided(&voter, cast_at),
-            (vec![later], vec![vote], Vec::new())
-        );
-        assert_eq!(
-            decided(&voter, cast_at + WINDOW),
-            (vec![later], Vec::new(), vec![vote])
-        );
+        let awaited = [vec![vote], Vec::new(), Vec::new()];
+        let given_up = [Vec::new(), vec![vote], Vec::new()];
+        assert_eq!(decided(&voter, cast_at), awaited);
+        assert_eq!(decided(&voter, cast_at + WINDOW), given_up);
         // One whose notification is sent again has another window.
         voter.vote(vote).requested_at = Some(cast_at + WINDOW);
-        assert_eq!(
-            decided(&voter, cast_at + WINDOW),
-            (vec![later], vec![vote], Vec::new())
-        );
-        assert_eq!(
-            decided(&voter, cast_at + WINDOW * 2),
-            (vec![later], Vec::new(), vec![vote])
-        );
+        assert_eq!(decided(&voter, cast_at + WINDOW), awaited);
+        assert_eq!(decided(&voter, cast_at + WINDOW * 2), given_up);
         // One that was discarded gives nothing.
         voter.vote(vote).status = CastVoteStatus::Discarded.to_string();
+        let not_due = [Vec::new(), Vec::new(), vec![vote]];
+        assert_eq!(decided(&voter, cast_at), not_due);
+        assert_eq!(decided(&voter, cast_at + WINDOW * 2), not_due);
+    }
+
+    #[test]
+    fn a_discarded_vote_sends_its_notification_again_when_another_gives_it() {
+        let now = Utc::now();
+        let policies = &POLICIES[2];
+        let mut voter = Voter::new();
+        let vote = voter.cast(0, 0);
+        let discarded = voter.commit(vote);
+        voter.decide(policies, now, false);
+        let id = voter.sent[0];
+        voter.vote(discarded).status = CastVoteStatus::Discarded.to_string();
+        let vote = voter.cast(0, 1);
+        let next = voter.commit(vote);
+        voter.decide(policies, now, false);
+        assert_eq!(voter.sent, [id]);
+        assert_eq!(voter.status(next), Some(Status::NotDue));
+
+        let sent_again = State::pending(Some(id), now);
+        voter.vote(discarded).notification = sent_again.clone();
+        voter.decide(policies, now, false);
+        assert_eq!(voter.sent, [id, id]);
+        assert_eq!(voter.status(discarded), Some(Status::Delivered));
+        assert_eq!(voter.status(next), Some(Status::NotDue));
+
+        voter.vote(next).status = CastVoteStatus::Discarded.to_string();
+        voter.vote(discarded).notification = sent_again;
+        voter.decide(policies, now, false);
+        assert_eq!(voter.sent, [id, id]);
         assert_eq!(
-            decided(&voter, cast_at),
-            (vec![later], Vec::new(), vec![vote])
+            voter.vote(discarded).notification,
+            State::settled(Status::NotDue, None)
         );
     }
 

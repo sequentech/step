@@ -32,7 +32,8 @@ The `vote-notification-write` permission allows configuring the tenant's
 under **Settings** > **Integrations**: the receiver, the signing keys and
 the tenant's policy. It also allows reading the status and the
 reconciliation of an election event and sending its notifications again,
-which need `election-event-read` too, to choose the election event. The
+which need `election-event-read` too, to choose the election event. The task
+that sends them again is followed with `tasks-read` or `admin-user`. The
 policy of an election event is edited with the election event's other data.
 
 ## Secret Voter Field Permissions

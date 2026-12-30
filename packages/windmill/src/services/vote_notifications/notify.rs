@@ -405,10 +405,14 @@ async fn decide_with(
     let Carriers {
         due,
         unconfirmed,
+        given_up,
         not_due,
     } = carriers(votes, &given, settings.retry_window(), now);
     for vote in &not_due {
         set_state(transaction, vote, &State::settled(Status::NotDue, None)).await?;
+    }
+    for vote in &given_up {
+        set_state(transaction, vote, &State::settled(Status::Expired, None)).await?;
     }
     for vote in unconfirmed
         .iter()
@@ -418,6 +422,11 @@ async fn decide_with(
         set_state(transaction, vote, &state).await?;
     }
     let Some(((carrier, first), others)) = due.split_first() else {
+        if let Some(vote) = given_up.first() {
+            detail.carrier = Some(vote.id);
+            detail.error = Some("The vote was not confirmed within the retry window".to_string());
+            return Ok(Decision::Done(Notified::Expired));
+        }
         let reason = if !unconfirmed.is_empty() {
             "waiting_for_confirmation"
         } else if votes.iter().any(|vote| vote.notification.is_held(now)) {
@@ -439,9 +448,14 @@ async fn decide_with(
     detail.notification_id = Some(first.id);
     detail.election_id = first.election_id;
 
-    // A later vote carries the notification of one cast while notifications
-    // were off: it could not be sent before.
-    let since = first.voted_at.max(carrier.since());
+    // The window starts when the notification could first be sent: with the
+    // vote that gives it or the one that carries it, a later one when the
+    // first was cast while notifications were off. It starts again when the
+    // voter's votes are left pending again, whichever of them carries it.
+    let since = votes
+        .iter()
+        .filter_map(|vote| vote.requested_at)
+        .fold(first.voted_at.max(carrier.created_at), Ord::max);
     let window_ends = since + settings.retry_window();
     if now >= window_ends {
         let state = State::settled(Status::Expired, Some(first.id));

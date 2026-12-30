@@ -8,6 +8,9 @@
 -- $6 votes belong to. The first of them is due at $7, and each of the others
 -- $8 seconds after the one before.
 --
+-- A discarded vote is one of them when it has a status: it can carry the
+-- notification that another vote of its voter gives now.
+--
 -- Read by voter, a page takes cast_vote_participation_event_idx in its order
 -- and stops at its last voter, also in an election event the planner has no
 -- statistics on.
@@ -25,8 +28,10 @@ WITH page AS (
             tenant_id = $1 AND
             election_event_id = $2 AND
             voter_id_string > $5 AND
-            (notification_status = ANY($3::text[]) OR ($4 AND notification_status IS NULL)) AND
-            status IN ('valid', 'in-progress') AND
+            (
+                notification_status = ANY($3::text[]) OR
+                ($4 AND notification_status IS NULL AND status <> 'discarded')
+            ) AND
             election_id IS NOT NULL AND
             area_id IS NOT NULL AND
             created_at IS NOT NULL

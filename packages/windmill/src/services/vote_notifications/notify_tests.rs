@@ -473,16 +473,14 @@ async fn a_vote_in_progress_is_waited_for_until_the_window_ends() {
     fixture.set_status(vote, CastVoteStatus::Valid).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
 
-    // One that is never confirmed is given up when its window ends.
+    // One that is not confirmed is given up when its window ends.
     let unconfirmed = fixture
         .vote_as("voter-2", fixture.election, CastVoteStatus::InProgress)
         .await;
     fixture.age(unconfirmed, 3601.0).await;
-    assert_eq!(
-        fixture.notify("voter-2").await,
-        Notified::Nothing("no_notification")
-    );
-    assert_eq!(fixture.state(unconfirmed).await, not_due());
+    assert_eq!(fixture.notify("voter-2").await, Notified::Expired);
+    let given_up = State::settled(Status::Expired, None);
+    assert_eq!(fixture.state(unconfirmed).await, given_up);
     // A discarded vote finishes nobody, and a voter with no vote has nothing
     // pending.
     let discarded = fixture

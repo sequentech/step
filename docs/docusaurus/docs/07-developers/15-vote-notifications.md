@@ -299,7 +299,7 @@ The state of a vote's notification is in four columns of `cast_vote`:
 
 | Column | Meaning |
 |---|---|
-| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, or the voter has no username. `expired`: not delivered within the retry window. `not_due`: the vote carries no notification. Empty: notifications were off when the vote was cast, or were turned off before it was delivered. |
+| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, or the voter has no username. `expired`: not delivered within the retry window, or the vote was not confirmed within it. `not_due`: the vote carries no notification. Empty: notifications were off when the vote was cast, or were turned off before it was delivered. |
 | `notification_next_attempt_at` | While pending, when the vote is next due: the next attempt, the end of a claim, or the next look at a vote whose confirmation is awaited. Empty for a vote never decided on. |
 | `notification_id` | The `notification_id` of the notification the vote carries. Empty when it carries none. |
 | `notification_requested_at` | When the vote was due after it was last left pending to be [sent again](#sending-again). Empty when it never was. |
@@ -358,11 +358,18 @@ whose ballot style has no contests, or cannot be read, is waited for.
 ### Votes that cannot be notified of yet
 
 A vote that waits for an external confirmation (still in progress) is looked
-at again after the backoff until it is valid or its retry window ends. A
-vote that was discarded counts for nothing: a notification that only it
-gave, and that is still to be sent, is not sent. While the settings cannot
-be read, the voter's votes to be decided on wait 15 minutes; while no
-signing key can be read, the attempt is retried with the backoff.
+at again after the backoff until it is valid or its retry window ends. It is
+then `expired`, without a `notification_id`, and once it is confirmed it has
+to be [sent again](#sending-again) to be notified of.
+
+A vote that was discarded counts for nothing: a notification that only it
+gave, and that is still to be sent, is not sent.
+
+While the settings cannot be read, or name an endpoint that is not
+[allowed](#the-endpoint), the voter's votes to be decided on wait 15 minutes
+at a time. The ones whose retry window has ended when the settings are
+corrected are then `expired`. While no signing key can be read, the attempt
+is retried with the backoff.
 
 ### Delivery guarantee
 
@@ -401,7 +408,7 @@ an election), `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
 
 | `outcome` | Meaning |
 |---|---|
-| `delivered`, `failed`, `expired` | As written on the vote. `failed` with the error `The voter has no username` when the receiver cannot be told about the voter. |
+| `delivered`, `failed`, `expired` | As written on the vote. `failed` with the error `The voter has no username` when the receiver cannot be told about the voter. `expired` with the error `The vote was not confirmed within the retry window` when nothing could be notified of. |
 | `retry` | To be attempted again in `retry_in_secs`. |
 | `no_notification` | The voter's votes give no notification: they have ballots left, or no valid vote. |
 | `waiting_for_confirmation` | Nothing is to be sent, and a vote of the voter awaits its confirmation. |
@@ -426,24 +433,26 @@ under **Settings** > **Integrations**, with the
 | `unsent` | Votes |
 |---|---|
 | `failed` | Their notification was refused for good, or the voter had no username. |
-| `expired` | Their notification was not delivered within the retry window. |
-| `off` | Notifications were off when they were cast, or were turned off before they were delivered. |
+| `expired` | Their notification was not delivered within the retry window, or they were not confirmed within it. |
+| `off` | Notifications were off when they were cast, or were turned off before they were delivered. The discarded ones are left out. |
 
 The action is refused while the tenant's policy or the election event's is
-off. It starts a task that leaves those votes pending again, except the
-discarded ones. The votes of each voter are due 10 milliseconds after those
-of the voter before, and the review sends them as any other: 6,000 voters a
-minute, besides the votes that are being cast. The task's log says how many
-votes and voters there are and when the last voter is due. If the task fails,
-start it again: it goes on with the votes that are left.
+off. It starts a task that leaves those votes pending again. The votes of
+each voter are due 10 milliseconds after those of the voter before, and the
+review sends them as any other: 6,000 voters a minute, besides the votes that
+are being cast. The task's log says how many votes and voters there are and
+when the last voter is due. If the task fails, start it again: it goes on
+with the votes that are left.
 
 - The voters are decided on again, under the election event's policies as
   they are then. So a vote cast while notifications were off gives a
   notification only when its voter has cast all their ballots, or when it is
   their first in its election, as the policy says.
-- A notification that was attempted before keeps its `notification_id`.
-- The backoff starts again, and the retry window counts from when the vote is
-  due.
+- A notification that was attempted before keeps its `notification_id`. It is
+  sent also when the vote that carries it was discarded, if another vote of
+  the voter gives it now, as when they were let vote again.
+- The backoff starts again, and the retry window counts from when the voter's
+  votes are due.
 - A vote cast while notifications were off does not say which elections the
   voter's session was authorized for. With `all-ballots-cast`, a voter who
   was restricted to some of their area's elections is notified of only if

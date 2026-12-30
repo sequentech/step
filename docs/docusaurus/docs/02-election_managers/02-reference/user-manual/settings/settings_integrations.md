@@ -118,10 +118,11 @@ under **Delivery status**, select **Send again** and choose which:
 | Option | Votes |
 |---|---|
 | Failed | The receiver refused their notification, or the voter had no username. |
-| Expired | Their notification was not delivered within the retry window. |
+| Expired | Their notification was not delivered within the retry window, or the vote was not confirmed within it. |
 | Notifications off | They were cast while notifications were off, or their notification was pending when they were turned off. |
 
 Both policies must be on. A task then starts, and the notifications of up to
 6,000 voters are sent per minute: the task's log says when the last ones are
-due. Each one is retried for a whole retry window. The receiver can get a
-notification it already had: it has the same ID.
+due. Following the task needs the `tasks-read` or the `admin-user`
+permission. Each notification is retried for a whole retry window. The
+receiver can get a notification it already had: it has the same ID.

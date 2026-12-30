@@ -4,14 +4,14 @@
 
 //! Sends again, when an administrator asks for it, the notifications of an
 //! election event that were not sent: refused by the receiver, not delivered
-//! in time, or of votes that were not notified of because notifications were
-//! off.
+//! in time, or of votes that were not notified of because they were not
+//! confirmed in time or notifications were off.
 //!
 //! Their votes are left pending again, those of each voter due [`INTERVAL`]
 //! after the voter before, and the review sends them as any other. A vote
 //! that carries a notification keeps its ID, so the receiver can tell that
-//! it is the same one. Its backoff and its retry window count from the time
-//! it is due ([`Vote::since`](super::event::Vote::since)).
+//! it is the same one. The backoff and the retry window of the voter's
+//! notifications count from the time their votes are due.
 
 use crate::postgres::cast_vote::{reopen_vote_notifications, VotersToReopen};
 use crate::services::vote_notifications::notify::state_transaction;
@@ -38,7 +38,8 @@ const PAGE: i64 = 1000;
 pub enum Unsent {
     /// The receiver refused the notification, or the voter had no username.
     Failed,
-    /// The notification was not delivered within the retry window.
+    /// The notification was not delivered, or the vote not confirmed, within
+    /// the retry window.
     Expired,
     /// Notifications were off.
     Off,

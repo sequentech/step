@@ -84,10 +84,11 @@ async fn only_the_votes_asked_for_are_sent_again() {
         fixture.delete_votes().await;
     }
 
-    // Nor those of another election event, the ones that no notification is
-    // decided on with, or any when nothing is asked for.
+    // Nor those of another election event, the ones discarded while
+    // notifications were off, the ones that no notification is decided on
+    // with, or any when nothing is asked for.
     let elsewhere = other_event.vote_in("voter", &failed).await;
-    let discarded = fixture.vote_in("discarded", &failed).await;
+    let discarded = fixture.vote_in("discarded", &State::default()).await;
     fixture
         .set_status(discarded, CastVoteStatus::Discarded)
         .await;
@@ -103,9 +104,10 @@ async fn only_the_votes_asked_for_are_sent_again() {
     assert_eq!(fixture.resend(&ALL).await.votes, 0);
     let asked_for = fixture.vote_in("voter", &failed).await;
     assert_eq!(fixture.resend(&[]).await.votes, 0);
-    for vote in [elsewhere, discarded, without_area, asked_for] {
+    for vote in [elsewhere, without_area, asked_for] {
         assert_eq!(fixture.state(vote).await, failed);
     }
+    assert_eq!(fixture.state(discarded).await, State::default());
 }
 
 #[tokio::test]
@@ -166,6 +168,87 @@ async fn a_notification_sent_again_is_the_same_one_with_a_window_of_its_own() {
     for claims in claims {
         assert_eq!(claims["notification_id"], json!(id));
     }
+}
+
+/// As when a voter is disabled, which discards their votes, and enabled
+/// again.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_notification_of_a_discarded_vote_is_sent_for_the_next_one() {
+    let endpoint = MockEndpoint::start(&[(422, "{}"), (422, "{}")]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let mut discarded = Vec::new();
+    for voter in ["voting-again", "gone"] {
+        let vote = fixture.vote(voter, fixture.election).await;
+        assert_eq!(fixture.notify(voter).await, Notified::Failed);
+        fixture.set_status(vote, CastVoteStatus::Discarded).await;
+        discarded.push(vote);
+    }
+    // It is the same notification, which was refused.
+    let next = fixture.vote("voting-again", fixture.election).await;
+    assert_eq!(
+        fixture.notify("voting-again").await,
+        Notified::Nothing("already_notified")
+    );
+    let not_due = State::settled(Status::NotDue, None);
+    assert_eq!(fixture.state(next).await, not_due);
+
+    assert_eq!(fixture.resend(&[Unsent::Failed]).await.votes, 2);
+    for vote in &discarded {
+        fixture.come_due(*vote).await;
+    }
+    assert_eq!(fixture.notify("voting-again").await, Notified::Delivered);
+    let id = Some(fixture.notification_id("voting-again"));
+    assert_eq!(
+        fixture.state(discarded[0]).await,
+        State::settled(Status::Delivered, id)
+    );
+    assert_eq!(fixture.claims(&endpoint)[2]["notification_id"], json!(id));
+    // Without another vote there is nothing to notify of.
+    assert_eq!(
+        fixture.notify("gone").await,
+        Notified::Nothing("no_notification")
+    );
+    assert_eq!(fixture.state(discarded[1]).await, not_due);
+    assert_eq!(endpoint.bodies().len(), 3);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_confirmed_after_its_window_is_notified_of_when_it_is_sent_again() {
+    let endpoint = MockEndpoint::start(&[(503, "{}")]).await;
+    let window = 3600;
+    let fixture = Fixture::new(&endpoint.url, one_key(), window).await;
+    let second = fixture.add_election().await;
+    let early = fixture
+        .vote_as("voter-1", fixture.election, CastVoteStatus::InProgress)
+        .await;
+    let late = fixture.vote("voter-1", second).await;
+    for vote in [early, late] {
+        fixture.age(vote, 10.0 * window as f64).await;
+    }
+    assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
+    assert_eq!(
+        fixture.state(early).await,
+        State::settled(Status::Expired, None)
+    );
+    let not_due = State::settled(Status::NotDue, None);
+    assert_eq!(fixture.state(late).await, not_due);
+
+    // The later vote carries the notification. It was not left pending
+    // itself, and has a whole window all the same.
+    fixture.set_status(early, CastVoteStatus::Valid).await;
+    assert_eq!(fixture.resend(&[Unsent::Expired]).await.votes, 1);
+    let outcome = fixture.notify("voter-1").await;
+    assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
+    assert_eq!(fixture.state(early).await, not_due);
+    fixture.come_due(late).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
+    let id = Some(fixture.notification_id("voter-1"));
+    assert_eq!(
+        fixture.state(late).await,
+        State::settled(Status::Delivered, id)
+    );
 }
 
 #[tokio::test]
