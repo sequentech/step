@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useState} from "react"
+import React, {useRef, useState} from "react"
 import {useMutation} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {
@@ -52,6 +52,8 @@ export const ImportVoteNotificationKeyDialog: React.FC<ImportVoteNotificationKey
     const [activeFrom, setActiveFrom] = useState(() => toLocalDateTimeInput(new Date()))
     const [privateKey, setPrivateKey] = useState("")
     const [error, setError] = useState<string | null>(null)
+    /** The file being read. The contents of any other are ignored when they arrive. */
+    const reading = useRef<File | null>(null)
 
     const [importKey, {loading}] = useMutation<IImportVoteNotificationKeyResult>(
         IMPORT_VOTE_NOTIFICATION_KEY,
@@ -59,6 +61,7 @@ export const ImportVoteNotificationKeyDialog: React.FC<ImportVoteNotificationKey
     )
 
     const reset = () => {
+        reading.current = null
         setKid("")
         setAlg(EVoteNotificationKeyAlgorithm.RS256)
         setActiveFrom(toLocalDateTimeInput(new Date()))
@@ -80,12 +83,17 @@ export const ImportVoteNotificationKeyDialog: React.FC<ImportVoteNotificationKey
         if (!file) {
             return
         }
-        try {
-            setPrivateKey(await file.text())
-            setError(null)
-        } catch {
-            setError(t("integrationsScreen.voteNotifications.importDialog.fileReadError"))
+        reading.current = file
+        const contents = await file.text().catch(() => undefined)
+        if (reading.current !== file) {
+            return
         }
+        if (contents === undefined) {
+            setError(t("integrationsScreen.voteNotifications.importDialog.fileReadError"))
+            return
+        }
+        setPrivateKey(contents)
+        setError(null)
     }
 
     const handleImport = async () => {

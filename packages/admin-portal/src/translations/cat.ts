@@ -373,14 +373,16 @@ const catalanTranslation: TranslationType = {
                     retryableCodes: "Codis 401 a reintentar",
                     retryableCodesHelp:
                         "Codis de les respostes 401 que es reintenten, separats per comes o salts de línia. Buit vol dir que es reintenta qualsevol 401.",
+                    retryableCodesNoneHelp:
+                        "La llista desada és buida, així que no es reintenta cap 401. Introdueix els codis dels que s'han de reintentar, separats per comes o salts de línia.",
                     trustedCertificates: "Certificats de confiança (PEM)",
                     trustedCertificatesHelp:
-                        "Certificats amb què es confia en l'endpoint a més de les autoritats de certificació públiques, per a un endpoint amb un certificat autosignat o emès per una autoritat privada. Si no, deixeu-ho buit.",
+                        "Certificats amb què es confia en l'endpoint a més de les autoritats de certificació públiques, per a un endpoint amb un certificat autosignat o emès per una autoritat privada. Si no, deixa-ho buit.",
                 },
                 keys: {
                     title: "Claus de signatura",
                     helperText:
-                        "Les notificacions se signen amb la clau més recent que ja és activa. Lliureu al receptor la clau pública de cada clau. Les claus privades no es mostren mai.",
+                        "Les notificacions se signen amb la clau més recent que ja és activa. Lliura al receptor la clau pública de cada clau. Les claus privades no es mostren mai.",
                     empty: "Encara no hi ha claus de signatura.",
                     kid: "ID de clau",
                     alg: "Algorisme",
@@ -395,20 +397,20 @@ const catalanTranslation: TranslationType = {
                 },
                 importDialog: {
                     title: "Importar clau de signatura",
-                    generateHelp: "Genereu la clau al vostre propi equip, per exemple amb:",
+                    generateHelp: "Genera la clau al teu propi equip, per exemple amb:",
                     secretNotice:
                         "La clau privada s'envia una sola vegada i es desa als secrets de la plataforma. No es pot tornar a llegir ni substituir.",
                     kidHelp:
                         "D'1 a 64 lletres, dígits, '-', '_' o '.'. Un ID de clau no es pot reutilitzar.",
                     activeFromHelp:
-                        "Quan comença la clau a signar notificacions, en la vostra hora local.",
+                        "Quan comença la clau a signar notificacions, en la teva hora local.",
                     privateKey: "Clau privada (PEM)",
                     chooseFile: "Carregar des d'un fitxer",
                     fileReadError: "No s'ha pogut llegir el fitxer",
                     invalidKid:
                         "L'ID de clau ha de tenir d'1 a 64 lletres, dígits, '-', '_' o '.'.",
-                    invalidActiveFrom: "Trieu quan s'activa la clau.",
-                    missingPrivateKey: "Enganxeu o carregueu la clau privada.",
+                    invalidActiveFrom: "Tria quan s'activa la clau.",
+                    missingPrivateKey: "Enganxa o carrega la clau privada.",
                     submit: "Importar",
                     error: "No s'ha pogut importar la clau: {{error}}",
                     success:
@@ -426,6 +428,8 @@ const catalanTranslation: TranslationType = {
                     none: "Cap",
                     refresh: "Actualitzar",
                     loadError: "No s'ha pogut carregar l'estat: {{error}}",
+                    eventsLoadError:
+                        "No s'han pogut carregar els esdeveniments electorals: {{error}}",
                 },
                 reconciliation: {
                     download: "Descarregar la conciliació",

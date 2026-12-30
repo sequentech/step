@@ -373,14 +373,16 @@ const spanishTranslation: TranslationType = {
                     retryableCodes: "Códigos 401 a reintentar",
                     retryableCodesHelp:
                         "Códigos de las respuestas 401 que se reintentan, separados por comas o saltos de línea. Vacío significa que se reintenta cualquier 401.",
+                    retryableCodesNoneHelp:
+                        "La lista guardada está vacía, así que no se reintenta ningún 401. Introduce los códigos de los que se deben reintentar, separados por comas o saltos de línea.",
                     trustedCertificates: "Certificados de confianza (PEM)",
                     trustedCertificatesHelp:
-                        "Certificados con los que se confía en el endpoint además de las autoridades de certificación públicas, para un endpoint cuyo certificado es autofirmado o emitido por una autoridad privada. Si no, déjelo vacío.",
+                        "Certificados con los que se confía en el endpoint además de las autoridades de certificación públicas, para un endpoint cuyo certificado es autofirmado o emitido por una autoridad privada. Si no, déjalo vacío.",
                 },
                 keys: {
                     title: "Claves de firma",
                     helperText:
-                        "Las notificaciones se firman con la clave más reciente que ya está activa. Entregue al receptor la clave pública de cada clave. Las claves privadas nunca se muestran.",
+                        "Las notificaciones se firman con la clave más reciente que ya está activa. Entrega al receptor la clave pública de cada clave. Las claves privadas nunca se muestran.",
                     empty: "Todavía no hay claves de firma.",
                     kid: "ID de clave",
                     alg: "Algoritmo",
@@ -395,20 +397,20 @@ const spanishTranslation: TranslationType = {
                 },
                 importDialog: {
                     title: "Importar clave de firma",
-                    generateHelp: "Genere la clave en su propio equipo, por ejemplo con:",
+                    generateHelp: "Genera la clave en tu propio equipo, por ejemplo con:",
                     secretNotice:
                         "La clave privada se envía una sola vez y se guarda en los secretos de la plataforma. No se puede volver a leer ni reemplazar.",
                     kidHelp:
                         "De 1 a 64 letras, dígitos, '-', '_' o '.'. Un ID de clave no se puede reutilizar.",
                     activeFromHelp:
-                        "Cuándo empieza la clave a firmar notificaciones, en su hora local.",
+                        "Cuándo empieza la clave a firmar notificaciones, en tu hora local.",
                     privateKey: "Clave privada (PEM)",
                     chooseFile: "Cargar desde archivo",
                     fileReadError: "No se pudo leer el archivo",
                     invalidKid:
                         "El ID de clave debe tener de 1 a 64 letras, dígitos, '-', '_' o '.'.",
-                    invalidActiveFrom: "Elija cuándo se activa la clave.",
-                    missingPrivateKey: "Pegue o cargue la clave privada.",
+                    invalidActiveFrom: "Elige cuándo se activa la clave.",
+                    missingPrivateKey: "Pega o carga la clave privada.",
                     submit: "Importar",
                     error: "No se pudo importar la clave: {{error}}",
                     success:
@@ -426,6 +428,7 @@ const spanishTranslation: TranslationType = {
                     none: "Ninguno",
                     refresh: "Actualizar",
                     loadError: "No se pudo cargar el estado: {{error}}",
+                    eventsLoadError: "No se pudieron cargar los eventos electorales: {{error}}",
                 },
                 reconciliation: {
                     download: "Descargar conciliación",

@@ -376,6 +376,8 @@ const frenchTranslation: TranslationType = {
                     retryableCodes: "Codes 401 à retenter",
                     retryableCodesHelp:
                         "Codes des réponses 401 qui sont retentées, séparés par des virgules ou des retours à la ligne. Vide signifie que toute réponse 401 est retentée.",
+                    retryableCodesNoneHelp:
+                        "La liste enregistrée est vide : aucune réponse 401 n'est retentée. Saisissez les codes de celles à retenter, séparés par des virgules ou des retours à la ligne.",
                     trustedCertificates: "Certificats de confiance (PEM)",
                     trustedCertificatesHelp:
                         "Certificats auxquels le point de terminaison est confié en plus des autorités de certification publiques, pour un point de terminaison dont le certificat est auto-signé ou émis par une autorité privée. Sinon, laissez vide.",
@@ -429,6 +431,8 @@ const frenchTranslation: TranslationType = {
                     none: "Aucun",
                     refresh: "Actualiser",
                     loadError: "L'état n'a pas pu être chargé : {{error}}",
+                    eventsLoadError:
+                        "Les événements électoraux n'ont pas pu être chargés : {{error}}",
                 },
                 reconciliation: {
                     download: "Télécharger le rapprochement",

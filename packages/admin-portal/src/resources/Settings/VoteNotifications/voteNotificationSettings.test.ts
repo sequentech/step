@@ -43,6 +43,7 @@ const FORM: IVoteNotificationForm = {
     issuer: "platform",
     audience: "receiver",
     retryableUnauthorizedCodes: "expired_token\nclock_skew",
+    retriesNoUnauthorized: false,
     trustedCertificates: "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----",
 }
 
@@ -130,6 +131,16 @@ describe("settingsFromForm", () => {
                 audience: STORED.webhook.audience,
             },
         })
+    })
+
+    it("keeps a stored empty list of codes, with which no 401 is retried", () => {
+        const stored = {...STORED, webhook: {...STORED.webhook, retryable_unauthorized_codes: []}}
+        const form = formFromSettings(stored)
+        expect(form.retriesNoUnauthorized).toBe(true)
+        expect(settingsFromForm(form)).toEqual({settings: stored})
+
+        const typed = settingsFromForm({...form, retryableUnauthorizedCodes: "clock_skew"})
+        expect(typed.settings?.webhook.retryable_unauthorized_codes).toEqual(["clock_skew"])
     })
 
     it("trims the receiver fields", () => {

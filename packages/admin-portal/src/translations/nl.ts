@@ -374,6 +374,8 @@ const dutchTranslation: TranslationType = {
                     retryableCodes: "401-codes om opnieuw te proberen",
                     retryableCodesHelp:
                         "Codes van de 401-antwoorden die opnieuw worden geprobeerd, gescheiden door komma's of nieuwe regels. Leeg betekent dat elke 401 opnieuw wordt geprobeerd.",
+                    retryableCodesNoneHelp:
+                        "De opgeslagen lijst is leeg, dus geen enkele 401 wordt opnieuw geprobeerd. Voer de codes in van de antwoorden die opnieuw moeten worden geprobeerd, gescheiden door komma's of nieuwe regels.",
                     trustedCertificates: "Vertrouwde certificaten (PEM)",
                     trustedCertificatesHelp:
                         "Certificaten waarmee het endpoint wordt vertrouwd naast de publieke certificaatautoriteiten, voor een endpoint met een zelfondertekend certificaat of een certificaat van een private autoriteit. Laat anders leeg.",
@@ -427,6 +429,8 @@ const dutchTranslation: TranslationType = {
                     none: "Geen",
                     refresh: "Vernieuwen",
                     loadError: "De status kon niet worden geladen: {{error}}",
+                    eventsLoadError:
+                        "De verkiezingsevenementen konden niet worden geladen: {{error}}",
                 },
                 reconciliation: {
                     download: "Afstemming downloaden",

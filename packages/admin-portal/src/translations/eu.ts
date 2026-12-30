@@ -371,6 +371,8 @@ const basqueTranslation: TranslationType = {
                     retryableCodes: "Berriro saiatzeko 401 kodeak",
                     retryableCodesHelp:
                         "Berriro saiatzen diren 401 erantzunen kodeak, komaz edo lerro-jauziz bereizita. Hutsik uzteak edozein 401 berriro saiatzen dela esan nahi du.",
+                    retryableCodesNoneHelp:
+                        "Gordetako zerrenda hutsik dago, beraz ez da 401 bakar bat ere berriro saiatzen. Idatzi berriro saiatu beharrekoen kodeak, komaz edo lerro-jauziz bereizita.",
                     trustedCertificates: "Ziurtagiri fidagarriak (PEM)",
                     trustedCertificatesHelp:
                         "Ziurtagiri-agintaritza publikoez gain endpointa fidagarritzat hartzeko ziurtagiriak, ziurtagiri autosinatua edo agintaritza pribatu batek emandakoa duen endpoint baterako. Bestela, utzi hutsik.",
@@ -424,6 +426,7 @@ const basqueTranslation: TranslationType = {
                     none: "Bat ere ez",
                     refresh: "Freskatu",
                     loadError: "Ezin izan da egoera kargatu: {{error}}",
+                    eventsLoadError: "Ezin izan dira hauteskunde gertaerak kargatu: {{error}}",
                 },
                 reconciliation: {
                     download: "Deskargatu adiskidetzea",

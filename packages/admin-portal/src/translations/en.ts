@@ -368,6 +368,8 @@ const englishTranslation = {
                     retryableCodes: "401 codes to retry",
                     retryableCodesHelp:
                         "Codes of the 401 answers that are retried, separated by commas or new lines. Empty means every 401 is retried.",
+                    retryableCodesNoneHelp:
+                        "The stored list is empty, so no 401 is retried. Enter the codes of those to retry, separated by commas or new lines.",
                     trustedCertificates: "Trusted certificates (PEM)",
                     trustedCertificatesHelp:
                         "Certificates the endpoint is trusted with besides the public certificate authorities, for an endpoint whose certificate is self-signed or issued by a private authority. Leave empty otherwise.",
@@ -419,6 +421,7 @@ const englishTranslation = {
                     none: "None",
                     refresh: "Refresh",
                     loadError: "The status could not be loaded: {{error}}",
+                    eventsLoadError: "The election events could not be loaded: {{error}}",
                 },
                 reconciliation: {
                     download: "Download reconciliation",

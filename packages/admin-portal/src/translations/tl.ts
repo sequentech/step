@@ -372,6 +372,8 @@ const tagalogTranslation: TranslationType = {
                     retryableCodes: "Mga 401 code na susubukang muli",
                     retryableCodesHelp:
                         "Mga code ng 401 na sagot na sinusubukang muli, pinaghihiwalay ng kuwit o bagong linya. Kapag walang laman, sinusubukang muli ang bawat 401.",
+                    retryableCodesNoneHelp:
+                        "Walang laman ang nakaimbak na listahan, kaya walang 401 na sinusubukang muli. Ilagay ang mga code ng mga susubukang muli, pinaghihiwalay ng kuwit o bagong linya.",
                     trustedCertificates: "Mga pinagkakatiwalaang sertipiko (PEM)",
                     trustedCertificatesHelp:
                         "Mga sertipiko na ginagamit upang pagkatiwalaan ang endpoint bukod sa mga pampublikong certificate authority, para sa endpoint na may self-signed na sertipiko o inisyu ng pribadong authority. Kung hindi, iwanang walang laman.",
@@ -425,6 +427,7 @@ const tagalogTranslation: TranslationType = {
                     none: "Wala",
                     refresh: "I-refresh",
                     loadError: "Hindi ma-load ang status: {{error}}",
+                    eventsLoadError: "Hindi ma-load ang mga election event: {{error}}",
                 },
                 reconciliation: {
                     download: "I-download ang reconciliation",

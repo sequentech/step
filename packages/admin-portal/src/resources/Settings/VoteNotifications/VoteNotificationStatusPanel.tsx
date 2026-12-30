@@ -61,12 +61,15 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
     const [electionEventId, setElectionEventId] = useState("")
     const [downloading, setDownloading] = useState(false)
 
-    const {data: electionEvents, isLoading: loadingEvents} =
-        useGetList<Sequent_Backend_Election_Event>(ELECTION_EVENT_RESOURCE, {
-            filter: {tenant_id: tenantId},
-            pagination: {page: 1, perPage: MAX_ELECTION_EVENTS},
-            sort: {field: "created_at", order: "DESC"},
-        })
+    const {
+        data: electionEvents,
+        isLoading: loadingEvents,
+        error: eventsError,
+    } = useGetList<Sequent_Backend_Election_Event>(ELECTION_EVENT_RESOURCE, {
+        filter: {tenant_id: tenantId},
+        pagination: {page: 1, perPage: MAX_ELECTION_EVENTS},
+        sort: {field: "created_at", order: "DESC"},
+    })
 
     const {
         data: statusData,
@@ -162,6 +165,13 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
                     {t("integrationsScreen.voteNotifications.reconciliation.download")}
                 </Button>
             </Box>
+            {eventsError ? (
+                <Alert severity="error">
+                    {t("integrationsScreen.voteNotifications.status.eventsLoadError", {
+                        error: errorMessage(eventsError),
+                    })}
+                </Alert>
+            ) : null}
             {electionEventId && statusError ? (
                 <Alert severity="error">
                     {t("integrationsScreen.voteNotifications.status.loadError", {

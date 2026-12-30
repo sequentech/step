@@ -47,7 +47,10 @@ const CERTIFICATE_MAX_ROWS = 12
 const CODES_ROWS = 4
 const DEFAULT_RETRY_WINDOW_SECS = 86400
 
-type TextFormField = Exclude<keyof IVoteNotificationForm, "policy" | "keys">
+type TextFormField = Exclude<
+    keyof IVoteNotificationForm,
+    "policy" | "keys" | "retriesNoUnauthorized"
+>
 
 const errorMessage = (error: unknown): string =>
     error instanceof Error ? error.message : String(error)
@@ -168,6 +171,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                     select
                     size="small"
                     label={t("integrationsScreen.voteNotifications.policy.label")}
+                    disabled={saving}
                     value={form.policy}
                     onChange={(event) =>
                         setForm((current) => ({
@@ -202,6 +206,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         helperText={t("integrationsScreen.voteNotifications.receiver.endpointHelp")}
                         value={form.endpoint}
                         onChange={setField("endpoint")}
+                        disabled={saving}
                         type="url"
                         required
                         size="small"
@@ -212,6 +217,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         helperText={t("integrationsScreen.voteNotifications.receiver.issuerHelp")}
                         value={form.issuer}
                         onChange={setField("issuer")}
+                        disabled={saving}
                         required
                         size="small"
                     />
@@ -220,6 +226,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         helperText={t("integrationsScreen.voteNotifications.receiver.audienceHelp")}
                         value={form.audience}
                         onChange={setField("audience")}
+                        disabled={saving}
                         required
                         size="small"
                     />
@@ -231,6 +238,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         )}
                         value={form.retryWindowSecs}
                         onChange={setField("retryWindowSecs")}
+                        disabled={saving}
                         type="number"
                         placeholder={String(DEFAULT_RETRY_WINDOW_SECS)}
                         slotProps={{htmlInput: {min: 0, step: 1}}}
@@ -239,10 +247,15 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                     <TextField
                         label={t("integrationsScreen.voteNotifications.receiver.retryableCodes")}
                         helperText={t(
-                            "integrationsScreen.voteNotifications.receiver.retryableCodesHelp"
+                            `integrationsScreen.voteNotifications.receiver.${
+                                form.retriesNoUnauthorized
+                                    ? "retryableCodesNoneHelp"
+                                    : "retryableCodesHelp"
+                            }`
                         )}
                         value={form.retryableUnauthorizedCodes}
                         onChange={setField("retryableUnauthorizedCodes")}
+                        disabled={saving}
                         multiline
                         maxRows={CODES_ROWS}
                         size="small"
@@ -256,6 +269,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         )}
                         value={form.trustedCertificates}
                         onChange={setField("trustedCertificates")}
+                        disabled={saving}
                         multiline
                         minRows={CERTIFICATE_ROWS}
                         maxRows={CERTIFICATE_MAX_ROWS}
@@ -279,6 +293,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         variant="outlined"
                         startIcon={<UploadFileIcon />}
                         onClick={() => setImportOpen(true)}
+                        disabled={saving}
                     >
                         {t("integrationsScreen.voteNotifications.keys.importButton")}
                     </Button>

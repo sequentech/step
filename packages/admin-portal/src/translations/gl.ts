@@ -372,14 +372,16 @@ const galegoTranslation: TranslationType = {
                     retryableCodes: "Códigos 401 que reintentar",
                     retryableCodesHelp:
                         "Códigos das respostas 401 que se reintentan, separados por comas ou saltos de liña. Baleiro significa que se reintenta calquera 401.",
+                    retryableCodesNoneHelp:
+                        "A lista gardada está baleira, así que non se reintenta ningún 401. Introduce os códigos dos que se deben reintentar, separados por comas ou saltos de liña.",
                     trustedCertificates: "Certificados de confianza (PEM)",
                     trustedCertificatesHelp:
-                        "Certificados cos que se confía no endpoint ademais das autoridades de certificación públicas, para un endpoint cun certificado autoasinado ou emitido por unha autoridade privada. Se non, déixeo baleiro.",
+                        "Certificados cos que se confía no endpoint ademais das autoridades de certificación públicas, para un endpoint cun certificado autoasinado ou emitido por unha autoridade privada. Se non, déixao baleiro.",
                 },
                 keys: {
                     title: "Claves de sinatura",
                     helperText:
-                        "As notificacións asínanse coa clave máis recente que xa está activa. Entregue ao receptor a clave pública de cada clave. As claves privadas nunca se amosan.",
+                        "As notificacións asínanse coa clave máis recente que xa está activa. Entrega ao receptor a clave pública de cada clave. As claves privadas nunca se amosan.",
                     empty: "Aínda non hai claves de sinatura.",
                     kid: "ID de clave",
                     alg: "Algoritmo",
@@ -394,20 +396,20 @@ const galegoTranslation: TranslationType = {
                 },
                 importDialog: {
                     title: "Importar clave de sinatura",
-                    generateHelp: "Xere a clave no seu propio equipo, por exemplo con:",
+                    generateHelp: "Xera a clave no teu propio equipo, por exemplo con:",
                     secretNotice:
                         "A clave privada envíase unha soa vez e gárdase nos segredos da plataforma. Non se pode volver ler nin substituír.",
                     kidHelp:
                         "De 1 a 64 letras, díxitos, '-', '_' ou '.'. Un ID de clave non se pode reutilizar.",
                     activeFromHelp:
-                        "Cando comeza a clave a asinar notificacións, na súa hora local.",
+                        "Cando comeza a clave a asinar notificacións, na túa hora local.",
                     privateKey: "Clave privada (PEM)",
                     chooseFile: "Cargar desde un ficheiro",
                     fileReadError: "Non se puido ler o ficheiro",
                     invalidKid:
                         "O ID de clave debe ter de 1 a 64 letras, díxitos, '-', '_' ou '.'.",
-                    invalidActiveFrom: "Escolla cando se activa a clave.",
-                    missingPrivateKey: "Pegue ou cargue a clave privada.",
+                    invalidActiveFrom: "Escolle cando se activa a clave.",
+                    missingPrivateKey: "Pega ou carga a clave privada.",
                     submit: "Importar",
                     error: "Non se puido importar a clave: {{error}}",
                     success:
@@ -425,6 +427,7 @@ const galegoTranslation: TranslationType = {
                     none: "Ningún",
                     refresh: "Actualizar",
                     loadError: "Non se puido cargar o estado: {{error}}",
+                    eventsLoadError: "Non se puideron cargar os eventos electorais: {{error}}",
                 },
                 reconciliation: {
                     download: "Descargar a conciliación",

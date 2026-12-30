@@ -31,6 +31,7 @@ export const EMPTY_VOTE_NOTIFICATION_FORM: IVoteNotificationForm = {
     issuer: "",
     audience: "",
     retryableUnauthorizedCodes: "",
+    retriesNoUnauthorized: false,
     trustedCertificates: "",
 }
 
@@ -80,8 +81,9 @@ export const formFromSettings = (settings: unknown): IVoteNotificationForm => {
         return {...EMPTY_VOTE_NOTIFICATION_FORM}
     }
     const webhook = asObject(object.webhook) ?? {}
-    const codes = Array.isArray(webhook.retryable_unauthorized_codes)
-        ? webhook.retryable_unauthorized_codes.map(asString).filter((code) => code !== "")
+    const storedCodes = webhook.retryable_unauthorized_codes
+    const codes = Array.isArray(storedCodes)
+        ? storedCodes.map(asString).filter((code) => code !== "")
         : []
     return {
         policy: readTenantVoteNotificationPolicy(object.policy),
@@ -92,6 +94,7 @@ export const formFromSettings = (settings: unknown): IVoteNotificationForm => {
         issuer: asString(webhook.issuer),
         audience: asString(webhook.audience),
         retryableUnauthorizedCodes: codes.join("\n"),
+        retriesNoUnauthorized: Array.isArray(storedCodes) && storedCodes.length === 0,
         trustedCertificates: asString(webhook.trusted_certificates),
     }
 }
@@ -121,7 +124,7 @@ export const settingsFromForm = (form: IVoteNotificationForm): VoteNotificationS
 
     const webhook: IVoteNotificationWebhook = {endpoint, issuer, audience}
     const codes = parseCodes(form.retryableUnauthorizedCodes)
-    if (codes.length > 0) {
+    if (codes.length > 0 || form.retriesNoUnauthorized) {
         webhook.retryable_unauthorized_codes = codes
     }
     const certificates = form.trustedCertificates.trim()

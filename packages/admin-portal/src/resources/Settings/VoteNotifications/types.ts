@@ -80,6 +80,8 @@ export interface IVoteNotificationForm {
     issuer: string
     audience: string
     retryableUnauthorizedCodes: string
+    /** The stored list of codes is empty: no `401` is retried while the field is left empty. */
+    retriesNoUnauthorized: boolean
     trustedCertificates: string
 }
 
