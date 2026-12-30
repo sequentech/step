@@ -28,6 +28,7 @@ use crate::services::database::test_database_pool;
 use crate::services::vault::ENV_LOCK;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::{GenericClient, Pool, Runtime};
+use futures::future::join_all;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::vote_notification::{
@@ -45,6 +46,25 @@ use uuid::Uuid;
 
 const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 pub(super) const DAY: u64 = 86_400;
+/// The policies an election event can notify with.
+pub(super) const POLICIES: [(VoteNotificationPolicy, VoteNotificationRevotePolicy); 4] = [
+    (
+        VoteNotificationPolicy::AllBallotsCast,
+        VoteNotificationRevotePolicy::FirstVote,
+    ),
+    (
+        VoteNotificationPolicy::AllBallotsCast,
+        VoteNotificationRevotePolicy::EveryVote,
+    ),
+    (
+        VoteNotificationPolicy::EachElection,
+        VoteNotificationRevotePolicy::FirstVote,
+    ),
+    (
+        VoteNotificationPolicy::EachElection,
+        VoteNotificationRevotePolicy::EveryVote,
+    ),
+];
 /// What the mock endpoint's `429` asks to wait.
 pub(super) const RETRY_AFTER_SECS: u64 = 7;
 pub(super) struct Received {
@@ -545,6 +565,19 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Moves the time every vote was cast into the past.
+    pub(super) async fn age_all(&self, secs: f64) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET created_at = created_at - make_interval(secs => $2) \
+                 WHERE election_event_id = $1",
+                &[&self.event, &secs],
+            )
+            .await
+            .unwrap();
+    }
+
     /// When a vote was cast.
     pub(super) async fn cast_at(&self, vote: Uuid) -> DateTime<Utc> {
         self.client
@@ -578,6 +611,40 @@ impl Fixture {
             username,
         )
         .await
+    }
+
+    /// Brings the pending votes to their next attempt and decides on their
+    /// voters, once for each vote and all at the same time. Returns whether
+    /// there was any.
+    pub(super) async fn review(&self) -> bool {
+        let voters: Vec<String> = self
+            .client
+            .query(
+                "UPDATE sequent_backend.cast_vote \
+                 SET notification_next_attempt_at = now() - interval '1 second' \
+                 WHERE election_event_id = $1 AND notification_status = 'pending' \
+                 RETURNING voter_id_string",
+                &[&self.event],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        for voters in voters.chunks(200) {
+            join_all(voters.iter().map(|voter| self.notify(voter))).await;
+        }
+        !voters.is_empty()
+    }
+
+    /// Reviews the votes until none is pending.
+    pub(super) async fn review_until_settled(&self) {
+        for _ in 0..20 {
+            if !self.review().await {
+                return;
+            }
+        }
+        panic!("Some votes are still pending");
     }
 
     /// The vote that finished `voter`, from their valid votes.
@@ -621,6 +688,32 @@ impl Fixture {
             .iter()
             .map(|jws| verified_claims(jws, &self.public_keys[0]))
             .collect()
+    }
+
+    /// The IDs of the notifications that `endpoint` accepted, answering from
+    /// `script`, in order.
+    pub(super) fn accepted(&self, endpoint: &MockEndpoint, script: &[(u16, &str)]) -> Vec<String> {
+        let mut accepted: Vec<String> = self
+            .claims(endpoint)
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| script.get(*n).is_none_or(|(status, _)| *status == 202))
+            .map(|(_, claims)| claims["notification_id"].as_str().unwrap().to_string())
+            .collect();
+        accepted.sort();
+        accepted
+    }
+
+    /// The IDs of the notifications that the reconciliation lists, in order.
+    pub(super) async fn given(&self, usernames: &HashMap<String, String>) -> Vec<String> {
+        let mut given: Vec<String> = self
+            .notifications(self.valid_votes().await, usernames)
+            .await
+            .iter()
+            .map(|notification| notification.id.to_string())
+            .collect();
+        given.sort();
+        given
     }
 
     /// The settings of the fixture's tenant, as they are stored.

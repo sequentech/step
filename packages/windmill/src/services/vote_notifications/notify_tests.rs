@@ -13,7 +13,7 @@ use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT, USERNAME_
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
     is_backoff, key, one_key, silent_database, username_of, verified_claims, Fixture, MockEndpoint,
-    DAY, RETRY_AFTER_SECS,
+    DAY, POLICIES, RETRY_AFTER_SECS,
 };
 use super::webhook::{classify, Outcome, SIGNATURE_LIFETIME_SECS};
 use crate::postgres::cast_vote::set_vote_notification_state;
@@ -66,33 +66,6 @@ impl Fixture {
         if n % 4 != 0 {
             self.notify(voter).await;
         }
-    }
-
-    /// Brings the pending votes to their next attempt and decides on their
-    /// voters, once for each vote and all at the same time, until no vote is
-    /// pending.
-    async fn review_until_settled(&self) {
-        for _ in 0..20 {
-            let voters: Vec<String> = self
-                .client
-                .query(
-                    "UPDATE sequent_backend.cast_vote \
-                     SET notification_next_attempt_at = now() - interval '1 second' \
-                     WHERE election_event_id = $1 AND notification_status = 'pending' \
-                     RETURNING voter_id_string",
-                    &[&self.event],
-                )
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| row.get(0))
-                .collect();
-            if voters.is_empty() {
-                return;
-            }
-            join_all(voters.iter().map(|voter| self.notify(voter))).await;
-        }
-        panic!("Some votes are still pending");
     }
 }
 
@@ -379,24 +352,7 @@ async fn each_notification_is_accepted_once_whatever_happens_on_the_way() {
     let usernames: HashMap<String, String> = (0..VOTERS * VOTES)
         .map(|n| (voter(n), username_of(&voter(n))))
         .collect();
-    for (policy, revote) in [
-        (
-            VoteNotificationPolicy::AllBallotsCast,
-            VoteNotificationRevotePolicy::FirstVote,
-        ),
-        (
-            VoteNotificationPolicy::AllBallotsCast,
-            VoteNotificationRevotePolicy::EveryVote,
-        ),
-        (
-            VoteNotificationPolicy::EachElection,
-            VoteNotificationRevotePolicy::FirstVote,
-        ),
-        (
-            VoteNotificationPolicy::EachElection,
-            VoteNotificationRevotePolicy::EveryVote,
-        ),
-    ] {
+    for (policy, revote) in POLICIES {
         let endpoint = MockEndpoint::start(&script).await;
         let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
         fixture.set_event_policies(policy, revote).await;
@@ -417,21 +373,8 @@ async fn each_notification_is_accepted_once_whatever_happens_on_the_way() {
         .await;
         fixture.review_until_settled().await;
 
-        let mut accepted: Vec<String> = fixture
-            .claims(&endpoint)
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| script.get(*n).is_none_or(|(status, _)| *status == 202))
-            .map(|(_, claims)| claims["notification_id"].as_str().unwrap().to_string())
-            .collect();
-        accepted.sort();
-        let mut given: Vec<String> = fixture
-            .notifications(fixture.valid_votes().await, &usernames)
-            .await
-            .iter()
-            .map(|notification| notification.id.to_string())
-            .collect();
-        given.sort();
+        let accepted = fixture.accepted(&endpoint, &script);
+        let given = fixture.given(&usernames).await;
         assert!(given.len() >= VOTERS as usize);
         assert_eq!(accepted, given, "{policy} {revote}");
     }

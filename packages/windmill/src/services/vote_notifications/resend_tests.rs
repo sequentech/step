@@ -8,10 +8,13 @@
 use super::notify::Notified;
 use super::resend::{resend, resend_by, Resent, Unsent, INTERVAL};
 use super::status::{State, Status};
-use super::test_fixture::{is_backoff, one_key, Fixture, MockEndpoint, DAY};
+use super::test_fixture::{is_backoff, one_key, username_of, Fixture, MockEndpoint, DAY, POLICIES};
+use crate::postgres::cast_vote::{compare_and_set_cast_vote_status, discard_voter_cast_votes};
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::Utc;
+use futures::future::join_all;
 use serde_json::json;
+use std::collections::HashSet;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -305,6 +308,144 @@ async fn the_votes_cast_while_notifications_were_off_are_decided_on() {
     fixture.set_status(waiting, CastVoteStatus::Valid).await;
     assert_eq!(fixture.notify("waiting").await, Notified::Delivered);
     assert_eq!(endpoint.bodies().len(), 2);
+}
+
+/// The status of a vote when it is cast, when its voter casts the next one
+/// and long after.
+const FATES: [[CastVoteStatus; 3]; 7] = {
+    use CastVoteStatus::{Discarded, InProgress, Valid};
+    [
+        [Valid, Valid, Valid],
+        [Valid, Discarded, Discarded],
+        [InProgress, Valid, Valid],
+        [InProgress, Discarded, Discarded],
+        [InProgress, InProgress, Valid],
+        [InProgress, InProgress, Discarded],
+        [InProgress, InProgress, InProgress],
+    ]
+};
+
+/// What a vote can be: in one of two elections, with notifications on or
+/// off, and one of the [`FATES`].
+const VOTE_KINDS: usize = 2 * 2 * FATES.len();
+const VOTES: u32 = 3;
+
+impl Fixture {
+    /// Confirms or discards a vote that is still in progress.
+    async fn resolve(&self, vote: Uuid, status: CastVoteStatus) {
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        compare_and_set_cast_vote_status(
+            &transaction,
+            &self.tenant.to_string(),
+            &self.event.to_string(),
+            &vote,
+            CastVoteStatus::InProgress,
+            status,
+        )
+        .await
+        .unwrap();
+        transaction.commit().await.unwrap();
+    }
+
+    /// Discards the votes of a voter, as when the voter is disabled.
+    async fn discard_votes_of(&self, voter: &str) {
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        discard_voter_cast_votes(&transaction, &self.tenant, &self.event, voter)
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+    }
+
+    /// Casts the votes of `voter`, whose kinds are the digits of `history`,
+    /// each with its task, unless this is lost. Returns them with the status
+    /// that the ones still in progress have long after.
+    async fn vote_through(
+        &self,
+        voter: &str,
+        elections: [Uuid; 2],
+        history: usize,
+    ) -> Vec<(Uuid, CastVoteStatus)> {
+        let mut votes = Vec::new();
+        for position in 0..VOTES {
+            let kind = history / VOTE_KINDS.pow(position) % VOTE_KINDS;
+            let [cast, next, long_after] = FATES[kind / 4];
+            let vote = self.vote_as(voter, elections[kind % 2], cast).await;
+            if kind / 2 % 2 == 1 {
+                self.set_state(vote, &State::default()).await;
+            } else if history % 4 != position as usize {
+                self.notify(voter).await;
+            }
+            // A valid vote is only discarded with all the others.
+            if [cast, next] == [CastVoteStatus::Valid, CastVoteStatus::Discarded] {
+                self.discard_votes_of(voter).await;
+            } else {
+                self.resolve(vote, next).await;
+            }
+            votes.push((vote, long_after));
+        }
+        votes
+    }
+}
+
+/// Whatever happened to the votes, once the ones not notified of are sent
+/// again the receiver has accepted each notification they give, and none
+/// twice.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn each_notification_was_accepted_once_when_all_are_sent_again() {
+    const EVERY: usize = 109;
+    let script: Vec<(u16, &str)> = (0..VOTE_KINDS.pow(VOTES))
+        .map(|n| ([202, 422, 503][n % 3], "{}"))
+        .collect();
+    for (policy, revote) in POLICIES {
+        let endpoint = MockEndpoint::start(&script).await;
+        let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+        fixture.set_event_policies(policy, revote).await;
+        let elections = [fixture.election, fixture.add_election().await];
+        let voters: Vec<(String, usize)> = (0..VOTE_KINDS.pow(VOTES))
+            .step_by(EVERY)
+            .map(|history| (format!("voter-{history}"), history))
+            .collect();
+        let mut votes = Vec::new();
+        for voters in voters.chunks(50) {
+            let cast = voters
+                .iter()
+                .map(|(voter, history)| fixture.vote_through(voter, elections, *history));
+            votes.extend(join_all(cast).await.into_iter().flatten());
+        }
+
+        // Long after, nothing is pending and the endpoint is up.
+        fixture.age_all(10.0 * DAY as f64).await;
+        fixture.review_until_settled().await;
+        for (vote, status) in votes {
+            fixture.resolve(vote, status).await;
+        }
+        let mut accepted = fixture.accepted(&endpoint, &script);
+        let endpoint = MockEndpoint::start(&[]).await;
+        fixture
+            .change_settings(|settings| settings["webhook"]["endpoint"] = json!(endpoint.url))
+            .await;
+        fixture.resend(&ALL).await;
+        // The ones never confirmed stay pending.
+        for _ in 0..3 {
+            fixture.review().await;
+        }
+
+        accepted.extend(fixture.accepted(&endpoint, &[]));
+        let once: HashSet<&String> = accepted.iter().collect();
+        assert_eq!(once.len(), accepted.len(), "{policy} {revote}");
+        let usernames = voters
+            .iter()
+            .map(|(voter, _)| (voter.clone(), username_of(voter)))
+            .collect();
+        let given = fixture.given(&usernames).await;
+        assert!(!given.is_empty());
+        for id in &given {
+            assert!(once.contains(id), "{policy} {revote} {id}");
+        }
+    }
 }
 
 #[tokio::test]
