@@ -474,6 +474,12 @@ async fn the_states_outlive_the_rollback_of_their_migrations() {
     let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
     let id = Some(Uuid::new_v4());
     let later = (Utc::now() + ChronoDuration::hours(1)).trunc_subsecs(6);
+    let older_state = json!({
+        "authorized_election_ids": ["election-1"],
+        "status": Status::Pending.to_string(),
+        "next_attempt_at": Utc::now(),
+        "notification_id": Uuid::new_v4(),
+    });
     let mut votes = Vec::new();
     for state in [
         State::default(),
@@ -488,10 +494,16 @@ async fn the_states_outlive_the_rollback_of_their_migrations() {
         State::settled(Status::Expired, id),
         State::settled(Status::NotDue, None),
     ] {
-        let voter = format!("voter-{}", votes.len());
-        let vote = fixture.vote(&voter, fixture.election).await;
-        fixture.set_state(vote, &state).await;
-        votes.push((vote, state));
+        // One of them has in its annotations what an earlier rollback left.
+        for older in [false, true] {
+            let voter = format!("voter-{}", votes.len());
+            let vote = fixture.vote(&voter, fixture.election).await;
+            fixture.set_state(vote, &state).await;
+            if older {
+                fixture.annotate(vote, &older_state).await;
+            }
+            votes.push((vote, state.clone(), older));
+        }
     }
 
     let mut client = fixture.pool.get().await.unwrap();
@@ -503,7 +515,57 @@ async fn the_states_outlive_the_rollback_of_their_migrations() {
     for [up, _] in &MIGRATIONS {
         transaction.batch_execute(up).await.unwrap();
     }
-    for (vote, state) in votes {
+    for (vote, state, older) in votes {
+        let read = fixture.state_in(&transaction, vote).await;
+        assert_eq!(read, state, "older state: {older}");
+        let kept: Option<Value> = transaction
+            .query_one(
+                "SELECT annotations->'vote_notification'->'authorized_election_ids' \
+                 FROM sequent_backend.cast_vote WHERE id = $1",
+                &[&vote],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(kept, older.then(|| json!(["election-1"])));
+    }
+}
+
+/// Votes are cast and notified of until the rollback has the table.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_state_written_before_a_rollback_has_the_table_is_kept() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let state = State::settled(Status::Delivered, Some(Uuid::new_v4()));
+    let mut voting = fixture.pool.get().await.unwrap();
+    let mut client = fixture.pool.get().await.unwrap();
+    for [up, down] in &MIGRATIONS[..2] {
+        let writing = voting.transaction().await.unwrap();
+        let vote = fixture
+            .insert_vote(
+                &writing,
+                "voter-1",
+                fixture.election,
+                CastVoteStatus::Valid,
+                VotingStatusChannel::ONLINE,
+                None,
+            )
+            .await;
+        fixture.set_state_in(&writing, vote, &state).await;
+        // It is never committed.
+        let transaction = client.transaction().await.unwrap();
+        let rollback: i32 = transaction
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let commit = async {
+            fixture.wait_until_blocked(rollback).await;
+            writing.commit().await.unwrap();
+        };
+        let (rolled_back, ()) = tokio::join!(transaction.batch_execute(down), commit);
+        rolled_back.unwrap();
+        transaction.batch_execute(up).await.unwrap();
         assert_eq!(fixture.state_in(&transaction, vote).await, state);
     }
 }

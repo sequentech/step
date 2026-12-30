@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -446,7 +447,17 @@ impl Fixture {
 
     /// Sets the notification state of a vote.
     pub(super) async fn set_state(&self, vote: Uuid, state: &State) {
-        self.client
+        self.set_state_in(&self.client, vote, state).await;
+    }
+
+    /// Sets the notification state of a vote through `client`.
+    pub(super) async fn set_state_in(
+        &self,
+        client: &impl GenericClient,
+        vote: Uuid,
+        state: &State,
+    ) {
+        client
             .execute(
                 "UPDATE sequent_backend.cast_vote \
                  SET notification_status = $2, notification_next_attempt_at = $3, \
@@ -461,6 +472,32 @@ impl Fixture {
             )
             .await
             .unwrap();
+    }
+
+    /// Sets what the annotations of a vote say of its notification.
+    pub(super) async fn annotate(&self, vote: Uuid, annotation: &Value) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET annotations = jsonb_set(annotations, ARRAY[$2], $3) WHERE id = $1",
+                &[&vote, &status::ANNOTATION, annotation],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Returns once the connection of the backend `pid` waits for a lock.
+    pub(super) async fn wait_until_blocked(&self, pid: i32) {
+        let is_blocked = "SELECT cardinality(pg_blocking_pids($1)) > 0";
+        while !self
+            .client
+            .query_one(is_blocked, &[&pid])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Leaves a vote pending, not decided on: as its casting left it.
