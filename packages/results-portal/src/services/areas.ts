@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {toBCP47} from "@sequentech/ui-core"
+
 /** An area in a published list: its id, the position of the one that contains it and its label. */
 export type AreaRow = [id: string, container: number | null, label: string]
 
@@ -42,6 +44,12 @@ export const readAreas = (rows: AreaRow[]): Area[] => {
     return areas
 }
 
+/** The areas by name, in which "Area 2" comes before "Area 10". */
+export const sortAreas = <T extends AreaOption>(areas: T[], locale: string): T[] => {
+    const {compare} = new Intl.Collator(toBCP47(locale), {numeric: true})
+    return [...areas].sort((left, right) => compare(left.label, right.label))
+}
+
 /** The area and those that contain it, from the largest one. */
 export const areaPath = (area: Area | undefined): Area[] =>
     area ? [...areaPath(area.container), area] : []
@@ -54,6 +62,7 @@ export const pathLabel = (area: Area | undefined): string =>
 /**
  * The areas that have every word of `query`, or the start of it, in their label
  * or in those of the areas that contain them. At least one has to be in their own.
+ * Those that match equally well keep the order of `areas`.
  */
 export const searchAreas = (areas: Area[], query: string): Area[] => {
     const wanted = searchWords(query)

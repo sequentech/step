@@ -2,8 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {describe, expect, it} from "@jest/globals"
-import {areaPath, AreaRow, readAreas, searchAreas} from "./areas"
+import {describe, expect, it, jest} from "@jest/globals"
+
+jest.mock("@sequentech/ui-core", () => ({toBCP47: (locale: string) => locale}))
+
+import {areaPath, AreaRow, readAreas, searchAreas, sortAreas} from "./areas"
 
 const ROWS: AreaRow[] = [
     ["north", null, "Región Norte"],
@@ -35,6 +38,20 @@ describe("readAreas", () => {
 describe("searchAreas", () => {
     it("finds a number exactly before longer ones that start with it", () => {
         expect(find("387")).toEqual(["north-1-387", "north-2-387", "north-2-3870"])
+    })
+
+    it("lists those that match equally well by name when the areas are", () => {
+        const towns = ["Town 294", "Town 2910", "Town 291", "Town 29"].map(
+            (label): AreaRow => [label, null, label]
+        )
+        const found = searchAreas(sortAreas(readAreas(towns), "en"), "29")
+
+        expect(found.map(({label}) => label)).toEqual([
+            "Town 29",
+            "Town 291",
+            "Town 294",
+            "Town 2910",
+        ])
     })
 
     it("ignores leading zeros, accents and case", () => {

@@ -4,9 +4,8 @@
 
 import React, {useMemo} from "react"
 import {Autocomplete, Box, Button, Stack, TextField, Typography} from "@mui/material"
-import {toBCP47} from "@sequentech/ui-core"
 import {useTranslation} from "react-i18next"
-import {Area, AreaOption, areaPath, pathLabel, searchAreas} from "@/services/areas"
+import {Area, AreaOption, areaPath, pathLabel, searchAreas, sortAreas} from "@/services/areas"
 import {ResultsPanel} from "./ResultsPanels"
 
 // The panel already spaces the fields out. They take the page's font, so that an event's own font reaches them.
@@ -42,7 +41,6 @@ export const AreaPicker: React.FC<AreaPickerProps> = ({
 }) => {
     const {t} = useTranslation()
     const levels = useMemo(() => {
-        const {compare} = new Intl.Collator(toBCP47(locale), {numeric: true})
         const path = areaPath(chosenArea)
         const firstOptions = roots.length > 0 ? roots : areas.filter(({container}) => !container)
 
@@ -61,10 +59,11 @@ export const AreaPicker: React.FC<AreaPickerProps> = ({
             .map(({options, ...list}, index) => ({
                 ...list,
                 level: firstLevel + index,
-                options: [...options].sort((left, right) => compare(left.label, right.label)),
+                options: sortAreas(options, locale),
             }))
             .filter(({options}) => options.length > 0)
     }, [areas, chosenArea, chosenRootId, firstLevel, locale, roots])
+    const sortedAreas = useMemo(() => sortAreas(areas, locale), [areas, locale])
 
     return (
         <ResultsPanel className="seq-results-lookup" sx={{position: {md: "sticky"}, top: 16}}>
@@ -113,7 +112,7 @@ export const AreaPicker: React.FC<AreaPickerProps> = ({
             ))}
             <Autocomplete
                 className="seq-results-lookup__search"
-                options={areas}
+                options={sortedAreas}
                 value={null}
                 disabled={areas.length === 0}
                 autoHighlight
