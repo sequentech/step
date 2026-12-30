@@ -5,6 +5,7 @@
 //! each Rust test creates private fixtures and rolls its transaction back.
 
 use super::super::*;
+use crate::services::database::test_database_pool;
 use serde_json::json;
 
 #[derive(Clone)]
@@ -85,6 +86,8 @@ impl ElectionFixture {
             VotingStatusChannel::ONLINE,
             CastVoteStatus::Valid,
             ciphertext_fingerprints,
+            None,
+            false,
         )
         .await
     }
@@ -130,6 +133,8 @@ impl ElectionFixture {
                 tenant_id: &tenant_id,
                 voter_id,
                 area_id: &area_id,
+                notification_pending: false,
+                vote_notification: None,
             },
             signing_key.clone(),
             &Some(ISO8601::now().timestamp()),
@@ -147,20 +152,7 @@ impl ElectionFixture {
 }
 
 pub(in crate::services::insert_cast_vote) async fn test_client() -> DbClient {
-    let mut config = deadpool_postgres::Config::new();
-    config.url = Some(
-        std::env::var("CAST_VOTE_TEST_DATABASE_URL")
-            .expect("run scripts/test_cast_vote_scalability.py --rust-tests inside devenv"),
-    );
-    config
-        .create_pool(
-            Some(deadpool_postgres::Runtime::Tokio1),
-            tokio_postgres::NoTls,
-        )
-        .unwrap()
-        .get()
-        .await
-        .unwrap()
+    test_database_pool().get().await.unwrap()
 }
 
 #[tokio::test]
@@ -406,6 +398,51 @@ async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
         ))
     ));
     transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_is_inserted_with_its_pending_vote_notification() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    let marker = json!({"authorized_election_ids": [fixture.election]});
+    let cast_vote = postgres::cast_vote::insert_cast_vote(
+        &transaction,
+        &fixture.tenant,
+        &fixture.event,
+        &fixture.election,
+        &fixture.area,
+        "content",
+        "voter",
+        "ballot",
+        &[0; 64],
+        &Some("203.0.113.1".to_string()),
+        &None,
+        VotingStatusChannel::ONLINE,
+        CastVoteStatus::Valid,
+        &[],
+        Some(&marker),
+        true,
+    )
+    .await
+    .unwrap();
+    let row = transaction
+        .query_one(
+            "SELECT annotations, notification_status, notification_next_attempt_at \
+             FROM sequent_backend.cast_vote WHERE id = $1::text::uuid",
+            &[&cast_vote.id],
+        )
+        .await
+        .unwrap();
+    let annotations: serde_json::Value = row.get(0);
+    let status: Option<String> = row.get(1);
+    let next_attempt_at: Option<chrono::DateTime<chrono::Utc>> = row.get(2);
+    assert_eq!(status.as_deref(), Some("pending"));
+    assert_eq!(next_attempt_at, None);
+    assert_eq!(annotations["vote_notification"], marker);
+    assert_eq!(annotations["ip"], "203.0.113.1");
+    assert_eq!(annotations["voting_channel"], "ONLINE");
 }
 
 #[tokio::test]
@@ -674,6 +711,8 @@ pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
                 tenant_id: &tenant,
                 voter_id: VOTER,
                 area_id: &area,
+                notification_pending: false,
+                vote_notification: None,
             },
             signing_key.clone(),
             &Some(ISO8601::now().timestamp()),

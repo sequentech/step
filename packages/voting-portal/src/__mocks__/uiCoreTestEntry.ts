@@ -12,6 +12,7 @@ import {
     apply_slate_js,
     get_ballot_style_slates_coverage_js,
     get_ballot_style_slates_js,
+    is_election_open_for_voting_js,
     sort_candidates_list_js,
 } from "sequent-core"
 import type {IDecodedVoteContest} from "sequent-core"
@@ -65,3 +66,24 @@ export const sortCandidatesInContest = (
     order?: CandidatesOrder,
     applyRandom?: boolean
 ): Array<ICandidate> => sort_candidates_list_js(candidates, order, applyRandom)
+
+export const isElectionOpenForVoting = ({
+    electionStatus,
+    eventStatus,
+    channels,
+    areaPresentation,
+    isKiosk,
+}: {
+    electionStatus?: object | null
+    eventStatus?: object | null
+    channels?: object | null
+    areaPresentation?: object | null
+    isKiosk: boolean
+}): boolean =>
+    is_election_open_for_voting_js(
+        electionStatus ?? null,
+        eventStatus ?? null,
+        channels ?? null,
+        areaPresentation ?? null,
+        isKiosk
+    )

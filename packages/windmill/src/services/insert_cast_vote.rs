@@ -18,7 +18,10 @@ use crate::services::electoral_log_outbox::{
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager::get_protocol_manager;
+use crate::services::vote_notifications::settings as vote_notification_settings;
+use crate::services::vote_notifications::status as vote_notification_status;
 use crate::tasks::electoral_log::LogEventInput;
+use crate::tasks::vote_notifications::send_notify_voter;
 use anyhow::{anyhow, Context, Result};
 use b3::messages::message::Signer;
 use base64::{engine::general_purpose, Engine as _};
@@ -290,6 +293,13 @@ struct CastVoteIds<'a> {
     tenant_id: &'a str,
     voter_id: &'a str,
     area_id: &'a str,
+    /// Whether the vote's tenant has vote notifications: the vote is then
+    /// inserted with a pending notification.
+    notification_pending: bool,
+    /// What the vote's notification needs from the cast, when its tenant
+    /// has vote notifications and the session was not authorized for every
+    /// election.
+    vote_notification: Option<&'a serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Display)]
@@ -387,6 +397,7 @@ pub async fn try_insert_cast_vote(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     username: &Option<String>,
+    authorized_election_ids: Option<&[String]>,
 ) -> Result<InsertCastVoteResult, CastVoteError> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -459,11 +470,24 @@ pub async fn try_insert_cast_vote(
     // From this point on, we have all variables needed to do post_cat_vote_error
     let election_id_string = input.election_id.to_string();
 
+    // Written with the vote, so that no vote is left without its notification
+    // when the task below cannot be sent.
+    let tenant_uuid = parse_uuid_v4(tenant_id)
+        .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "tenant_id".to_string()))?;
+    let notification_pending =
+        vote_notification_settings::is_enabled(&hasura_transaction, &tenant_uuid)
+            .await
+            .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
+    let vote_notification = notification_pending
+        .then(|| vote_notification_status::annotation(authorized_election_ids))
+        .flatten();
     let ids = CastVoteIds {
         election_event_id,
         tenant_id,
         voter_id,
         area_id,
+        notification_pending,
+        vote_notification: vote_notification.as_ref(),
     };
 
     let voter_signing_policy = election_event
@@ -567,6 +591,13 @@ pub async fn try_insert_cast_vote(
             let outbox_id = pending_audit.id;
             if let Dispatch::LeftForRelay(reason) = dispatch_log_event(pending_audit) {
                 debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+            }
+            // The hook of vote notifications: the vote is committed with a
+            // pending notification, and the task decides whether the voter
+            // is to be notified of now. A task that cannot be sent leaves
+            // the vote to the review.
+            if notification_pending {
+                send_notify_voter(tenant_id, election_event_id, voter_id, username).await;
             }
             classify_inserted_cast_vote(inserted_cast_vote)
         }
@@ -842,7 +873,6 @@ pub async fn insert_cast_vote_and_commit<'a>(
     )
     .await
     .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
-
     let insert_phase = CastVotePhase::start("insert");
     let insert = postgres::cast_vote::insert_cast_vote(
         &hasura_transaction,
@@ -859,6 +889,8 @@ pub async fn insert_cast_vote_and_commit<'a>(
         effective_voting_channel,
         initial_status,
         ciphertext_fingerprints,
+        ids.vote_notification,
+        ids.notification_pending,
     );
 
     let cast_vote = insert.await.map_err(map_insert_error)?;
