@@ -24,6 +24,9 @@ NOTIFICATION_ID_MIGRATION = MIGRATIONS / "1797933600000_cast_vote_notification_i
 NOTIFICATION_DUE_MIGRATION = (
     MIGRATIONS / "1797940800000_cast_vote_notification_due_by_tenant"
 )
+NOTIFICATION_SETTINGS_MIGRATION = (
+    MIGRATIONS / "1798635600000_tenant_vote_notification_settings"
+)
 OUTBOX_MIGRATION = MIGRATIONS / "1792000000000_electoral_log_outbox"
 SCHEDULE_INDEX = "sequent_backend.scheduled_event_active_scope_task_idx"
 INDEX_SCRIPT = ROOT / "scripts/postgres/cast_vote_covering_index.sql"
@@ -90,6 +93,7 @@ class LocalDatabase:
         self.apply(CIPHERTEXT_CHECK_MIGRATION)
         self.apply(NOTIFICATION_ID_MIGRATION)
         self.apply(NOTIFICATION_DUE_MIGRATION)
+        self.apply(NOTIFICATION_SETTINGS_MIGRATION)
         self.connection.execute(
             """
             CREATE TRIGGER check_revote_limit_trigger

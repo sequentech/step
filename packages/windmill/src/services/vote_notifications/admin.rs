@@ -7,9 +7,9 @@
 //! event went.
 
 use crate::postgres::cast_vote::count_vote_notification_states;
-use crate::postgres::tenant::{get_tenant_setting, set_tenant_setting};
+use crate::postgres::tenant::{get_vote_notification_settings, set_vote_notification_settings};
 use crate::services::vote_notifications::keys::{KeyRing, PublicKey};
-use crate::services::vote_notifications::settings::{stored_keys, Settings, SETTINGS_KEY};
+use crate::services::vote_notifications::settings::{stored_keys, Settings};
 use crate::services::vote_notifications::status::Status;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
@@ -62,7 +62,7 @@ pub async fn stored_settings(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
 ) -> Result<Option<StoredSettings>> {
-    let Some(value) = get_tenant_setting(transaction, tenant_id, SETTINGS_KEY).await? else {
+    let Some(value) = get_vote_notification_settings(transaction, tenant_id).await? else {
         return Ok(None);
     };
     let keys = match Settings::parse(&value) {
@@ -92,7 +92,7 @@ pub async fn save_settings(
 ) -> Result<StoredSettings, SaveError> {
     let object = as_object(value).map_err(SaveError::Invalid)?;
     let settings = Settings::parse(&object).map_err(SaveError::Invalid)?;
-    let stored = get_tenant_setting(transaction, tenant_id, SETTINGS_KEY)
+    let stored = get_vote_notification_settings(transaction, tenant_id)
         .await
         .map_err(SaveError::Internal)?
         .as_ref()
@@ -102,7 +102,7 @@ pub async fn save_settings(
         .await
         .map_err(SaveError::Invalid)?
         .public_keys();
-    let written = set_tenant_setting(transaction, tenant_id, SETTINGS_KEY, &object)
+    let written = set_vote_notification_settings(transaction, tenant_id, &object)
         .await
         .map_err(SaveError::Internal)?;
     if !written {

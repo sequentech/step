@@ -8,7 +8,6 @@
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
 use super::notify::{http_client, lock_voter, send, Notified};
-use super::settings::SETTINGS_KEY;
 use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT, USERNAME_TIMEOUT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
@@ -977,12 +976,9 @@ async fn the_settings_are_read_from_the_tenant() {
     assert!(fixture.settings(&Uuid::new_v4()).await.unwrap().is_none());
 
     // The settings can be JSON in a string.
-    let tenant_settings = fixture.tenant_settings().await;
+    let stored = fixture.stored_settings().await;
     fixture
-        .set_tenant_settings(json!({
-            SETTINGS_KEY: tenant_settings[SETTINGS_KEY].to_string(),
-            "other": "x",
-        }))
+        .store_settings(Some(json!(stored.to_string())))
         .await;
     let read = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(read.webhook.audience, "receiver");
@@ -990,27 +986,16 @@ async fn the_settings_are_read_from_the_tenant() {
     // when their policy can, so that no vote goes without its pending
     // notification while they are being corrected.
     fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: {"policy": "enabled", "extra": 1} }))
+        .store_settings(Some(json!({"policy": "enabled", "extra": 1})))
         .await;
     assert!(enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.is_err());
     // Without a policy that can be read, they are off.
-    fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: "not json" }))
-        .await;
+    fixture.store_settings(Some(json!("not json"))).await;
     assert!(!enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.is_err());
-    // Without the key, or without any settings, they are off.
-    fixture.set_tenant_settings(json!({"other": "x"})).await;
-    assert!(!enabled(fixture.tenant).await);
-    fixture
-        .client
-        .execute(
-            "UPDATE sequent_backend.tenant SET settings = NULL WHERE id = $1",
-            &[&fixture.tenant],
-        )
-        .await
-        .unwrap();
+    // So they are without settings.
+    fixture.store_settings(None).await;
     assert!(!enabled(fixture.tenant).await);
     assert!(fixture.settings(&fixture.tenant).await.unwrap().is_none());
 }
@@ -1021,7 +1006,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
-    let tenant_settings = fixture.tenant_settings().await;
+    let stored = fixture.stored_settings().await;
 
     // The settings name no key that is in the secrets: nothing can sign.
     fixture
@@ -1031,7 +1016,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     assert!(is_backoff(&outcome, Duration::ZERO), "{outcome:?}");
     // They have no webhook, or cannot be read: every pending vote of the
     // voter waits for the longest delay.
-    fixture.set_tenant_settings(tenant_settings.clone()).await;
+    fixture.store_settings(Some(stored.clone())).await;
     fixture
         .change_settings(|settings| {
             settings.as_object_mut().unwrap().remove("webhook");
@@ -1039,9 +1024,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
         .await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
-    fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: "{not json" }))
-        .await;
+    fixture.store_settings(Some(json!("{not json"))).await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
     assert_eq!(fixture.status(vote).await, Some(Status::Pending));
@@ -1061,7 +1044,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     assert!(put_off.next_attempt_at.unwrap() > Utc::now() + ChronoDuration::minutes(10));
 
     // Once the settings are right again, the next attempt delivers it.
-    fixture.set_tenant_settings(tenant_settings).await;
+    fixture.store_settings(Some(stored)).await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Delivered);
     assert_eq!(fixture.state(revote).await, not_due());
@@ -1069,7 +1052,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
 
     // A tenant whose settings were removed has no notifications.
     let later = fixture.vote("voter-2", fixture.election).await;
-    fixture.set_tenant_settings(json!({})).await;
+    fixture.store_settings(None).await;
     assert_eq!(
         fixture.notify("voter-2").await,
         Notified::Nothing("disabled")

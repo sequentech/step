@@ -23110,6 +23110,7 @@ export type Sequent_Backend_Tenant = {
     slug: Scalars["String"]["output"]
     test?: Maybe<Scalars["Int"]["output"]>
     updated_at: Scalars["timestamptz"]["output"]
+    vote_notification_settings?: Maybe<Scalars["jsonb"]["output"]>
     voting_channels?: Maybe<Scalars["jsonb"]["output"]>
 }
 
@@ -23125,6 +23126,11 @@ export type Sequent_Backend_TenantLabelsArgs = {
 
 /** columns and relationships of "sequent_backend.tenant" */
 export type Sequent_Backend_TenantSettingsArgs = {
+    path?: InputMaybe<Scalars["String"]["input"]>
+}
+
+/** columns and relationships of "sequent_backend.tenant" */
+export type Sequent_Backend_TenantVote_Notification_SettingsArgs = {
     path?: InputMaybe<Scalars["String"]["input"]>
 }
 
@@ -23167,6 +23173,7 @@ export type Sequent_Backend_Tenant_Append_Input = {
     annotations?: InputMaybe<Scalars["jsonb"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     settings?: InputMaybe<Scalars["jsonb"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["jsonb"]["input"]>
     voting_channels?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -23190,6 +23197,7 @@ export type Sequent_Backend_Tenant_Bool_Exp = {
     slug?: InputMaybe<String_Comparison_Exp>
     test?: InputMaybe<Int_Comparison_Exp>
     updated_at?: InputMaybe<Timestamptz_Comparison_Exp>
+    vote_notification_settings?: InputMaybe<Jsonb_Comparison_Exp>
     voting_channels?: InputMaybe<Jsonb_Comparison_Exp>
 }
 
@@ -23206,6 +23214,7 @@ export type Sequent_Backend_Tenant_Delete_At_Path_Input = {
     annotations?: InputMaybe<Array<Scalars["String"]["input"]>>
     labels?: InputMaybe<Array<Scalars["String"]["input"]>>
     settings?: InputMaybe<Array<Scalars["String"]["input"]>>
+    vote_notification_settings?: InputMaybe<Array<Scalars["String"]["input"]>>
     voting_channels?: InputMaybe<Array<Scalars["String"]["input"]>>
 }
 
@@ -23214,6 +23223,7 @@ export type Sequent_Backend_Tenant_Delete_Elem_Input = {
     annotations?: InputMaybe<Scalars["Int"]["input"]>
     labels?: InputMaybe<Scalars["Int"]["input"]>
     settings?: InputMaybe<Scalars["Int"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["Int"]["input"]>
     voting_channels?: InputMaybe<Scalars["Int"]["input"]>
 }
 
@@ -23222,6 +23232,7 @@ export type Sequent_Backend_Tenant_Delete_Key_Input = {
     annotations?: InputMaybe<Scalars["String"]["input"]>
     labels?: InputMaybe<Scalars["String"]["input"]>
     settings?: InputMaybe<Scalars["String"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["String"]["input"]>
     voting_channels?: InputMaybe<Scalars["String"]["input"]>
 }
 
@@ -23241,6 +23252,7 @@ export type Sequent_Backend_Tenant_Insert_Input = {
     slug?: InputMaybe<Scalars["String"]["input"]>
     test?: InputMaybe<Scalars["Int"]["input"]>
     updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["jsonb"]["input"]>
     voting_channels?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -23298,6 +23310,7 @@ export type Sequent_Backend_Tenant_Order_By = {
     slug?: InputMaybe<Order_By>
     test?: InputMaybe<Order_By>
     updated_at?: InputMaybe<Order_By>
+    vote_notification_settings?: InputMaybe<Order_By>
     voting_channels?: InputMaybe<Order_By>
 }
 
@@ -23311,6 +23324,7 @@ export type Sequent_Backend_Tenant_Prepend_Input = {
     annotations?: InputMaybe<Scalars["jsonb"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     settings?: InputMaybe<Scalars["jsonb"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["jsonb"]["input"]>
     voting_channels?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -23335,6 +23349,8 @@ export enum Sequent_Backend_Tenant_Select_Column {
     /** column name */
     UpdatedAt = "updated_at",
     /** column name */
+    VoteNotificationSettings = "vote_notification_settings",
+    /** column name */
     VotingChannels = "voting_channels",
 }
 
@@ -23349,6 +23365,7 @@ export type Sequent_Backend_Tenant_Set_Input = {
     slug?: InputMaybe<Scalars["String"]["input"]>
     test?: InputMaybe<Scalars["Int"]["input"]>
     updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["jsonb"]["input"]>
     voting_channels?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -23389,6 +23406,7 @@ export type Sequent_Backend_Tenant_Stream_Cursor_Value_Input = {
     slug?: InputMaybe<Scalars["String"]["input"]>
     test?: InputMaybe<Scalars["Int"]["input"]>
     updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    vote_notification_settings?: InputMaybe<Scalars["jsonb"]["input"]>
     voting_channels?: InputMaybe<Scalars["jsonb"]["input"]>
 }
 
@@ -23418,6 +23436,8 @@ export enum Sequent_Backend_Tenant_Update_Column {
     Test = "test",
     /** column name */
     UpdatedAt = "updated_at",
+    /** column name */
+    VoteNotificationSettings = "vote_notification_settings",
     /** column name */
     VotingChannels = "voting_channels",
 }

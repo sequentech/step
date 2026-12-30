@@ -6,7 +6,6 @@
 //! [`super::test_fixture`].
 
 use super::admin::{counts, save_settings, stored_settings, Counts, SaveError, StoredSettings};
-use super::settings::SETTINGS_KEY;
 use super::status::{State, Status};
 use super::test_fixture::{one_key, Fixture, DAY};
 use serde_json::{json, Value};
@@ -28,13 +27,7 @@ async fn save(
 #[ignore = "requires the disposable devenv database fixture"]
 async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
     let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
-    let stored = fixture.tenant_settings().await[SETTINGS_KEY].clone();
-
-    // The policy changes and the tenant's other settings are kept.
-    fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: stored, "other": "x" }))
-        .await;
-    let mut changed = stored.clone();
+    let mut changed = fixture.stored_settings().await;
     changed["policy"] = json!("disabled");
     assert_eq!(
         save(&fixture, &fixture.tenant, &changed)
@@ -43,9 +36,7 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
             .settings,
         changed
     );
-    let tenant_settings = fixture.tenant_settings().await;
-    assert_eq!(tenant_settings[SETTINGS_KEY], changed);
-    assert_eq!(tenant_settings["other"], "x");
+    assert_eq!(fixture.stored_settings().await, changed);
     assert!(!fixture.is_enabled(&fixture.tenant).await);
 
     // Refused: an unknown field, no webhook, a key the secrets do not have.
@@ -64,7 +55,7 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
             "{refused}"
         );
     }
-    assert_eq!(fixture.tenant_settings().await[SETTINGS_KEY], changed);
+    assert_eq!(fixture.stored_settings().await, changed);
     assert!(matches!(
         save(
             &fixture,
@@ -89,9 +80,7 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
     let mut missing = changed["keys"][0].clone();
     missing["kid"] = json!("key-missing");
     with_missing["keys"].as_array_mut().unwrap().push(missing);
-    fixture
-        .set_tenant_settings(json!({ SETTINGS_KEY: with_missing }))
-        .await;
+    fixture.store_settings(Some(with_missing.clone())).await;
     let read = stored_settings(&transaction, &fixture.tenant)
         .await
         .unwrap()
@@ -104,13 +93,12 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
         .is_none());
 }
 
-/// As after the settings are imported into another environment: the private
-/// keys do not come with them.
+/// As after the database is restored where the platform's secrets are others.
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn a_stored_key_that_has_lost_its_secret_does_not_stop_a_save() {
     let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
-    let mut stored = fixture.tenant_settings().await[SETTINGS_KEY].clone();
+    let mut stored = fixture.stored_settings().await;
     let mut lost = stored["keys"][0].clone();
     lost["kid"] = json!("key-lost");
     stored["keys"].as_array_mut().unwrap().push(lost);
@@ -121,9 +109,7 @@ async fn a_stored_key_that_has_lost_its_secret_does_not_stop_a_save() {
     let mut unreadable = stored.clone();
     unreadable["extra"] = json!(1);
     for before in [stored, unreadable] {
-        fixture
-            .set_tenant_settings(json!({ SETTINGS_KEY: before }))
-            .await;
+        fixture.store_settings(Some(before)).await;
         let saved = save(&fixture, &fixture.tenant, &disabled).await.unwrap();
         assert_eq!(saved.settings, disabled);
         assert_eq!(saved.keys, fixture.public_keys);
@@ -145,7 +131,50 @@ async fn a_stored_key_that_has_lost_its_secret_does_not_stop_a_save() {
         let refused = save(&fixture, &fixture.tenant, &twice).await;
         assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
     }
-    assert_eq!(fixture.tenant_settings().await[SETTINGS_KEY], disabled);
+    assert_eq!(fixture.stored_settings().await, disabled);
+}
+
+/// They were in the tenant's other settings before they had a column.
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_settings_move_to_their_column_and_back() {
+    const UP: &str = include_str!("../../../../../hasura/migrations/backend-db/1798635600000_tenant_vote_notification_settings/up.sql");
+    const DOWN: &str = include_str!("../../../../../hasura/migrations/backend-db/1798635600000_tenant_vote_notification_settings/down.sql");
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let stored = fixture.stored_settings().await;
+    let mut client = fixture.pool.get().await.unwrap();
+    // It is never committed.
+    let transaction = client.transaction().await.unwrap();
+    let others = async || -> Value {
+        transaction
+            .query_one(
+                "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
+                &[&fixture.tenant],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    };
+    transaction
+        .execute(
+            "UPDATE sequent_backend.tenant SET settings = $2 WHERE id = $1",
+            &[&fixture.tenant, &json!({"other": "x"})],
+        )
+        .await
+        .unwrap();
+
+    transaction.batch_execute(DOWN).await.unwrap();
+    assert_eq!(
+        others().await,
+        json!({"other": "x", "vote_notification": stored})
+    );
+    transaction.batch_execute(UP).await.unwrap();
+    assert_eq!(others().await, json!({"other": "x"}));
+    let read = stored_settings(&transaction, &fixture.tenant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.settings, stored);
 }
 
 #[tokio::test]

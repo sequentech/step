@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The fixture of the vote notification tests against a real PostgreSQL and
-//! a mock endpoint, with synthetic data only: settings in a tenant's
-//! settings, keys in the secrets and synthetic votes with their notification
-//! state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
+//! a mock endpoint, with synthetic data only: the settings of a tenant, keys
+//! in the secrets and synthetic votes with their notification state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
 //! windmill --lib services::vote_notifications -- --include-ignored
 //! --test-threads=1`. The database has no foreign keys enforced: the votes
 //! name areas that have no row.
@@ -16,7 +15,7 @@ use super::keys::{store, testing, KeyAlgorithm, KeyConfig, PublicKey};
 use super::notify::{http_client, notify_voter, Notified, Voter};
 use super::receivers::{Receivers, RECEIVERS_ENV};
 use super::reconcile::notifications;
-use super::settings::{self, Settings, SETTINGS_KEY};
+use super::settings::{self, Settings};
 use super::status::{self, State, Status, GRACE};
 use super::webhook::Notification;
 use crate::postgres::cast_vote::{
@@ -200,13 +199,9 @@ impl Fixture {
         });
         transaction
             .execute(
-                "INSERT INTO sequent_backend.tenant (id, slug, settings) \
+                "INSERT INTO sequent_backend.tenant (id, slug, vote_notification_settings) \
                  VALUES ($1, $2, $3)",
-                &[
-                    &tenant,
-                    &tenant.to_string(),
-                    &json!({ SETTINGS_KEY: settings }),
-                ],
+                &[&tenant, &tenant.to_string(), &settings],
             )
             .await
             .unwrap();
@@ -581,11 +576,11 @@ impl Fixture {
         notification_id(&self.event, voter, election.as_ref(), again.as_ref())
     }
 
-    /// The settings of the fixture's tenant.
-    pub(super) async fn tenant_settings(&self) -> Value {
+    /// The settings of the fixture's tenant, as they are stored.
+    pub(super) async fn stored_settings(&self) -> Value {
         self.client
             .query_one(
-                "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
+                "SELECT vote_notification_settings FROM sequent_backend.tenant WHERE id = $1",
                 &[&self.tenant],
             )
             .await
@@ -593,21 +588,21 @@ impl Fixture {
             .get(0)
     }
 
-    pub(super) async fn set_tenant_settings(&self, settings: Value) {
+    /// Stores settings that nothing checks.
+    pub(super) async fn store_settings(&self, settings: Option<Value>) {
         self.client
             .execute(
-                "UPDATE sequent_backend.tenant SET settings = $2 WHERE id = $1",
+                "UPDATE sequent_backend.tenant SET vote_notification_settings = $2 WHERE id = $1",
                 &[&self.tenant, &settings],
             )
             .await
             .unwrap();
     }
 
-    /// Changes the vote notification settings of the tenant.
     pub(super) async fn change_settings(&self, change: impl FnOnce(&mut Value)) {
-        let mut tenant_settings = self.tenant_settings().await;
-        change(&mut tenant_settings[SETTINGS_KEY]);
-        self.set_tenant_settings(tenant_settings).await;
+        let mut settings = self.stored_settings().await;
+        change(&mut settings);
+        self.store_settings(Some(settings)).await;
     }
 
     /// Whether `tenant` enables vote notifications, read in a transaction

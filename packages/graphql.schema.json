@@ -154344,6 +154344,29 @@
             "deprecationReason": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "args": [
+              {
+                "name": "path",
+                "description": "JSON select path",
+                "type": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                },
+                "defaultValue": null
+              }
+            ],
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "args": [
@@ -154632,6 +154655,16 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -154812,6 +154845,16 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "jsonb_comparison_exp",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -154910,6 +154953,24 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
+              }
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -154969,6 +155030,16 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "Int",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -155011,6 +155082,16 @@
           },
           {
             "name": "settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "String",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": null,
             "type": {
               "kind": "SCALAR",
@@ -155147,6 +155228,16 @@
             "type": {
               "kind": "SCALAR",
               "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
               "ofType": null
             },
             "defaultValue": null
@@ -155548,6 +155639,16 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "ENUM",
+              "name": "order_by",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -155615,6 +155716,16 @@
           },
           {
             "name": "settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": null,
             "type": {
               "kind": "SCALAR",
@@ -155696,6 +155807,12 @@
           },
           {
             "name": "updated_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null
@@ -155801,6 +155918,16 @@
             "type": {
               "kind": "SCALAR",
               "name": "timestamptz",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
               "ofType": null
             },
             "defaultValue": null
@@ -156021,6 +156148,16 @@
             "defaultValue": null
           },
           {
+            "name": "vote_notification_settings",
+            "description": null,
+            "type": {
+              "kind": "SCALAR",
+              "name": "jsonb",
+              "ofType": null
+            },
+            "defaultValue": null
+          },
+          {
             "name": "voting_channels",
             "description": null,
             "type": {
@@ -156116,6 +156253,12 @@
           },
           {
             "name": "updated_at",
+            "description": "column name",
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
+            "name": "vote_notification_settings",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null

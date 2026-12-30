@@ -368,19 +368,18 @@ pub async fn get_tenant_by_slug_if_exist(
     Ok(Some(tenant))
 }
 
-/// The value under `key` in a tenant's settings, or `None` when the tenant does
-/// not exist or its settings have no such key.
+/// The vote notification settings of a tenant, or `None` when it has none or
+/// does not exist.
 #[instrument(skip(hasura_transaction), err)]
-pub async fn get_tenant_setting(
+pub async fn get_vote_notification_settings(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
-    key: &str,
 ) -> Result<Option<Value>> {
     let statement = hasura_transaction
         .prepare(
             r#"
             SELECT
-                settings->$2::text AS setting
+                vote_notification_settings
             FROM
                 sequent_backend.tenant
             WHERE
@@ -388,26 +387,25 @@ pub async fn get_tenant_setting(
             "#,
         )
         .await
-        .context("Error reading the tenant's settings")?;
+        .context("Error reading the tenant's vote notification settings")?;
 
     let row = hasura_transaction
-        .query_opt(&statement, &[tenant_id, &key])
+        .query_opt(&statement, &[tenant_id])
         .await
-        .context("Error reading the tenant's settings")?;
+        .context("Error reading the tenant's vote notification settings")?;
     match row {
-        Some(row) => Ok(row.try_get("setting")?),
+        Some(row) => Ok(row.try_get("vote_notification_settings")?),
         None => Ok(None),
     }
 }
 
-/// Writes `value` under `key` in a tenant's settings and leaves its other
-/// settings as they are. Returns whether the tenant exists.
-#[instrument(skip(hasura_transaction, value), err)]
-pub async fn set_tenant_setting(
+/// Writes the vote notification settings of a tenant. Returns whether the
+/// tenant exists.
+#[instrument(skip(hasura_transaction, settings), err)]
+pub async fn set_vote_notification_settings(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
-    key: &str,
-    value: &Value,
+    settings: &Value,
 ) -> Result<bool> {
     let statement = hasura_transaction
         .prepare(
@@ -415,21 +413,17 @@ pub async fn set_tenant_setting(
             UPDATE
                 sequent_backend.tenant
             SET
-                settings = jsonb_set(
-                    CASE WHEN jsonb_typeof(settings) = 'object' THEN settings ELSE '{}'::jsonb END,
-                    ARRAY[$2::text],
-                    $3::jsonb
-                )
+                vote_notification_settings = $2
             WHERE
                 id = $1;
             "#,
         )
         .await
-        .context("Error writing the tenant's settings")?;
+        .context("Error writing the tenant's vote notification settings")?;
 
     let written = hasura_transaction
-        .execute(&statement, &[tenant_id, &key, value])
+        .execute(&statement, &[tenant_id, settings])
         .await
-        .context("Error writing the tenant's settings")?;
+        .context("Error writing the tenant's vote notification settings")?;
     Ok(written > 0)
 }

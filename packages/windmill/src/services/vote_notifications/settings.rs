@@ -2,18 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The vote notification settings of a tenant: the JSON under
-//! `vote_notification` in its `settings`. They apply to every election event
-//! of the tenant. Voters cannot read a tenant's settings; the annotations of
-//! an election event are not used because they are copied into the ballot
-//! styles it publishes.
+//! The vote notification settings of a tenant: the JSON in its
+//! `vote_notification_settings`. They apply to every election event of the
+//! tenant. No role reads or writes that column through GraphQL, only
+//! [`admin`](super::admin) does. The annotations of an election event are not
+//! used because they are copied into the ballot styles it publishes.
 //!
 //! Votes are notified of only when the tenant's policy, in these settings,
 //! is enabled and the election event's own, in its presentation, says what
 //! its votes are notified of.
 
 use crate::postgres::election_event::get_election_event_presentation_values;
-use crate::postgres::tenant::get_tenant_setting;
+use crate::postgres::tenant::get_vote_notification_settings;
 use crate::services::vote_notifications::keys::KeyConfig;
 use crate::services::vote_notifications::receivers::Receivers;
 use crate::services::vote_notifications::webhook::WebhookConfig;
@@ -29,9 +29,6 @@ use serde_json::Value;
 use std::time::Duration;
 use tracing::instrument;
 use uuid::Uuid;
-
-/// The key of the tenant's settings that holds the vote notification settings.
-pub(super) const SETTINGS_KEY: &str = "vote_notification";
 
 /// The key of the settings that holds the tenant's policy.
 pub const POLICY_KEY: &str = "policy";
@@ -72,7 +69,7 @@ impl Settings {
     /// quote them.
     pub fn parse(value: &Value) -> Result<Self> {
         let wrong_at =
-            |path: &str| format!("Error reading the tenant's {SETTINGS_KEY} settings at {path}");
+            |path: &str| format!("Error reading the tenant's vote notification settings at {path}");
         let value: Value = match value {
             Value::String(text) => serde_json::from_str(text).with_context(|| wrong_at("."))?,
             other => other.clone(),
@@ -90,7 +87,7 @@ impl Settings {
             .with_context(|| wrong_at("webhook.trusted_certificates"))?;
         if settings.retry_window_secs > MAX_RETRY_WINDOW_SECS {
             bail!(
-                "{SETTINGS_KEY}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
+                "retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
                 settings.retry_window_secs
             );
         }
@@ -163,7 +160,7 @@ pub async fn tenant_is_enabled(
     tenant_id: &Uuid,
 ) -> Result<bool> {
     Ok(
-        get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
+        get_vote_notification_settings(hasura_transaction, tenant_id)
             .await?
             .as_ref()
             .is_some_and(tenant_enables),
@@ -200,7 +197,7 @@ pub async fn load(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
 ) -> Result<Option<Settings>> {
-    get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
+    get_vote_notification_settings(hasura_transaction, tenant_id)
         .await?
         .as_ref()
         .map(Settings::parse)
@@ -247,10 +244,19 @@ mod tests {
             let err = Settings::parse(&settings).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "Error reading the tenant's vote_notification settings at keys[0].alg"
+                "Error reading the tenant's vote notification settings at keys[0].alg"
             );
             assert!(format!("{err:#}").contains("quoted"));
         }
+    }
+
+    /// Whoever could write it would leave out what a save checks.
+    #[test]
+    fn no_role_has_the_settings_through_graphql() {
+        let permissions = include_str!("../../../../../hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml");
+        assert!(permissions.contains("- settings\n"));
+        assert!(!permissions.contains("vote_notification_settings"));
+        assert!(!permissions.contains('*'));
     }
 
     #[test]

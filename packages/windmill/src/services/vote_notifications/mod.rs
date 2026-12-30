@@ -6,10 +6,9 @@
 //! platform when a voter has cast all their ballots, or each time they have
 //! voted in an election.
 //!
-//! A tenant configures them for all its election events with
-//! `vote_notification` in its settings ([`settings`]), and turns them on
-//! with the policy there and the one of each election event. A vote of an
-//! election event that has both enabled is inserted with a pending
+//! A tenant configures them for all its election events ([`settings`]), and
+//! turns them on with the policy there and the one of each election event. A
+//! vote of an election event that has both enabled is inserted with a pending
 //! notification ([`status`]), and sends the `notify_voter` task once it is
 //! committed. The task decides for the voter, one decision at a time
 //! ([`notify`]): which notifications their committed votes give under the

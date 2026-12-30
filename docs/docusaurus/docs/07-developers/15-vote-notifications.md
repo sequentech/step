@@ -27,9 +27,9 @@ record give.
 
 ## Settings
 
-The settings are the `vote_notification` key of the tenant's `settings`
-(`sequent_backend.tenant.settings`). Its value is a JSON object, or the same
-JSON written as a string:
+The settings are in a column of the tenant's row,
+`sequent_backend.tenant.vote_notification_settings`. Its value is a JSON
+object, or the same JSON written as a string:
 
 ```json
 {
@@ -61,10 +61,16 @@ Unknown fields are refused. There is one configuration per tenant: it
 applies to every election event of the tenant, and so do its
 [keys](#keys).
 
-The settings are in the tenant's `settings` because voters cannot read
-them. They are not in the election event's annotations, because those are
-copied into the ballot styles the election event publishes, which voters
-download, nor in its presentation, which voters can read.
+No role can read or write the column through GraphQL. Only the actions of
+the portal do, for an administrator with the `vote-notification-write`
+permission, and they check what they save. So the settings are not in the
+tenant's `settings`, which its administrators write whole. They are not in
+the election event's annotations either, because those are copied into the
+ballot styles the election event publishes, which voters download, nor in
+its presentation, which voters can read.
+
+Exporting a tenant's configuration leaves these settings out, as it does
+the private keys: configure them in each environment.
 
 An administrator with the `vote-notification-write` permission edits the
 settings in the admin portal, under **Settings** > **Integrations** (see the
@@ -72,9 +78,8 @@ settings in the admin portal, under **Settings** > **Integrations** (see the
 The portal saves them with the `save_vote_notification_settings` action,
 which refuses settings a notification could not be sent with: an unknown
 field, a missing endpoint, a certificate that cannot be read or a new key
-that is not in the tenant's secrets. The action replaces the
-`vote_notification` entry and leaves the tenant's other settings as they
-are. Import the keys first (see [Keys](#keys)).
+that is not in the tenant's secrets. The action replaces the settings whole.
+Import the keys first (see [Keys](#keys)).
 
 ### The endpoint
 
@@ -599,16 +604,16 @@ applied again.
 `ballot_style`, which tells when an election was first published for an area.
 No ballot can be published while it is built. Voters read theirs meanwhile.
 
-Only a vote that is notified of names the new columns when it is stored, so
-a deployment without notifications can update Hasura and Harvest in any
-order. Where notifications are on, either upgrade while voting is closed, or
+`1798635600000_tenant_vote_notification_settings` moves [the
+settings](#settings) out of the tenant's `settings`, where they were under
+`vote_notification`, into their column. Rolling it back puts them back.
 
-1. run the migrations before Harvest is updated: until then the updated
-   Harvest refuses the votes that are notified of;
-2. once every Harvest is updated, run the `UPDATE` statement of
-   `1796400000000_cast_vote_notification_columns` again. It copies the state
-   of the votes that an earlier Harvest stored after the migration, which
-   are not notified of otherwise.
+A deployment without notifications can update Hasura, Harvest and Windmill
+in any order: only a vote that is notified of names the new columns when it
+is stored. Where notifications are on, upgrade while voting is closed and
+none is pending. After the migration an earlier Harvest or Windmill finds no
+settings and takes the notifications to be off, and before it an updated
+Harvest refuses the votes that are notified of.
 
 ## Tests
 

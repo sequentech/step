@@ -94,9 +94,9 @@ new key signs from then on, and the old one stays in the list unused.
 A key shown without a fingerprint could not be read, and signs nothing. Save
 the settings first: this corrects stored settings that could not be read, or
 says what is wrong with them. If the fingerprint is still missing, the private
-key is not in the platform, as when the tenant's configuration was imported
-from another environment. Import it again with the same ID. If the ID is
-refused because it exists, import a new key.
+key is not in the platform, as when its database was restored in another
+environment. Import it again with the same ID. If the ID is refused because it
+exists, import a new key.
 
 ### Status and reconciliation
 
