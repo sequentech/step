@@ -276,6 +276,42 @@ class SyncTest(unittest.TestCase):
         state["pending"]["started_at"] = "2020-01-01T00:00:00+00:00"
         self.put(STATE_KEY, json.dumps(state).encode())
 
+    def test_lost_race_to_a_run_without_the_forced_path_is_not_a_success(self):
+        path = "public/public-assets/a.hbs"
+        self.run_sync(self.image("v10.0.1", {path: b"A1"}))
+        self.put(path, b"edited")
+        v2 = self.image("v10.0.2", {path: b"A2"})
+        write = sync.write_state
+
+        def other_run_first(*args):
+            with mock.patch.object(sync, "write_state", write):
+                self.run_sync(v2)
+            return write(*args)
+
+        with mock.patch.object(sync, "write_state", other_run_first):
+            with self.assertRaisesRegex(sync.SyncError, "retry"):
+                self.run_sync(v2, force=[path])
+        self.assertEqual(self.get(path), b"edited")
+        self.run_sync(v2, force=[path])
+        self.assertEqual(self.get(path), b"A2")
+
+    def test_run_that_stalls_after_taking_the_lease_stops_writing(self):
+        a, b = "public/public-assets/a.hbs", "public/public-assets/b.hbs"
+        self.run_sync(self.image("v10.0.1", {a: b"A1", b: b"B1"}))
+        upload, real_now = sync.upload, sync.now
+
+        def stall_after_upload(*args):
+            upload(*args)
+            clock.return_value = real_now() + datetime.timedelta(seconds=sync.LEASE_SECONDS)
+
+        with mock.patch.object(sync, "now", return_value=real_now()) as clock, \
+                mock.patch.object(sync, "upload", stall_after_upload):
+            with self.assertRaisesRegex(sync.SyncError, "too slow"):
+                self.run_sync(self.image("v10.0.2", {a: b"A2", b: b"B2"}))
+        self.assertEqual(self.get(a), b"A2")
+        self.assertEqual(self.get(b), b"B1")
+        self.assertIn("pending", self.state())
+
     def test_lease_for_another_target_owns_nothing_in_this_one(self):
         path = "public/public-assets/new.hbs"
         v1 = self.image("v10.0.1", {"public/public-assets/a.hbs": b"A1"})
