@@ -480,6 +480,14 @@ class UrlTruststoreProviderFactoryTest {
   }
 
   @Test
+  void strictModeRejectsMissingHarvestEvenWithAGlobalBundle() {
+    Map<String, String> strict =
+        Map.of(HarvestEndpoint.ENV_HARVEST_TLS_POLICY, HarvestTlsPolicy.REQUIRE_TLS.name());
+    assertThrows(IllegalStateException.class, () -> initFactory(certUrl("root-ca.pem"), strict));
+    assertThrows(IllegalStateException.class, () -> initFactory(null, strict));
+  }
+
+  @Test
   void initRejectsPlainHttpHarvestWhenTlsIsRequired() {
     assertThrows(
         IllegalStateException.class,
