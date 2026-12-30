@@ -122,6 +122,7 @@ export const ResendVoteNotificationsDialog: React.FC<ResendVoteNotificationsDial
                                         component="span"
                                         variant="caption"
                                         color="text.secondary"
+                                        sx={{display: "block"}}
                                     >
                                         {t(`integrationsScreen.voteNotifications.resend.${unsent}`)}
                                     </Typography>
