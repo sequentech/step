@@ -5,19 +5,19 @@
 use crate::postgres::area::get_areas;
 use crate::postgres::election::ElectionAreaLink;
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::postgres::keycloak_realm::find_realm_id;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::cast_votes::get_users_with_vote_info_in_elections;
 use crate::services::database::PgConfig;
 use crate::services::signing::context::SigningCaller;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
-use electoral_log::adapters::ballot_box_status::VoterBallotState;
 use electoral_log::adapters::postgres::PostgresStore;
 use futures::TryStreamExt;
 use keycloak::types::GroupRepresentation;
 use keycloak::KeycloakError;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
-use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient, PubKeycloakAdmin};
+use sequent_core::services::keycloak::{KeycloakAdminClient, PubKeycloakAdmin};
 use sequent_core::types::keycloak::*;
 use sequent_core::types::templates::AudienceSelection;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -152,7 +152,9 @@ pub async fn fetch_realm_voter_snapshots_page(
 /// pagination, so reconciliation never needs the whole file's rows resident
 /// in memory to look voters up. A username with no matching row simply
 /// isn't present in the result; the caller treats that as "this file row's
-/// voter doesn't exist in Sequent" (D, forward direction).
+/// voter doesn't exist in Sequent" (D, forward direction). `usernames` are
+/// compared as stored, so they must already be in Keycloak's form
+/// (`normalize_username`).
 #[instrument(skip(keycloak_transaction, areas_by_id, usernames), err)]
 pub async fn fetch_realm_voter_snapshots_by_usernames(
     keycloak_transaction: &Transaction<'_>,
@@ -350,180 +352,6 @@ pub enum VoterMultiplicityColumn {
     None,
     DelegateCount,
     VoteWeight,
-}
-
-/// A voter field the tally census reads when the tally runs. Changing one
-/// can leave a cast ballot out of the tally or change how many times it
-/// counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CensusAttribute {
-    Enabled,
-    AreaId,
-    AuthorizedElectionIds,
-    VoteWeight,
-    DelegateVoteTo,
-}
-
-impl CensusAttribute {
-    const KEYCLOAK_ATTRIBUTES: [CensusAttribute; 4] = [
-        CensusAttribute::AreaId,
-        CensusAttribute::AuthorizedElectionIds,
-        CensusAttribute::VoteWeight,
-        CensusAttribute::DelegateVoteTo,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            CensusAttribute::Enabled => "enabled",
-            CensusAttribute::AreaId => AREA_ID_ATTR_NAME,
-            CensusAttribute::AuthorizedElectionIds => AUTHORIZED_ELECTION_IDS_NAME,
-            CensusAttribute::VoteWeight => VOTE_WEIGHT_ATTR_NAME,
-            CensusAttribute::DelegateVoteTo => DELEGATE_TO_ATTR_NAME,
-        }
-    }
-}
-
-impl std::fmt::Display for CensusAttribute {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
-
-fn census_values(values: Option<&Vec<String>>) -> Vec<&str> {
-    let mut values: Vec<&str> = values.into_iter().flatten().map(String::as_str).collect();
-    values.sort_unstable();
-    values
-}
-
-/// The census attributes an edit of `current` would change. `enabled` and
-/// `attributes` are what the edit writes; an attribute it leaves out keeps
-/// its value, as `KeycloakAdminClient::edit_user` merges attributes.
-pub fn changed_census_attributes(
-    current: &User,
-    enabled: Option<bool>,
-    attributes: &HashMap<String, Vec<String>>,
-) -> Vec<CensusAttribute> {
-    let mut changed = vec![];
-    if enabled.is_some_and(|enabled| Some(enabled) != current.enabled) {
-        changed.push(CensusAttribute::Enabled);
-    }
-    for attribute in CensusAttribute::KEYCLOAK_ATTRIBUTES {
-        let Some(requested) = attributes.get(attribute.name()) else {
-            continue;
-        };
-        let current_values = current
-            .attributes
-            .as_ref()
-            .and_then(|current| current.get(attribute.name()));
-        if census_values(Some(requested)) != census_values(current_values) {
-            changed.push(attribute);
-        }
-    }
-    changed
-}
-
-/// Why an edit changing `changed` must be refused: the voter has a valid or
-/// in-progress ballot.
-pub fn census_change_refusal(
-    state: &VoterBallotState,
-    changed: &[CensusAttribute],
-) -> Option<String> {
-    if changed.is_empty() || !state.has_active_vote() {
-        return None;
-    }
-    let names: Vec<String> = changed.iter().map(ToString::to_string).collect();
-    Some(format!(
-        "Cannot change {} of a voter who has cast a ballot",
-        names.join(", ")
-    ))
-}
-
-/// The delegates whose delegator count an edit of `current` changes. A
-/// delegate's ballot counts once for each voter delegating to them, so
-/// these are the ballots a delegation change reweights.
-pub fn reweighted_delegates(
-    current: &User,
-    attributes: &HashMap<String, Vec<String>>,
-) -> Vec<String> {
-    let Some(requested) = attributes.get(DELEGATE_TO_ATTR_NAME) else {
-        return vec![];
-    };
-    let current_values = current
-        .attributes
-        .as_ref()
-        .and_then(|current| current.get(DELEGATE_TO_ATTR_NAME));
-    let mut balance: HashMap<&str, i64> = HashMap::new();
-    for username in current_values.into_iter().flatten() {
-        *balance.entry(username.as_str()).or_default() -= 1;
-    }
-    for username in requested {
-        *balance.entry(username.as_str()).or_default() += 1;
-    }
-    let mut delegates: Vec<String> = balance
-        .into_iter()
-        .filter(|(username, count)| *count != 0 && !username.is_empty())
-        .map(|(username, _)| username.to_string())
-        .collect();
-    delegates.sort_unstable();
-    delegates
-}
-
-/// Why an edit of the election event voter `current` must be refused, if it
-/// must: it changes a census attribute that counts a valid or in-progress
-/// ballot. That is the voter's own ballot or, for a delegation change, the
-/// ballot of each delegate the change adds the voter to or removes them
-/// from.
-#[instrument(
-    skip(hasura_transaction, keycloak_transaction, current, attributes),
-    err
-)]
-pub async fn census_edit_refusal(
-    hasura_transaction: &Transaction<'_>,
-    keycloak_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    election_event_id: &str,
-    current: &User,
-    enabled: Option<bool>,
-    attributes: &HashMap<String, Vec<String>>,
-) -> Result<Option<String>> {
-    let changed = changed_census_attributes(current, enabled, attributes);
-    if changed.is_empty() {
-        return Ok(None);
-    }
-    let user_id = current
-        .id
-        .as_deref()
-        .ok_or_else(|| anyhow!("The voter has no id"))?;
-    let state = crate::services::ballot_box::get_voter_ballot_state(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        user_id,
-    )
-    .await?;
-    if let Some(reason) = census_change_refusal(&state, &changed) {
-        return Ok(Some(reason));
-    }
-
-    let realm = get_event_realm(tenant_id, election_event_id);
-    for delegate in reweighted_delegates(current, attributes) {
-        for delegate_id in get_users_by_username(keycloak_transaction, &realm, &delegate).await? {
-            let state = crate::services::ballot_box::get_voter_ballot_state(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &delegate_id,
-            )
-            .await?;
-            if state.has_active_vote() {
-                return Ok(Some(format!(
-                    "Cannot change {} while the delegate {delegate} has cast a ballot",
-                    CensusAttribute::DelegateVoteTo
-                )));
-            }
-        }
-    }
-    Ok(None)
 }
 
 fn census_group_membership(alias: &str, group: Option<&str>) -> String {
@@ -1408,27 +1236,27 @@ fn service_account_exclusion(alias: &str) -> String {
     format!("{alias}.service_account_client_link IS NULL")
 }
 
-/// Base parameters shared by every voter-scoped query: realm and optional id allowlist.
-/// This is the single source of truth for where `filter.realm`/`filter.user_ids` land in the
+/// Base parameters shared by every voter-scoped query: resolved realm ID and optional ID allowlist.
+/// This is the single source of truth for where `resolved realm ID`/`filter.user_ids` land in the
 /// `params` slice, so `voter_scope_clause` and the query's own filter clauses can reference
 /// their positions without hardcoding or re-deriving them independently.
 struct VoterScopeParams<'a> {
     params: Vec<&'a (dyn ToSql + Sync)>,
-    realm_param: i32,
+    realm_id_param: i32,
     user_ids_param: i32,
     next_param_number: i32,
 }
 
-/// Takes `realm`/`user_ids` by reference (rather than `&ListUsersFilter`) so callers keep
+/// Takes `realm_id`/`user_ids` by reference (rather than `&ListUsersFilter`) so callers keep
 /// borrowing only those two fields — a whole-struct borrow here would conflict with the
 /// later partial moves out of other `filter` fields (e.g. `filter.sort`).
 fn voter_scope_params<'a>(
-    realm: &'a String,
+    realm_id: &'a String,
     user_ids: &'a Option<Vec<String>>,
 ) -> VoterScopeParams<'a> {
     VoterScopeParams {
-        params: vec![realm, user_ids],
-        realm_param: 1,
+        params: vec![realm_id, user_ids],
+        realm_id_param: 1,
         user_ids_param: 2,
         next_param_number: 3,
     }
@@ -1437,12 +1265,12 @@ fn voter_scope_params<'a>(
 /// WHERE-clause head shared by the voter count and voter listing queries: scope to the realm,
 /// drop service accounts, then apply the caller's filters. `filters_clause` is the caller's
 /// already-composed column filters, which carries its own trailing boolean operator when set.
-/// `realm_param`/`user_ids_param` must be the positions returned by `voter_scope_params` for
+/// `realm_id_param`/`user_ids_param` must be the positions returned by `voter_scope_params` for
 /// the same `params` vec, so the placeholders here always match where the values were pushed.
-fn voter_scope_clause(filters_clause: &str, realm_param: i32, user_ids_param: i32) -> String {
+fn voter_scope_clause(filters_clause: &str, realm_id_param: i32, user_ids_param: i32) -> String {
     let no_service_accounts = service_account_exclusion("u");
     format!(
-        r#"ra.name = ${realm_param} AND
+        r#"u.realm_id = ${realm_id_param} AND
             {no_service_accounts} AND
             {filters_clause}
             (u.id = ANY(${user_ids_param}) OR ${user_ids_param} IS NULL)"#
@@ -1532,13 +1360,15 @@ pub async fn count_keycloak_users(
     keycloak_transaction: &Transaction<'_>,
     filter: ListUsersFilter,
 ) -> Result<i32> {
-    // Start by setting up the base parameters: realm and user_ids.
+    let Some(realm_id) = find_realm_id(keycloak_transaction, &filter.realm).await? else {
+        return Ok(0);
+    };
     let VoterScopeParams {
         mut params,
-        realm_param,
+        realm_id_param,
         user_ids_param,
         mut next_param_number,
-    } = voter_scope_params(&filter.realm, &filter.user_ids);
+    } = voter_scope_params(&realm_id, &filter.user_ids);
 
     // Build filter clauses for basic fields.
     let mut filters_clause = String::new();
@@ -1637,12 +1467,11 @@ pub async fn count_keycloak_users(
     };
 
     // Build the count query using only the necessary filtering clauses.
-    let scope_clause = voter_scope_clause(&filters_clause, realm_param, user_ids_param);
+    let scope_clause = voter_scope_clause(&filters_clause, realm_id_param, user_ids_param);
     let count_query = format!(
         r#"
         SELECT COUNT(*) AS total_count
         FROM user_entity AS u
-        INNER JOIN realm AS ra ON ra.id = u.realm_id
         {area_ids_join_clause}
         WHERE
             {scope_clause}
@@ -1689,12 +1518,15 @@ async fn list_users_page(
         std::cmp::min(low_sql_limit, filter.limit.unwrap_or(default_sql_limit)).into();
     let query_offset: i64 = filter.offset.unwrap_or(0).into();
 
+    let Some(realm_id) = find_realm_id(keycloak_transaction, &filter.realm).await? else {
+        return Ok((Vec::new(), 0));
+    };
     let VoterScopeParams {
         mut params,
-        realm_param,
+        realm_id_param,
         user_ids_param,
         mut next_param_number,
-    } = voter_scope_params(&filter.realm, &filter.user_ids);
+    } = voter_scope_params(&realm_id, &filter.user_ids);
 
     let mut filters_clause = "".to_string();
     let mut filter_params: Vec<String> = vec![];
@@ -1826,7 +1658,7 @@ async fn list_users_page(
     }
 
     debug!("parameters count: {}", next_param_number - 1);
-    let scope_clause = voter_scope_clause(&filters_clause, realm_param, user_ids_param);
+    let scope_clause = voter_scope_clause(&filters_clause, realm_id_param, user_ids_param);
     let statement_str = format!(
         r#"
         WITH limited_users AS MATERIALIZED (
@@ -1842,8 +1674,6 @@ async fn list_users_page(
                 u.created_timestamp
             FROM
                 user_entity AS u
-            INNER JOIN
-                realm AS ra ON ra.id = u.realm_id
             {area_ids_join_clause}
             WHERE
                 {scope_clause}
@@ -1903,8 +1733,6 @@ async fn list_users_page(
         COUNT(*) as total_count
     FROM
         user_entity AS u
-    INNER JOIN
-        realm AS ra ON ra.id = u.realm_id
     {area_ids_join_clause}
     WHERE
         {scope_clause}
@@ -2498,12 +2326,14 @@ pub async fn check_is_user_verified(
 
 /// Returns a vector with user ids.
 /// It is up to the caller to handle when there are mutiple users with the same username or the vector is empty - not found.
+/// `username` is matched in the form Keycloak stores it (`normalize_username`).
 #[instrument(err, skip(keycloak_transaction))]
 pub async fn get_users_by_username(
     keycloak_transaction: &Transaction<'_>,
     realm: &str,
     username: &str,
 ) -> Result<Vec<String>> {
+    let username = normalize_username(username);
     let params: Vec<&(dyn ToSql + Sync)> = vec![&realm, &username];
 
     let statement = keycloak_transaction
@@ -2951,163 +2781,90 @@ mod tests {
         let filters_clause = format!(r#"("email" = $3){}"#, SqlBooleanOperator::And);
         let clause = voter_scope_clause(&filters_clause, 1, 2);
 
-        assert!(clause.contains("ra.name = $1"));
+        assert!(clause.contains("u.realm_id = $1"));
         assert!(clause.contains(r#"("email" = $3) AND"#));
         assert!(clause.contains("(u.id = ANY($2) OR $2 IS NULL)"));
     }
-    fn voter(enabled: bool, attributes: &[(&str, &[&str])]) -> User {
-        User {
-            enabled: Some(enabled),
-            attributes: Some(
-                attributes
-                    .iter()
-                    .map(|(name, values)| {
-                        (
-                            name.to_string(),
-                            values.iter().map(|value| value.to_string()).collect(),
-                        )
-                    })
-                    .collect(),
-            ),
-            ..User::default()
-        }
-    }
 
-    fn requested(attributes: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
-        voter(true, attributes).attributes.unwrap_or_default()
-    }
+    #[tokio::test]
+    #[ignore = "requires a development Keycloak database configured through KEYCLOAK_DB__*"]
+    async fn voter_listing_and_count_keep_realm_isolation_and_missing_realm_behavior() -> Result<()>
+    {
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(
+                r#"
+                CREATE TEMP TABLE realm (LIKE public.realm INCLUDING ALL) ON COMMIT DROP;
+                CREATE TEMP TABLE user_entity (LIKE public.user_entity INCLUDING ALL) ON COMMIT DROP;
+                CREATE TEMP TABLE user_attribute (LIKE public.user_attribute INCLUDING ALL) ON COMMIT DROP;
+                INSERT INTO realm (id, name) VALUES ('realm-a', 'event-a'), ('realm-b', 'event-b');
+                INSERT INTO user_entity (id, realm_id, username, enabled, email_verified, service_account_client_link)
+                VALUES ('voter-a', 'realm-a', 'alice', true, false, NULL),
+                       ('voter-b', 'realm-a', 'bob', false, false, NULL),
+                       ('service', 'realm-a', 'service-account', true, false, 'client'),
+                       ('other-realm', 'realm-b', 'alice', true, false, NULL);
+                INSERT INTO user_attribute (id, user_id, name, value)
+                VALUES ('attr-a', 'voter-a', 'test-field', 'example');
+                "#,
+            )
+            .await?;
 
-    #[test]
-    fn census_changes_detect_every_tally_attribute() {
-        let current = voter(
-            true,
-            &[
-                (AREA_ID_ATTR_NAME, &["area-a"]),
-                (AUTHORIZED_ELECTION_IDS_NAME, &["mayor", "council"]),
-                (VOTE_WEIGHT_ATTR_NAME, &["1"]),
-                (DELEGATE_TO_ATTR_NAME, &["alice"]),
-            ],
+        // No event filter: the Hasura transaction is unused, so both arguments
+        // can safely share this transaction and its temporary Keycloak tables.
+        let mut filter = ListUsersFilter::new("10000000-0000-4000-8000-000000000001", "event-a");
+        filter.limit = Some(1);
+        let (users, count) = list_users(&transaction, &transaction, filter.clone()).await?;
+        assert_eq!(count, 2);
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].id.as_deref(), Some("voter-a"));
+        assert_eq!(
+            users[0].attributes.as_ref().unwrap()["test-field"],
+            vec!["example"]
         );
-        let edit = requested(&[
-            (AREA_ID_ATTR_NAME, &["area-b"]),
-            (AUTHORIZED_ELECTION_IDS_NAME, &["mayor"]),
-            (VOTE_WEIGHT_ATTR_NAME, &["5"]),
-            (DELEGATE_TO_ATTR_NAME, &["bob"]),
+        assert_eq!(
+            count_keycloak_users(&transaction, &transaction, filter.clone()).await?,
+            count
+        );
+
+        filter.offset = Some(1);
+        let (users, count) = list_users(&transaction, &transaction, filter.clone()).await?;
+        assert_eq!(count, 2);
+        assert_eq!(users[0].id.as_deref(), Some("voter-b"));
+
+        filter.offset = None;
+        filter.enabled = Some(true);
+        filter.user_ids = Some(vec![
+            "voter-a".into(),
+            "other-realm".into(),
+            "service".into(),
         ]);
-
+        let (users, count) = list_users(&transaction, &transaction, filter.clone()).await?;
+        assert_eq!(count, 1);
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].id.as_deref(), Some("voter-a"));
         assert_eq!(
-            changed_census_attributes(&current, Some(false), &edit),
-            vec![
-                CensusAttribute::Enabled,
-                CensusAttribute::AreaId,
-                CensusAttribute::AuthorizedElectionIds,
-                CensusAttribute::VoteWeight,
-                CensusAttribute::DelegateVoteTo,
-            ]
+            count_keycloak_users(&transaction, &transaction, filter.clone()).await?,
+            count
         );
-    }
 
-    #[test]
-    fn census_changes_detect_added_and_removed_attributes() {
-        let current = voter(true, &[(AUTHORIZED_ELECTION_IDS_NAME, &["mayor"])]);
-        let edit = requested(&[
-            (AUTHORIZED_ELECTION_IDS_NAME, &[]),
-            (VOTE_WEIGHT_ATTR_NAME, &["3"]),
-        ]);
-
+        filter.realm = "missing-realm".into();
+        let (users, count) = list_users(&transaction, &transaction, filter.clone()).await?;
+        assert!(users.is_empty());
+        assert_eq!(count, 0);
         assert_eq!(
-            changed_census_attributes(&current, None, &edit),
-            vec![
-                CensusAttribute::AuthorizedElectionIds,
-                CensusAttribute::VoteWeight,
-            ]
+            count_keycloak_users(&transaction, &transaction, filter).await?,
+            0
         );
-    }
-
-    #[test]
-    fn echoed_or_unrelated_values_change_no_census_attribute() {
-        let current = voter(
-            true,
-            &[
-                (AREA_ID_ATTR_NAME, &["area-a"]),
-                (AUTHORIZED_ELECTION_IDS_NAME, &["mayor", "council"]),
-                ("first-language", &["en"]),
-            ],
-        );
-        let edit = requested(&[
-            (AREA_ID_ATTR_NAME, &["area-a"]),
-            (AUTHORIZED_ELECTION_IDS_NAME, &["council", "mayor"]),
-            (VOTE_WEIGHT_ATTR_NAME, &[]),
-            ("first-language", &["fr"]),
-        ]);
-
-        assert!(changed_census_attributes(&current, Some(true), &edit).is_empty());
-        assert!(changed_census_attributes(&current, None, &HashMap::new()).is_empty());
-    }
-
-    #[test]
-    fn reweighted_delegates_are_the_delegates_gained_or_lost() {
-        let current = voter(true, &[(DELEGATE_TO_ATTR_NAME, &["alice"])]);
-
-        assert_eq!(
-            reweighted_delegates(&current, &requested(&[(DELEGATE_TO_ATTR_NAME, &["bob"])])),
-            vec!["alice".to_string(), "bob".to_string()]
-        );
-        assert_eq!(
-            reweighted_delegates(&current, &requested(&[(DELEGATE_TO_ATTR_NAME, &[])])),
-            vec!["alice".to_string()]
-        );
-        assert_eq!(
-            reweighted_delegates(
-                &voter(true, &[]),
-                &requested(&[(DELEGATE_TO_ATTR_NAME, &["bob"])])
-            ),
-            vec!["bob".to_string()]
-        );
-    }
-
-    #[test]
-    fn an_unchanged_delegation_reweights_no_delegate() {
-        let current = voter(true, &[(DELEGATE_TO_ATTR_NAME, &["alice"])]);
-
-        assert!(
-            reweighted_delegates(&current, &requested(&[(DELEGATE_TO_ATTR_NAME, &["alice"])]))
-                .is_empty()
-        );
-        assert!(
-            reweighted_delegates(&current, &requested(&[(AREA_ID_ATTR_NAME, &["area-b"])]))
-                .is_empty()
-        );
-    }
-
-    fn cast_vote_state(has_pending: bool, has_valid: bool) -> VoterBallotState {
-        VoterBallotState {
-            has_pending,
-            has_valid,
-        }
-    }
-
-    #[test]
-    fn census_change_is_refused_for_a_voter_with_an_active_ballot() {
-        let changed = [CensusAttribute::AreaId, CensusAttribute::VoteWeight];
-        for state in [cast_vote_state(true, false), cast_vote_state(false, true)] {
-            assert_eq!(
-                census_change_refusal(&state, &changed).as_deref(),
-                Some("Cannot change area-id, vote-weight of a voter who has cast a ballot")
-            );
-        }
-    }
-
-    #[test]
-    fn census_change_is_allowed_without_an_active_ballot_or_without_changes() {
-        assert_eq!(
-            census_change_refusal(&cast_vote_state(false, false), &[CensusAttribute::Enabled]),
-            None
-        );
-        assert_eq!(
-            census_change_refusal(&cast_vote_state(false, true), &[]),
-            None
-        );
+        assert!(crate::postgres::keycloak_realm::get_realm_id(
+            &transaction,
+            "missing-realm".into()
+        )
+        .await
+        .is_err());
+        transaction.rollback().await?;
+        Ok(())
     }
 
     #[tokio::test]

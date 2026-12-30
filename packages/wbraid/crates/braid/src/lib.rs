@@ -107,3 +107,8 @@ pub mod verification;
 pub mod native;
 #[cfg(feature = "wasm-core")]
 pub mod wasm;
+
+// The unit tests marked `wasm_bindgen_test` (peer-message regressions, run by
+// test-wasm.sh) run in a headless browser, like the integration tests.
+#[cfg(all(test, target_arch = "wasm32"))]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);

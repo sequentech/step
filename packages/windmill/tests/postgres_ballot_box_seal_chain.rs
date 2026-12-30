@@ -370,7 +370,12 @@ fn a_closed_box_is_sealed_published_verified_and_counted_from_its_seal() {
                 .1
                 .clone()
         };
-        let mut ballot_contents = counted.merge_result.ballot_contents.clone();
+        let mut ballot_contents: Vec<(String, u64)> = counted
+            .merge_result
+            .ballot_contents
+            .iter()
+            .map(|(content, multiplicity, _)| (content.clone(), *multiplicity))
+            .collect();
         ballot_contents.sort();
         let mut expected = vec![(content("a2"), 1), (content("b1"), 1)];
         expected.sort();

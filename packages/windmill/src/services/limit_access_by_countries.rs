@@ -71,7 +71,7 @@ fn enrollment_rule_expression(tenant_id: &str, countries_expression: &str) -> St
     )
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub(crate) fn get_voting_portal_urls_prefix() -> Result<(String, String)> {
     //TODO: change default values?
     let voting_portal_url = std::env::var("VOTING_PORTAL_URL")
@@ -81,7 +81,7 @@ pub(crate) fn get_voting_portal_urls_prefix() -> Result<(String, String)> {
     Ok((voting_portal_url, voting_portal_keycloak_url))
 }
 
-#[instrument]
+#[instrument(skip_all)]
 fn create_limit_ip_by_countries_rule_format(
     tenant_id: String,
     countries: &[CountryCode],
@@ -204,7 +204,7 @@ async fn create_limit_ip_by_countries_ruleset(
     Ok(rule)
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn handle_limit_ip_access_by_countries(
     tenant_id: String,
     voting_countries: Vec<CountryCode>,

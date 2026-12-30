@@ -292,6 +292,11 @@ def measure(
     """Measure one configured package; return 1 for a failed strict target."""
     config = tomllib.loads(CONFIG.read_text())
     profile = config["profiles"][profile_name]
+    # A profile may build fewer crates at once: the Windmill library and its
+    # unit tests, compiled side by side, need more memory than a runner has.
+    build_jobs = profile.get("build_jobs", 2)
+    if type(build_jobs) is not int or build_jobs < 1:
+        raise ValueError(f"{profile_name}: build_jobs must be a positive integer")
     package = WORKSPACE / profile["package"]
     parent = (output_root or ROOT / "coverage") / profile_name
     parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +312,7 @@ def measure(
     # measurements finish. Use the same bounded build profile for both revisions.
     environment.update(
         CARGO_TERM_COLOR="never",
-        CARGO_BUILD_JOBS="2",
+        CARGO_BUILD_JOBS=str(build_jobs),
         CARGO_INCREMENTAL="0",
         CARGO_PROFILE_DEV_DEBUG="0",
         CARGO_PROFILE_TEST_DEBUG="0",

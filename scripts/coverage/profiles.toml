@@ -224,6 +224,9 @@ DOC_RENDERER_BACKEND = "inplace"
 
 [profiles.wrap-map-err]
 package = "wrap-map-err"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 consumer_packages = ["windmill"]
 features = []
 limitations = [
@@ -320,6 +323,9 @@ ELECTORAL_LOG_PG_SSLMODE = "disable"
 
 [profiles.windmill]
 package = "windmill"
+# Build one crate at a time: the instrumented Windmill library and its unit
+# tests, compiled side by side, used more than the hosted runner's 16 GB.
+build_jobs = 1
 features = ["operational-signing-candidate"]
 test_arguments = [
     "--include-ignored",
@@ -337,6 +343,10 @@ test_arguments = [
     # Requires a fresh loopback Keycloak realm. Offline signed admission and
     # identity mutation contracts remain in the default measured tests.
     "--skip", "admitted_browser_workbook_authenticates_without_resetting_existing_user",
+    # Copies Keycloak's realm and user tables, which the synthetic Hasura database
+    # does not hold. The voter list and count queries stay measured through their
+    # default tests.
+    "--skip", "voter_listing_and_count_keep_realm_isolation_and_missing_realm_behavior",
 ]
 limitations = [
     "Native default FIPS profile with local synthetic PostgreSQL 16 on port 3322, which also hosts the electoral log, matching the Rust CI service fixtures.",
@@ -345,6 +355,7 @@ limitations = [
     "Builds the default-off operational-signing-candidate feature, so its Initialize scope and CA assessment services are measured against the ledger contract with software keys enrolled as the database superuser; no device is involved.",
     "The browser-package producer/receiver contract needs the paired Architect fixture and independent receiver policy; run its dedicated ignored test separately.",
     "The end-to-end workbook login test needs a fresh isolated Keycloak fixture. Run this existing ignored test separately; package coverage retains signed admission, auth rechecks and create-only contracts.",
+    "The voter list realm-isolation test copies Keycloak's own tables, which the synthetic database lacks; run this ignored test separately against a development Keycloak database.",
     "Existing inline tests contribute to LLVM source counters; this aggregate is not production-only coverage.",
 ]
 issue = "https://github.com/sequentech/meta/issues/13302"

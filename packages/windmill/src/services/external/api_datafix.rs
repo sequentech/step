@@ -7,9 +7,7 @@ use super::utils::*;
 use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::database::get_hasura_pool;
 use crate::services::pg_lock::PgLock;
-use crate::services::users::{
-    changed_census_attributes, list_users, FilterOption, ListUsersFilter,
-};
+use crate::services::users::{list_users, FilterOption, ListUsersFilter};
 use anyhow::Result;
 use chrono::Duration;
 use deadpool_postgres::{Client as DbClient, Transaction};
@@ -22,7 +20,7 @@ use sequent_core::services::date::ISO8601;
 use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::keycloak::{
-    User, AREA_ID_ATTR_NAME, ATTR_RESET_VALUE, DATE_OF_BIRTH, DISABLE_COMMENT,
+    normalize_username, User, AREA_ID_ATTR_NAME, ATTR_RESET_VALUE, DATE_OF_BIRTH, DISABLE_COMMENT,
     DISABLE_REASON_DELETE_CALL, DISABLE_REASON_MARKVOTED_CALL, TENANT_ID_ATTR_NAME, VOTED_CHANNEL,
     VOTED_CHANNEL_INTERNET_VALUE,
 };
@@ -179,27 +177,9 @@ pub async fn update_datafix_voter(
         })?;
         hash_map.insert(DATE_OF_BIRTH.to_string(), vec![birthdate]);
     }
+    let attributes = Some(hash_map);
 
     let user_id = get_user_id(keycloak_transaction, realm, &username).await?;
-    let previous_user = client.get_user(realm, &user_id).await.map_err(|e| {
-        error!("Error loading user before updating it: {e:?}");
-        DatafixResponse::error(DatafixErrorCode::InternalError)
-    })?;
-    if !changed_census_attributes(&previous_user, voter_info.enabled, &hash_map).is_empty() {
-        let state =
-            get_voter_ballot_state(hasura_transaction, tenant_id, election_event_id, &user_id)
-                .await
-                .map_err(|err| {
-                    error!(
-                "Error checking for an active online vote before updating a Datafix voter: {err}"
-            );
-                    DatafixResponse::error(DatafixErrorCode::InternalError)
-                })?;
-        if let Some(error_code) = active_vote_error(&state) {
-            return Err(DatafixResponse::error(error_code));
-        }
-    }
-    let attributes = Some(hash_map);
     let _user = client
         .edit_user(
             realm,
@@ -358,7 +338,7 @@ pub async fn replace_voter_pin(
         tenant_id: tenant_id.to_string(),
         election_event_id: Some(election_event_id.to_string()),
         realm: realm.to_string(),
-        username: Some(FilterOption::IsEqual(username.to_string())),
+        username: Some(FilterOption::IsEqual(normalize_username(username))),
         ..ListUsersFilter::default()
     };
 
@@ -670,7 +650,7 @@ pub async fn audit_inbound_operation_standalone(
 /// Whether an inbound `MarkVoted` channel is a real external channel — rejects a
 /// blank value, the reset sentinel, and the Internet channel (owned by the
 /// online voting path, not by an inbound mark).
-#[instrument]
+#[instrument(skip_all)]
 pub fn valid_inbound_voting_channel(channel: &str) -> bool {
     let channel = channel.trim();
     !channel.is_empty()

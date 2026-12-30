@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
+use crate::services::audit_log::{AdminChange, AuditActor};
 use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
-use crate::services::database::{get_hasura_pool, get_keycloak_pool};
+use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log::{
-    post_voter_password_change, ElectoralLogAdminContext, VoterPasswordChangeSource,
+    post_voter_password_change, ElectoralLog, ElectoralLogAdminContext, ScopeAdmission,
+    VoterPasswordChangeSource,
 };
+use crate::services::electoral_log_deferral::scope_key;
 use crate::services::external;
 use crate::services::external::datafix_types::{
     SoapRequest, SoapRequestResponse, SoapRequestResult,
@@ -19,17 +22,17 @@ use crate::services::external::utils::{
 };
 use crate::services::external::voterview_requests::SoapSendError;
 use crate::services::pg_lock::PgLock;
+use crate::services::task_audit;
 use crate::services::tasks_execution::{update_complete, update_fail};
-use crate::services::users::census_edit_refusal;
+use crate::services::voter_secret_attributes::redact_user;
 use crate::types::error::{Error, Result};
 use anyhow::Context;
 use celery::error::TaskError;
 use chrono::Duration;
 use deadpool_postgres::Client as DbClient;
-use electoral_log::adapters::ballot_box::BallotStatus;
 use electoral_log::adapters::ballot_box_seal::is_sealed_refusal;
-use electoral_log::adapters::ballot_box_status::VoterBallotState;
-use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::adapters::ballot_box_status::{reject_voter_ballots_in, VoterBallotState};
+use electoral_log::adapters::postgres::{append_in, PostgresStore};
 use electoral_log::messages::newtypes::ExtApiRequestDirection;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient};
@@ -39,7 +42,8 @@ use sequent_core::types::keycloak::{
     User, ATTR_RESET_VALUE, VOTED_CHANNEL, VOTED_CHANNEL_INTERNET_VALUE,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use tokio_postgres::IsolationLevel;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 
@@ -59,8 +63,17 @@ pub struct EditUserTaskBody {
     pub username: Option<String>,
     pub password: Option<String>,
     pub temporary: Option<bool>,
+    /// The admin who requested the edit. Tasks queued by older versions name
+    /// it only for a password change, as `password_change_initiator`.
+    #[serde(default, alias = "password_change_initiator")]
+    pub initiator: Option<ElectoralLogAdminContext>,
+    /// The admin who requested the edit, for its audit entry. A task queued
+    /// before this field existed records the entry without an actor.
     #[serde(default)]
-    pub password_change_initiator: Option<ElectoralLogAdminContext>,
+    pub audit_actor: Option<AuditActor>,
+    /// The voter's secret attributes, redacted in the edit's audit entry.
+    #[serde(default)]
+    pub redacted_attribute_names: Vec<String>,
 }
 
 /// Response of the `/edit-user` route. For Datafix election events the edit is
@@ -110,14 +123,14 @@ pub async fn edit_user(body: EditUserTaskBody, task_execution: TasksExecution) -
 
 /// A save that flips an enabled voter to disabled, which triggers the
 /// discard → `SetNotVoted` release path.
-#[instrument]
+#[instrument(skip_all)]
 fn is_disable_transition(current: Option<bool>, requested: Option<bool>) -> bool {
     current == Some(true) && requested == Some(false)
 }
 
 /// A save that flips a disabled voter back to enabled; only allowed once the
 /// voter's Datafix voting state is resolved.
-#[instrument]
+#[instrument(skip_all)]
 fn is_reenable_transition(current: Option<bool>, requested: Option<bool>) -> bool {
     current == Some(false) && requested == Some(true)
 }
@@ -181,6 +194,23 @@ fn plan_voter_release(
     })
 }
 
+/// The admin a release's ballot discard is attributed to in the electoral log.
+/// Checked before Keycloak is edited, so a task that names no admin changes
+/// nothing.
+#[instrument(skip_all, err)]
+fn release_initiator<'a>(
+    body: &'a EditUserTaskBody,
+    plan: &VoterReleasePlan,
+) -> std::result::Result<Option<&'a ElectoralLogAdminContext>, String> {
+    if !plan.release_attempt {
+        return Ok(None);
+    }
+    body.initiator
+        .as_ref()
+        .map(Some)
+        .ok_or_else(|| "Missing initiating admin for the ballot-discard audit".to_string())
+}
+
 /// Rejects edits to the fields an admin may not change on a Datafix voter: the
 /// username (the VoterView identifier) and the voted channel.
 #[instrument(skip_all, err)]
@@ -225,55 +255,46 @@ async fn voter_cast_vote_state(
     get_voter_ballot_state(&transaction, tenant_id, election_event_id, voter_id).await
 }
 
-/// Refuses an edit that changes a census attribute counting a valid or
-/// in-progress ballot. A disable is not checked here: it releases the voter,
-/// discarding those ballots.
+/// Queues the audit entry of the edit, from the voter before and after it.
 #[instrument(skip_all, err)]
-async fn ensure_census_edit_keeps_ballots(
+async fn record_voter_edit(
     body: &EditUserTaskBody,
-    current_user: &User,
-) -> std::result::Result<(), String> {
-    let mut hasura_db_client: DbClient = get_hasura_pool()
-        .await
-        .get()
-        .await
-        .map_err(|err| format!("Error acquiring hasura db client from pool: {err}"))?;
-    let hasura_transaction = hasura_db_client
-        .transaction()
-        .await
-        .map_err(|err| format!("Error acquiring hasura transaction: {err}"))?;
-    let mut keycloak_db_client: DbClient = get_keycloak_pool()
-        .await
-        .get()
-        .await
-        .map_err(|err| format!("Error acquiring keycloak db client from pool: {err}"))?;
-    let keycloak_transaction = keycloak_db_client
-        .transaction()
-        .await
-        .map_err(|err| format!("Error acquiring keycloak transaction: {err}"))?;
-    let refusal = census_edit_refusal(
-        &hasura_transaction,
-        &keycloak_transaction,
-        &body.tenant_id,
-        &body.election_event_id,
-        current_user,
-        None,
-        &body.attributes,
-    )
-    .await
-    .map_err(|err| format!("Error checking the ballots the edit affects: {err:?}"))?;
-    match refusal {
-        Some(reason) => Err(reason),
+    before: &User,
+    after: &User,
+) -> anyhow::Result<()> {
+    match voter_edit_entry(body, before, after)? {
+        Some(change) => task_audit::record(change).await,
         None => Ok(()),
     }
 }
 
-/// Applies the requested Keycloak fields.
+/// The audit entry of the edit, with the voter's secret attributes redacted
+/// on both sides. `None` when the edit changed nothing.
+fn voter_edit_entry(
+    body: &EditUserTaskBody,
+    before: &User,
+    after: &User,
+) -> anyhow::Result<Option<AdminChange>> {
+    let secret_names: HashSet<String> = body.redacted_attribute_names.iter().cloned().collect();
+    let (mut before, mut after) = (before.clone(), after.clone());
+    redact_user(&mut before, &secret_names);
+    redact_user(&mut after, &secret_names);
+    let change = task_audit::voter_edited(
+        body.audit_actor.clone(),
+        &body.tenant_id,
+        &body.election_event_id,
+        &before,
+        &after,
+    )?;
+    Ok((!change.changes.is_empty()).then_some(change))
+}
+
+/// Applies the requested Keycloak fields and returns the edited voter.
 #[instrument(skip(ctx, client), err)]
 async fn edit_keycloak_voter(
     ctx: &DatafixEditCtx<'_>,
     client: KeycloakAdminClient,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<User, String> {
     let body = ctx.body;
     client
         .edit_user(
@@ -289,60 +310,95 @@ async fn edit_keycloak_voter(
             body.temporary,
         )
         .await
-        .map(|_| ())
         .map_err(|err| format!("Error editing Datafix voter in Keycloak: {err:?}"))
 }
 
-/// Rejects the voter's pending and valid ballots in the event's ballot box.
-/// Keycloak and the ballot box are updated sequentially; failures are traced by
-/// the caller and left for the existing reconciliation process. Returns `false`
-/// when a ballot of the voter is in a sealed ballot box (VOTE-FREEZE): the
-/// ballots in sealed ballot boxes stay as they were sealed, and only the
-/// others are rejected (one `warn!` names the sealed boxes).
-#[instrument(err)]
+/// A release's ballot discard: the voter, the admin who disabled the voter and
+/// the log that signs the discard's entry for that admin.
+struct BallotDiscard<'a> {
+    election_event_id: &'a str,
+    voter_id: &'a str,
+    voter_username: Option<&'a str>,
+    admin: &'a ElectoralLogAdminContext,
+    signer: &'a ElectoralLog,
+}
+
+/// Rejects the voter's pending and valid ballots in the event's ballot box and
+/// records them, with the admin who disabled the voter, in the event's electoral
+/// log, in one transaction of the event's database (see
+/// [`reject_voter_ballots_outside_sealed_boxes`]). Keycloak and the ballot box
+/// are updated sequentially; failures are traced by the caller and left for the
+/// existing reconciliation process. The discard is admitted for its log's order
+/// before anything is rejected or signed ([`ScopeAdmission`]): refused, the
+/// ballots stay as they were and the next save of the disabled voter discards
+/// them. A voter without pending or valid ballots needs no entry, so no
+/// admission. Returns `false` when a ballot of the voter is in a sealed ballot
+/// box (VOTE-FREEZE): the ballots in sealed ballot boxes stay as they were
+/// sealed, and only the others are rejected (one `warn!` names the sealed boxes).
+#[instrument(skip(admin), err)]
 async fn discard_voter_ballots(
     tenant_id: &str,
     election_event_id: &str,
     voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
 ) -> anyhow::Result<bool> {
-    let store = {
+    let (ballot_box, signer) = {
         let mut client: DbClient = get_hasura_pool().await.get().await?;
-        let transaction = client.build_transaction().read_only(true).start().await?;
-        get_event_ballot_box(&transaction, tenant_id, election_event_id)
+        let transaction = client.transaction().await?;
+        if !get_voter_ballot_state(&transaction, tenant_id, election_event_id, voter_id)
             .await?
-            .store
+            .has_active_vote()
+        {
+            return Ok(true);
+        }
+        let ballot_box = get_event_ballot_box(&transaction, tenant_id, election_event_id).await?;
+        let signer = ElectoralLog::for_admin_user(
+            &transaction,
+            &ballot_box.board,
+            tenant_id,
+            election_event_id,
+            &admin.user_id,
+            admin.username.clone(),
+            admin.authorized_election_ids.clone(),
+            admin.area_id.clone(),
+        )
+        .await
+        .context("Failed to initialize the admin-signed ballot-discard electoral log")?;
+        // Keeps a signing key the admin got now.
+        transaction.commit().await?;
+        (ballot_box, signer)
     };
-    reject_voter_ballots_outside_sealed_boxes(&store, election_event_id, voter_id).await
+    let discard = BallotDiscard {
+        election_event_id,
+        voter_id,
+        voter_username,
+        admin,
+        signer: &signer,
+    };
+    let admission = ScopeAdmission::admit(&scope_key(tenant_id, election_event_id)).await?;
+    let discarded =
+        reject_voter_ballots_outside_sealed_boxes(&ballot_box.store, &ballot_box.board, &discard)
+            .await;
+    admission.end().await;
+    discarded
 }
 
 /// Rejects the voter's pending and valid ballots, except those in sealed ballot
-/// boxes. Returns `false` when the voter has ballots in a sealed box, or one
-/// was sealed meanwhile.
+/// boxes, and records them on the event's `board`. Returns `false` when the
+/// voter has ballots in a sealed box, or one was sealed meanwhile.
 async fn reject_voter_ballots_outside_sealed_boxes(
     store: &PostgresStore,
-    election_event_id: &str,
-    voter_id: &str,
+    board: &str,
+    discard: &BallotDiscard<'_>,
 ) -> anyhow::Result<bool> {
     let sealed = store
-        .voter_sealed_boxes(election_event_id, voter_id)
+        .voter_sealed_boxes(discard.election_event_id, discard.voter_id)
         .await?;
-    let discarded = if sealed.is_empty() {
-        store
-            .reject_voter_ballots(election_event_id, voter_id)
-            .await
-    } else {
-        reject_unsealed_ballots(store, election_event_id, voter_id, &sealed).await
+    let Some(discarded) = reject_and_record(store, board, discard, &sealed).await? else {
+        return Ok(false);
     };
-    let discarded = match discarded {
-        Ok(discarded) => discarded,
-        // A box sealed while this ran: the next edit discards the rest.
-        Err(err) if is_sealed_refusal(&err) => {
-            warn!("Not discarding the voter's ballots: {err}");
-            return Ok(false);
-        }
-        Err(err) => return Err(err),
-    };
-    info!(discarded, "Discarded active Datafix cast votes");
+    info!(?discarded, "Discarded active Datafix cast votes");
     if !sealed.is_empty() {
         let boxes: Vec<String> = sealed
             .iter()
@@ -358,37 +414,54 @@ async fn reject_voter_ballots_outside_sealed_boxes(
     Ok(true)
 }
 
-/// Rejects, one by one, the voter's pending and valid ballots outside the
-/// sealed ballot boxes `sealed`, as (election, area). Returns how many it
-/// rejected.
-async fn reject_unsealed_ballots(
+/// Rejects the voter's pending and valid ballots outside the ballot boxes
+/// `kept`, as (election, area), and appends the admin-signed entry naming them
+/// to `board`, in one READ COMMITTED transaction of the event's database: the
+/// discard and its entry commit or roll back together, and a discard of no
+/// ballot records nothing. Returns the rejected ballots' IDs, or `None`, having
+/// changed nothing, when a box that isn't kept is sealed.
+async fn reject_and_record(
     store: &PostgresStore,
-    election_event_id: &str,
-    voter_id: &str,
-    sealed: &[(String, String)],
-) -> anyhow::Result<i64> {
-    let mut rejected = 0;
-    for ballot in store.voter_ballots(election_event_id, voter_id).await? {
-        let in_sealed_box = sealed.iter().any(|(election_id, area_id)| {
-            *election_id == ballot.election_id && *area_id == ballot.area_id
-        });
-        if in_sealed_box || ballot.status == BallotStatus::Rejected {
-            continue;
+    board: &str,
+    discard: &BallotDiscard<'_>,
+    kept: &[(String, String)],
+) -> anyhow::Result<Option<Vec<String>>> {
+    let mut client = store.client().await?;
+    let transaction = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::ReadCommitted)
+        .start()
+        .await?;
+    let discarded = match reject_voter_ballots_in(
+        &transaction,
+        discard.election_event_id,
+        discard.voter_id,
+        kept,
+    )
+    .await
+    {
+        Ok(discarded) => discarded,
+        // A box sealed while this ran: the next edit discards the rest.
+        Err(err) if is_sealed_refusal(&err) => {
+            warn!("Not discarding the voter's ballots: {err}");
+            return Ok(None);
         }
-        if store
-            .set_ballot_status(
-                election_event_id,
-                voter_id,
-                &ballot.id,
-                ballot.status,
-                BallotStatus::Rejected,
-            )
-            .await?
-        {
-            rejected += 1;
-        }
+        Err(err) => return Err(err),
+    };
+    if !discarded.is_empty() {
+        let entry = discard.signer.voter_ballots_discard_entry(
+            discard.election_event_id,
+            discard.voter_id,
+            discard.voter_username,
+            discard.admin,
+            &discarded,
+        )?;
+        append_in(&transaction, board, &[entry])
+            .await
+            .context("Error recording the discarded ballots in the electoral log")?;
     }
-    Ok(rejected)
+    transaction.commit().await?;
+    Ok(Some(discarded))
 }
 
 /// Resets `VOTED_CHANNEL` back to `NONE` after a release discards the voter's
@@ -454,7 +527,7 @@ async fn audit_datafix_user_operation(ctx: &DatafixEditCtx<'_>, username: &str, 
 
 /// Whether a `SetNotVoted` response means VoterView agrees the voter has not
 /// voted; used only to pick the audited outcome label.
-#[instrument]
+#[instrument(skip_all)]
 fn set_not_voted_converged(response: &SoapRequestResponse) -> bool {
     matches!(
         response,
@@ -544,7 +617,6 @@ async fn run_datafix_voter_edit(
         .map_err(|err| format!("{err:?}"))?;
     let current_attributes = current_user.attributes.clone().unwrap_or_default();
     validate_datafix_immutable_fields(body, &current_user, &current_attributes)?;
-    ensure_census_edit_keeps_ballots(body, &current_user).await?;
 
     let needs_cast_vote_state =
         body.enabled == Some(false) || is_reenable_transition(current_user.enabled, body.enabled);
@@ -568,18 +640,26 @@ async fn run_datafix_voter_edit(
 
     let password_change_initiator = if body.password.is_some() {
         Some(
-            body.password_change_initiator
+            body.initiator
                 .as_ref()
                 .ok_or("Missing initiating admin for voter password-change audit")?,
         )
     } else {
         None
     };
+    let discard_initiator = release_initiator(body, &plan)?;
 
-    edit_keycloak_voter(ctx, client).await?;
+    let edited_user = edit_keycloak_voter(ctx, client).await?;
+    // The edit is in Keycloak whatever happens next, so no failed entry, of
+    // the voter edit or of the password change, stops the release the edit
+    // owes: the failed entries are reported once it has run.
+    let edit_entry_error = record_voter_edit(body, &current_user, &edited_user)
+        .await
+        .err()
+        .map(|err| format!("Voter edited, but its audit entry could not be queued: {err:#}"));
 
-    if let Some(admin) = password_change_initiator {
-        post_voter_password_change(
+    let password_entry_error = match password_change_initiator {
+        Some(admin) => post_voter_password_change(
             &body.tenant_id,
             &body.election_event_id,
             &body.user_id,
@@ -588,14 +668,53 @@ async fn run_datafix_voter_edit(
             VoterPasswordChangeSource::AdminPortal,
         )
         .await
-        .map_err(|err| {
-            format!("Voter password changed, but its electoral-log entry failed: {err:#}")
-        })?;
-    }
+        .err()
+        .map(|err| format!("Voter password changed, but its electoral-log entry failed: {err:#}")),
+        None => None,
+    };
+    let entry_errors = joined_entry_errors(edit_entry_error, password_entry_error);
 
-    if !plan.release_attempt {
-        return Ok(());
+    release_edited_voter(ctx, election_event, &plan, discard_initiator, &current_user)
+        .await
+        .map_err(|err| with_entry_error(err, entry_errors.as_deref()))?;
+    entry_errors.map_or(Ok(()), Err)
+}
+
+/// The failed entries of a voter edit as one error, the voter-edit entry's
+/// first. `None` when every entry was stored.
+fn joined_entry_errors(
+    edit_entry_error: Option<String>,
+    password_entry_error: Option<String>,
+) -> Option<String> {
+    match (edit_entry_error, password_entry_error) {
+        (Some(edit), Some(password)) => Some(with_entry_error(edit, Some(&password))),
+        (edit, password) => edit.or(password),
     }
+}
+
+/// The error of a step that ran after a voter edit whose audit entry failed,
+/// naming both.
+fn with_entry_error(error: String, entry_error: Option<&str>) -> String {
+    match entry_error {
+        Some(entry_error) => format!("{error}; {entry_error}"),
+        None => error,
+    }
+}
+
+/// The release a Datafix voter edit owes once Keycloak is edited: on a
+/// disable, it discards the voter's ballots, resets the voted channel and
+/// sends `SetNotVoted` when required.
+async fn release_edited_voter(
+    ctx: &DatafixEditCtx<'_>,
+    election_event: ElectionEvent,
+    plan: &VoterReleasePlan,
+    discard_initiator: Option<&ElectoralLogAdminContext>,
+    current_user: &User,
+) -> std::result::Result<(), String> {
+    let body = ctx.body;
+    let Some(admin) = discard_initiator else {
+        return Ok(());
+    };
 
     ctx.lock
         .update_expiry_for(DATAFIX_VOTER_LOCK_SECS)
@@ -603,9 +722,15 @@ async fn run_datafix_voter_edit(
         .map_err(|err| {
             format!("The Datafix voter lock was lost before discarding ballots: {err}")
         })?;
-    let discarded = discard_voter_ballots(&body.tenant_id, &body.election_event_id, &body.user_id)
-        .await
-        .map_err(|err| format!("Error discarding Datafix cast votes: {err:?}"))?;
+    let discarded = discard_voter_ballots(
+        &body.tenant_id,
+        &body.election_event_id,
+        &body.user_id,
+        current_user.username.as_deref(),
+        admin,
+    )
+    .await
+    .map_err(|err| format!("Error discarding Datafix cast votes: {err:?}"))?;
     if !discarded {
         // A ballot of the voter is in a sealed box: that vote stands, so the
         // voter stays marked as voted, here and in VoterView.
@@ -669,6 +794,24 @@ async fn apply_datafix_voter_edit(body: &EditUserTaskBody) -> std::result::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_entries_are_joined_with_the_voter_edit_entry_first() {
+        let some = |error: &str| Some(error.to_string());
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), some("password failed")).as_deref(),
+            Some("edit failed; password failed")
+        );
+        assert_eq!(
+            joined_entry_errors(some("edit failed"), None).as_deref(),
+            Some("edit failed")
+        );
+        assert_eq!(
+            joined_entry_errors(None, some("password failed")).as_deref(),
+            Some("password failed")
+        );
+        assert_eq!(joined_entry_errors(None, None), None);
+    }
 
     #[test]
     fn disable_requires_an_enabled_to_disabled_transition() {
@@ -822,8 +965,162 @@ mod tests {
             username: username.map(str::to_string),
             password: None,
             temporary: None,
-            password_change_initiator: None,
+            initiator: None,
+            audit_actor: None,
+            redacted_attribute_names: vec![],
         }
+    }
+
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: Some("admin".to_string()),
+            authorized_election_ids: None,
+            area_id: None,
+        }
+    }
+
+    const AUDIT_TENANT_ID: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+    const AUDIT_EVENT_ID: &str = "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43";
+
+    fn audited_body(redacted: &[&str]) -> EditUserTaskBody {
+        EditUserTaskBody {
+            tenant_id: AUDIT_TENANT_ID.to_string(),
+            election_event_id: AUDIT_EVENT_ID.to_string(),
+            audit_actor: Some(AuditActor {
+                user_id: Some("admin-id".to_string()),
+                username: Some("admin".to_string()),
+                role: None,
+            }),
+            redacted_attribute_names: redacted.iter().map(|name| name.to_string()).collect(),
+            ..edit_body(None, HashMap::new())
+        }
+    }
+
+    fn voter_with(attributes: &[(&str, &str)]) -> User {
+        User {
+            id: Some("voter-id".to_string()),
+            username: Some("voter".to_string()),
+            enabled: Some(true),
+            attributes: Some(
+                attributes
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), vec![value.to_string()]))
+                    .collect(),
+            ),
+            ..User::default()
+        }
+    }
+
+    #[test]
+    fn a_voter_edit_entry_names_the_admin_and_never_carries_a_secret_value() {
+        let change = voter_edit_entry(
+            &audited_body(&["id-card"]),
+            &voter_with(&[("area-id", "area-a")]),
+            &voter_with(&[("area-id", "area-b"), ("id-card", "B456")]),
+        )
+        .unwrap()
+        .expect("an entry for an edit that changed the voter");
+
+        assert_eq!(change.actor.user_id.as_deref(), Some("admin-id"));
+        let secret = change
+            .changes
+            .iter()
+            .find(|field| field.path == "attributes.id-card")
+            .expect("the secret attribute is named");
+        assert_eq!(
+            secret.new,
+            Some(serde_json::json!([
+                crate::services::voter_secret_attributes::REDACTED_SECRET_VALUE
+            ]))
+        );
+        assert!(change
+            .changes
+            .iter()
+            .any(|field| field.path == "attributes.area-id"));
+        assert!(!format!("{change:?}").contains("B456"));
+    }
+
+    #[test]
+    fn a_voter_edit_that_changed_nothing_has_no_entry() {
+        let voter = voter_with(&[("area-id", "area-a")]);
+
+        assert!(voter_edit_entry(&audited_body(&[]), &voter, &voter)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_release_without_an_initiating_admin_is_refused() {
+        let plan =
+            plan_voter_release(Some(true), Some(false), &no_cast_votes(), &HashMap::new()).unwrap();
+        let body = edit_body(None, HashMap::new());
+        assert!(release_initiator(&body, &plan).is_err());
+    }
+
+    #[test]
+    fn a_release_is_attributed_to_the_initiating_admin() {
+        let plan =
+            plan_voter_release(Some(true), Some(false), &no_cast_votes(), &HashMap::new()).unwrap();
+        let body = EditUserTaskBody {
+            initiator: Some(admin()),
+            ..edit_body(None, HashMap::new())
+        };
+        let initiator = release_initiator(&body, &plan).unwrap();
+        assert_eq!(
+            initiator.map(|admin| admin.user_id.as_str()),
+            Some("admin-id")
+        );
+    }
+
+    #[test]
+    fn an_edit_without_a_release_needs_no_initiating_admin() {
+        let plan =
+            plan_voter_release(Some(true), Some(true), &no_cast_votes(), &HashMap::new()).unwrap();
+        let body = edit_body(None, HashMap::new());
+        assert!(release_initiator(&body, &plan).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_queued_body_with_a_password_change_initiator_still_names_the_admin() {
+        let body: EditUserTaskBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "user_id": "voter",
+            "election_event_id": "event",
+            "enabled": null,
+            "attributes": {},
+            "email": null,
+            "first_name": null,
+            "last_name": null,
+            "username": null,
+            "password": "secret",
+            "temporary": null,
+            "password_change_initiator": admin(),
+        }))
+        .unwrap();
+        assert_eq!(
+            body.initiator.map(|admin| admin.user_id),
+            Some("admin-id".to_string())
+        );
+    }
+
+    #[test]
+    fn a_queued_body_without_an_initiator_still_deserializes() {
+        let body: EditUserTaskBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "user_id": "voter",
+            "election_event_id": "event",
+            "enabled": false,
+            "attributes": {},
+            "email": null,
+            "first_name": null,
+            "last_name": null,
+            "username": null,
+            "password": null,
+            "temporary": null,
+        }))
+        .unwrap();
+        assert!(body.initiator.is_none());
     }
 
     #[test]
@@ -855,13 +1152,32 @@ mod tests {
             validate_datafix_immutable_fields(&echoed, &current_user, &internet_voter()).is_ok()
         );
     }
+
+    /// A later step's error keeps the failed audit entry of the edit before it.
+    #[test]
+    fn a_later_error_also_names_the_failed_entry() {
+        assert_eq!(
+            with_entry_error("discard failed".into(), Some("entry failed")),
+            "discard failed; entry failed"
+        );
+        assert_eq!(
+            with_entry_error("discard failed".into(), None),
+            "discard failed"
+        );
+    }
 }
 
 #[cfg(test)]
 mod postgres_wiring_tests {
     use super::*;
     use crate::services::ballot_box::BallotFormat;
-    use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome};
+    use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
+    use electoral_log::domain::LogQuery;
+    use electoral_log::messages::message::Message;
+    use electoral_log::messages::statement::StatementBody;
+    use electoral_log::ports::ElectoralLogStore;
+    use voting_crypto::signing::SigningKey;
+    use voting_crypto::RecordDeserialize;
 
     struct ElectionArea {
         election: String,
@@ -936,12 +1252,77 @@ mod postgres_wiring_tests {
             .status
     }
 
+    /// Applying the schema takes locks that deadlock with the appends of tests
+    /// running at the same time, so these tests apply it once.
+    static SCHEMA: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
     async fn store() -> PostgresStore {
         let url = std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")
             .expect("ELECTORAL_LOG_TEST_DATABASE_URL names a disposable database");
         let store = PostgresStore::new(url.parse().unwrap()).unwrap();
-        store.initialize().await.unwrap();
+        SCHEMA.get_or_try_init(|| store.initialize()).await.unwrap();
         store
+    }
+
+    /// An event's board and the admin-signed log that records its discards.
+    struct Discards {
+        board: String,
+        signer: ElectoralLog,
+        admin: ElectoralLogAdminContext,
+    }
+
+    impl Discards {
+        async fn new(store: &PostgresStore) -> Self {
+            let board = format!("discardtest{}", Uuid::new_v4().simple());
+            store.create_board(&board).await.unwrap();
+            let key = SigningKey::generate().unwrap();
+            Self {
+                signer: ElectoralLog::for_system_with_signing_key(&board, &key),
+                board,
+                admin: ElectoralLogAdminContext {
+                    user_id: "admin-id".to_string(),
+                    username: Some("admin".to_string()),
+                    authorized_election_ids: None,
+                    area_id: None,
+                },
+            }
+        }
+
+        fn of<'a>(&'a self, event: &'a str, voter: &'a str) -> BallotDiscard<'a> {
+            BallotDiscard {
+                election_event_id: event,
+                voter_id: voter,
+                voter_username: Some("voter-name"),
+                admin: &self.admin,
+                signer: &self.signer,
+            }
+        }
+
+        /// The voter and the ballots each entry on the board names, oldest
+        /// first.
+        async fn recorded(&self, store: &PostgresStore) -> Vec<(String, Vec<String>)> {
+            let mut stored = store
+                .query(&self.board, &LogQuery::default())
+                .await
+                .unwrap();
+            stored.reverse();
+            stored
+                .iter()
+                .map(|stored| {
+                    let message = Message::record_deserialize(&stored.message).unwrap();
+                    let StatementBody::KeycloakUserEvent(details, _) = &message.statement.body
+                    else {
+                        panic!("not a Keycloak user event");
+                    };
+                    let details: serde_json::Value = serde_json::from_str(&details.0).unwrap();
+                    assert_eq!(details["initiated_by"]["user_id"], "admin-id");
+                    (
+                        stored.user_id.clone().unwrap(),
+                        serde_json::from_value(details["cast_vote_ids"].clone()).unwrap(),
+                    )
+                })
+                .collect()
+        }
     }
 
     #[tokio::test]
@@ -950,17 +1331,20 @@ mod postgres_wiring_tests {
         let store = store().await;
         let event = Uuid::new_v4().to_string();
         store.create_ballot_box(&event).await.unwrap();
+        let discards = Discards::new(&store).await;
         let (sealed, open) = (ElectionArea::new(), ElectionArea::new());
         let kept = sealed.accept(&store, &event, "voter").await;
         let rejected = open.accept(&store, &event, "voter").await;
         let other_voter = open.accept(&store, &event, "other-voter").await;
         sealed.seal(&store, &event).await;
 
-        assert!(
-            !reject_voter_ballots_outside_sealed_boxes(&store, &event, "voter")
-                .await
-                .unwrap()
-        );
+        assert!(!reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &discards.board,
+            &discards.of(&event, "voter")
+        )
+        .await
+        .unwrap());
         assert_eq!(
             status(&store, &event, "voter", &kept).await,
             BallotStatus::Valid
@@ -973,15 +1357,88 @@ mod postgres_wiring_tests {
             status(&store, &event, "other-voter", &other_voter).await,
             BallotStatus::Valid
         );
-
-        assert!(
-            reject_voter_ballots_outside_sealed_boxes(&store, &event, "other-voter")
-                .await
-                .unwrap()
+        assert_eq!(
+            discards.recorded(&store).await,
+            vec![("voter".to_string(), vec![rejected.clone()])]
         );
+
+        assert!(reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &discards.board,
+            &discards.of(&event, "other-voter")
+        )
+        .await
+        .unwrap());
         assert_eq!(
             status(&store, &event, "other-voter", &other_voter).await,
             BallotStatus::Rejected
+        );
+
+        // A voter without active ballots: nothing to discard, nothing recorded.
+        assert!(reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &discards.board,
+            &discards.of(&event, "absent-voter")
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            discards.recorded(&store).await,
+            vec![
+                ("voter".to_string(), vec![rejected]),
+                ("other-voter".to_string(), vec![other_voter]),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable ELECTORAL_LOG_TEST_DATABASE_URL database"]
+    async fn a_box_sealed_after_the_check_refuses_the_whole_discard_and_records_nothing() {
+        let store = store().await;
+        let event = Uuid::new_v4().to_string();
+        store.create_ballot_box(&event).await.unwrap();
+        let discards = Discards::new(&store).await;
+        let (sealed, open) = (ElectionArea::new(), ElectionArea::new());
+        let in_sealed_box = sealed.accept(&store, &event, "voter").await;
+        let in_open_box = open.accept(&store, &event, "voter").await;
+        sealed.seal(&store, &event).await;
+
+        // The sealed box was not known when the discard began.
+        assert!(
+            reject_and_record(&store, &discards.board, &discards.of(&event, "voter"), &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for ballot in [&in_sealed_box, &in_open_box] {
+            assert_eq!(
+                status(&store, &event, "voter", ballot).await,
+                BallotStatus::Valid
+            );
+        }
+        assert!(discards.recorded(&store).await.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable ELECTORAL_LOG_TEST_DATABASE_URL database"]
+    async fn a_discard_whose_entry_cannot_be_recorded_rejects_nothing() {
+        let store = store().await;
+        let event = Uuid::new_v4().to_string();
+        store.create_ballot_box(&event).await.unwrap();
+        let discards = Discards::new(&store).await;
+        let ballot = ElectionArea::new().accept(&store, &event, "voter").await;
+        let missing_board = format!("missingboard{}", Uuid::new_v4().simple());
+
+        assert!(reject_voter_ballots_outside_sealed_boxes(
+            &store,
+            &missing_board,
+            &discards.of(&event, "voter")
+        )
+        .await
+        .is_err());
+        assert_eq!(
+            status(&store, &event, "voter", &ballot).await,
+            BallotStatus::Valid
         );
     }
 }

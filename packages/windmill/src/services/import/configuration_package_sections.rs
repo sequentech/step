@@ -759,7 +759,7 @@ pub fn admin_detail_problems(
     privileges: &super::import_users::ImportUsersPrivileges,
     verified: bool,
 ) -> Vec<String> {
-    use super::import_users::{GroupAssignmentPolicy, PermissionLabelPolicy};
+    use super::import_users::{GroupAssignmentPolicy, PermissionLabelPolicy, TrusteePolicy};
     let may_update_profile = verified && profile_write_stamped(privileges);
     let mut blockers = Vec::new();
     for row in wanted {
@@ -785,6 +785,16 @@ pub fn admin_detail_problems(
             ));
         }
         if let Some(name) = row.fields.get("trustee").filter(|v| !v.is_empty()) {
+            // An existing administrator's trustee is never replaced, so only a
+            // new account is given one.
+            if !current.contains_key(&row.username.to_lowercase())
+                && !matches!(privileges.trustee, TrusteePolicy::Allowed)
+            {
+                blockers.push(format!(
+                    "administrator '{}' trustee requires trustee-write",
+                    row.username
+                ));
+            }
             if !trustees.contains(name) {
                 blockers.push(format!("administrator '{}' refers to an unregistered trustee; register its genuine public keys first", row.username));
             }
@@ -1233,7 +1243,7 @@ fn census_usernames_where(
         if username.trim().is_empty() {
             return Ok(Err(format!("census row {row} has no username")));
         }
-        if !usernames.insert(super::import_users::normalize_username(username)) {
+        if !usernames.insert(sequent_core::types::keycloak::normalize_username(username)) {
             return Ok(Err(format!(
                 "census row {row} repeats an earlier username (compared ignoring case)"
             )));

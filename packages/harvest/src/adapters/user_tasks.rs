@@ -22,6 +22,7 @@ use windmill::services::electoral_log::{
 use windmill::services::export::export_users::ExportBody;
 use windmill::services::tasks_execution::{
     post, post_with_participation, secret_export_task_annotations, update_fail,
+    update_import_dispatch_fail,
 };
 use windmill::tasks::{export_users, import_users};
 use windmill::types::tasks::ETasksExecution;
@@ -59,6 +60,14 @@ impl UserTaskLedger for WindmillUserTaskLedger {
         )
         .await
     }
+    async fn fail_import_if_in_progress(
+        &self,
+        task: &TasksExecution,
+        message: &str,
+    ) -> anyhow::Result<bool> {
+        update_import_dispatch_fail(task, message).await
+    }
+
     async fn fail(
         &self,
         task: &TasksExecution,

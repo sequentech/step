@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Headless-browser test for the wasm IndexedDB persistence backend (M3-B).
+# Headless-browser tests: the wasm IndexedDB persistence backend (M3-B), and
+# braid's peer-message regression tests marked `wasm_bindgen_test` (--lib).
+# The browser build aborts on panic, so those cases must return errors there.
 #
 # Runs the `wasm-core` build (no `wasm-bindgen-rayon`, hence no atomics / shared
 # memory), so it works in plain headless Chrome with no SharedArrayBuffer /
@@ -16,7 +18,7 @@
 # match the wasm-bindgen crate pinned in Cargo.lock) and a `chromedriver` matching
 # your Chrome, both on PATH. Both are checked before anything is built.
 
-Write-Host "Running wasm IndexedDB test in headless Chrome..." -ForegroundColor Green
+Write-Host "Running wasm tests in headless Chrome..." -ForegroundColor Green
 
 # Preflight: wasm-bindgen-test-runner (ships with wasm-bindgen-cli) must match the wasm-bindgen
 # crate version this workspace pins EXACTLY. The crate stamps a schema version
@@ -74,18 +76,21 @@ if ($null -eq $chromeMajor) {
 $env:CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER = "wasm-bindgen-test-runner"
 # Set NO_HEADLESS=1 in your shell to watch the browser.
 
-cargo test -p braid `
+# --release, as build-wasm ships: in a debug build, compute_public_key's frame (the
+# threshold dispatch expands every (T, P) arm) overflows wasm's 1 MiB stack, which
+# has no guard page and traps as "index out of bounds".
+cargo test -p braid --release `
     --no-default-features --features wasm-core `
     --target wasm32-unknown-unknown `
-    --test wasm_indexeddb
+    --lib --test wasm_indexeddb
 
 $code = $LASTEXITCODE
 
 Remove-Item Env:CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER -ErrorAction SilentlyContinue
 
 if ($code -eq 0) {
-    Write-Host "wasm IndexedDB test passed." -ForegroundColor Green
+    Write-Host "wasm tests passed." -ForegroundColor Green
 } else {
-    Write-Host "wasm IndexedDB test failed (exit $code)." -ForegroundColor Red
+    Write-Host "wasm tests failed (exit $code)." -ForegroundColor Red
 }
 exit $code

@@ -309,7 +309,7 @@ fn identical_counted_entries_each_get_the_content() {
     let copies = result
         .ballot_contents
         .iter()
-        .filter(|(content, _)| ballot_hash(content).unwrap() == first_counted.ballot_hash)
+        .filter(|(content, _, _)| ballot_hash(content).unwrap() == first_counted.ballot_hash)
         .count();
     assert_eq!(copies, 2);
 }

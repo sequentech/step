@@ -72,7 +72,7 @@ pub async fn upsert_keycloak_realm(tenant_id: &str, slug: &str) -> Result<()> {
 /// Keycloak imported itself. Roles the realm has are skipped. A failure is
 /// logged, not fatal: the tenant is still created and beat's next start
 /// retries it.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn migrate_new_tenant_realm_permissions(tenant_id: &str) {
     let migrated = match KeycloakAdminClient::pub_new().await {
         Ok(client) => migrate_realms(&client, &[tenant_id.to_string()]).await,

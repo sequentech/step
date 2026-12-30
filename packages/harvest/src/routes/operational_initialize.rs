@@ -1180,3 +1180,50 @@ mod return_page_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod failure_and_page_name_tests {
+    use super::*;
+
+    #[test]
+    fn each_broker_failure_tells_the_official_what_happened() {
+        for (failure, status, code) in [
+            (
+                BrokerFailure::Refused,
+                Status::Forbidden,
+                SigningErrorCode::Forbidden,
+            ),
+            (
+                BrokerFailure::Unavailable,
+                Status::ServiceUnavailable,
+                SigningErrorCode::Internal,
+            ),
+            (
+                BrokerFailure::Reconcile,
+                Status::Conflict,
+                SigningErrorCode::Conflict,
+            ),
+        ] {
+            let error = broker_error(failure);
+            assert_eq!((error.status, error.code), (status, code));
+        }
+    }
+
+    /// The audit entry of a return page names it as the request did.
+    #[test]
+    fn a_return_page_is_recorded_by_the_name_the_api_accepts() {
+        for path in [
+            PagePath::EventBase,
+            PagePath::EventShow,
+            PagePath::EventEdit,
+            PagePath::ElectionBase,
+            PagePath::ElectionShow,
+            PagePath::ElectionEdit,
+        ] {
+            assert_eq!(json!(path), json!(path.as_str()));
+        }
+        for panel in [PagePanel::Publish, PagePanel::SignaturesRequests] {
+            assert_eq!(json!(panel), json!(panel.as_str()));
+        }
+    }
+}
