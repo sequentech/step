@@ -16,6 +16,7 @@ use crate::postgres::tally_results_publication::{
 use crate::postgres::tally_session::lock_tally_session_for_update;
 use crate::postgres::tally_session_execution::get_tally_session_execution_documents;
 use crate::services::celery_app::get_celery_app;
+use crate::services::compact_results::compact_results_database;
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::{
     get_document_as_temp_file, get_document_url, upload_and_return_document,
@@ -250,7 +251,7 @@ pub async fn configure_results_website_policy(
 
 fn table_exists(conn: &Connection, table: &str) -> bool {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?)",
         [table],
         |row| row.get::<_, i64>(0),
     )
@@ -442,7 +443,7 @@ fn quote_identifier(identifier: &str) -> String {
 fn publication_source_columns(conn: &Connection, table: &str) -> Result<Option<HashSet<String>>> {
     let exists = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM publication_source.sqlite_master \
-         WHERE type = 'table' AND name = ?)",
+         WHERE type IN ('table', 'view') AND name = ?)",
         [table],
         |row| row.get::<_, i64>(0),
     )? == 1;
@@ -1223,6 +1224,7 @@ async fn publish_public_artifacts(
     let manifest_name = format!("{base}/manifest-v{}.json", publication.version);
     let latest_manifest_name = format!("{base}/manifest-latest.json");
     let sqlite = copy_filtered_sqlite(source_path, publication, selected_contests, None)?;
+    compact_results_database(sqlite.path());
     let sqlite_path = sqlite.path().to_string_lossy().to_string();
     let sqlite_size = get_file_size(&sqlite_path)?;
     let sqlite_document = upload_and_return_public_event_document(
@@ -1352,6 +1354,7 @@ async fn publish_private_artifacts(
     }
 
     let sqlite = copy_filtered_sqlite(source_path, publication, selected_contests, None)?;
+    compact_results_database(sqlite.path());
     let sqlite_path = sqlite.path().to_string_lossy().to_string();
     let sqlite_size = get_file_size(&sqlite_path)?;
     let document = upload_and_return_document(
@@ -2273,6 +2276,9 @@ pub async fn refresh_results_publication_index_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::compact_results::tests::{
+        id, is_compact, rows_by_table, tally_database, CONTESTS,
+    };
     use sequent_core::types::number_format::NumberFormatPolicy;
 
     fn row_count(conn: &Connection, table: &str) -> Result<i64> {
@@ -2677,6 +2683,45 @@ mod tests {
         assert!(!area_target_bytes
             .windows(OTHER_AREA_SENTINEL.len())
             .any(|bytes| bytes == OTHER_AREA_SENTINEL.as_bytes()));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn publications_have_the_same_rows_in_both_layouts() -> Result<()> {
+        let source = tally_database().await?;
+        let compact_source = generate_temp_file("results-publication-source", ".sqlite")?;
+        fs::copy(source.path(), compact_source.path())?;
+        compact_results_database(compact_source.path());
+        assert!(is_compact(compact_source.path())?);
+
+        let contests = CONTESTS.map(|(_, contest)| id(contest));
+        let publication = TallyResultsPublication {
+            election_event_id: id("event"),
+            results_event_id: id("results-event"),
+            election_ids: vec![id("election-1"), id("election-2")],
+            ..test_publication()
+        };
+        let area = id("area-1");
+        for (selected_contests, area_id, expected_rows) in [
+            (&contests[..], None, 15),
+            // Only half of the areas have the last contest.
+            (&contests[2..], None, 3),
+            (&contests[..], Some(area.as_str()), 3),
+        ] {
+            let publish = |source: &NamedTempFile| {
+                copy_filtered_sqlite(source.path(), &publication, selected_contests, area_id)
+            };
+            let expected = rows_by_table(publish(&source)?.path())?;
+            assert_eq!(expected["results_area_contest"].len(), expected_rows);
+
+            let published = publish(&compact_source)?;
+            assert_eq!(rows_by_table(published.path())?, expected);
+
+            compact_results_database(published.path());
+            assert!(is_compact(published.path())?);
+            assert_eq!(rows_by_table(published.path())?, expected);
+        }
 
         Ok(())
     }

@@ -46,7 +46,7 @@ Creates a SQLite database containing the tally results for efficient querying an
 
 **Location**: `/packages/velvet/src/pipes/generate_db/`
 
-*Documentation to be added.*
+See [Results Database](../08-windmill/03-results-database.md) for its tables.
 
 ### generate_reports
 
