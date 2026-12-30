@@ -12,7 +12,7 @@ import {fetchJson, useJson} from "@/hooks/useJson"
 import {useSettings} from "@/providers/SettingsContextProvider"
 import {areaContent, AreaOption, AreaRow, pathLabel, readAreas} from "@/services/areas"
 import {entityClassName} from "@/services/cssClassNames"
-import {translatedLabel} from "@/services/resultLabels"
+import {contestTypeLabel, translatedLabel} from "@/services/resultLabels"
 import {resultsTable} from "@/services/resultsFile"
 import {
     getElectionEventPresentation,
@@ -234,9 +234,16 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
               ))
     })
 
+    const electionLabel = (id: string) =>
+        translatedLabel(
+            dataset.election.find((row) => row.id === id),
+            locale,
+            t("resultsPortal.fallbackElectionName")
+        )
+    const isWholeContest = !area || (scope === ResultsScope.CONTEST && panels.length > 0)
+
     /** What the page shows, for each of the areas inside the chosen one. */
     const readTable = async () => {
-        const isWholeContest = !area || (scope === ResultsScope.CONTEST && panels.length > 0)
         const isLoaded = area && (isWholeContest || area.inside.length === 0)
         const file = isLoaded
             ? results.data
@@ -264,8 +271,11 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
     }
     const fileName = [
         t("resultsPortal.download.fileName"),
+        electionIds.length > 1 && electionId && electionLabel(electionId),
+        contestType && contestTypeLabel(contestType, t),
         root?.label,
         area?.id !== root?.id && area?.label,
+        area && isWholeContest && t("resultsPortal.areaLookup.wholeContest"),
     ]
         .filter(Boolean)
         .join(" - ")
@@ -292,14 +302,7 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                             label={t("resultsPortal.electionsTitle")}
                             options={[
                                 {id: ALL_ELECTIONS, label: t("resultsPortal.allElections")},
-                                ...electionIds.map((id) => ({
-                                    id,
-                                    label: translatedLabel(
-                                        dataset.election.find((row) => row.id === id),
-                                        locale,
-                                        t("resultsPortal.fallbackElectionName")
-                                    ),
-                                })),
+                                ...electionIds.map((id) => ({id, label: electionLabel(id)})),
                             ]}
                             chosenId={electionId}
                             onChoose={chooseElection}
@@ -316,9 +319,7 @@ export const AreaResultsPage: React.FC<AreaResultsPageProps> = ({
                                 },
                                 ...contestTypes.map((type) => ({
                                     id: type,
-                                    label: t(`resultsPortal.areaLookup.contestType.${type}`, {
-                                        defaultValue: type,
-                                    }),
+                                    label: contestTypeLabel(type, t),
                                     isDisabled: root && !hasContestType(root, type),
                                 })),
                             ]}

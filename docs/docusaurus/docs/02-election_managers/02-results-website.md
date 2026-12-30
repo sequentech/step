@@ -72,7 +72,7 @@ With the `by_area` layout, visitors can save the results as a CSV or a TXT file,
 - With an area chosen, it has the results in each of the areas inside it that contain no others. An area that does contain others has rows of its own only when some voters belong directly to it. Each vote is in a single row, so the rows can be added up.
 - With `The whole contest` chosen, it has the whole results of the contests on the page.
 
-The file only has the chosen election and type of contest. Its columns are named after the texts of the page and those that start with `resultsPortal.download.`, which can also be overridden: `resultsPortal.download.fileName` is the start of the file's name. The files of different areas have the same columns, so they can be put together.
+The file only has the chosen election and type of contest. Its columns are named after the texts of the page and those that start with `resultsPortal.download.`, which can also be overridden: `resultsPortal.download.fileName` is the start of the file's name, and the rest is what the visitor chose. The files of different areas have the same columns, so they can be put together.
 
 The browser prepares the file when a visitor asks for it. The website stays as light for everyone else.
 

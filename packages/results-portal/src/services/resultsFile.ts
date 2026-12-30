@@ -5,7 +5,7 @@
 import {TFunction} from "i18next"
 import {ResultsManifest, ResultsRow, ResultsSqliteDataset, ResultsSqlNumber} from "@/types/results"
 import {Area, areaPath, sortAreas} from "./areas"
-import {translatedLabel} from "./resultLabels"
+import {contestTypeLabel, translatedLabel} from "./resultLabels"
 import {orderResultCandidates, orderResultContestIds} from "./resultsOrdering"
 
 export enum ResultsFileFormat {
@@ -154,11 +154,9 @@ export const resultsTable = ({
             (contestId): Cell[][] => {
                 const contest = contests.get(contestId)
                 const type = contest?.type
-                const typeName =
-                    type && t(`resultsPortal.areaLookup.contestType.${type}`, {defaultValue: type})
                 const contestCells = [
                     ...(hasElections ? [electionName] : []),
-                    ...(hasContestTypes ? [typeName] : []),
+                    ...(hasContestTypes ? [type && contestTypeLabel(type, t)] : []),
                     translatedLabel(
                         contest,
                         locale,

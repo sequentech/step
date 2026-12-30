@@ -188,11 +188,11 @@ describe("AreaResultsPage", () => {
     it.each([
         // Every contest, or those of the chosen type.
         ["", "results", ["contests"], ["governor-of-north", "mayor"], undefined],
-        ["?type=mayor", "results", ["contests"], ["mayor"], undefined],
+        ["?type=mayor", "results - Mayors", ["contests"], ["mayor"], undefined],
         // The areas inside the chosen one, from their own file.
         [
             "?root=north&area=north&type=mayor",
-            "results - North",
+            "results - Mayors - North",
             ["download-north"],
             ["mayor"],
             ["north", "town"],
