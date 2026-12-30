@@ -24,64 +24,9 @@ jobs:
       max-parallel: 14
       matrix:
         include:
-          - service: keycloak
-            context: packages
-            file: packages/Dockerfile.keycloak
-
-          - service: voting-portal
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "voting-portal"
-
-          - service: admin-portal
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "admin-portal"
-
-          - service: ballot-verifier
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "ballot-verifier"
-
-          - service: harvest
-            context: packages
-            file: packages/harvest/Dockerfile.prod
-
-          - service: b3
-            context: packages
-            file: packages/b3/Dockerfile.prod
-
-          - service: braid
-            context: packages
-            file: packages/braid/Dockerfile.prod
-
-          - service: windmill
-            context: packages
-            file: packages/windmill/Dockerfile.prod
-
-          - service: hasura
-            # Build context is the hasura project dir (migrations/metadata live here),
-            # not repo root — Dockerfile COPYs are relative to this path.
-            context: hasura
-            file: packages/Dockerfile.hasura
-
-          - service: immudb-init
-            context: packages
-            file: packages/Dockerfile.immudb-init.prod
-
-          - service: immudb
-            context: packages
-            file: packages/Dockerfile.immudb
-
-          # The tag's default templates and their manifest (meta#16189). The manifest
-          # step below needs the full history and tags.
           - service: s3-defaults
             context: packages/s3-defaults
             file: packages/s3-defaults/Dockerfile
-
-          # - service: mock_server
-          #   context: packages/e2e/src/mock_server
-          #   file: packages/e2e/src/mock_server/Dockerfile.prod
 
       fail-fast: false
 
