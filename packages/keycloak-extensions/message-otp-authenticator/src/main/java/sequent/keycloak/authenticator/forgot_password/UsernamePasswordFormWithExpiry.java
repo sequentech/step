@@ -151,7 +151,6 @@ public class UsernamePasswordFormWithExpiry extends AbstractUsernameFormAuthenti
         String username = formData.getFirst(AuthenticationManager.FORM_USERNAME).trim();
         EventBuilder event = context.getEvent();
         event.clone().detail(Details.USERNAME, username).error(Errors.USER_NOT_FOUND);
-        context.clearUser();
         context.success();
       }
     }
@@ -196,29 +195,32 @@ public class UsernamePasswordFormWithExpiry extends AbstractUsernameFormAuthenti
         !isUserAlreadySetBeforeUsernamePasswordAuth(context);
     boolean disablePassword = getDisablePassword(context);
 
-    return validateUser(context, user, inputData)
+    // The user is selected only once the password is accepted: since 26.8.3 Keycloak doesn't clear
+    // it after a bad password, and a retry with another username would fail as a USER_CONFLICT.
+    return checkUser(context, user)
         && (disablePassword
-            || validatePassword(context, user, inputData, shouldClearUserFromCtxAfterBadPassword));
+            || validatePassword(context, user, inputData, shouldClearUserFromCtxAfterBadPassword))
+        && selectUser(context, user, inputData);
   }
 
   @Override
   public boolean validateUser(
       AuthenticationFlowContext context, MultivaluedMap<String, String> inputData) {
     UserModel user = getUser(context, inputData);
-    return user != null && validateUser(context, user, inputData);
+    return user != null && checkUser(context, user) && selectUser(context, user, inputData);
   }
 
-  private boolean validateUser(
-      AuthenticationFlowContext context, UserModel user, MultivaluedMap<String, String> inputData) {
+  private boolean checkUser(AuthenticationFlowContext context, UserModel user) {
     boolean hideUserNotFound =
         Utils.getBoolean(context.getAuthenticatorConfig(), Utils.HIDE_USER_NOT_FOUND, false);
     if (!hideUserNotFound && user == null) {
       return false;
     }
-    if (!hideUserNotFound && !enabledUser(context, user)) {
-      return false;
-    }
+    return hideUserNotFound || enabledUser(context, user);
+  }
 
+  private boolean selectUser(
+      AuthenticationFlowContext context, UserModel user, MultivaluedMap<String, String> inputData) {
     String rememberMe = inputData.getFirst("rememberMe");
     boolean remember =
         context.getRealm().isRememberMe()
