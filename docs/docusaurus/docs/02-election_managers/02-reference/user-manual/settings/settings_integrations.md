@@ -60,7 +60,7 @@ still being retried.
 | Issuer | The name of the platform the receiver expects in the notification. |
 | Audience | The name of the receiver it expects in the notification. |
 | Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. |
-| `401` codes to retry | The error codes of the receiver's `401` answers that are worth sending again. Leave it empty to send every `401` again. |
+| `401` codes to retry | The error codes of the receiver's `401` answers that are worth sending again. Leave it empty to send every `401` again. When an empty list was stored outside the portal, no `401` is sent again, and the text below the field says so. |
 | Trusted certificates | The receiver's certificate in PEM, when it is self-signed or issued by a private authority. |
 
 The settings are checked when they are saved, and settings a notification
@@ -79,15 +79,21 @@ verifies it with the key's public part. To add a key:
 
 2. Select **Import key**, give the key an ID and the time it starts
    signing, and choose the private key file.
-3. Save the settings. The key signs from its start time.
+3. Save the settings before you leave the page. The key signs from its
+   start time.
 4. Copy or download the public key and send it to the receiver, with its
    SHA-256 fingerprint so they can check it arrived unchanged.
 5. Delete the private key file from your computer.
 
-The private key is stored in the platform's secrets. It cannot be read
-back, and a key ID cannot be imported twice. To replace a key, import a new
-one with a later start time: the new key signs from then on, and the old one
-stays in the list unused.
+The private key is stored in the platform's secrets as soon as it is
+imported. It cannot be read back, and a key ID cannot be imported twice: if
+you left the page without saving the settings, import the key again with
+another ID. To replace a key, import a new one with a later start time: the
+new key signs from then on, and the old one stays in the list unused.
+
+A key shown without a fingerprint has no private key in the platform, as
+when the tenant's configuration was imported from another environment. It
+signs nothing. Import it again with the same ID, or import a new key.
 
 ### Status and reconciliation
 
@@ -95,4 +101,5 @@ Choose an election event to see how many of its notifications are pending,
 delivered, failed and expired, and when the oldest pending vote was cast.
 **Download reconciliation** downloads a signed document listing every
 notification the votes of the election event give, delivered or not, for the
-receiver to compare with the ones it received.
+receiver to compare with the ones it received. The list of election events
+also needs the `election-event-read` permission.

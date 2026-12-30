@@ -79,8 +79,8 @@ settings in the admin portal, under **Settings** > **Integrations** (see the
 [administrator's guide](../02-election_managers/02-reference/user-manual/settings/settings_integrations.md#vote-notifications)).
 The portal saves them with the `save_vote_notification_settings` action,
 which refuses settings a notification could not be sent with: an unknown
-field, a missing endpoint, a certificate that cannot be read or a key that
-is not in the tenant's secrets. The action replaces the
+field, a missing endpoint, a certificate that cannot be read or a new key
+that is not in the tenant's secrets. The action replaces the
 `vote_notification` entry and leaves the tenant's other settings as they
 are. Import the keys first (see [Keys](#keys)).
 
@@ -155,7 +155,7 @@ with the key's `kid` in its header and these claims:
 | `election_event_id` | The election event. |
 | `realm` | The election event's Keycloak realm. |
 | `voter_id` | The voter's username. |
-| `voted_at` | When the vote that gives the notification was cast, in UTC. With `all-ballots-cast`, the vote that completed the voter. |
+| `voted_at` | When the vote that gives the notification was cast, in UTC. With `all-ballots-cast`, the vote that completed the voter; a later notification under `every-vote` has the time of its own vote. |
 
 The request never carries the area, the ballot, its content or its tracker.
 
@@ -228,7 +228,8 @@ can arrive more than once.
    confirmation was awaited, and the votes whose task could not be sent
    after the commit, was lost with the broker, or could not read or write
    the database. It sends the task of each voter, 300 a second and up to
-   15,000 a run, less the tasks still in the queue. The tenants take turns,
+   15,000 a run, less the tasks still in the queue; when these cannot be
+   counted, it leaves the voters to the next review. The tenants take turns,
    each with the voters due the longest first, so a tenant whose receiver is
    down does not keep the voters of the others waiting. A task the review
    sends is dropped if no worker takes it within 90 seconds; a voter still
