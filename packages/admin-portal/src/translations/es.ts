@@ -329,10 +329,16 @@ const spanishTranslation: TranslationType = {
             common: {
                 gapiKey: "Clave de Cuenta de Servicio de Google Calendar",
                 gapiEmail: "Correo de Autenticación de Google Calendar",
+                gapiKeyHelper:
+                    "La clave guardada no se muestra. Pegue una clave nueva para reemplazarla.",
+                gapiKeySaved: "Clave de Cuenta de Servicio de Google Calendar guardada",
+                gapiEmailSaved: "Correo de Autenticación de Google Calendar guardado",
             },
             errors: {
                 invalidGapiKey:
                     "Formato de Clave de Cuenta de Servicio de Google Calendar inválido",
+                saveGapiKey: "No se pudo guardar la Clave de Cuenta de Servicio de Google Calendar",
+                saveGapiEmail: "No se pudo guardar el Correo de Autenticación de Google Calendar",
             },
         },
         lookAndFeelScreen: {
