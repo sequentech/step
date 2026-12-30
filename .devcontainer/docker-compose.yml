@@ -101,6 +101,32 @@ services:
       retries: 25
       start_period: 120s
 
+  # Replaces the sample realm keys that older volumes still have. It changes
+  # nothing when there are none.
+  rotate-sample-keys:
+    profiles: ["full", "base"]
+    container_name: rotate-sample-keys
+    image: amazon/aws-cli:2.31.0
+    restart: on-failure
+    volumes:
+      - "${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/keycloak/rotate_sample_keys.py:/rotate_sample_keys.py:ro,z"
+    environment:
+      KEYCLOAK_URL: ${KEYCLOAK_URL}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      CERTS_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
+      CERTS_KEY: ${AWS_S3_JWKS_CERTS_PATH}
+      AWS_ENDPOINT_URL: ${AWS_S3_PRIVATE_URI}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${AWS_S3_ACCESS_SECRET}
+    entrypoint: ["python3", "/rotate_sample_keys.py"]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      configure-minio:
+        condition: service_completed_successfully
+
   keycloak-nginx:
     profiles: ["full", "base"]
     container_name: keycloak-nginx
