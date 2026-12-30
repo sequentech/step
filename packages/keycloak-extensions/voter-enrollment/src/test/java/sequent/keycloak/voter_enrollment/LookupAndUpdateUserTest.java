@@ -19,7 +19,6 @@ import static org.mockito.Mockito.when;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -187,7 +186,7 @@ class LookupAndUpdateUserTest {
 
   /** Starts a harvest stub whose verify-application endpoint returns {@link #ACCEPTED_RESPONSE}. */
   private void startHarvest() throws IOException {
-    harvest = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    harvest = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     harvest.createContext(
         VERIFY_APPLICATION_PATH,
         exchange -> {

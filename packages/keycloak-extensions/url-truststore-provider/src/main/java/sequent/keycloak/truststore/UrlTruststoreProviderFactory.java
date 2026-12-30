@@ -61,12 +61,12 @@ import sequent.keycloak.harvest.HarvestEndpoint;
  *
  * <p>These CAs are the only ones trusted for the event's voter certificates. If they can't be
  * fetched, or the event has none, no voter certificate is trusted. They are never used for outgoing
- * TLS, see {@link RealmTruststoreProvider}. The only exception: without {@code
- * HARVEST_INTERNAL_URL} and {@code HARVEST_DOMAIN}, event realms use the CAs at {@code
- * --spi-truststore-url-url} if it is set.
+ * TLS, see {@link RealmTruststoreProvider}. Only {@code PLAINTEXT_ALLOWED} permits an absent
+ * harvest endpoint. In that case, event realms use the CAs at {@code --spi-truststore-url-url} if
+ * it is set.
  *
- * <p>{@code --spi-truststore-url-url} is optional and sets the global truststore, used for outgoing
- * TLS and by all other realms. When omitted, it is the JVM default truststore (cacerts).
+ * <p>{@code --spi-truststore-url-url} sets the global truststore for SPI clients and other realms.
+ * By default it uses the JVM truststore. Harvest requests always use the JVM truststore.
  *
  * <p>Activate via:
  *
