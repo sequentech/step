@@ -343,7 +343,8 @@ const englishTranslation = {
                 saveError: "The vote notification settings could not be saved: {{error}}",
                 errors: {
                     missingReceiver: "Endpoint, issuer and audience are required.",
-                    invalidRetryWindow: "The retry window must be a whole number of seconds.",
+                    invalidRetryWindow:
+                        "The retry window must be a whole number of seconds, {{seconds}} or more.",
                 },
                 policy: {
                     label: "Tenant policy",

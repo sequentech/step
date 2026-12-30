@@ -16,6 +16,9 @@ import {
 /** Longest key ID the platform accepts. */
 export const MAX_KID_LENGTH = 64
 
+/** Shortest retry window the platform turns notifications on with. */
+export const MIN_RETRY_WINDOW_SECS = 300
+
 const KID_PATTERN = /^[A-Za-z0-9._-]+$/
 const CODES_SEPARATOR = /[,\n]/
 const WHOLE_NUMBER = /^\d+$/
@@ -118,7 +121,12 @@ export const settingsFromForm = (form: IVoteNotificationForm): VoteNotificationS
     }
 
     const retryWindow = form.retryWindowSecs.trim()
-    if (retryWindow !== "" && !WHOLE_NUMBER.test(retryWindow)) {
+    const minRetryWindow =
+        form.policy === ETenantVoteNotificationPolicy.ENABLED ? MIN_RETRY_WINDOW_SECS : 0
+    if (
+        retryWindow !== "" &&
+        !(WHOLE_NUMBER.test(retryWindow) && Number(retryWindow) >= minRetryWindow)
+    ) {
         return {error: EVoteNotificationFormError.INVALID_RETRY_WINDOW}
     }
 

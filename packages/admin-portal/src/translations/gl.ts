@@ -348,7 +348,7 @@ const galegoTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "O endpoint, o emisor e a audiencia son obrigatorios.",
                     invalidRetryWindow:
-                        "A xanela de reintentos debe ser un número enteiro de segundos.",
+                        "A xanela de reintentos debe ser un número enteiro de segundos, {{seconds}} como mínimo.",
                 },
                 policy: {
                     label: "Política do inquilino",

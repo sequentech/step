@@ -348,7 +348,8 @@ const dutchTranslation: TranslationType = {
                     "De instellingen voor stemmeldingen konden niet worden opgeslagen: {{error}}",
                 errors: {
                     missingReceiver: "Endpoint, uitgever en doelgroep zijn verplicht.",
-                    invalidRetryWindow: "Het herhaalvenster moet een geheel aantal seconden zijn.",
+                    invalidRetryWindow:
+                        "Het herhaalvenster moet een geheel aantal seconden zijn, minimaal {{seconds}}.",
                 },
                 policy: {
                     label: "Beleid van de tenant",

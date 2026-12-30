@@ -30,8 +30,8 @@ pub struct StoredSettings {
 
 #[derive(Debug, Error)]
 pub enum SaveError {
-    /// The settings would not be read when a notification is sent, or add a
-    /// key the tenant's secrets do not have.
+    /// The settings cannot be read, turn notifications on that could not be
+    /// sent with them, or add a key the tenant's secrets do not have.
     #[error("{0:#}")]
     Invalid(anyhow::Error),
     #[error("The tenant does not exist")]
@@ -82,7 +82,8 @@ pub async fn stored_settings(
 }
 
 /// Saves the tenant's settings once they are read as they will be when a
-/// notification is sent and every key they add is in the tenant's secrets.
+/// notification is sent, could be used to send one if they turn notifications
+/// on, and every key they add is in the tenant's secrets.
 // No `err`: the error of settings that cannot be read can quote them.
 #[instrument(skip(transaction, value))]
 pub async fn save_settings(
@@ -92,6 +93,7 @@ pub async fn save_settings(
 ) -> Result<StoredSettings, SaveError> {
     let object = as_object(value).map_err(SaveError::Invalid)?;
     let settings = Settings::parse(&object).map_err(SaveError::Invalid)?;
+    settings.check_enabled().map_err(SaveError::Invalid)?;
     let stored = get_vote_notification_settings(transaction, tenant_id)
         .await
         .map_err(SaveError::Internal)?

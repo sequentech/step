@@ -348,12 +348,12 @@ async fn decide(
         settings::event_policies(&transaction, &voter.tenant_id, &voter.election_event_id).await?;
     detail.policy = Some(policies.notify);
     let settings = if policies.is_enabled() {
-        settings::load(&transaction, &voter.tenant_id).await
+        settings::load_enabled(&transaction, &voter.tenant_id).await
     } else {
         Ok(None)
     };
     let decision = match settings {
-        Ok(Some(settings)) if settings.is_enabled() => {
+        Ok(Some(settings)) => {
             decide_with(
                 &transaction,
                 voter,
@@ -367,7 +367,7 @@ async fn decide(
         }
         // Turned off since the votes were cast: they are left as the ones
         // cast while notifications are off.
-        Ok(_) => {
+        Ok(None) => {
             for vote in &open {
                 set_state(&transaction, vote, &State::default()).await?;
             }

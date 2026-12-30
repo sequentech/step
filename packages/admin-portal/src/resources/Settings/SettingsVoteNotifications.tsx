@@ -39,6 +39,7 @@ import {
     EMPTY_VOTE_NOTIFICATION_FORM,
     formFromSettings,
     mergePublicKeys,
+    MIN_RETRY_WINDOW_SECS,
     settingsFromForm,
 } from "./VoteNotifications/voteNotificationSettings"
 
@@ -105,7 +106,11 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
     const handleSave = async () => {
         const result = settingsFromForm(form)
         if (result.error) {
-            setSaveError(t(`integrationsScreen.voteNotifications.errors.${result.error}`))
+            setSaveError(
+                t(`integrationsScreen.voteNotifications.errors.${result.error}`, {
+                    seconds: MIN_RETRY_WINDOW_SECS,
+                })
+            )
             return
         }
         setSaveError(null)
@@ -241,7 +246,7 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                         disabled={saving}
                         type="number"
                         placeholder={String(DEFAULT_RETRY_WINDOW_SECS)}
-                        slotProps={{htmlInput: {min: 0, step: 1}}}
+                        slotProps={{htmlInput: {min: MIN_RETRY_WINDOW_SECS, step: 1}}}
                         size="small"
                     />
                     <TextField

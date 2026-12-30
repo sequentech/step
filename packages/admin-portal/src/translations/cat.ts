@@ -349,7 +349,7 @@ const catalanTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "L'endpoint, l'emissor i l'audiència són obligatoris.",
                     invalidRetryWindow:
-                        "La finestra de reintents ha de ser un nombre enter de segons.",
+                        "La finestra de reintents ha de ser un nombre enter de segons, {{seconds}} com a mínim.",
                 },
                 policy: {
                     label: "Política de l'inquilí",

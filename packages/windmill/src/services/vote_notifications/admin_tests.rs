@@ -6,6 +6,7 @@
 //! [`super::test_fixture`].
 
 use super::admin::{counts, save_settings, stored_settings, Counts, SaveError, StoredSettings};
+use super::settings::MIN_RETRY_WINDOW_SECS;
 use super::status::{State, Status};
 use super::test_fixture::{one_key, Fixture, DAY};
 use crate::services::cast_votes::CastVoteStatus;
@@ -92,6 +93,33 @@ async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn settings_no_notification_could_be_sent_with_can_only_turn_them_off() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let stored = fixture.stored_settings().await;
+    for (field, value) in [
+        ("/webhook/endpoint", json!("ftp://receiver.invalid/")),
+        ("/retry_window_secs", json!(MIN_RETRY_WINDOW_SECS - 1)),
+    ] {
+        let mut settings = stored.clone();
+        *settings.pointer_mut(field).unwrap() = value;
+        let refused = save(&fixture, &fixture.tenant, &settings).await;
+        assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
+
+        // Stored since before it was refused, they are read with their keys.
+        fixture.store_settings(Some(settings.clone())).await;
+        let mut client = fixture.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let read = stored_settings(&transaction, &fixture.tenant).await;
+        assert_eq!(read.unwrap().unwrap().keys, fixture.public_keys, "{field}");
+        settings["policy"] = json!("disabled");
+        let saved = save(&fixture, &fixture.tenant, &settings).await.unwrap();
+        assert_eq!(saved.settings, settings);
+        assert!(!fixture.is_enabled(&fixture.tenant).await);
+    }
 }
 
 /// As after the database is restored where the platform's secrets are others.

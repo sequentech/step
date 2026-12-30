@@ -347,7 +347,7 @@ const basqueTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "Endpointa, igorlea eta audientzia derrigorrezkoak dira.",
                     invalidRetryWindow:
-                        "Berriro saiatzeko leihoak segundo kopuru oso bat izan behar du.",
+                        "Berriro saiatzeko leihoak segundo kopuru oso bat izan behar du, gutxienez {{seconds}}.",
                 },
                 policy: {
                     label: "Maizterraren politika",

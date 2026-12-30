@@ -350,7 +350,7 @@ const frenchTranslation: TranslationType = {
                     missingReceiver:
                         "Le point de terminaison, l'émetteur et l'audience sont obligatoires.",
                     invalidRetryWindow:
-                        "La fenêtre de nouvelles tentatives doit être un nombre entier de secondes.",
+                        "La fenêtre de nouvelles tentatives doit être un nombre entier de secondes, {{seconds}} au minimum.",
                 },
                 policy: {
                     label: "Politique du locataire",

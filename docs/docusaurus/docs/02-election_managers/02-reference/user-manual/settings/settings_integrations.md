@@ -60,12 +60,14 @@ later](#sending-notifications-again).
 | Endpoint | The HTTPS address notifications are sent to. |
 | Issuer | The name of the platform the receiver expects in the notification. |
 | Audience | The name of the receiver it expects in the notification. |
-| Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. |
+| Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. At least 300, five minutes. |
 | `401` codes to retry | The error codes of the receiver's `401` answers that are worth sending again. Leave it empty to send every `401` again. When an empty list was stored outside the portal, no `401` is sent again, and the text below the field says so. |
 | Trusted certificates | The receiver's certificate in PEM, when it is self-signed or issued by a private authority. |
 
 The settings are checked when they are saved, and settings a notification
-could not be sent with are refused with the reason.
+could not be sent with are refused with the reason. An endpoint that is not
+allowed, or a short retry window, never stops you from turning notifications
+off.
 
 ### Signing keys
 

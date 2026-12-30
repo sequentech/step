@@ -49,7 +49,7 @@ object, or the same JSON written as a string:
 | Field | Meaning |
 |---|---|
 | `policy` | `enabled` or `disabled`. Default `disabled`. See [Turning notifications on and off](#turning-notifications-on-and-off). |
-| `retry_window_secs` | How long a notification is retried, counted from its vote, from the later one that carries it, or from when it is [sent again](#sending-again). Default 86,400 (24 hours), at most 10 years. |
+| `retry_window_secs` | How long a notification is retried, counted from its vote, from the later one that carries it, or from when it is [sent again](#sending-again). Default 86,400 (24 hours), at least 300 (5 minutes) and at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
 | `webhook.endpoint` | Where notifications are posted: an `https` URL of a host with a public address (see [The endpoint](#the-endpoint)). |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
@@ -77,16 +77,22 @@ settings in the admin portal, under **Settings** > **Integrations** (see the
 [administrator's guide](../02-election_managers/02-reference/user-manual/settings/settings_integrations.md#vote-notifications)).
 The portal saves them with the `save_vote_notification_settings` action,
 which refuses settings a notification could not be sent with: an unknown
-field, a missing endpoint, a certificate that cannot be read or a new key
-that is not in the tenant's secrets. The action replaces the settings whole.
-Import the keys first (see [Keys](#keys)).
+field, a missing endpoint or one that is [not allowed](#the-endpoint), a
+retry window under 5 minutes, a certificate that cannot be read or a new key
+that is not in the tenant's secrets. An endpoint that is not allowed and a
+short window are accepted when the policy is `disabled`, so that settings
+stored earlier do not stop an administrator from turning notifications off.
+The action replaces the settings whole. Import the keys first (see
+[Keys](#keys)).
 
 ### The endpoint
 
 The requests leave from inside the platform's network, so the endpoint has
-to be outside it: an `https` URL of a host with a public address. Settings
-with another URL, or one that names an address that is not public, are
-refused. When the URL names the host, its address is checked each time the
+to be outside it: an `https` URL of a host with a public address. Another
+URL, or one that names an address that is not public, is refused when the
+settings are saved. Nothing is sent to one that is already stored: the votes
+[wait](#votes-that-cannot-be-notified-of-yet) until the settings are
+corrected. When the URL names the host, its address is checked each time the
 platform connects to it. One that is private, loopback, link-local or
 reserved is not connected to, and the attempt is retried like any network
 error, logged as `The endpoint has no public address`. No proxy is used,
@@ -647,7 +653,7 @@ the reconciliation.
 
 The [endpoint](#the-endpoint) of a tenant configured earlier can be one that
 is not allowed any more. Its votes then stay pending until the endpoint is
-changed or the deployment allows it.
+changed, the deployment allows it or notifications are turned off.
 
 Upgrade such a tenant when none of its votes is pending. The review of the
 new version leaves without a notification the pending votes of an election

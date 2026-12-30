@@ -157,13 +157,16 @@ async fn an_endpoint_in_the_platforms_network_is_reached_only_when_the_deploymen
     std::env::remove_var(RECEIVERS_ENV);
     for endpoint in [url.as_str(), "http://receiver.invalid/"] {
         let refused = json!({"webhook": {"endpoint": endpoint, "issuer": "i", "audience": "a"}});
-        let error = Settings::parse(&refused).unwrap_err();
+        let read = Settings::parse(&refused).unwrap();
+        let error = read.check_endpoint().unwrap_err();
         assert!(error.to_string().ends_with("webhook.endpoint"), "{error}");
         assert!(!format!("{error:#}").contains(endpoint), "{error:#}");
     }
     // The name is allowed until its address is known.
     for settings in [&with_certificate, &without] {
-        let webhook = Settings::parse(settings).unwrap().webhook;
+        let settings = Settings::parse(settings).unwrap();
+        assert!(settings.check_endpoint().is_ok());
+        let webhook = settings.webhook;
         let http = endpoint_client(&http_client().unwrap(), &webhook).unwrap();
         let error = send(&http, &by_name, "a.b.c".to_string())
             .await

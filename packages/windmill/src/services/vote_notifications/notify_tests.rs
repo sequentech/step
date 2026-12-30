@@ -1017,6 +1017,15 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     fixture.store_settings(Some(json!("{not json"))).await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
+    // So it does while their endpoint is one that is not allowed.
+    fixture.store_settings(Some(stored.clone())).await;
+    fixture
+        .change_settings(|settings| {
+            settings["webhook"]["endpoint"] = json!("ftp://receiver.invalid/");
+        })
+        .await;
+    fixture.come_due(vote).await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Retry(MAX_DELAY));
     assert_eq!(fixture.status(vote).await, Some(Status::Pending));
     assert!(endpoint.bodies().is_empty());
 

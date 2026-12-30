@@ -347,7 +347,8 @@ const tagalogTranslation: TranslationType = {
                 saveError: "Hindi ma-save ang mga setting ng abiso ng boto: {{error}}",
                 errors: {
                     missingReceiver: "Kailangan ang endpoint, issuer at audience.",
-                    invalidRetryWindow: "Ang retry window ay dapat buong bilang ng segundo.",
+                    invalidRetryWindow:
+                        "Ang retry window ay dapat buong bilang ng segundo, hindi bababa sa {{seconds}}.",
                 },
                 policy: {
                     label: "Patakaran ng tenant",

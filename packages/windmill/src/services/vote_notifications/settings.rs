@@ -40,8 +40,19 @@ pub(super) const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 /// added to a vote's time.
 const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
 
+/// Shortest retry window that settings can turn notifications on with. The
+/// review sends the notifications whose task was lost, and the ones sent
+/// again, a minute or two after they are due: a shorter window could end
+/// before their first attempt.
+pub(super) const MIN_RETRY_WINDOW_SECS: u64 = 5 * 60;
+
 fn default_retry_window_secs() -> u64 {
     DEFAULT_RETRY_WINDOW_SECS
+}
+
+/// What an error in the settings starts with: where they are wrong.
+fn wrong_at(path: &str) -> String {
+    format!("Error reading the tenant's vote notification settings at {path}")
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,8 +79,6 @@ impl Settings {
     /// string. The error says where they are wrong, and only its causes can
     /// quote them.
     pub fn parse(value: &Value) -> Result<Self> {
-        let wrong_at =
-            |path: &str| format!("Error reading the tenant's vote notification settings at {path}");
         let value: Value = match value {
             Value::String(text) => serde_json::from_str(text).with_context(|| wrong_at("."))?,
             other => other.clone(),
@@ -78,9 +87,6 @@ impl Settings {
             let context = wrong_at(&err.path().to_string());
             Error::new(err.into_inner()).context(context)
         })?;
-        Receivers::allowed()
-            .check(&settings.webhook.endpoint)
-            .with_context(|| wrong_at("webhook.endpoint"))?;
         settings
             .webhook
             .trusted_certificates()
@@ -92,6 +98,31 @@ impl Settings {
             );
         }
         Ok(settings)
+    }
+
+    /// Refuses an endpoint that the deployment does not allow. It is not part
+    /// of reading the settings, because only the requests need one that is
+    /// allowed.
+    pub(super) fn check_endpoint(&self) -> Result<()> {
+        Receivers::allowed()
+            .check(&self.webhook.endpoint)
+            .with_context(|| wrong_at("webhook.endpoint"))
+    }
+
+    /// Refuses settings that turn notifications on and that these could not
+    /// be sent with. The ones that turn them off are never refused for it.
+    pub(super) fn check_enabled(&self) -> Result<()> {
+        if !self.is_enabled() {
+            return Ok(());
+        }
+        self.check_endpoint()?;
+        if self.retry_window_secs < MIN_RETRY_WINDOW_SECS {
+            bail!(
+                "retry_window_secs is {}, less than the {MIN_RETRY_WINDOW_SECS} needed",
+                self.retry_window_secs
+            );
+        }
+        Ok(())
     }
 
     pub fn retry_window(&self) -> Duration {
@@ -204,6 +235,24 @@ pub async fn load(
         .transpose()
 }
 
+/// The settings that the notifications of a tenant are sent with, or nothing
+/// when the tenant does not notify of its votes. Settings that cannot be
+/// read, and an endpoint that is not allowed, are an error.
+// No `err`: see `load`.
+#[instrument(skip(hasura_transaction))]
+pub(super) async fn load_enabled(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+) -> Result<Option<Settings>> {
+    let settings = load(hasura_transaction, tenant_id)
+        .await?
+        .filter(Settings::is_enabled);
+    if let Some(settings) = &settings {
+        settings.check_endpoint()?;
+    }
+    Ok(settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +281,34 @@ mod tests {
         assert!(Settings::parse(&window(MAX_RETRY_WINDOW_SECS + 1)).is_err());
         assert!(Settings::parse(&json!(format!(r#"{{{WEBHOOK}, "extra": 1}}"#))).is_err());
         assert!(Settings::parse(&json!("{}")).is_err());
+    }
+
+    #[test]
+    fn settings_that_turn_notifications_on_need_an_endpoint_and_a_window_to_send_them() {
+        let check = |policy: &str, endpoint: &str, secs: u64| {
+            let settings = json!({
+                "policy": policy,
+                "retry_window_secs": secs,
+                "webhook": {"endpoint": endpoint, "issuer": "i", "audience": "a"},
+            });
+            Settings::parse(&settings).unwrap().check_enabled()
+        };
+        let allowed = "https://receiver.invalid/v1";
+        assert!(check("enabled", allowed, MIN_RETRY_WINDOW_SECS).is_ok());
+        for (endpoint, secs) in [
+            ("ftp://receiver.invalid/", MIN_RETRY_WINDOW_SECS),
+            (allowed, MIN_RETRY_WINDOW_SECS - 1),
+            (allowed, 0),
+        ] {
+            assert!(
+                check("enabled", endpoint, secs).is_err(),
+                "{endpoint} {secs}"
+            );
+            assert!(
+                check("disabled", endpoint, secs).is_ok(),
+                "{endpoint} {secs}"
+            );
+        }
     }
 
     /// The error is logged without its causes.

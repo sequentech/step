@@ -349,7 +349,7 @@ const spanishTranslation: TranslationType = {
                 errors: {
                     missingReceiver: "El endpoint, el emisor y la audiencia son obligatorios.",
                     invalidRetryWindow:
-                        "La ventana de reintentos debe ser un número entero de segundos.",
+                        "La ventana de reintentos debe ser un número entero de segundos, {{seconds}} como mínimo.",
                 },
                 policy: {
                     label: "Política del inquilino",
