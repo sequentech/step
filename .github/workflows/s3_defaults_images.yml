@@ -205,9 +205,20 @@ jobs:
           # "$ecr:$TAG" is what the plan job reads as "this tag has its image", so
           # it goes last: a push that fails half way leaves the tag unpublished
           # there, and the next scheduled run retries it. It is listed as
-          # immutable so that it comes after the Artifact Registry copies; a
-          # rebuild under a published tag is refused there anyway.
-          .github/scripts/push_image.sh "$RUNNER_TEMP/image" \
+          # immutable so that it comes after the Artifact Registry copies.
+          image="$RUNNER_TEMP/image"
+          # The manifest lists the hashes of all release tags, so a retry after a
+          # newer release builds another digest, which the immutable tags refuse.
+          # Finish with the image that is already published instead.
+          for published in "$prod:$TAG" "$prod_euw1:$TAG" "$ecr:$TAG"; do
+            if skopeo inspect --raw "$published" >/dev/null 2>&1; then
+              echo "$published exists: copying it to the other registries instead of the new build"
+              image="$RUNNER_TEMP/published"
+              skopeo copy --all --preserve-digests --retry-times 3 "$published" "oci:$image"
+              break
+            fi
+          done
+          .github/scripts/push_image.sh "$image" \
             "$ecr:$SHORT_SHA" \
             "${root[@]}" \
             "$dev:$SHORT_SHA" "$dev:$TAG" \
