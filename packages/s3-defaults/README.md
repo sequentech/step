@@ -38,8 +38,9 @@ it will write) with a conditional write (`If-Match`, or `If-None-Match` for the 
 Only the lease holder changes objects, and it writes the final state, without
 `pending`, last. A run that loses the race reads the state again and succeeds if it
 already holds this version, else exits non-zero, naming the run that holds the lease. A run that finds a lease younger
-than 10 minutes exits non-zero, so its init container is retried. An older lease is
-from a run that died: the next run takes it over, and its listed files count as
+than 10 minutes exits non-zero, so its init container is retried. A run stops
+writing when its own lease is 5 minutes old, so a stalled run can't overwrite its
+successor's files. A lease older than 10 minutes is from a run that died: the next run takes it over, and its listed files count as
 written by the sync in the targets that run wrote to, so going back to an older image
 after a failed upgrade restores them. If that run dies too, the hashes of both are kept
 until a run finishes. All of this needs conditional writes: on a backend without them the sync

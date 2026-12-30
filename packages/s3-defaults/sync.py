@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import boto3
+import botocore.config
 from botocore.exceptions import ClientError
 
 STATE_KEY = "defaults/.state.json"
@@ -41,6 +42,8 @@ NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 CONDITIONAL_WRITES_UNSUPPORTED = {"NotImplemented"}
 LOST_RACE = {"PreconditionFailed", "ConditionalRequestConflict"}
 LEASE_SECONDS = 600
+# A run stops writing at this age of its lease, well before another run may take it over.
+WRITE_SECONDS = LEASE_SECONDS // 2
 
 
 class SyncError(Exception):
@@ -325,24 +328,27 @@ def run(image: Path, config: Config, s3) -> Result:
             files[path] = {"sha256": current, "status": CUSTOMIZED}
 
     if uploads or deletes:
+        started = now()
         leased = dict(pending_files)
         for path, *_ in uploads:
             leased[path] = sorted({*leased.get(path, []), files[path]["sha256"]})
         lease = dict(state or {}, pending={
             "step_version": version,
             "run_id": uuid.uuid4().hex,
-            "started_at": now().isoformat(timespec="seconds"),
+            "started_at": started.isoformat(timespec="seconds"),
             "targets": ids,
             "files": leased,
         })
         try:
             etag = write_state(s3, state_location, lease, etag)
         except LostRace:
-            return lost_race(s3, state_location, manifest, digest, ids, result)
+            return lost_race(s3, state_location, manifest, digest, ids, config.force_paths, result)
         for path, bucket, key, source in uploads:
+            check_lease_time(started)
             upload(s3, bucket, key, source)
             result.uploaded.append(path)
         for path, bucket, key in deletes:
+            check_lease_time(started)
             try:
                 s3.delete_object(Bucket=bucket, Key=key)
             except ClientError as err:
@@ -361,7 +367,7 @@ def run(image: Path, config: Config, s3) -> Result:
     except LostRace:
         if uploads or deletes:
             raise SyncError(f"another run took over the lease while applying {version}; retry") from None
-        return lost_race(s3, state_location, manifest, digest, ids, result)
+        return lost_race(s3, state_location, manifest, digest, ids, config.force_paths, result)
 
     for path in result.uploaded:
         print(f"uploaded {path}")
@@ -377,10 +383,18 @@ def run(image: Path, config: Config, s3) -> Result:
     return result
 
 
+def check_lease_time(started: datetime.datetime) -> None:
+    if (now() - started).total_seconds() > WRITE_SECONDS:
+        raise SyncError("too slow: stopped writing before the lease runs out; retry later")
+
+
 def lost_race(s3, state_location: tuple[str, str], manifest: dict, digest: str, ids: dict,
-              result: Result) -> Result:
+              force: set, result: Result) -> Result:
     winner, _ = read_state(s3, state_location)
     if is_current(winner, manifest, digest, ids):
+        if any(winner["files"].get(path, {}).get("status") == CUSTOMIZED for path in force):
+            raise SyncError(f"another run applied {manifest['step_version']} without replacing the files in "
+                            f"S3_DEFAULTS_FORCE_PATHS; retry")
         print(f"another pod applied {manifest['step_version']} first")
         result.up_to_date = True
         return result
@@ -397,7 +411,10 @@ def main() -> int:
     image = Path(os.environ.get("S3_DEFAULTS_IMAGE_DIR", "/s3-defaults"))
     try:
         config = Config.from_env()
-        s3 = boto3.client("s3", endpoint_url=config.endpoint_url)
+        # One call, retries included, must end well within LEASE_SECONDS - WRITE_SECONDS.
+        client_config = botocore.config.Config(connect_timeout=10, read_timeout=30,
+                                               retries={"mode": "standard", "total_max_attempts": 4})
+        s3 = boto3.client("s3", endpoint_url=config.endpoint_url, config=client_config)
         run(image, config, s3)
     except SyncError as err:
         print(f"error: {err}", file=sys.stderr)
