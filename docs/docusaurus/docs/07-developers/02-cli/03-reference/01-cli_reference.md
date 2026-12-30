@@ -554,6 +554,40 @@ cli step hash-passwords \
 
 ---
 
+## Import Vote Notification Key
+
+Imports a signing key for the tenant's [vote notifications](../../15-vote-notifications.md): reads the private key from a file, stores it in the platform's secrets and prints the key as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). The private key is never printed, and an existing key ID is refused. Requires the `election-event-write` permission.
+
+```bash
+cli step import-vote-notification-key \
+  --kid <KEY_ID> \
+  --alg <ALGORITHM> \
+  --active-from <ACTIVE_FROM> \
+  --private-key-file <FILE>
+```
+
+* `--kid` – Key ID: up to 64 letters, digits, `-`, `_` or `.` **(required)**
+* `--alg` – `RS256` **(required)**
+* `--active-from` – When the key starts signing, as an RFC 3339 time such as `2026-02-01T00:00:00Z` **(required)**
+* `--private-key-file` – The private key: RSA of at least 2,048 bits, in PKCS#8 or PKCS#1 PEM **(required)**
+
+---
+
+## Vote Notification Reconciliation
+
+Writes the election event's signed reconciliation document, one compact JWS signed with the tenant's active key that lists every voter who cast all their ballots. Requires the `election-event-write` permission.
+
+```bash
+cli step vote-notification-reconciliation \
+  --election-event-id <ELECTION_EVENT_ID> \
+  --output <FILE>
+```
+
+* `--election-event-id` – Election event ID **(required)**
+* `--output` – File the document is written to **(required)**
+
+---
+
 ## Export Cast Votes CSV
 This command accesses immudb bulletin board and exports in a csv file the casted ballots ballot_id.
 ```bash

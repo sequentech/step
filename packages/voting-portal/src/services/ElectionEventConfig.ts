@@ -10,6 +10,12 @@ export interface ElectionEventConfigDocument {
     election_event_presentation: IElectionEventPresentation
 }
 
+export const getElectionEventConfigUrl = (
+    publicBucketUrl: string,
+    tenantId: string | undefined,
+    eventId: string | undefined
+): string => `${publicBucketUrl}tenant-${tenantId}/event-${eventId}/election_event_config.json`
+
 // The page waits for this file before showing an event, so a bucket that
 // stalls without answering must not hold it on the loader forever.
 export const ELECTION_EVENT_CONFIG_TIMEOUT_MS = 5000

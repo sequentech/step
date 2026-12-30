@@ -1,0 +1,19 @@
+mutation ImportVoteNotificationKeyMutation(
+    $kid: String!
+    $alg: String!
+    $active_from: String!
+    $private_key: String!
+    ) {
+    import_vote_notification_key(
+      kid: $kid
+      alg: $alg
+      active_from: $active_from
+      private_key: $private_key
+      ) {
+          kid
+          alg
+          active_from
+          public_key
+          public_key_sha256
+      }
+    }

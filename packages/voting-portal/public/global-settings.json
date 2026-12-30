@@ -7,6 +7,7 @@
   "KEYCLOAK_URL": "http://localhost:8090/",
   "KIOSK_KEYCLOAK_URL": "",
   "KIOSK_VOTING_PORTAL_URL": "",
+  "VOTING_PORTAL_URL": "",
   "HASURA_URL": "http://localhost:8080/v1/graphql",
   "APP_VERSION": "dev",
   "APP_HASH": "dev",

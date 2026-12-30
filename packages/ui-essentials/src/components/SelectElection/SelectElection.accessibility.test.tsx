@@ -13,7 +13,6 @@ jest.mock("@sequentech/ui-core", () => ({isUndefined: (value: unknown) => value 
     virtual: true,
 })
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
-jest.mock("../LinkBehavior/LinkBehavior", () => "a")
 
 it("opens the card once while keeping its nested actions independent", async () => {
     const vote = jest.fn()

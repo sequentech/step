@@ -2,13 +2,20 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::cast_votes::{CastVote, CastVoteStatus};
-use anyhow::{anyhow, Result};
+use crate::services::vote_notifications::event::Vote;
+use crate::services::vote_notifications::status::Status as NotificationStatus;
+use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::public_ballot_lookup::{
+    PublicBallotLookupPolicy, PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::Duration;
 use tokio_postgres::row::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -18,6 +25,8 @@ struct CastVoteAnnotations<'a> {
     ip: Option<&'a str>,
     country: Option<&'a str>,
     voting_channel: VotingStatusChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vote_notification: Option<&'a Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,11 +148,13 @@ fn cast_vote_annotations(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voting_channel: VotingStatusChannel,
+    vote_notification: Option<&Value>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(CastVoteAnnotations {
         ip: voter_ip.as_deref(),
         country: voter_country.as_deref(),
         voting_channel,
+        vote_notification,
     })?)
 }
 
@@ -171,14 +182,17 @@ pub async fn insert_cast_vote(
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
     ciphertext_fingerprints: &[String],
+    vote_notification: Option<&Value>,
+    notification_pending: bool,
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
+    let notification_status = notification_pending.then(|| NotificationStatus::Pending.to_string());
     let statement = hasura_transaction
         .prepare(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints, notification_status)
                 VALUES(
                     $1,
                     $2,
@@ -190,7 +204,8 @@ pub async fn insert_cast_vote(
                     $8,
                     COALESCE($9::jsonb, '{}'),
                     $10,
-                    $11
+                    $11,
+                    $12
                 )
                 RETURNING
                     id, ballot_id, election_id, election_event_id, tenant_id,
@@ -200,7 +215,8 @@ pub async fn insert_cast_vote(
         )
         .await?;
 
-    let annotations = cast_vote_annotations(voter_ip, voter_country, voting_channel)?;
+    let annotations =
+        cast_vote_annotations(voter_ip, voter_country, voting_channel, vote_notification)?;
 
     let rows: Vec<Row> = hasura_transaction
         .query(
@@ -217,6 +233,7 @@ pub async fn insert_cast_vote(
                 &annotations,
                 &status,
                 &ciphertext_fingerprints,
+                &notification_status,
             ],
         )
         .await
@@ -252,18 +269,181 @@ pub async fn insert_cast_vote(
 mod tests {
     use super::*;
 
+    /// The condition of `idx_cast_vote_notification_due` (migration
+    /// `1796400000000_cast_vote_notification_columns`).
+    #[test]
+    fn the_due_votes_are_found_by_the_condition_of_their_index() {
+        let statement = include_str!("sql/get_due_vote_notification_voters.sql");
+        assert!(statement.contains(&format!(
+            "notification_status = '{}'",
+            NotificationStatus::Pending
+        )));
+    }
+
     #[test]
     fn cast_vote_annotations_include_voting_channel() {
         let annotations = cast_vote_annotations(
             &Some("203.0.113.1".to_string()),
             &Some("CO".to_string()),
             VotingStatusChannel::TELEPHONE,
+            None,
         )
         .unwrap();
 
         assert_eq!(annotations["ip"], "203.0.113.1");
         assert_eq!(annotations["country"], "CO");
         assert_eq!(annotations["voting_channel"], "TELEPHONE");
+        assert!(annotations.get("vote_notification").is_none());
+    }
+
+    #[test]
+    fn cast_vote_annotations_include_the_vote_notification_annotation() {
+        let marker = serde_json::json!({"authorized_election_ids": ["a"]});
+        let annotations =
+            cast_vote_annotations(&None, &None, VotingStatusChannel::ONLINE, Some(&marker))
+                .unwrap();
+
+        assert_eq!(annotations["vote_notification"], marker);
+    }
+
+    const TENANT: Uuid = Uuid::from_u128(1);
+    const EVENT: Uuid = Uuid::from_u128(2);
+    const ELECTION: Uuid = Uuid::from_u128(3);
+    const OTHER_ELECTION: Uuid = Uuid::from_u128(4);
+    const BALLOT_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// Creates the tables that a lookup reads, with their indexes and one
+    /// event, and runs `setup`. They exist only in the test's transaction,
+    /// which is never committed.
+    async fn create_tables(transaction: &Transaction<'_>, presentation: Value, setup: &str) {
+        transaction
+            .batch_execute(
+                "CREATE SCHEMA IF NOT EXISTS sequent_backend;
+                 CREATE TABLE sequent_backend.election_event (
+                     id UUID, tenant_id UUID, presentation JSONB
+                 );
+                 CREATE TABLE sequent_backend.cast_vote (
+                     tenant_id UUID, election_event_id UUID, election_id UUID,
+                     ballot_id TEXT, status TEXT
+                 );
+                 CREATE INDEX ON sequent_backend.cast_vote USING hash (ballot_id);
+                 CREATE INDEX ON sequent_backend.cast_vote
+                     (tenant_id, election_event_id, election_id);",
+            )
+            .await
+            .expect("the tables");
+        transaction
+            .execute(
+                "INSERT INTO sequent_backend.election_event VALUES ($1, $2, $3)",
+                &[&EVENT, &TENANT, &presentation],
+            )
+            .await
+            .expect("an election event");
+        transaction.batch_execute(setup).await.expect("the setup");
+    }
+
+    /// Looks `BALLOT_ID` up in `ELECTION` after `setup`.
+    async fn look_up(event: &Uuid, presentation: Value, setup: &str) -> PublicBallotRecord {
+        let pool = crate::services::database::hasura_test_pool();
+        let mut client = pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+        create_tables(&transaction, presentation, setup).await;
+        get_public_ballot_record(&transaction, &TENANT, event, &ELECTION, BALLOT_ID)
+            .await
+            .expect("an answer")
+    }
+
+    fn cast(election: &Uuid, ballot_id: &str, status: CastVoteStatus) -> String {
+        format!(
+            "INSERT INTO sequent_backend.cast_vote VALUES
+                 ('{TENANT}', '{EVENT}', '{election}', '{ballot_id}', '{status}');"
+        )
+    }
+
+    fn enabled() -> Value {
+        serde_json::json!({ PUBLIC_BALLOT_LOOKUP_POLICY_KEY: "enabled" })
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_ballot_in_the_ballot_box_is_publicly_recorded() {
+        for status in [CastVoteStatus::Valid, CastVoteStatus::InProgress] {
+            let setup = cast(&ELECTION, BALLOT_ID, status);
+            assert_eq!(
+                look_up(&EVENT, enabled(), &setup).await,
+                PublicBallotRecord::Recorded
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_ballot_outside_the_ballot_box_of_the_election_is_not_recorded() {
+        for setup in [
+            String::new(),
+            cast(&ELECTION, BALLOT_ID, CastVoteStatus::Discarded),
+            cast(&ELECTION, &BALLOT_ID[..63], CastVoteStatus::Valid),
+            cast(&OTHER_ELECTION, BALLOT_ID, CastVoteStatus::Valid),
+        ] {
+            assert_eq!(
+                look_up(&EVENT, enabled(), &setup).await,
+                PublicBallotRecord::NotRecorded,
+                "{setup}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_recorded_ballot_is_not_looked_up_when_the_check_is_not_offered() {
+        let setup = cast(&ELECTION, BALLOT_ID, CastVoteStatus::Valid);
+        for presentation in [
+            serde_json::json!({ PUBLIC_BALLOT_LOOKUP_POLICY_KEY: "disabled" }),
+            serde_json::json!({}),
+            Value::Null,
+        ] {
+            assert_eq!(
+                look_up(&EVENT, presentation.clone(), &setup).await,
+                PublicBallotRecord::NotOffered,
+                "{presentation}"
+            );
+        }
+        let unknown_event = Uuid::from_u128(5);
+        assert_eq!(
+            look_up(&unknown_event, enabled(), &setup).await,
+            PublicBallotRecord::NotOffered
+        );
+    }
+
+    /// The statistics don't include the election, as when it has just opened.
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn a_lookup_does_not_read_the_other_ballots_of_the_election() {
+        let pool = crate::services::database::hasura_test_pool();
+        let mut client = pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+        let votes = format!(
+            "INSERT INTO sequent_backend.cast_vote
+             SELECT '{TENANT}', '{EVENT}', '{ELECTION}', md5(voter::text), 'valid'
+             FROM generate_series(1, 1000) AS voter;"
+        );
+        create_tables(&transaction, enabled(), &votes).await;
+
+        let record = get_public_ballot_record(&transaction, &TENANT, &EVENT, &ELECTION, BALLOT_ID)
+            .await
+            .expect("an answer");
+
+        let ballots_read: i64 = transaction
+            .query_one(
+                "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables
+                 WHERE relid = 'sequent_backend.cast_vote'::regclass",
+                &[],
+            )
+            .await
+            .expect("the statistics of the transaction")
+            .get(0);
+        assert_eq!(record, PublicBallotRecord::NotRecorded);
+        assert_eq!(ballots_read, 0);
     }
 }
 
@@ -403,6 +583,93 @@ pub async fn has_valid_cast_vote(
         .map_err(|err| anyhow!("Error checking for valid cast votes: {}", err))?;
 
     Ok(row.get("found"))
+}
+
+/// What the public "Locate your ballot" check finds for a Ballot ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicBallotRecord {
+    Recorded,
+    NotRecorded,
+    /// The election event does not offer the check, or does not exist.
+    NotOffered,
+}
+
+/// Answers the public "Locate your ballot" check: whether a ballot with this
+/// exact Ballot ID is recorded in the ballot box of the election. <br/>
+/// Only `valid` and `in-progress` ballots count: both are in the ballot box,
+/// and answering the same for them keeps a re-vote private. A `discarded`
+/// ballot is not recorded, and neither is one cast in another election. <br/>
+/// The election event's `public_ballot_lookup_policy` is checked in the same
+/// query, and the ballot box is read only when the policy allows it. Each
+/// connection prepares the query once, so an answer costs one round trip. <br/>
+/// `MATERIALIZED` makes PostgreSQL search by Ballot ID first. It takes an
+/// election that its statistics don't include yet for empty, and could
+/// otherwise read all its ballots instead.
+#[instrument(skip(hasura_db_client, ballot_id), err)]
+pub async fn get_public_ballot_record(
+    hasura_db_client: &impl deadpool_postgres::GenericClient,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    election_id: &Uuid,
+    ballot_id: &str,
+) -> Result<PublicBallotRecord> {
+    let statuses = vec![
+        CastVoteStatus::Valid.to_string(),
+        CastVoteStatus::InProgress.to_string(),
+    ];
+    let enabled = PublicBallotLookupPolicy::Enabled.to_string();
+    let statement = hasura_db_client
+        .prepare_cached(
+            r#"
+                SELECT CASE
+                    WHEN ee.presentation->>$7 = $6 THEN EXISTS (
+                        WITH ballots AS MATERIALIZED (
+                            SELECT tenant_id, election_event_id, election_id, status
+                            FROM sequent_backend.cast_vote
+                            WHERE ballot_id = $4
+                        )
+                        SELECT 1
+                        FROM ballots
+                        WHERE
+                            tenant_id = $1 AND
+                            election_event_id = $2 AND
+                            election_id = $3 AND
+                            status = ANY($5)
+                    )
+                END AS recorded
+                FROM sequent_backend.election_event ee
+                WHERE
+                    ee.tenant_id = $1 AND
+                    ee.id = $2
+            "#,
+        )
+        .await?;
+
+    let row = hasura_db_client
+        .query_opt(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                election_id,
+                &ballot_id,
+                &statuses,
+                &enabled,
+                &PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error looking up a ballot: {}", err))?;
+
+    let recorded: Option<bool> = match row {
+        Some(row) => row.try_get("recorded")?,
+        None => None,
+    };
+    Ok(match recorded {
+        Some(true) => PublicBallotRecord::Recorded,
+        Some(false) => PublicBallotRecord::NotRecorded,
+        None => PublicBallotRecord::NotOffered,
+    })
 }
 
 /// Counts the `in-progress` votes in a contest area, whose Datafix outcome is
@@ -729,4 +996,185 @@ pub async fn get_cast_votes_by_election_id(
         .collect::<Result<Vec<CastVote>>>()?;
 
     Ok(cast_votes)
+}
+
+/// The columns of a vote that vote notifications read (see
+/// [`Vote::try_from`]).
+const NOTIFICATION_VOTE_COLUMNS: &str = r#"
+    id,
+    tenant_id,
+    election_event_id,
+    election_id,
+    area_id,
+    voter_id_string,
+    status,
+    created_at,
+    annotations,
+    notification_status,
+    notification_next_attempt_at
+"#;
+
+/// The valid votes of an election event that vote notifications can read,
+/// oldest first.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_valid_cast_votes_for_notification(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<Vec<Vote>> {
+    let status = CastVoteStatus::Valid.to_string();
+    let statement = hasura_transaction
+        .prepare(&format!(
+            r#"
+                SELECT {NOTIFICATION_VOTE_COLUMNS}
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    status = $3 AND
+                    election_id IS NOT NULL AND
+                    area_id IS NOT NULL AND
+                    voter_id_string IS NOT NULL AND
+                    created_at IS NOT NULL
+                ORDER BY created_at, id
+            "#
+        ))
+        .await
+        .context("Error reading the election event's votes")?;
+
+    hasura_transaction
+        .query(&statement, &[tenant_id, election_event_id, &status])
+        .await
+        .context("Error reading the election event's votes")?
+        .into_iter()
+        .map(Vote::try_from)
+        .collect()
+}
+
+/// Every vote of a voter in an election event that vote notifications can
+/// read, whatever its status, in the order they were cast.
+#[instrument(skip(hasura_transaction, voter_id_string), err)]
+pub async fn get_voter_votes_for_notification(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    voter_id_string: &str,
+) -> Result<Vec<Vote>> {
+    let statement = hasura_transaction
+        .prepare(&format!(
+            r#"
+                SELECT {NOTIFICATION_VOTE_COLUMNS}
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    voter_id_string = $3 AND
+                    election_id IS NOT NULL AND
+                    area_id IS NOT NULL AND
+                    created_at IS NOT NULL
+                ORDER BY created_at, id
+            "#
+        ))
+        .await
+        .context("Error reading the voter's votes")?;
+
+    hasura_transaction
+        .query(
+            &statement,
+            &[tenant_id, election_event_id, &voter_id_string],
+        )
+        .await
+        .context("Error reading the voter's votes")?
+        .into_iter()
+        .map(Vote::try_from)
+        .collect()
+}
+
+/// Writes the notification state of a pending vote, as long as it is still
+/// pending with `seen_next_attempt_at`, the next attempt read with it.
+/// Returns whether it was written.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn set_vote_notification_state(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    cast_vote_id: &Uuid,
+    seen_next_attempt_at: Option<DateTime<Utc>>,
+    status: Option<NotificationStatus>,
+    next_attempt_at: Option<DateTime<Utc>>,
+) -> Result<bool> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                UPDATE sequent_backend.cast_vote
+                SET
+                    notification_status = $5,
+                    notification_next_attempt_at = $6
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    id = $3 AND
+                    notification_status = $7 AND
+                    notification_next_attempt_at IS NOT DISTINCT FROM $4
+            "#,
+        )
+        .await
+        .context("Error writing the vote's notification state")?;
+
+    let written = hasura_transaction
+        .execute(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                cast_vote_id,
+                &seen_next_attempt_at,
+                &status.map(|status| status.to_string()),
+                &next_attempt_at,
+                &NotificationStatus::Pending.to_string(),
+            ],
+        )
+        .await
+        .context("Error writing the vote's notification state")?;
+    Ok(written == 1)
+}
+
+/// A voter with a vote whose notification is due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueVoter {
+    pub tenant_id: Uuid,
+    pub election_event_id: Uuid,
+    pub voter_id: String,
+}
+
+/// Up to `limit` voters with a pending vote that is due: its next attempt's
+/// time has come, or it was never attempted and was cast more than `grace`
+/// ago. The voters whose oldest due vote is the oldest come first.
+///
+/// The statement names the pending status literally, not as a parameter, so
+/// that the planner can match the condition of `idx_cast_vote_notification_due`.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_due_vote_notification_voters(
+    hasura_transaction: &Transaction<'_>,
+    grace: Duration,
+    limit: i64,
+) -> Result<Vec<DueVoter>> {
+    let statement = hasura_transaction
+        .prepare(include_str!("sql/get_due_vote_notification_voters.sql"))
+        .await
+        .context("Error reading the voters with a due vote notification")?;
+
+    hasura_transaction
+        .query(&statement, &[&grace.as_secs_f64(), &limit])
+        .await
+        .context("Error reading the voters with a due vote notification")?
+        .into_iter()
+        .map(|row| {
+            Ok(DueVoter {
+                tenant_id: row.try_get("tenant_id")?,
+                election_event_id: row.try_get("election_event_id")?,
+                voter_id: row.try_get("voter_id_string")?,
+            })
+        })
+        .collect()
 }

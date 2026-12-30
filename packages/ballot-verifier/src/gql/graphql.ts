@@ -388,6 +388,11 @@ export type ExportElectionEventOutput = {
     task_execution: Tasks_Execution_Type
 }
 
+export type ExportIdpAreaMappingOutput = {
+    __typename?: "ExportIdpAreaMappingOutput"
+    document_id: Scalars["String"]["output"]
+}
+
 export type ExportLogsOutput = {
     __typename?: "ExportLogsOutput"
     document_id: Scalars["String"]["output"]
@@ -493,6 +498,11 @@ export type GetBallotPublicationChangesOutput = {
     __typename?: "GetBallotPublicationChangesOutput"
     current: BallotPublicationStyles
     previous?: Maybe<BallotPublicationStyles>
+}
+
+export type GetIdpAreaMappingsOutput = {
+    __typename?: "GetIdpAreaMappingsOutput"
+    mappings: Array<IdpAreaMapping>
 }
 
 export type GetManualVerificationInput = {
@@ -610,6 +620,73 @@ export type GetUsersOutput = {
 export type IdOutput = {
     __typename?: "IdOutput"
     id: Scalars["String"]["output"]
+}
+
+export type IdpAreaMapping = {
+    __typename?: "IdpAreaMapping"
+    error?: Maybe<Scalars["String"]["output"]>
+    idp_alias: Scalars["String"]["output"]
+    key_count: Scalars["Int"]["output"]
+    mapped_area_count: Scalars["Int"]["output"]
+    mapper_id: Scalars["String"]["output"]
+    mapper_name: Scalars["String"]["output"]
+    realm_tables_supported: Scalars["Boolean"]["output"]
+    separator: Scalars["String"]["output"]
+    sources: Array<Scalars["String"]["output"]>
+    storage: IdpAreaMappingStorage
+    unknown_area_count: Scalars["Int"]["output"]
+    unmapped_area_count: Scalars["Int"]["output"]
+    unmapped_areas: Array<Scalars["String"]["output"]>
+}
+
+export type IdpAreaMappingChanges = {
+    __typename?: "IdpAreaMappingChanges"
+    added_key_count: Scalars["Int"]["output"]
+    moved_key_count: Scalars["Int"]["output"]
+    removed_key_count: Scalars["Int"]["output"]
+}
+
+export type IdpAreaMappingError = {
+    __typename?: "IdpAreaMappingError"
+    kind: IdpAreaMappingErrorKind
+    line?: Maybe<Scalars["Int"]["output"]>
+    value: Scalars["String"]["output"]
+}
+
+export enum IdpAreaMappingErrorKind {
+    ConflictingKey = "CONFLICTING_KEY",
+    EmptyFile = "EMPTY_FILE",
+    InvalidKey = "INVALID_KEY",
+    MalformedRow = "MALFORMED_ROW",
+    MissingColumns = "MISSING_COLUMNS",
+    OverlappingRange = "OVERLAPPING_RANGE",
+    UnknownArea = "UNKNOWN_AREA",
+}
+
+export enum IdpAreaMappingExportContent {
+    Mapping = "MAPPING",
+    UnmappedAreas = "UNMAPPED_AREAS",
+}
+
+export type IdpAreaMappingImport = {
+    __typename?: "IdpAreaMappingImport"
+    applied: Scalars["Boolean"]["output"]
+    changes?: Maybe<IdpAreaMappingChanges>
+    error_count: Scalars["Int"]["output"]
+    errors: Array<IdpAreaMappingError>
+    key_count: Scalars["Int"]["output"]
+    mapped_area_count: Scalars["Int"]["output"]
+    unmapped_area_count: Scalars["Int"]["output"]
+}
+
+export enum IdpAreaMappingImportMode {
+    Apply = "APPLY",
+    Validate = "VALIDATE",
+}
+
+export enum IdpAreaMappingStorage {
+    Mapper = "MAPPER",
+    Realm = "REALM",
 }
 
 export type ImportCertificateAuthorityOutput = {
@@ -883,6 +960,11 @@ export type PrepareBallotPublicationPreviewOutput = {
     document_id: Scalars["String"]["output"]
     error_msg?: Maybe<Scalars["String"]["output"]>
     task_execution?: Maybe<Tasks_Execution_Type>
+}
+
+export type PublicLocateBallotOutput = {
+    __typename?: "PublicLocateBallotOutput"
+    status: Scalars["String"]["output"]
 }
 
 export type PublishBallotOutput = {
@@ -1181,6 +1263,20 @@ export type UserProfileConfiguration = {
     __typename?: "UserProfileConfiguration"
     attributes: Array<UserProfileAttribute>
     groups: Array<UserProfileAttributeGroup>
+}
+
+export type VoteNotificationPublicKey = {
+    __typename?: "VoteNotificationPublicKey"
+    active_from: Scalars["String"]["output"]
+    alg: Scalars["String"]["output"]
+    kid: Scalars["String"]["output"]
+    public_key: Scalars["String"]["output"]
+    public_key_sha256: Scalars["String"]["output"]
+}
+
+export type VoteNotificationReconciliationOutput = {
+    __typename?: "VoteNotificationReconciliationOutput"
+    document: Scalars["String"]["output"]
 }
 
 export type VoterInformationLetterOutput = {
@@ -1555,6 +1651,8 @@ export type Mutation_Root = {
     export_election_event?: Maybe<ExportElectionEventOutput>
     export_election_event_logs?: Maybe<ExportLogsOutput>
     export_election_event_tasks?: Maybe<ExportTasksOutput>
+    /** export an identity provider area table as CSV */
+    export_idp_area_mapping?: Maybe<ExportIdpAreaMappingOutput>
     export_tally_results?: Maybe<ExportTallyResultsOutput>
     export_tasks_execution?: Maybe<ExportTasksExecutionOutput>
     export_template?: Maybe<ExportTemplateOutput>
@@ -1583,9 +1681,12 @@ export type Mutation_Root = {
     import_certificate_authority?: Maybe<ImportCertificateAuthorityOutput>
     /** import_election_event */
     import_election_event?: Maybe<OptionalImportEvent>
+    /** check or replace an identity provider area table */
+    import_idp_area_mapping?: Maybe<IdpAreaMappingImport>
     import_templates?: Maybe<TemplateOutput>
     import_tenant_config?: Maybe<ImportTenantOutput>
     import_users?: Maybe<TaskOutput>
+    import_vote_notification_key?: Maybe<VoteNotificationPublicKey>
     insertElectionEvent?: Maybe<CreateElectionEventOutput>
     /** insertTenant */
     insertTenant?: Maybe<InsertTenantOutput>
@@ -2918,6 +3019,14 @@ export type Mutation_RootExport_Election_Event_TasksArgs = {
 }
 
 /** mutation root */
+export type Mutation_RootExport_Idp_Area_MappingArgs = {
+    content: IdpAreaMappingExportContent
+    election_event_id: Scalars["String"]["input"]
+    idp_alias: Scalars["String"]["input"]
+    mapper_id: Scalars["String"]["input"]
+}
+
+/** mutation root */
 export type Mutation_RootExport_Tally_ResultsArgs = {
     election_event_id: Scalars["String"]["input"]
     tally_session_id: Scalars["String"]["input"]
@@ -3084,6 +3193,16 @@ export type Mutation_RootImport_Election_EventArgs = {
 }
 
 /** mutation root */
+export type Mutation_RootImport_Idp_Area_MappingArgs = {
+    document_id: Scalars["String"]["input"]
+    election_event_id: Scalars["String"]["input"]
+    idp_alias: Scalars["String"]["input"]
+    mapper_id: Scalars["String"]["input"]
+    mode: IdpAreaMappingImportMode
+    sha256?: InputMaybe<Scalars["String"]["input"]>
+}
+
+/** mutation root */
 export type Mutation_RootImport_TemplatesArgs = {
     document_id: Scalars["String"]["input"]
     sha256?: InputMaybe<Scalars["String"]["input"]>
@@ -3104,6 +3223,14 @@ export type Mutation_RootImport_UsersArgs = {
     election_event_id?: InputMaybe<Scalars["String"]["input"]>
     sha256?: InputMaybe<Scalars["String"]["input"]>
     tenant_id: Scalars["String"]["input"]
+}
+
+/** mutation root */
+export type Mutation_RootImport_Vote_Notification_KeyArgs = {
+    active_from: Scalars["String"]["input"]
+    alg: Scalars["String"]["input"]
+    kid: Scalars["String"]["input"]
+    private_key: Scalars["String"]["input"]
 }
 
 /** mutation root */
@@ -5092,6 +5219,8 @@ export type Query_Root = {
     getElectionStats?: Maybe<ElectionStatsOutput>
     get_ballot_files_urls: Scalars["jsonb"]["output"]
     get_document_password: DocumentPasswordOutput
+    /** list the tables that map identity provider values to areas */
+    get_idp_area_mappings: GetIdpAreaMappingsOutput
     /** list permissions */
     get_permissions: GetPermissionsOutput
     get_realm_attributes: GetRealmAttributesOutput
@@ -5113,6 +5242,8 @@ export type Query_Root = {
     list_user_roles: Array<KeycloakRole>
     /** log an event in immudb */
     logEvent?: Maybe<LogEventOutput>
+    /** Tells anyone whether a Ballot ID is in the ballot box, when the event allows it */
+    public_locate_ballot: PublicLocateBallotOutput
     /** Resolve the active results website publication for authenticated viewers */
     resolveResultsPublication?: Maybe<ResolveResultsPublicationOutput>
     reveal_voter_secret_attribute: RevealVoterSecretAttributeOutput
@@ -5380,6 +5511,7 @@ export type Query_Root = {
     sequent_backend_trustee_aggregate: Sequent_Backend_Trustee_Aggregate
     /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
     sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>
+    vote_notification_reconciliation?: Maybe<VoteNotificationReconciliationOutput>
 }
 
 export type Query_RootCount_UsersArgs = {
@@ -5411,6 +5543,10 @@ export type Query_RootGet_Ballot_Files_UrlsArgs = {
 
 export type Query_RootGet_Document_PasswordArgs = {
     document_id: Scalars["String"]["input"]
+}
+
+export type Query_RootGet_Idp_Area_MappingsArgs = {
+    election_event_id: Scalars["String"]["input"]
 }
 
 export type Query_RootGet_PermissionsArgs = {
@@ -5492,6 +5628,13 @@ export type Query_RootLogEventArgs = {
     election_event_id: Scalars["String"]["input"]
     message_type: Scalars["String"]["input"]
     user_id?: InputMaybe<Scalars["String"]["input"]>
+}
+
+export type Query_RootPublic_Locate_BallotArgs = {
+    ballot_id: Scalars["String"]["input"]
+    election_event_id: Scalars["String"]["input"]
+    election_id: Scalars["String"]["input"]
+    tenant_id: Scalars["String"]["input"]
 }
 
 export type Query_RootResolveResultsPublicationArgs = {
@@ -6439,6 +6582,10 @@ export type Query_RootSequent_Backend_Trustee_AggregateArgs = {
 
 export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
     id: Scalars["uuid"]["input"]
+}
+
+export type Query_RootVote_Notification_ReconciliationArgs = {
+    election_event_id: Scalars["uuid"]["input"]
 }
 
 /** columns and relationships of "sequent_backend.applications" */
@@ -8449,6 +8596,8 @@ export type Sequent_Backend_Cast_Vote = {
     id: Scalars["uuid"]["output"]
     labels?: Maybe<Scalars["jsonb"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status: Scalars["String"]["output"]
     tenant_id: Scalars["uuid"]["output"]
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8510,6 +8659,8 @@ export type Sequent_Backend_Cast_Vote_Bool_Exp = {
     id?: InputMaybe<Uuid_Comparison_Exp>
     labels?: InputMaybe<Jsonb_Comparison_Exp>
     last_updated_at?: InputMaybe<Timestamptz_Comparison_Exp>
+    notification_next_attempt_at?: InputMaybe<Timestamptz_Comparison_Exp>
+    notification_status?: InputMaybe<String_Comparison_Exp>
     status?: InputMaybe<String_Comparison_Exp>
     tenant_id?: InputMaybe<Uuid_Comparison_Exp>
     voter_id_string?: InputMaybe<String_Comparison_Exp>
@@ -8555,6 +8706,8 @@ export type Sequent_Backend_Cast_Vote_Insert_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8572,6 +8725,8 @@ export type Sequent_Backend_Cast_Vote_Max_Fields = {
     election_id?: Maybe<Scalars["uuid"]["output"]>
     id?: Maybe<Scalars["uuid"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status?: Maybe<Scalars["String"]["output"]>
     tenant_id?: Maybe<Scalars["uuid"]["output"]>
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8589,6 +8744,8 @@ export type Sequent_Backend_Cast_Vote_Min_Fields = {
     election_id?: Maybe<Scalars["uuid"]["output"]>
     id?: Maybe<Scalars["uuid"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status?: Maybe<Scalars["String"]["output"]>
     tenant_id?: Maybe<Scalars["uuid"]["output"]>
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8626,6 +8783,8 @@ export type Sequent_Backend_Cast_Vote_Order_By = {
     id?: InputMaybe<Order_By>
     labels?: InputMaybe<Order_By>
     last_updated_at?: InputMaybe<Order_By>
+    notification_next_attempt_at?: InputMaybe<Order_By>
+    notification_status?: InputMaybe<Order_By>
     status?: InputMaybe<Order_By>
     tenant_id?: InputMaybe<Order_By>
     voter_id_string?: InputMaybe<Order_By>
@@ -8671,6 +8830,10 @@ export enum Sequent_Backend_Cast_Vote_Select_Column {
     /** column name */
     LastUpdatedAt = "last_updated_at",
     /** column name */
+    NotificationNextAttemptAt = "notification_next_attempt_at",
+    /** column name */
+    NotificationStatus = "notification_status",
+    /** column name */
     Status = "status",
     /** column name */
     TenantId = "tenant_id",
@@ -8692,6 +8855,8 @@ export type Sequent_Backend_Cast_Vote_Set_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8719,6 +8884,8 @@ export type Sequent_Backend_Cast_Vote_Stream_Cursor_Value_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8750,6 +8917,10 @@ export enum Sequent_Backend_Cast_Vote_Update_Column {
     Labels = "labels",
     /** column name */
     LastUpdatedAt = "last_updated_at",
+    /** column name */
+    NotificationNextAttemptAt = "notification_next_attempt_at",
+    /** column name */
+    NotificationStatus = "notification_status",
     /** column name */
     Status = "status",
     /** column name */

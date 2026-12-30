@@ -15,6 +15,7 @@ export interface GlobalSettings {
     KEYCLOAK_URL: string
     KIOSK_KEYCLOAK_URL?: string
     KIOSK_VOTING_PORTAL_URL?: string
+    VOTING_PORTAL_URL?: string
     HASURA_URL: string
     APP_VERSION: string
     APP_HASH: string

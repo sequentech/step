@@ -54,6 +54,7 @@ import TableHead from "@mui/material/TableHead"
 import TableRow from "@mui/material/TableRow"
 import Paper from "@mui/material/Paper"
 import {ICastVoteEntry} from "../types/castVoteLogEntry"
+import {MessageFailed, MessageSuccess} from "../components/LookupMessage/LookupMessage"
 
 const StyledTitle = styled(Typography)<{component?: React.ElementType}>`
     margin-top: 25.5px;
@@ -76,34 +77,6 @@ const StyledError = styled(Typography)<TypographyProps>`
 // Only one of the two ballot-id errors is shown at a time, so they can share the
 // id that the input's aria-describedby points at.
 const BALLOT_ID_ERROR_ID = "ballot-id-error"
-
-const MessageSuccess = styled(Box)`
-    display: flex;
-    padding: 10px 22px;
-    color: ${({theme}) => theme.palette.green.dark};
-    background-color: ${({theme}) => theme.palette.green.light};
-    gap: 8px;
-    border-radius: 4px;
-    border: 1px solid ${({theme}) => theme.palette.green.dark};
-    align-items: center;
-    margin-right: auto;
-    margin-left: auto;
-    overflow-wrap: anywhere;
-`
-
-const MessageFailed = styled(Box)`
-    display: flex;
-    padding: 10px 22px;
-    color: ${({theme}) => theme.palette.red.dark};
-    background-color: ${({theme}) => theme.palette.red.light};
-    gap: 8px;
-    border-radius: 4px;
-    border: 1px solid ${({theme}) => theme.palette.red.dark};
-    align-items: center;
-    margin-right: auto;
-    margin-left: auto;
-    overflow-wrap: anywhere;
-`
 
 // A whole Ballot ID in hexadecimal characters (BALLOT_ID_LENGTH_CHARS in windmill's
 // electoral_log.rs): the server rejects a longer filter.

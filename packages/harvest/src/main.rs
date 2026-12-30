@@ -10,6 +10,7 @@ use sequent_core::services::connection::LastDatafixAccessToken;
 use sequent_core::util::init_log::init_log;
 use windmill::services::{
     celery_app::set_is_app_active,
+    electoral_log_outbox::DeliverySettings,
     plugins_manager::plugin_manager::init_plugin_manager,
     probe::{setup_probe, AppName},
 };
@@ -26,6 +27,8 @@ async fn rocket() -> _ {
     setup_probe(AppName::HARVEST).await;
     set_is_app_active(true);
     init_plugin_manager().await.unwrap();
+    DeliverySettings::from_env()
+        .expect("Invalid electoral log delivery settings");
 
     rocket::build()
         .register(
@@ -54,6 +57,14 @@ async fn rocket() -> _ {
                 routes::api_datafix::mark_voted,
                 routes::api_datafix::replace_pin,
             ],
+        )
+        .register(
+            "/api/public",
+            catchers![routes::public_ballot_lookup::public_lookup_crashed],
+        )
+        .mount(
+            "/api/public",
+            routes![routes::public_ballot_lookup::public_locate_ballot],
         )
         .mount(
             "/",
@@ -164,6 +175,9 @@ async fn rocket() -> _ {
                 routes::trustees::export_trustees_route,
                 routes::realm_attributes::get_realm_attributes_route,
                 routes::realm_attributes::update_realm_attributes_route,
+                routes::idp_area_mapping::get_idp_area_mappings_route,
+                routes::idp_area_mapping::export_idp_area_mapping_route,
+                routes::idp_area_mapping::import_idp_area_mapping_route,
                 routes::realm_password_policy::get_realm_password_policy_route,
                 routes::realm_password_policy::update_realm_password_policy_route,
                 routes::voter_information_letter::generate_voter_information_letter,
@@ -171,6 +185,8 @@ async fn rocket() -> _ {
                 routes::export_tally_results::export_tally_results_route,
                 routes::google_meet::generate_google_meeting,
                 routes::generate_preview_url::generate_preview_url,
+                routes::vote_notifications::import_vote_notification_key,
+                routes::vote_notifications::vote_notification_reconciliation,
                 routes::import_certificate_authority::import_certificate_authority,
                 routes::delete_certificate_authority::delete_certificate_authority_route,
                 routes::export_certificate_authority::export_certificate_authority_route,
