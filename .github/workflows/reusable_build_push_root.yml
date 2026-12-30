@@ -83,6 +83,12 @@ jobs:
             context: .
             file: packages/loadtesting/Dockerfile
 
+          # The tag's default templates and their manifest (meta#16189). The manifest
+          # step below needs the full history and tags.
+          - service: s3-defaults
+            context: packages/s3-defaults
+            file: packages/s3-defaults/Dockerfile
+
           # - service: mock_server
           #   context: packages/e2e/src/mock_server
           #   file: packages/e2e/src/mock_server/Dockerfile.prod
@@ -92,6 +98,14 @@ jobs:
     steps:
     - name: Check Out Repo
       uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ matrix.service == 's3-defaults' && '0' || '1' }}
+
+    - name: Build the s3-defaults manifest
+      if: matrix.service == 's3-defaults'
+      env:
+        VERSION: ${{ inputs.tag || github.sha }}
+      run: python3 packages/s3-defaults/build_manifest.py --repo . --ref HEAD --version "$VERSION" --out packages/s3-defaults/build
 
     - name: Resolve beyond submodule commit
       if: matrix.service == 'keycloak'
