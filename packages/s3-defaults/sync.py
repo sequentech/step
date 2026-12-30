@@ -10,11 +10,12 @@ edited by someone (`customized`). Customized files are never overwritten unless
 listed in S3_DEFAULTS_FORCE_PATHS.
 
 Before it changes any object, a run takes a lease: it writes `pending` (its
-version and the hash of every file it is about to write) into the state with a
-conditional write. Only the lease holder changes objects, so runs of different
+version, its targets and the hash of every file it is about to write) into the
+state with a conditional write. Only the lease holder changes objects, so runs of different
 versions never interleave. A lease older than LEASE_SECONDS belongs to a run that
 died; the next run takes it over and treats the files it lists as written by the
-sync, so a rollback after a failed upgrade puts them back.
+sync, so a rollback after a failed upgrade puts them back. The hashes of several
+dead runs add up until a run finishes.
 """
 
 import datetime
@@ -74,6 +75,7 @@ class Result:
     uploaded: list = field(default_factory=list)
     deleted: list = field(default_factory=list)
     customized: list = field(default_factory=list)
+    obsolete: list = field(default_factory=list)  # the customized files this version no longer has
 
 
 def parse_target(target: str) -> tuple[str, str]:
@@ -189,15 +191,15 @@ def lease_is_stale(pending: dict) -> bool:
     return (now() - started).total_seconds() > LEASE_SECONDS
 
 
-def is_ours(current: str, previous: dict | None, pending_sha: str | None) -> bool:
+def is_ours(current: str, previous: dict | None, pending_shas: list) -> bool:
     """The object holds what the sync wrote: recorded as managed, or by a run that died."""
     if previous and previous.get("status") == MANAGED and previous.get("sha256") == current:
         return True
-    return pending_sha is not None and pending_sha == current
+    return current in pending_shas
 
 
 def decide(path: str, current: str | None, entry: dict, previous: dict | None,
-           has_state: bool, force: set, pending_sha: str | None = None) -> str:
+           has_state: bool, force: set, pending_shas: list) -> str:
     """Return "upload", "keep" (already ours and identical) or "customized"."""
     if current is None:
         return "upload"
@@ -205,7 +207,7 @@ def decide(path: str, current: str | None, entry: dict, previous: dict | None,
         if previous and previous.get("status") == CUSTOMIZED and path not in force:
             return "customized"
         return "keep"
-    if path in force or is_ours(current, previous, pending_sha):
+    if path in force or is_ours(current, previous, pending_shas):
         return "upload"
     if (not has_state or previous is None) and current in entry.get("known_sha256", []):
         return "upload"
@@ -233,6 +235,31 @@ def owned_files(state: dict | None, targets: dict) -> dict:
     return owned
 
 
+def leased_files(pending: dict | None, targets: dict) -> dict:
+    """The hashes per file that dead runs may have written to this run's targets."""
+    if not pending:
+        return {}
+    recorded = pending.get("targets", {})
+    leased = {}
+    for path, shas in pending.get("files", {}).items():
+        target = path.partition("/")[0]
+        if target in targets and recorded.get(target) == target_id(targets[target]):
+            leased[path] = shas
+    return leased
+
+
+def missing_files(s3, state: dict, targets: dict) -> list:
+    """The state's files that are no longer in the bucket, e.g. deleted by hand."""
+    present = set()
+    for name, (bucket, prefix) in targets.items():
+        try:
+            for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+                present.update(f"{name}/{obj['Key'][len(prefix):]}" for obj in page.get("Contents", []))
+        except ClientError as err:
+            raise SyncError(f"listing s3://{bucket}/{prefix}: {err}") from err
+    return sorted(path for path in owned_files(state, targets) if path not in present)
+
+
 def run(image: Path, config: Config, s3) -> Result:
     manifest_bytes = (image / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -251,13 +278,16 @@ def run(image: Path, config: Config, s3) -> Result:
         raise SyncError(f"a sync of {pending.get('step_version')} started at {pending.get('started_at')} "
                         f"is still running; retry later")
     if is_current(state, manifest, digest, ids) and not config.force_paths:
-        print(f"templates already at {version}")
-        result.up_to_date = True
-        return result
+        missing = missing_files(s3, state, targets)
+        if not missing:
+            print(f"templates already at {version}")
+            result.up_to_date = True
+            return result
+        print(f"{len(missing)} files of {version} are missing from the bucket: restoring them")
     if pending:
         print(f"taking over the lease of a sync of {pending.get('step_version')} "
               f"started at {pending.get('started_at')}")
-    pending_files = (pending or {}).get("files", {})
+    pending_files = leased_files(pending, targets)
 
     previous_files = owned_files(state, targets)
     files, uploads, deletes = {}, [], []
@@ -267,7 +297,7 @@ def run(image: Path, config: Config, s3) -> Result:
         path = f"{entry['target']}/{entry['key']}"
         current = object_hash(s3, bucket, key)
         decision = decide(path, current, entry, previous_files.get(path), state is not None,
-                          config.force_paths, pending_files.get(path))
+                          config.force_paths, pending_files.get(path, []))
         if decision == "upload":
             uploads.append((path, bucket, key, image / "files" / entry["target"] / entry["key"]))
             files[path] = {"sha256": entry["sha256"], "status": MANAGED}
@@ -282,25 +312,28 @@ def run(image: Path, config: Config, s3) -> Result:
         if path in files:
             continue
         target, _, rest = path.partition("/")
-        if target not in targets:
-            continue
         bucket, prefix = targets[target]
         key = f"{prefix}{rest}"
         current = object_hash(s3, bucket, key)
         if current is None:
             continue
-        if is_ours(current, previous, pending_files.get(path)):
+        if is_ours(current, previous, pending_files.get(path, [])):
             deletes.append((path, bucket, key))
         else:
             result.customized.append(path)
+            result.obsolete.append(path)
             files[path] = {"sha256": current, "status": CUSTOMIZED}
 
     if uploads or deletes:
+        leased = dict(pending_files)
+        for path, *_ in uploads:
+            leased[path] = sorted({*leased.get(path, []), files[path]["sha256"]})
         lease = dict(state or {}, pending={
             "step_version": version,
             "run_id": uuid.uuid4().hex,
             "started_at": now().isoformat(timespec="seconds"),
-            "files": {**pending_files, **{path: files[path]["sha256"] for path, *_ in uploads}},
+            "targets": ids,
+            "files": leased,
         })
         try:
             etag = write_state(s3, state_location, lease, etag)
@@ -335,7 +368,10 @@ def run(image: Path, config: Config, s3) -> Result:
     for path in result.deleted:
         print(f"deleted {path}")
     for path in sorted(set(result.customized)):
-        print(f"kept customized {path} (set S3_DEFAULTS_FORCE_PATHS={path} to replace it)")
+        if path in result.obsolete:
+            print(f"kept customized {path} ({version} no longer has it: delete it from the bucket if unused)")
+        else:
+            print(f"kept customized {path} (set S3_DEFAULTS_FORCE_PATHS={path} to replace it)")
     print(f"templates at {version}: {len(result.uploaded)} uploaded, {len(result.deleted)} deleted, "
           f"{len(set(result.customized))} customized")
     return result
@@ -348,7 +384,12 @@ def lost_race(s3, state_location: tuple[str, str], manifest: dict, digest: str, 
         print(f"another pod applied {manifest['step_version']} first")
         result.up_to_date = True
         return result
-    raise SyncError(f"the state changed to {(winner or {}).get('step_version')} while applying "
+    pending = (winner or {}).get("pending")
+    if pending:
+        raise SyncError(f"another run is applying {pending.get('step_version')} (started at "
+                        f"{pending.get('started_at')}) while this one applies {manifest['step_version']}; "
+                        f"retry later")
+    raise SyncError(f"another run applied {(winner or {}).get('step_version')} while this one applies "
                     f"{manifest['step_version']}; retry")
 
 
