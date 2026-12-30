@@ -6,10 +6,10 @@
 //! tenant names its endpoint, and the requests leave from inside the
 //! platform's network, where they could reach services that nobody else can.
 //!
-//! So an endpoint is an `https` URL of a host outside that network. Its
-//! address is checked with the settings when the URL names it, and otherwise
-//! each time its name is resolved to connect to it: a name can be given
-//! another address after the settings are saved.
+//! So an endpoint is an `https` URL of a host outside that network. The URL
+//! is checked when settings that turn notifications on are saved and before
+//! each notification. The address of a host's name is checked each time it is
+//! resolved to connect to it, because the name can be given another one.
 
 use anyhow::{bail, Context, Result};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
