@@ -135,12 +135,16 @@ async fn a_stored_key_that_has_lost_its_secret_does_not_stop_a_save() {
     changed["keys"][1]["active_from"] = json!("2100-01-01T00:00:00Z");
     let refused = save(&fixture, &fixture.tenant, &changed).await;
     assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
-    // So is a second entry with the ID of a key.
-    let mut twice = disabled.clone();
-    twice["keys"][1]["kid"] = disabled["keys"][0]["kid"].clone();
-    twice["keys"][1]["active_from"] = json!("2100-01-01T00:00:00Z");
-    let refused = save(&fixture, &fixture.tenant, &twice).await;
-    assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
+    // So is a second entry with the ID of a key, changed or not.
+    let (key, lost) = (&disabled["keys"][0], &disabled["keys"][1]);
+    let mut changed = key.clone();
+    changed["active_from"] = json!("2100-01-01T00:00:00Z");
+    for keys in [[key, &changed], [key, key], [lost, lost]] {
+        let mut twice = disabled.clone();
+        twice["keys"] = json!(keys);
+        let refused = save(&fixture, &fixture.tenant, &twice).await;
+        assert!(matches!(refused, Err(SaveError::Invalid(_))), "{refused:?}");
+    }
     assert_eq!(fixture.tenant_settings().await[SETTINGS_KEY], disabled);
 }
 
