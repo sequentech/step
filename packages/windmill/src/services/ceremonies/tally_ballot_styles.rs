@@ -35,10 +35,11 @@ use velvet::pipes::shared_ballot_styles::{BallotStyleShared, SharedBallotStyles}
 /// How many stored ballot styles are read from the database at a time.
 const BALLOT_STYLES_PAGE_SIZE: i32 = 256;
 
-/// How many earlier distinct values a new one is compared with before it is
-/// kept as a distinct copy. Equal values are normally found at the first
-/// comparison; the bound keeps an election whose styles all differ from
-/// taking time quadratic in its areas. A value kept twice is still exact.
+/// How many earlier distinct values of the same election or contest a new one
+/// is compared with before it is kept as a distinct copy. Equal values are
+/// normally found at the first comparison; the bound keeps an election whose
+/// styles all differ from taking time quadratic in its areas. A value kept
+/// twice is still exact.
 const MAX_COMPARED: usize = 16;
 
 /// One published ballot style: its own fields, and shared handles to the
@@ -132,60 +133,63 @@ impl From<BallotStyle> for TallyBallotStyle {
     }
 }
 
+/// The distinct values of each id, each kept once. Values are only compared
+/// with those of the same id, in whatever order the ids come.
+struct DistinctValues<T> {
+    by_id: HashMap<String, Vec<Arc<T>>>,
+    count: usize,
+}
+
+impl<T> Default for DistinctValues<T> {
+    fn default() -> Self {
+        Self {
+            by_id: HashMap::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T: PartialEq> DistinctValues<T> {
+    fn intern(&mut self, id: String, value: T) -> Arc<T> {
+        let kept = self.by_id.entry(id).or_default();
+        if let Some(equal) = kept
+            .iter()
+            .rev()
+            .take(MAX_COMPARED)
+            .find(|kept| ***kept == value)
+        {
+            return Arc::clone(equal);
+        }
+        let value = Arc::new(value);
+        kept.push(Arc::clone(&value));
+        self.count += 1;
+        value
+    }
+}
+
 /// Turns ballot styles into [`TallyBallotStyle`]s, keeping each distinct set
 /// of election-level fields and each distinct contest once.
 #[derive(Default)]
 pub struct BallotStyleInterner {
-    shared: Vec<Arc<BallotStyleShared>>,
-    contests: HashMap<String, Vec<Arc<Contest>>>,
-    contest_count: usize,
+    shared: DistinctValues<BallotStyleShared>,
+    contests: DistinctValues<Contest>,
 }
 
 impl BallotStyleInterner {
     /// How many distinct sets of election-level fields are held.
     pub fn shared_count(&self) -> usize {
-        self.shared.len()
+        self.shared.count
     }
 
     /// How many distinct contests are held.
     pub fn contest_count(&self) -> usize {
-        self.contest_count
-    }
-
-    fn shared_of(&mut self, style: &BallotStyle) -> Arc<BallotStyleShared> {
-        let shared = BallotStyleShared::of(style);
-        if let Some(kept) = self
-            .shared
-            .iter()
-            .rev()
-            .take(MAX_COMPARED)
-            .find(|kept| ***kept == shared)
-        {
-            return Arc::clone(kept);
-        }
-        let shared = Arc::new(shared);
-        self.shared.push(Arc::clone(&shared));
-        shared
-    }
-
-    fn contest(&mut self, contest: Contest) -> Arc<Contest> {
-        let copies = self.contests.entry(contest.id.clone()).or_default();
-        if let Some(kept) = copies
-            .iter()
-            .rev()
-            .take(MAX_COMPARED)
-            .find(|kept| ***kept == contest)
-        {
-            return Arc::clone(kept);
-        }
-        let contest = Arc::new(contest);
-        copies.push(Arc::clone(&contest));
-        self.contest_count += 1;
-        contest
+        self.contests.count
     }
 
     pub fn intern(&mut self, style: BallotStyle) -> TallyBallotStyle {
-        let shared = self.shared_of(&style);
+        let shared = self
+            .shared
+            .intern(style.election_id.clone(), BallotStyleShared::of(&style));
         // Exhaustive, so that a field added to `BallotStyle` fails to compile
         // here rather than being dropped.
         let BallotStyle {
@@ -209,7 +213,7 @@ impl BallotStyleInterner {
         } = style;
         let contests = contests
             .into_iter()
-            .map(|contest| self.contest(contest))
+            .map(|contest| self.contests.intern(contest.id.clone(), contest))
             .collect();
         TallyBallotStyle {
             id,
@@ -488,6 +492,25 @@ pub(crate) mod tests {
                         .all(|(contest, first)| Arc::ptr_eq(contest, first))
             }));
         }
+    }
+
+    /// The rows of an area's elections may follow each other, and there may be
+    /// more elections than a value is compared with.
+    #[test]
+    fn election_fields_are_held_once_when_many_elections_alternate() {
+        let elections = 2 * MAX_COMPARED;
+        let areas = styles_sharing_contests(5, 1);
+        let mut builder = TallyBallotStylesBuilder::default();
+        for area in &areas {
+            for election in 0..elections {
+                let style = BallotStyle {
+                    election_id: format!("election-{election}"),
+                    ..area.clone()
+                };
+                builder.push_row(row(&style)).unwrap();
+            }
+        }
+        assert_eq!(builder.interner().shared_count(), elections);
     }
 
     /// Velvet's shared ballot styles built from the parts are the ones built
