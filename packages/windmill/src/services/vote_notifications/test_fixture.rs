@@ -4,10 +4,11 @@
 
 //! The fixture of the vote notification tests against a real PostgreSQL and
 //! a mock endpoint, with synthetic data only: the settings of a tenant, keys
-//! in the secrets and synthetic votes with their notification state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
-//! windmill --lib services::vote_notifications -- --include-ignored
-//! --test-threads=1`. The database has no foreign keys enforced: the votes
-//! name areas that have no row.
+//! in the secrets and synthetic votes with their notification state. Run the
+//! tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
+//! services::vote_notifications -- --include-ignored --test-threads=1`. The
+//! database has no foreign keys enforced: the votes name areas that have no
+//! row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
 use super::event::{notification_id, Areas, Vote};
@@ -574,6 +575,15 @@ impl Fixture {
         again: Option<Uuid>,
     ) -> Uuid {
         notification_id(&self.event, voter, election.as_ref(), again.as_ref())
+    }
+
+    /// The claims of every request `endpoint` got, in the order it got them.
+    pub(super) fn claims(&self, endpoint: &MockEndpoint) -> Vec<Value> {
+        endpoint
+            .bodies()
+            .iter()
+            .map(|jws| verified_claims(jws, &self.public_keys[0]))
+            .collect()
     }
 
     /// The settings of the fixture's tenant, as they are stored.

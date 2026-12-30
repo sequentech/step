@@ -96,7 +96,7 @@ pub(super) fn carriers<'a>(
     let (unconfirmed, not_due) = votes
         .iter()
         .filter(|vote| undecided(vote) && !due.iter().any(|(carrier, _)| carrier.id == vote.id))
-        .partition(|vote| vote.is_in_progress() && now < vote.created_at + retry_window);
+        .partition(|vote| vote.is_in_progress() && now < vote.since() + retry_window);
     Carriers {
         due,
         unconfirmed,
@@ -329,6 +329,16 @@ mod tests {
         );
         assert_eq!(
             decided(&voter, cast_at + WINDOW),
+            (vec![later], Vec::new(), vec![vote])
+        );
+        // One whose notification is sent again has another window.
+        voter.vote(vote).requested_at = Some(cast_at + WINDOW);
+        assert_eq!(
+            decided(&voter, cast_at + WINDOW),
+            (vec![later], vec![vote], Vec::new())
+        );
+        assert_eq!(
+            decided(&voter, cast_at + WINDOW * 2),
             (vec![later], Vec::new(), vec![vote])
         );
         // One that was discarded gives nothing.

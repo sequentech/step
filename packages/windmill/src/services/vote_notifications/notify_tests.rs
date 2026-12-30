@@ -8,6 +8,7 @@
 use super::backoff::MAX_DELAY;
 use super::keys::{secret_name, store, testing, PublicKey};
 use super::notify::{http_client, lock_voter, send, Notified};
+use super::resend::{resend, Unsent};
 use super::slots::{with_connection, Slots, CONNECTIONS, FAILURE_LIMIT, USERNAME_TIMEOUT};
 use super::status::{State, Status, CLAIM};
 use super::test_fixture::{
@@ -37,15 +38,6 @@ use tokio::time::{pause, resume, sleep, timeout};
 use uuid::Uuid;
 
 impl Fixture {
-    /// The claims of every request `endpoint` got, in the order it got them.
-    fn claims(&self, endpoint: &MockEndpoint) -> Vec<Value> {
-        endpoint
-            .bodies()
-            .iter()
-            .map(|jws| verified_claims(jws, &self.public_keys[0]))
-            .collect()
-    }
-
     /// Whether `claims` report the time `vote` was cast.
     async fn reports_the_time_of(&self, claims: &Value, vote: Uuid) -> bool {
         let voted_at: DateTime<Utc> = claims["voted_at"].as_str().unwrap().parse().unwrap();
@@ -1057,7 +1049,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
         fixture.notify("voter-2").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(fixture.state(later).await, not_due());
+    assert_eq!(fixture.state(later).await, State::default());
     assert_eq!(endpoint.bodies().len(), 1);
 }
 
@@ -1081,9 +1073,9 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
     fixture.come_due(retried).await;
     for (voter, vote) in [("voter-1", vote), ("voter-2", retried)] {
         assert_eq!(fixture.notify(voter).await, Notified::Nothing("disabled"));
-        assert_eq!(fixture.state(vote).await, not_due());
+        assert_eq!(fixture.state(vote).await, State::default());
     }
-    // Turning them on again does not send them.
+    // Turning them on again does not send them, unless they are asked for.
     fixture
         .set_event_policy(VoteNotificationPolicy::AllBallotsCast)
         .await;
@@ -1092,6 +1084,17 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
             fixture.notify(voter).await,
             Notified::Nothing("nothing_pending")
         );
+    }
+    resend(
+        &fixture.pool,
+        &fixture.tenant,
+        &fixture.event,
+        &[Unsent::Off],
+    )
+    .await
+    .unwrap();
+    for voter in ["voter-1", "voter-2"] {
+        assert_eq!(fixture.notify(voter).await, Notified::Delivered);
     }
 
     // The tenant turns them off: no election event of it notifies, and the
@@ -1105,7 +1108,7 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
         fixture.notify("voter-3").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(fixture.state(later).await, not_due());
+    assert_eq!(fixture.state(later).await, State::default());
     let kept = fixture.settings(&fixture.tenant).await.unwrap().unwrap();
     assert_eq!(kept.keys.len(), 1);
     // So does a tenant whose settings have no policy.
@@ -1119,7 +1122,7 @@ async fn a_vote_is_not_notified_of_once_notifications_are_turned_off() {
         fixture.notify("voter-4").await,
         Notified::Nothing("disabled")
     );
-    assert_eq!(endpoint.bodies().len(), 1);
+    assert_eq!(endpoint.bodies().len(), 3);
 }
 
 /// The vote that finished the voter was cast long ago, while notifications

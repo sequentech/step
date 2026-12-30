@@ -50,7 +50,8 @@ Notifications are off until two policies turn them on:
 A vote is notified of only when both are on when it is cast. A vote cast
 while either is disabled is not notified of, unless the voter votes again
 once both are on. Turning a policy off stops the notifications that were
-still being retried.
+still being retried. Those of both kinds can be [sent
+later](#sending-notifications-again).
 
 ### Receiver
 
@@ -101,8 +102,26 @@ exists, import a new key.
 ### Status and reconciliation
 
 Choose an election event to see how many of its notifications are pending,
-delivered, failed and expired, and when the oldest pending vote was cast.
+delivered, failed and expired, how many votes were not notified of because
+notifications were off, and when the oldest pending vote was cast.
 **Download reconciliation** downloads a signed document listing every
 notification the votes of the election event give, delivered or not, for the
 receiver to compare with the ones it received. The list of election events
 also needs the `election-event-read` permission.
+
+### Sending notifications again
+
+Notifications that were not sent can be sent later, for example once the
+receiver has corrected what made it refuse them. Choose the election event
+under **Delivery status**, select **Send again** and choose which:
+
+| Option | Votes |
+|---|---|
+| Failed | The receiver refused their notification, or the voter had no username. |
+| Expired | Their notification was not delivered within the retry window. |
+| Notifications off | They were cast while notifications were off, or their notification was pending when they were turned off. |
+
+Both policies must be on. A task then starts, and the notifications of up to
+6,000 voters are sent per minute: the task's log says when the last ones are
+due. Each one is retried for a whole retry window. The receiver can get a
+notification it already had: it has the same ID.

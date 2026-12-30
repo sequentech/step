@@ -273,7 +273,7 @@ async fn attempt(
 /// for the disk, which the commits of the votes need. States lost because
 /// the database stopped before it wrote them are decided on again, and their
 /// notifications sent again with the same IDs.
-async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
+pub(super) async fn state_transaction(client: &mut Client) -> Result<Transaction<'_>> {
     let transaction = client.transaction().await?;
     transaction
         .batch_execute("SET LOCAL synchronous_commit = off")
@@ -365,10 +365,11 @@ async fn decide(
             )
             .await?
         }
-        // Turned off since the votes were cast.
+        // Turned off since the votes were cast: they are left as the ones
+        // cast while notifications are off.
         Ok(_) => {
             for vote in &open {
-                set_state(&transaction, vote, &State::settled(Status::NotDue, None)).await?;
+                set_state(&transaction, vote, &State::default()).await?;
             }
             Decision::Done(Notified::Nothing("disabled"))
         }
@@ -413,7 +414,7 @@ async fn decide_with(
         .iter()
         .filter(|vote| vote.notification.is_due(now))
     {
-        let state = State::pending(None, now + backoff(vote.created_at, None));
+        let state = State::pending(None, now + backoff(vote.since(), None));
         set_state(transaction, vote, &state).await?;
     }
     let Some(((carrier, first), others)) = due.split_first() else {
@@ -440,7 +441,7 @@ async fn decide_with(
 
     // A later vote carries the notification of one cast while notifications
     // were off: it could not be sent before.
-    let since = first.voted_at.max(carrier.created_at);
+    let since = first.voted_at.max(carrier.since());
     let window_ends = since + settings.retry_window();
     if now >= window_ends {
         let state = State::settled(Status::Expired, Some(first.id));

@@ -69,7 +69,9 @@ use crate::tasks::scheduled_reports::scheduled_reports;
 use crate::tasks::send_template::send_template;
 use crate::tasks::set_public_key::set_public_key;
 use crate::tasks::update_election_event_ballot_styles::update_election_event_ballot_styles;
-use crate::tasks::vote_notifications::{notify_voter, review_vote_notifications};
+use crate::tasks::vote_notifications::{
+    notify_voter, resend_vote_notifications, review_vote_notifications,
+};
 use crate::tasks::voter_information_letter::generate_voter_information_letter;
 
 #[derive(AsRefStr, Debug)]
@@ -360,6 +362,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             relay_electoral_log_outbox,
             notify_voter,
             review_vote_notifications,
+            resend_vote_notifications,
             process_cast_vote,
             edit_user,
             render_document_pdf,
@@ -425,6 +428,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             relay_electoral_log_outbox::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
             notify_voter::NAME => &Queue::Communication.queue_name(&slug),
             review_vote_notifications::NAME => &Queue::Beat.queue_name(&slug),
+            resend_vote_notifications::NAME => &Queue::ImportExport.queue_name(&slug),
             execute_plugin_task::NAME => &Queue::Short.queue_name(&slug),
             prepare_publication_preview::NAME => &Queue::Beat.queue_name(&slug),
             export_tally_results_to_xlsx_task::NAME => &Queue::ImportExport.queue_name(&slug),

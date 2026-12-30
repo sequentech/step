@@ -54,6 +54,7 @@ pub enum ErrorCode {
     InvalidVotingChannels,
     InvalidVoteNotificationSettings,
     VoteNotificationsNotConfigured,
+    VoteNotificationsDisabled,
     InvalidVoteNotificationKey,
     VoteNotificationKeyExists,
     IdpAreaMappingRefused,

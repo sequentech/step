@@ -133,21 +133,24 @@ pub struct Counts {
     /// Votes that carry no notification: the voter had ballots left to
     /// cast, or another of their votes carries it.
     pub not_due: i64,
+    /// Votes that were not notified of because notifications were off.
+    pub off: i64,
     /// When the oldest vote whose notification is still pending was cast.
     pub oldest_pending: Option<DateTime<Utc>>,
 }
 
 impl Counts {
-    fn add(&mut self, status: Status, votes: i64, oldest: Option<DateTime<Utc>>) {
+    fn add(&mut self, status: Option<Status>, votes: i64, oldest: Option<DateTime<Utc>>) {
         match status {
-            Status::Pending => {
+            Some(Status::Pending) => {
                 self.pending = votes;
                 self.oldest_pending = oldest;
             }
-            Status::Delivered => self.delivered = votes,
-            Status::Failed => self.failed = votes,
-            Status::Expired => self.expired = votes,
-            Status::NotDue => self.not_due = votes,
+            Some(Status::Delivered) => self.delivered = votes,
+            Some(Status::Failed) => self.failed = votes,
+            Some(Status::Expired) => self.expired = votes,
+            Some(Status::NotDue) => self.not_due = votes,
+            None => self.off = votes,
         }
     }
 }
@@ -163,7 +166,7 @@ pub async fn counts(
         count_vote_notification_states(transaction, tenant_id, election_event_id).await?
     {
         // A status this version does not know is not counted.
-        if let Ok(status) = Status::from_str(&status) {
+        if let Ok(status) = status.as_deref().map(Status::from_str).transpose() {
             counts.add(status, votes, oldest);
         }
     }
@@ -189,11 +192,12 @@ mod tests {
     fn each_status_is_counted_and_only_pending_has_an_oldest_vote() {
         let at = Utc::now();
         let mut counts = Counts::default();
-        counts.add(Status::Pending, 2, Some(at));
-        counts.add(Status::Delivered, 3, Some(at));
-        counts.add(Status::Failed, 4, None);
-        counts.add(Status::Expired, 5, None);
-        counts.add(Status::NotDue, 6, Some(at));
+        counts.add(Some(Status::Pending), 2, Some(at));
+        counts.add(Some(Status::Delivered), 3, Some(at));
+        counts.add(Some(Status::Failed), 4, None);
+        counts.add(Some(Status::Expired), 5, None);
+        counts.add(Some(Status::NotDue), 6, Some(at));
+        counts.add(None, 7, Some(at));
         assert_eq!(
             counts,
             Counts {
@@ -202,6 +206,7 @@ mod tests {
                 failed: 4,
                 expired: 5,
                 not_due: 6,
+                off: 7,
                 oldest_pending: Some(at),
             }
         );

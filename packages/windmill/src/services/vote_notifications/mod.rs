@@ -36,6 +36,7 @@ pub mod keys;
 pub(crate) mod notify;
 mod receivers;
 pub mod reconcile;
+pub mod resend;
 pub mod settings;
 pub(crate) mod slots;
 pub(crate) mod status;
@@ -49,6 +50,8 @@ mod event_tests;
 mod notify_tests;
 #[cfg(test)]
 mod reconcile_tests;
+#[cfg(test)]
+mod resend_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

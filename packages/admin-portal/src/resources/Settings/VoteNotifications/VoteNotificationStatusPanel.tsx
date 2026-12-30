@@ -18,6 +18,7 @@ import {
 } from "@mui/material"
 import DownloadIcon from "@mui/icons-material/Download"
 import RefreshIcon from "@mui/icons-material/Refresh"
+import ReplayIcon from "@mui/icons-material/Replay"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {GET_VOTE_NOTIFICATION_STATUS} from "@/queries/GetVoteNotificationStatus"
@@ -28,6 +29,10 @@ import {
     IGetVoteNotificationStatusResult,
     IVoteNotificationStatus,
 } from "./types"
+import {
+    hasUnsentNotifications,
+    ResendVoteNotificationsDialog,
+} from "./ResendVoteNotificationsDialog"
 import {reconciliationFileName} from "./voteNotificationSettings"
 import {VoteNotificationSection} from "./VoteNotificationSection"
 
@@ -42,6 +47,7 @@ const STATUS_COUNTS: Array<{field: StatusCount; label: string; color: string}> =
     {field: "failed", label: "failed", color: "error.main"},
     {field: "expired", label: "expired", color: "error.main"},
     {field: "not_due", label: "notDue", color: "text.primary"},
+    {field: "off", label: "off", color: "text.primary"},
 ]
 
 const errorMessage = (error: unknown): string =>
@@ -60,6 +66,7 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
     const aliasRenderer = useAliasRenderer()
     const [electionEventId, setElectionEventId] = useState("")
     const [downloading, setDownloading] = useState(false)
+    const [resending, setResending] = useState(false)
 
     const {
         data: electionEvents,
@@ -158,6 +165,14 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
                 </Button>
                 <Button
                     variant="outlined"
+                    startIcon={<ReplayIcon />}
+                    onClick={() => setResending(true)}
+                    disabled={loadingStatus || !status || !hasUnsentNotifications(status)}
+                >
+                    {t("integrationsScreen.voteNotifications.resend.button")}
+                </Button>
+                <Button
+                    variant="outlined"
                     startIcon={downloading ? <CircularProgress size={16} /> : <DownloadIcon />}
                     onClick={downloadReconciliation}
                     disabled={!electionEventId || downloading}
@@ -212,6 +227,14 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
                         </Typography>
                     </Paper>
                 </Box>
+            ) : null}
+            {resending && status ? (
+                <ResendVoteNotificationsDialog
+                    electionEventId={electionEventId}
+                    status={status}
+                    onClose={() => setResending(false)}
+                    onResent={refresh}
+                />
             ) : null}
         </VoteNotificationSection>
     )

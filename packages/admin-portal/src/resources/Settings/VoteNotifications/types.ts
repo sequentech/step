@@ -60,11 +60,16 @@ export interface IVoteNotificationStatus {
     failed: number
     expired: number
     not_due: number
+    off: number
     oldest_pending?: string | null
 }
 
 export interface IGetVoteNotificationStatusResult {
     vote_notification_status?: IVoteNotificationStatus | null
+}
+
+export interface IResendVoteNotificationsResult {
+    resend_vote_notifications?: {task_execution: {id: string}} | null
 }
 
 export interface IGetVoteNotificationReconciliationResult {

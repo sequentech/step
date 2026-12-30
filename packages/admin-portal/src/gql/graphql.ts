@@ -1211,6 +1211,12 @@ export type TotalAggregate = {
   aggregate: Aggregate;
 };
 
+export enum UnsentVoteNotification {
+  Expired = 'expired',
+  Failed = 'failed',
+  Off = 'off'
+}
+
 export type UpdateElectionVotingStatusOutput = {
   __typename?: 'UpdateElectionVotingStatusOutput';
   election_id?: Maybe<Scalars['uuid']['output']>;
@@ -1290,6 +1296,7 @@ export type VoteNotificationStatusOutput = {
   expired: Scalars['Int']['output'];
   failed: Scalars['Int']['output'];
   not_due: Scalars['Int']['output'];
+  off: Scalars['Int']['output'];
   oldest_pending?: Maybe<Scalars['String']['output']>;
   pending: Scalars['Int']['output'];
 };
@@ -1896,6 +1903,7 @@ export type Mutation_Root = {
   /** Refresh the public results publication index using the current results website policy */
   refreshResultsPublicationIndex: RefreshResultsPublicationIndexOutput;
   render_document_pdf?: Maybe<RenderDocumentPdfOutput>;
+  resend_vote_notifications?: Maybe<TaskOutput>;
   restore_private_key?: Maybe<RestorePrivateKeyOutput>;
   /** review_tally_sheet */
   review_tally_sheet?: Maybe<TallySheetOutput>;
@@ -4034,6 +4042,13 @@ export type Mutation_RootRender_Document_PdfArgs = {
   document_id: Scalars['uuid']['input'];
   election_event_id?: InputMaybe<Scalars['uuid']['input']>;
   tally_session_id?: InputMaybe<Scalars['uuid']['input']>;
+};
+
+
+/** mutation root */
+export type Mutation_RootResend_Vote_NotificationsArgs = {
+  election_event_id: Scalars['uuid']['input'];
+  unsent: Array<UnsentVoteNotification>;
 };
 
 
@@ -9130,6 +9145,7 @@ export type Sequent_Backend_Cast_Vote = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   tenant_id: Scalars['uuid']['output'];
@@ -9197,6 +9213,7 @@ export type Sequent_Backend_Cast_Vote_Bool_Exp = {
   last_updated_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   notification_id?: InputMaybe<Uuid_Comparison_Exp>;
   notification_next_attempt_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  notification_requested_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   notification_status?: InputMaybe<String_Comparison_Exp>;
   status?: InputMaybe<String_Comparison_Exp>;
   tenant_id?: InputMaybe<Uuid_Comparison_Exp>;
@@ -9245,6 +9262,7 @@ export type Sequent_Backend_Cast_Vote_Insert_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9265,6 +9283,7 @@ export type Sequent_Backend_Cast_Vote_Max_Fields = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status?: Maybe<Scalars['String']['output']>;
   tenant_id?: Maybe<Scalars['uuid']['output']>;
@@ -9285,6 +9304,7 @@ export type Sequent_Backend_Cast_Vote_Min_Fields = {
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_id?: Maybe<Scalars['uuid']['output']>;
   notification_next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  notification_requested_at?: Maybe<Scalars['timestamptz']['output']>;
   notification_status?: Maybe<Scalars['String']['output']>;
   status?: Maybe<Scalars['String']['output']>;
   tenant_id?: Maybe<Scalars['uuid']['output']>;
@@ -9325,6 +9345,7 @@ export type Sequent_Backend_Cast_Vote_Order_By = {
   last_updated_at?: InputMaybe<Order_By>;
   notification_id?: InputMaybe<Order_By>;
   notification_next_attempt_at?: InputMaybe<Order_By>;
+  notification_requested_at?: InputMaybe<Order_By>;
   notification_status?: InputMaybe<Order_By>;
   status?: InputMaybe<Order_By>;
   tenant_id?: InputMaybe<Order_By>;
@@ -9375,6 +9396,8 @@ export enum Sequent_Backend_Cast_Vote_Select_Column {
   /** column name */
   NotificationNextAttemptAt = 'notification_next_attempt_at',
   /** column name */
+  NotificationRequestedAt = 'notification_requested_at',
+  /** column name */
   NotificationStatus = 'notification_status',
   /** column name */
   Status = 'status',
@@ -9400,6 +9423,7 @@ export type Sequent_Backend_Cast_Vote_Set_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9430,6 +9454,7 @@ export type Sequent_Backend_Cast_Vote_Stream_Cursor_Value_Input = {
   last_updated_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_id?: InputMaybe<Scalars['uuid']['input']>;
   notification_next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  notification_requested_at?: InputMaybe<Scalars['timestamptz']['input']>;
   notification_status?: InputMaybe<Scalars['String']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
   tenant_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -9466,6 +9491,8 @@ export enum Sequent_Backend_Cast_Vote_Update_Column {
   NotificationId = 'notification_id',
   /** column name */
   NotificationNextAttemptAt = 'notification_next_attempt_at',
+  /** column name */
+  NotificationRequestedAt = 'notification_requested_at',
   /** column name */
   NotificationStatus = 'notification_status',
   /** column name */

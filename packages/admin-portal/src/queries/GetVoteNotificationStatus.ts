@@ -12,6 +12,7 @@ export const GET_VOTE_NOTIFICATION_STATUS = gql`
             failed
             expired
             not_due
+            off
             oldest_pending
         }
     }

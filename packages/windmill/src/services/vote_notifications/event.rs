@@ -57,6 +57,8 @@ pub struct Vote {
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub notification: State,
+    /// When an administrator had the notification sent again, if they did.
+    pub requested_at: Option<DateTime<Utc>>,
     /// The channel the vote was cast through, from its annotations.
     pub voting_channel: Option<VotingStatusChannel>,
     /// The elections the voter's session was authorized for, when it was not
@@ -83,6 +85,7 @@ impl TryFrom<Row> for Vote {
                 next_attempt_at: row.try_get("notification_next_attempt_at")?,
                 id: row.try_get("notification_id")?,
             },
+            requested_at: row.try_get("notification_requested_at")?,
             voting_channel: annotations
                 .as_ref()
                 .and_then(|annotations| annotations.get("voting_channel"))
@@ -99,6 +102,13 @@ impl Vote {
 
     pub fn is_in_progress(&self) -> bool {
         self.status == CastVoteStatus::InProgress.to_string()
+    }
+
+    /// When the backoff and the retry window of its notification start: when
+    /// it was cast, or had its notification sent again.
+    pub fn since(&self) -> DateTime<Utc> {
+        self.requested_at
+            .map_or(self.created_at, |at| at.max(self.created_at))
     }
 
     fn is_kiosk(&self) -> bool {
@@ -449,6 +459,7 @@ pub(super) mod tests {
             status: CastVoteStatus::Valid.to_string(),
             created_at: time(minutes),
             notification: State::default(),
+            requested_at: None,
             voting_channel: Some(VotingStatusChannel::ONLINE),
             authorized_election_ids: None,
         }

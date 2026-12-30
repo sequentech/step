@@ -16,6 +16,7 @@ use crate::services::database::test_database_pool;
 use chrono::{Duration as ChronoDuration, SubsecRound, Utc};
 use sequent_core::ballot::VotingStatusChannel;
 use serde_json::{json, Value};
+use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -392,25 +393,30 @@ fn vote_scans<'a>(above: &'a str, node: &'a Value, scans: &mut Vec<(&'a str, Opt
     }
 }
 
-#[tokio::test]
-#[ignore = "requires the disposable devenv database fixture"]
-async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
+/// The plan of `statement` in a table with many votes: the few of the test
+/// database are not read whole.
+async fn plan(statement: &str, parameters: &[&(dyn ToSql + Sync)]) -> Value {
     let mut client = test_database_pool().get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
-    // Otherwise the few votes of the test database are read whole.
     transaction
         .batch_execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
         .await
         .unwrap();
-    let statement = include_str!("../../postgres/sql/get_due_vote_notification_voters.sql");
-    let plan: Value = transaction
-        .query_one(
-            &format!("EXPLAIN (FORMAT JSON) {statement}"),
-            &[&GRACE.as_secs_f64(), &10_i64],
-        )
+    transaction
+        .query_one(&format!("EXPLAIN (FORMAT JSON) {statement}"), parameters)
         .await
         .unwrap()
-        .get(0);
+        .get(0)
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
+    let plan = plan(
+        include_str!("../../postgres/sql/get_due_vote_notification_voters.sql"),
+        &[&GRACE.as_secs_f64(), &10_i64],
+    )
+    .await;
     let mut scans = Vec::new();
     vote_scans("", &plan[0]["Plan"], &mut scans);
     // No sort between the limit and the index.
@@ -418,8 +424,32 @@ async fn the_review_reads_the_due_votes_in_the_order_of_their_index() {
     assert_eq!(scans, [in_order, in_order], "{plan:#}");
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_votes_to_be_sent_again_are_read_in_the_order_of_their_index() {
+    let event = Uuid::new_v4();
+    let plan = plan(
+        include_str!("../../postgres/sql/reopen_vote_notifications.sql"),
+        &[
+            &event,
+            &event,
+            &vec![Status::Failed.to_string()],
+            &true,
+            &"",
+            &10_i64,
+            &Utc::now(),
+            &1.0_f64,
+        ],
+    )
+    .await;
+    let mut scans = Vec::new();
+    vote_scans("", &plan[0]["Plan"], &mut scans);
+    let in_order = ("Limit", Some("cast_vote_participation_event_idx"));
+    assert_eq!(scans[0], in_order, "{plan:#}");
+}
+
 /// The migrations that made the columns of the state, each with its rollback.
-const MIGRATIONS: [[&str; 2]; 3] = [
+const MIGRATIONS: [[&str; 2]; 4] = [
     [
         include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/up.sql"),
         include_str!("../../../../../hasura/migrations/backend-db/1796400000000_cast_vote_notification_columns/down.sql"),
@@ -431,6 +461,10 @@ const MIGRATIONS: [[&str; 2]; 3] = [
     [
         include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/up.sql"),
         include_str!("../../../../../hasura/migrations/backend-db/1797940800000_cast_vote_notification_due_by_tenant/down.sql"),
+    ],
+    [
+        include_str!("../../../../../hasura/migrations/backend-db/1798639200000_cast_vote_notification_requested_at/up.sql"),
+        include_str!("../../../../../hasura/migrations/backend-db/1798639200000_cast_vote_notification_requested_at/down.sql"),
     ],
 ];
 

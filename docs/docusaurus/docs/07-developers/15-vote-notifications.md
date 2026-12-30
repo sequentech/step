@@ -49,7 +49,7 @@ object, or the same JSON written as a string:
 | Field | Meaning |
 |---|---|
 | `policy` | `enabled` or `disabled`. Default `disabled`. See [Turning notifications on and off](#turning-notifications-on-and-off). |
-| `retry_window_secs` | How long a notification is retried, counted from its vote, or from the later one that carries it. Default 86,400 (24 hours), at most 10 years. |
+| `retry_window_secs` | How long a notification is retried, counted from its vote, from the later one that carries it, or from when it is [sent again](#sending-again). Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
 | `webhook.endpoint` | Where notifications are posted: an `https` URL of a host with a public address (see [The endpoint](#the-endpoint)). |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
@@ -145,10 +145,10 @@ Votes read the tenant's policy and the election event's
 `vote_notification_policy` when they are cast, so turning notifications on
 applies to the next vote. A vote cast while they were off carries no
 notification. When either policy is turned off, the votes still pending are
-settled as `not_due` at their next attempt: nothing is sent, and turning
-notifications on again does not send it. In both cases a voter who votes
-again once notifications are on is notified of then, if their votes give a
-notification that was never sent.
+left without one too, at their next attempt. Turning notifications on again
+does not send any of them, but an administrator can [send them
+again](#sending-again). A voter who votes again once notifications are on is
+notified of then, if their votes give a notification that was never sent.
 
 What a voter's votes give is read each time their notifications are decided
 on, so a change between `all-ballots-cast` and `each-election`, or of the
@@ -243,7 +243,8 @@ can arrive more than once.
    vote, without counting them. A longer delay the endpoint asks for wins.
    Retries end when the retry window does: the notification is then
    `expired`. The age and the window are counted from the vote that gives
-   the notification, or from the one that carries it when that is later.
+   the notification, from the one that carries it when that is later, or
+   from when it is [sent again](#sending-again).
 6. **The review.** The `review_vote_notifications` task of the Windmill beat
    runs every 60 seconds (`--review-vote-notifications-interval`). It finds
    the voters with a pending vote that is due: its next attempt's time has
@@ -271,13 +272,14 @@ stops with it leaves it to another worker. The review runs on the beat queue.
 
 ### The state
 
-The state of a vote's notification is in three columns of `cast_vote`:
+The state of a vote's notification is in four columns of `cast_vote`:
 
 | Column | Meaning |
 |---|---|
-| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, or the voter has no username. `expired`: not delivered within the retry window. `not_due`: the vote carries no notification. Empty: the vote was cast while notifications were off. |
+| `notification_status` | `pending`: not decided yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint, or the voter has no username. `expired`: not delivered within the retry window. `not_due`: the vote carries no notification. Empty: notifications were off when the vote was cast, or were turned off before it was delivered. |
 | `notification_next_attempt_at` | While pending, when the vote is next due: the next attempt, the end of a claim, or the next look at a vote whose confirmation is awaited. Empty for a vote never decided on. |
 | `notification_id` | The `notification_id` of the notification the vote carries. Empty when it carries none. |
+| `notification_requested_at` | When the vote was due after it was last left pending to be [sent again](#sending-again). Empty when it never was. |
 
 A state is written only while the vote's is still the one the writer read.
 The columns hold no endpoint, request or answer, and the voters' Hasura
@@ -350,9 +352,10 @@ vote is followed until it is decided on:
   notification is late, not lost: the first review that finds the vote more
   than 20 seconds old sends the voter's task.
 - A notification that is not delivered within the retry window is given up
-  (`expired`), and one the endpoint refuses for good is not sent again
-  (`failed`). Both stay on the vote that carries them and are in the
-  reconciliation.
+  (`expired`), and one the endpoint refuses for good is not repeated
+  (`failed`). Both stay on the vote that carries them, are in the
+  reconciliation, and can be [sent again](#sending-again) by an
+  administrator.
 
 What is not guaranteed is that a request is sent only once. The same
 notification can arrive more than once, always with the same ID, so the
@@ -388,6 +391,40 @@ an election), `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
 
 Request bodies, the endpoint and voters are not logged. Windmill exports no
 metrics for notifications.
+
+### Sending again
+
+An administrator can send again the notifications of an election event that
+were not sent, once what stopped them is solved. The admin portal does it
+under **Settings** > **Integrations**, with the
+`resend_vote_notifications` action, which needs the
+`vote-notification-write` permission. Its `unsent` argument says which votes:
+
+| `unsent` | Votes |
+|---|---|
+| `failed` | Their notification was refused for good, or the voter had no username. |
+| `expired` | Their notification was not delivered within the retry window. |
+| `off` | Notifications were off when they were cast, or were turned off before they were delivered. |
+
+The action is refused while the tenant's policy or the election event's is
+off. It starts a task that leaves those votes pending again, except the
+discarded ones. The votes of each voter are due 10 milliseconds after those
+of the voter before, and the review sends them as any other: 6,000 voters a
+minute, besides the votes that are being cast. The task's log says how many
+votes and voters there are and when the last voter is due. If the task fails,
+start it again: it goes on with the votes that are left.
+
+- The voters are decided on again, under the election event's policies as
+  they are then. So a vote cast while notifications were off gives a
+  notification only when its voter has cast all their ballots, or when it is
+  their first in its election, as the policy says.
+- A notification that was attempted before keeps its `notification_id`.
+- The backoff starts again, and the retry window counts from when the vote is
+  due.
+- A vote cast while notifications were off does not say which elections the
+  voter's session was authorized for. With `all-ballots-cast`, a voter who
+  was restricted to some of their area's elections is notified of only if
+  they have a vote in all of them.
 
 ### Capacity
 
@@ -554,8 +591,9 @@ authorized for all the elections of their area.
 The `vote_notification_status` action, which the admin portal shows under
 **Settings** > **Integrations**, counts the votes of an election event by
 the status of their [notification](#the-state): `pending`, `delivered`,
-`failed`, `expired` and `not_due`, with the time the oldest pending vote was
-cast. It needs the `vote-notification-write` permission.
+`failed`, `expired`, `not_due` and, for those without a status that were not
+discarded, `off`. It also gives the time the oldest pending vote was cast. It
+needs the `vote-notification-write` permission.
 
 Saving the settings from the admin portal logs `Vote notification settings
 saved` in Harvest, with the tenant, the policy, the retry window and the
@@ -578,10 +616,11 @@ is not allowed any more. Its votes then stay pending until the endpoint is
 changed or the deployment allows it.
 
 Upgrade such a tenant when none of its votes is pending. The review of the
-new version settles as `not_due` the pending votes of an election event whose
-notifications are off.
+new version leaves without a notification the pending votes of an election
+event whose notifications are off, until they are [sent
+again](#sending-again).
 
-Three migrations add [the state](#the-state) to `cast_vote`:
+Four migrations add [the state](#the-state) to `cast_vote`:
 
 - `1796400000000_cast_vote_notification_columns` adds `notification_status`
   and `notification_next_attempt_at`, and copies the state of the votes cast
@@ -593,12 +632,14 @@ Three migrations add [the state](#the-state) to `cast_vote`:
 - `1797940800000_cast_vote_notification_due_by_tenant` builds
   `idx_cast_vote_notification_due_by_tenant`, a partial index on the pending
   votes. The review's scan reads each tenant's votes apart with it.
+- `1798639200000_cast_vote_notification_requested_at` adds
+  `notification_requested_at`.
 
-They hold the table while they read all of it: with many votes, run them
-while there is no voting and no tally. They give up after waiting 5 seconds
-for the table, and can be run again. Rolling them back writes the states into
-the annotations of the votes, where the migrations find them when they are
-applied again.
+The first three hold the table while they read all of it: with many votes,
+run them while there is no voting and no tally. All give up after waiting 5
+seconds for the table, and can be run again. Rolling them back writes the
+states into the annotations of the votes, where the migrations find them when
+they are applied again, without the times in `notification_requested_at`.
 
 `1798632000000_ballot_style_area_election_index` builds an index on
 `ballot_style`, which tells when an election was first published for an area.
@@ -641,6 +682,10 @@ cargo test -p windmill --lib \
 # Key storage, settings and delivery to a mock endpoint
 cargo test -p windmill --lib \
   services::vote_notifications::notify_tests -- --include-ignored --test-threads=1
+
+# Notifications sent again
+cargo test -p windmill --lib \
+  services::vote_notifications::resend_tests -- --include-ignored --test-threads=1
 
 # Reconciliation
 cargo test -p windmill --lib \

@@ -8,6 +8,7 @@
 use super::admin::{counts, save_settings, stored_settings, Counts, SaveError, StoredSettings};
 use super::status::{State, Status};
 use super::test_fixture::{one_key, Fixture, DAY};
+use crate::services::cast_votes::CastVoteStatus;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -194,10 +195,15 @@ async fn the_notifications_of_an_election_event_are_counted_by_status() {
         let vote = fixture.vote(voter, fixture.election).await;
         fixture.set_state(vote, &State::settled(status, None)).await;
     }
-    // A vote cast while notifications were off and the votes of another
-    // election event are not counted.
-    let unmarked = fixture.vote("voter-8", fixture.election).await;
-    fixture.set_state(unmarked, &State::default()).await;
+    // Two were cast while notifications were off, and one of them was
+    // discarded. The votes of another election event are not counted.
+    for (voter, status) in [
+        ("voter-8", CastVoteStatus::Valid),
+        ("voter-9", CastVoteStatus::Discarded),
+    ] {
+        let vote = fixture.vote_as(voter, fixture.election, status).await;
+        fixture.set_state(vote, &State::default()).await;
+    }
     other.vote("voter-1", other.election).await;
     fixture.age(first, 600.0).await;
 
@@ -216,6 +222,7 @@ async fn the_notifications_of_an_election_event_are_counted_by_status() {
             failed: 1,
             expired: 1,
             not_due: 2,
+            off: 1,
             oldest_pending: Some(oldest),
         }
     );
