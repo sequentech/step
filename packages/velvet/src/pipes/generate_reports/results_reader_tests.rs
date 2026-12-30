@@ -386,6 +386,59 @@ async fn chunked_results_tables_are_the_tables_written_at_once() {
     }
 }
 
+/// Chunks written before a report that can't be read are not kept.
+#[test]
+fn a_report_that_cannot_be_read_leaves_no_partial_results() {
+    use crate::pipes::generate_db::{
+        populate_results_tables, PipeConfigGenerateDatabase, DATABASE_FILENAME,
+    };
+
+    let tally = synthetic_tally(shape(), json!({}));
+    let elections: Vec<ElectionResults<'_>> = tally
+        .pipe
+        .election_results()
+        .unwrap()
+        .into_iter()
+        .map(|election| election.with_chunk_reports(3))
+        .collect();
+    let last_contest = elections[0].contests().last().unwrap();
+    fs::remove_dir_all(PipeInputs::build_path(
+        &tally
+            .pipe
+            .pipe_inputs
+            .cli
+            .output_dir
+            .join(PipeNameOutputDir::DoTally.as_ref()),
+        &elections[0].election().id,
+        Some(&last_contest.id),
+        None,
+    ))
+    .unwrap();
+    let readable = elections[0]
+        .chunks()
+        .take_while(|chunk| chunk.is_ok())
+        .count();
+    assert!(readable > 1, "{readable} chunks can be read");
+
+    let output = tempfile::tempdir().unwrap();
+    let config = PipeConfigGenerateDatabase {
+        tenant_id: "tenant".to_string(),
+        election_event_id: "event".to_string(),
+        database_filename: DATABASE_FILENAME.to_string(),
+        ..Default::default()
+    };
+    assert!(populate_results_tables(
+        &output.path().join("input"),
+        output.path(),
+        &elections,
+        &config
+    )
+    .is_err());
+
+    let database = rusqlite::Connection::open(output.path().join(DATABASE_FILENAME)).unwrap();
+    assert_eq!(database_contents(&database), Vec::<String>::new());
+}
+
 /// Counts the bytes allocated by the threads that opt in, so that a test can
 /// measure its own peak memory while other tests run.
 pub(super) mod allocations {

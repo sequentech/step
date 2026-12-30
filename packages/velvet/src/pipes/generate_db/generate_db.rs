@@ -172,19 +172,19 @@ pub fn populate_results_tables(
                 ).await?;
             }
 
-            let result = process_results_tables(
+            let results_event_id = process_results_tables(
                 elections,
                 &config.tenant_id,
                 &config.election_event_id,
                 &sqlite_transaction,
             )
-            .await;
+            .await?;
 
             sqlite_transaction
                 .commit()
                 .map_err(|error| anyhow!("Error commiting sqlite database transaction: {error}"))?;
 
-            result
+            anyhow::Ok(results_event_id)
         })?;
 
         Ok(process_result)
