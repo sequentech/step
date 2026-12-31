@@ -429,7 +429,7 @@ const englishTranslation = {
                 resend: {
                     button: "Send again",
                     title: "Send notifications again",
-                    help: "The notifications of up to 6,000 voters are sent per minute, as the election event's vote notification policy says now. Each one is retried for a whole retry window. One that was tried before keeps its ID, so the receiver can tell that it is the same one.",
+                    help: "The notifications of about 6,000 voters are sent per minute. What is sent depends on the election event's current vote notification policy. Each one is retried for a whole retry window. One that was tried before keeps its ID, so the receiver can tell that it is the same one.",
                     failed: "Refused by the receiver, or the voter had no username.",
                     expired: "Not delivered, or the vote not confirmed, within the retry window.",
                     off: "Votes cast while notifications were off, or whose notification was pending when they were turned off.",

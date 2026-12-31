@@ -440,15 +440,16 @@ under **Settings** > **Integrations**, with the
 |---|---|
 | `failed` | Their notification was refused for good, or the voter had no username. |
 | `expired` | Their notification was not delivered within the retry window, or they were not confirmed within it. |
-| `off` | Notifications were off when they were cast, or were turned off before they were delivered. The discarded ones are left out. |
+| `off` | Notifications were off when they were cast, or were turned off before they were delivered. Discarded votes are left out: the notification that one of them carried is sent with the votes its voter has cast since. |
 
 The action is refused while the tenant's policy or the election event's is
 off. It starts a task that leaves those votes pending again. The votes of
-each voter are due 10 milliseconds after those of the voter before, and the
-review sends them as any other: 6,000 voters a minute, besides the votes that
-are being cast. The task's log says how many votes and voters there are and
-when the last voter is due. If the task fails, start it again: it goes on
-with the votes that are left.
+each voter are due 10 milliseconds after those of the voter before: those of
+6,000 voters a minute, besides the votes that are being cast. Each review
+sends all that are due by then, as any other, so reviews that run less often
+send more of them at once. The task's log says how many votes and voters
+there are and when the last voter is due. If the task fails, start it again:
+it goes on with the votes that are left.
 
 - The voters are decided on again, under the election event's policies as
   they are then. So a vote cast while notifications were off gives a
@@ -686,17 +687,19 @@ they are applied again, without the times in `notification_requested_at`.
 `1798632000000_ballot_style_area_election_index` builds an index on
 `ballot_style`, which tells when an election was first published for an area.
 No ballot can be published while it is built. Voters read theirs meanwhile.
+It gives up after waiting 5 seconds for the table too, and can be run again.
 
 `1798635600000_tenant_vote_notification_settings` moves [the
 settings](#settings) out of the tenant's `settings`, where they were under
 `vote_notification`, into their column. Rolling it back puts them back.
 
-A deployment without notifications can update Hasura, Harvest and Windmill
-in any order: only a vote that is notified of names the new columns when it
-is stored. Where notifications are on, upgrade while voting is closed and
-none is pending. After the migration an earlier Harvest or Windmill finds no
-settings and takes the notifications to be off, and before it an updated
-Harvest refuses the votes that are notified of.
+While the policy of every election event is `disabled`, a deployment can
+update Hasura, Harvest and Windmill in any order: casting a vote names none
+of the new columns. Where an election event has another policy, also when its
+tenant's is `disabled`, upgrade while voting is closed and no notification is
+pending: its votes read the tenant's settings from the new column. Before the
+migration an updated Harvest refuses all of them, and after it an earlier
+Harvest or Windmill finds no settings and takes the notifications to be off.
 
 ## Tests
 

@@ -435,7 +435,7 @@ const spanishTranslation: TranslationType = {
                 resend: {
                     button: "Reenviar",
                     title: "Reenviar notificaciones",
-                    help: "Se envían las notificaciones de hasta 6000 votantes por minuto, según la política de notificaciones de votos que tenga ahora el evento electoral. Cada una se reintenta durante una ventana de reintentos completa. Las que ya se habían intentado conservan su ID, para que el receptor sepa que son las mismas.",
+                    help: "Se envían las notificaciones de unos 6000 votantes por minuto. Lo que se envía depende de la política de notificaciones de votos que tenga ahora el evento electoral. Cada una se reintenta durante una ventana de reintentos completa. Las que ya se habían intentado conservan su ID, para que el receptor sepa que son las mismas.",
                     failed: "El receptor las rechazó, o el votante no tenía nombre de usuario.",
                     expired:
                         "No se entregaron, o no se confirmó el voto, dentro de la ventana de reintentos.",

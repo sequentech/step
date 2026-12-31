@@ -435,7 +435,7 @@ const tagalogTranslation: TranslationType = {
                 resend: {
                     button: "Ipadala muli",
                     title: "Ipadala muli ang mga abiso",
-                    help: "Ipinapadala ang mga abiso ng hanggang 6,000 botante bawat minuto, ayon sa kasalukuyang patakaran sa abiso ng boto ng election event. Sinusubukang muli ang bawat isa sa loob ng isang buong retry window. Nananatili ang ID ng mga nasubukan na dati, para malaman ng receiver na pareho ang mga ito.",
+                    help: "Ipinapadala ang mga abiso ng humigit-kumulang 6,000 botante bawat minuto. Nakadepende ang ipinapadala sa kasalukuyang patakaran sa abiso ng boto ng election event. Sinusubukang muli ang bawat isa sa loob ng isang buong retry window. Nananatili ang ID ng mga nasubukan na dati, para malaman ng receiver na pareho ang mga ito.",
                     failed: "Tinanggihan ng receiver, o walang username ang botante.",
                     expired:
                         "Hindi naihatid, o hindi nakumpirma ang boto, sa loob ng retry window.",

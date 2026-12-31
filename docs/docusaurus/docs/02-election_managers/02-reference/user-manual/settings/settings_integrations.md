@@ -123,7 +123,7 @@ under **Delivery status**, select **Send again** and choose which:
 | Expired | Their notification was not delivered within the retry window, or the vote was not confirmed within it. |
 | Notifications off | They were cast while notifications were off, or their notification was pending when they were turned off. |
 
-Both policies must be on. A task then starts, and the notifications of up to
+Both policies must be on. A task then starts, and the notifications of about
 6,000 voters are sent per minute: the task's log says when the last ones are
 due. Following the task needs the `tasks-read` or the `admin-user`
 permission. Each notification is retried for a whole retry window. The
