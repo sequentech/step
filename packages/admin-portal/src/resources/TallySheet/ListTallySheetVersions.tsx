@@ -109,31 +109,19 @@ export const ListTallySheetVersions: React.FC<TTallySheetListVersions> = (props)
 
     const actions: (record: Sequent_Backend_Tally_Sheet) => Action[] = (record) => [
         {
-            icon: (
-                <Tooltip title={t("tallysheet.common.show")}>
-                    <VisibilityIcon />
-                </Tooltip>
-            ),
+            icon: <VisibilityIcon />,
             action: viewAction,
             showAction: () => canView,
             label: t("tallysheet.common.show"),
         },
         {
-            icon: (
-                <Tooltip title={t("tallysheet.common.approve")}>
-                    <PublishedWithChangesIcon />
-                </Tooltip>
-            ),
+            icon: <PublishedWithChangesIcon />,
             action: approveAction,
             showAction: () => canReview && record.status === EStatus.PENDING,
             label: t("tallysheet.common.approve"),
         },
         {
-            icon: (
-                <Tooltip title={t("tallysheet.common.disapprove")}>
-                    <UnpublishedIcon />
-                </Tooltip>
-            ),
+            icon: <UnpublishedIcon />,
             action: disapproveAction,
             showAction: () => canReview && record.status === EStatus.PENDING,
             label: t("tallysheet.common.disapprove"),

@@ -1,40 +1,34 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useEffect, useState} from "react"
-import {
-    Accordion,
-    AccordionDetails,
-    Box,
-    Divider,
-    LinearProgress,
-    TableBody,
-    TableRow,
-} from "@mui/material"
+import React, {useContext, useEffect, useRef, useState} from "react"
+import {Box, Collapse, Divider, TableBody, TableRow, Tooltip} from "@mui/material"
 import DownloadIcon from "@mui/icons-material/Download"
 import {
     TransparentTable,
     TransparentTableCell,
     WidgetContainer,
     HeaderBox,
-    InfoBox,
+    HeaderTitle,
+    ProgressBox,
     TypeTypography,
-    IconsBox,
     StyledIconButton,
-    StyledProgressBar,
     LogTypography,
     LogsBox,
-    CustomAccordionSummary,
     ViewTaskTypography,
     DownloaButton,
-    StatusIconsBox,
 } from "./styles/WidgetStyle"
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore"
+import ExpandLessIcon from "@mui/icons-material/ExpandLess"
 import CloseIcon from "@mui/icons-material/Close"
 import {Visibility} from "@mui/icons-material"
 import {ETaskExecutionStatus} from "@sequentech/ui-core"
 import {ETasksExecution} from "@/types/tasksExecution"
 import {StatusChip} from "./StatusChip"
+import {TaskProgressBar, TaskProgressMessage} from "./TaskProgress"
+import {useTaskProgress} from "@/hooks/useTaskProgress"
+import {ETaskProgressState} from "@/services/taskProgress"
+import {formatDateTime} from "@/services/dateTimeFormat"
 import {IKeysCeremonyLog as ITaskLog} from "@/services/KeyCeremony"
 import {useTranslation} from "react-i18next"
 import {ViewTask} from "@/resources/Tasks/ViewTask"
@@ -52,6 +46,7 @@ interface LogTableProps {
 }
 
 export const LogTable: React.FC<LogTableProps> = ({logs, status}) => {
+    const {i18n} = useTranslation()
     const isFailed = status === ETaskExecutionStatus.FAILED
 
     return (
@@ -61,9 +56,9 @@ export const LogTable: React.FC<LogTableProps> = ({logs, status}) => {
                     <TableRow key={index}>
                         <TransparentTableCell
                             className="date-col"
-                            sx={{paddingLeft: "0", width: "40%"}}
+                            isFailed={isFailed && index === logs.length - 1}
                         >
-                            {new Date(log.created_date).toLocaleString()}
+                            {formatDateTime(log.created_date, i18n.language)}
                         </TransparentTableCell>
                         <TransparentTableCell
                             className="log-text"
@@ -113,9 +108,10 @@ export const Widget: React.FC<WidgetProps> = ({
     const [taskDataStatus, setTaskDataStatus] = useState<ETaskExecutionStatus>(status)
     const [taskDataLogs, setTaskDataLogs] = useState<Array<ITaskLog>>(logs || [])
     const [touchedDownload, setTouchedDownload] = useState(false)
+    const logsBox = useRef<HTMLDivElement>(null)
 
     const initialLog: ITaskLog[] = [
-        {created_date: new Date().toLocaleString(), log_text: "Task started"},
+        {created_date: new Date().toISOString(), log_text: "Task started"},
     ]
 
     const {data: taskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
@@ -131,12 +127,6 @@ export const Widget: React.FC<WidgetProps> = ({
 
     // A request refused before it returns a task can only report through `status`.
     // Once there is a task, the polled task status is authoritative.
-    useEffect(() => {
-        if (!taskId) {
-            setTaskDataStatus(status)
-        }
-    }, [status, taskId])
-
     useEffect(() => {
         if (!taskId) {
             setTaskDataStatus(status)
@@ -177,66 +167,89 @@ export const Widget: React.FC<WidgetProps> = ({
         onSuccess,
     ])
 
+    // Without this, the line that says what is happening now would be hidden below.
+    useEffect(() => {
+        if (expanded && logsBox.current) {
+            logsBox.current.scrollTop = logsBox.current.scrollHeight
+        }
+    }, [expanded, taskDataLogs.length])
+
     const onSetViewTask = (event: React.MouseEvent<HTMLElement>) => {
         event.stopPropagation()
         setOpenTaskModal(!openTaskModal)
     }
 
     const lastTask = taskData?.sequent_backend_tasks_execution?.[0]
+    const progress = useTaskProgress(taskDataStatus, lastTask?.progress)
+    const taskName = String(t(`tasksScreen.tasksExecution.${taskDataType || type}`))
+    const viewTaskLabel = String(t("tasksScreen.widget.viewTask"))
+    const closeLabel = String(t("common.label.close"))
+    const logsLabel = String(
+        t(expanded ? "tasksScreen.widget.hideLogs" : "tasksScreen.widget.showLogs")
+    )
+    const logsId = `widget-logs-${identifier}`
 
     return (
         <>
             <WidgetContainer className="widget-container">
-                <Accordion
-                    className="widget-accordion"
-                    expanded={expanded}
-                    onChange={() => setExpanded(!expanded)}
-                >
-                    <CustomAccordionSummary
-                        className="accordion-summary"
-                        isLoading={taskDataStatus === ETaskExecutionStatus.IN_PROGRESS}
-                        expandIcon={<ExpandMoreIcon />}
-                    >
-                        <HeaderBox className="header-box">
-                            <InfoBox className="info-box">
-                                <TypeTypography className="header">
-                                    {t(`tasksScreen.widget.taskTitle`, {
-                                        title: t(
-                                            `tasksScreen.tasksExecution.${taskDataType || type}`
-                                        ),
-                                    })}
-                                </TypeTypography>
-                                <StatusIconsBox className="status-icons">
-                                    <StatusChip status={taskDataStatus} />
-                                    <IconsBox>
-                                        {taskId ? (
-                                            <StyledIconButton size="small" onClick={onSetViewTask}>
-                                                <Visibility />
-                                            </StyledIconButton>
-                                        ) : null}
-                                        <StyledIconButton
-                                            size="small"
-                                            onClick={() => onClose(identifier)}
-                                        >
-                                            <CloseIcon />
-                                        </StyledIconButton>
-                                    </IconsBox>
-                                </StatusIconsBox>
-                            </InfoBox>
-                            {taskDataStatus === ETaskExecutionStatus.IN_PROGRESS && (
-                                <StyledProgressBar>
-                                    <LinearProgress />
-                                </StyledProgressBar>
-                            )}
-                        </HeaderBox>
-                    </CustomAccordionSummary>
-                    <AccordionDetails
-                        className="accordion-details"
-                        sx={{display: "flex", flexDirection: "column", padding: "8px 16px"}}
-                    >
-                        <LogsBox className="logs-box">
-                            <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
-                            <Divider />
+                <HeaderBox className="header-box" onClick={() => setExpanded(!expanded)}>
+                    <HeaderTitle>
+                        <TypeTypography className="header">
+                            {t(`tasksScreen.widget.taskTitle`, {title: taskName})}
+                        </TypeTypography>
+                        <StatusChip status={taskDataStatus} size="small" />
+                    </HeaderTitle>
+                    {taskId ? (
+                        <Tooltip title={viewTaskLabel}>
+                            <StyledIconButton
+                                size="small"
+                                aria-label={viewTaskLabel}
+                                onClick={onSetViewTask}
+                            >
+                                <Visibility />
+                            </StyledIconButton>
+                        </Tooltip>
+                    ) : null}
+                    <Tooltip title={closeLabel}>
+                        <StyledIconButton
+                            size="small"
+                            aria-label={closeLabel}
+                            onClick={(event) => {
+                                event.stopPropagation()
+                                onClose(identifier)
+                            }}
+                        >
+                            <CloseIcon />
+                        </StyledIconButton>
+                    </Tooltip>
+                    <Tooltip title={logsLabel}>
+                        <StyledIconButton
+                            size="small"
+                            aria-label={logsLabel}
+                            aria-expanded={expanded}
+                            aria-controls={logsId}
+                            onClick={(event) => {
+                                event.stopPropagation()
+                                setExpanded(!expanded)
+                            }}
+                        >
+                            {expanded ? <ExpandMoreIcon /> : <ExpandLessIcon />}
+                        </StyledIconButton>
+                    </Tooltip>
+                </HeaderBox>
+                {progress.state !== ETaskProgressState.NONE ? (
+                    <TaskProgressBar view={progress} label={taskName} rounded={false} />
+                ) : null}
+                {progress.summary ? (
+                    <ProgressBox>
+                        <TaskProgressMessage view={progress} />
+                    </ProgressBox>
+                ) : null}
+                <Collapse id={logsId} in={expanded} unmountOnExit>
+                    <Box sx={{display: "flex", flexDirection: "column", padding: "4px 16px 8px"}}>
+                        <LogTypography className="logs-title">{t("widget.logs")}</LogTypography>
+                        <Divider />
+                        <LogsBox className="logs-box" ref={logsBox}>
                             <LogTable
                                 logs={taskDataLogs.length > 0 ? taskDataLogs : initialLog}
                                 status={taskDataStatus || status}
@@ -271,8 +284,8 @@ export const Widget: React.FC<WidgetProps> = ({
                                 </DownloaButton>
                             ) : null}
                         </Box>
-                    </AccordionDetails>
-                </Accordion>
+                    </Box>
+                </Collapse>
             </WidgetContainer>
 
             {openTaskModal && taskId && (

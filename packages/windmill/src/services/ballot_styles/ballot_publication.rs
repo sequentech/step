@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::ballot_publication::{
-    get_ballot_publication_by_id, get_previous_publication, get_previous_publication_election,
-    insert_ballot_publication, lock_publication_event, soft_delete_other_ballot_publications,
+    get_ballot_publication_by_id, get_newer_published_ballot_publication, get_previous_publication,
+    get_previous_publication_election, insert_ballot_publication, lock_publication_event,
+    merge_ballot_publication_annotations, soft_delete_other_ballot_publications,
     update_ballot_publication,
 };
 use crate::postgres::ballot_style::{
@@ -30,7 +31,7 @@ use sequent_core::services::connection;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::hasura::core::{BallotPublication, TasksExecution};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use tracing::{event, instrument, Level};
@@ -39,6 +40,8 @@ use super::ballot_style;
 use super::slates;
 
 const VALIDATION_PAGE_SIZE: i64 = 64;
+/// Id of the task that generates the publication, in its annotations.
+pub const TASK_EXECUTION_ANNOTATION: &str = "task_execution_id";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ContestAcclamationState {
@@ -366,6 +369,24 @@ pub async fn add_ballot_publication(
     .await
     .context("Failed to insert task execution record")?;
 
+    // Publish History finds the progress of the generation, or why it failed,
+    // through this annotation.
+    if let Err(error) = merge_ballot_publication_annotations(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &ballot_publication.id,
+        &json!({ TASK_EXECUTION_ANNOTATION: task_execution.id }),
+    )
+    .await
+    {
+        let message = format!("Failed to link the ballot publication to its task: {error:#}");
+        update_task_execution_fail(&task_execution, &message)
+            .await
+            .ok();
+        return Err(anyhow!(message));
+    }
+
     let task = match celery_app
         .send_task(update_election_event_ballot_styles::new(
             tenant_id.clone(),
@@ -393,6 +414,31 @@ pub async fn add_ballot_publication(
     Ok((ballot_publication.id.clone(), task_execution))
 }
 
+/// Refuse to replace ballots with older ones, or with none: a publication can't
+/// go live after one created later that covers any of the same elections. One for
+/// the whole event can't either while any created later is published, because it
+/// would retire it. Call it with the event locked, so that no other publication
+/// goes live in between.
+pub(crate) async fn ensure_no_newer_publication_is_published(
+    hasura_transaction: &Transaction<'_>,
+    ballot_publication: &BallotPublication,
+) -> Result<()> {
+    let newer = get_newer_published_ballot_publication(
+        hasura_transaction,
+        &ballot_publication.tenant_id,
+        &ballot_publication.election_event_id,
+        &ballot_publication.id,
+    )
+    .await?;
+    match newer {
+        None => Ok(()),
+        Some(newer) => Err(BallotPublicationValidationError::new(vec![format!(
+            "Publication {newer}, created later, was already published. Publishing this one would bring back older ballots, or leave an election without ballots. Select Regenerate to publish the latest changes."
+        )])
+        .into()),
+    }
+}
+
 #[instrument(err)]
 pub async fn update_publish_ballot(
     hasura_transaction: &Transaction<'_>,
@@ -414,6 +460,9 @@ pub async fn update_publish_ballot(
     .with_context(|| "Can't find ballot publication")?;
 
     if ballot_publication.deleted_at.is_some() {
+        // Publishing a newer one retires the older ones, so a review that was still
+        // open gets here: say why, instead of an internal error.
+        ensure_no_newer_publication_is_published(hasura_transaction, &ballot_publication).await?;
         return Err(anyhow!("Cannot publish a deleted ballot publication"));
     }
 
@@ -428,6 +477,8 @@ pub async fn update_publish_ballot(
     if ballot_publication.published_at.is_some() {
         return Ok(());
     }
+
+    ensure_no_newer_publication_is_published(hasura_transaction, &ballot_publication).await?;
 
     validate_publication_styles(
         hasura_transaction,
@@ -588,13 +639,19 @@ pub async fn get_ballot_publication_diff(
     .await?
     .with_context(|| "Can't find ballot publication")?;
 
+    // What it replaced or, while it waits, what it would replace now: another
+    // publication may have been published after this one was created.
+    let published_before = ballot_publication
+        .published_at
+        .or_else(|| Some(Utc::now().with_timezone(&Local)));
+
     let previous_publication_id = if let Some(election_id) = ballot_publication.election_id.clone()
     {
         get_previous_publication_election(
             &hasura_transaction,
             &tenant_id,
             &election_event_id,
-            ballot_publication.created_at.clone(),
+            published_before,
             &election_id,
         )
         .await?
@@ -612,7 +669,7 @@ pub async fn get_ballot_publication_diff(
             &hasura_transaction,
             &tenant_id,
             &election_event_id,
-            ballot_publication.created_at.clone(),
+            published_before,
         )
         .await?
         .map(|pub_data| pub_data.id)
@@ -663,7 +720,6 @@ pub async fn get_ballot_publication_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn publication(contests: Value) -> Value {
         json!([{ "contests": contests }])

@@ -2,28 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {Paper, Box, Typography, IconButton, Table, TableCell, AccordionSummary} from "@mui/material"
+import {Paper, Box, Typography, IconButton, Table, TableCell} from "@mui/material"
 import {Button} from "react-admin"
 
 import {styled} from "@mui/material/styles"
-
-export const CustomAccordionSummary = styled(AccordionSummary)<{isLoading: boolean}>(
-    ({theme, isLoading}) => ({
-        "backgroundColor": theme.palette.customGrey.main,
-        "color": theme.palette.common.white,
-        "borderTopLeftRadius": "6px",
-        "borderTopRightRadius": "6px",
-        "minHeight": "45px !important",
-        "& .MuiAccordionSummary-expandIconWrapper": {
-            color: theme.palette.common.white,
-            height: isLoading ? "17x" : "100%",
-            rotate: "180deg",
-        },
-        "& .MuiAccordionSummary-content": {
-            margin: "0",
-        },
-    })
-)
 
 export const WidgetContainer = styled(Paper)(({theme}) => ({
     display: "flex",
@@ -47,44 +29,57 @@ export const StackContainer = styled(Box)({
     padding: "5px",
 })
 
-export const HeaderBox = styled(Box)({
-    display: "flex",
-    flexDirection: "column",
-    width: "100%",
-})
+export const HeaderBox = styled(Box)(({theme}) => ({
+    "display": "flex",
+    "alignItems": "center",
+    "gap": "4px",
+    "minHeight": "40px",
+    "padding": "6px 10px 6px 16px",
+    "backgroundColor": theme.palette.customGrey.main,
+    "color": theme.palette.common.white,
+    "borderTopLeftRadius": "7px",
+    "borderTopRightRadius": "7px",
+    "cursor": "pointer",
+    // Leaves room for the title in one line
+    "& .MuiChip-root": {
+        fontSize: "12px",
+    },
+}))
 
-export const InfoBox = styled(Box)({
+/** The task's name and status, which screen readers find as one heading. */
+export const HeaderTitle = styled("h3")({
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    width: "100%",
+    gap: "4px",
+    flex: 1,
+    minWidth: 0,
+    margin: 0,
+})
+
+export const ProgressBox = styled(Box)({
+    padding: "7px 16px",
 })
 
 export const TypeTypography = styled(Typography)(({theme}) => ({
-    fontSize: "14px",
+    flex: 1,
+    minWidth: 0,
     margin: "0px",
-    maxWidth: "180px",
-    overflow: "hidden",
-    color: theme.palette.common.white,
+    fontSize: "14px",
+    lineHeight: "20px",
     fontWeight: "500",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    letterSpacing: "normal",
+    overflowWrap: "anywhere",
+    color: theme.palette.common.white,
 }))
 
-export const StatusIconsBox = styled(Box)({
-    display: "flex",
-    justifyContent: "space-between",
-    width: "50%",
-})
-
-export const IconsBox = styled(Box)({
-    display: "flex",
-    alignItems: "center",
-})
-
 export const StyledIconButton = styled(IconButton)(({theme}) => ({
-    "marginRight": 10,
+    "width": 28,
+    "height": 28,
+    "padding": 0,
     "color": theme.palette.common.white,
+    "& svg": {
+        fontSize: 20,
+    },
     ":hover": {
         backgroundColor: "rgba(255, 255, 255, 0.8)",
         borderRadius: "50%",
@@ -92,17 +87,12 @@ export const StyledIconButton = styled(IconButton)(({theme}) => ({
     },
 }))
 
-export const StyledProgressBar = styled(Box)({
-    width: "100%",
-    paddingTop: "5px",
-})
-
 export const LogsBox = styled(Box)({
     display: "flex",
     flexDirection: "column",
-    maxHeight: "101px",
+    // The last three lines
+    maxHeight: "96px",
     overflowY: "auto",
-    padding: "auto 0",
 })
 
 export const LogTypography = styled(Typography)({
@@ -156,10 +146,19 @@ interface TransparentTableCellProps {
     isFailed?: boolean
 }
 
-export const TransparentTableCell = styled(TableCell)<TransparentTableCellProps>(
-    ({isFailed, theme}) => ({
-        padding: "8px 0",
-        fontSize: "14px",
-        color: isFailed ? "darkred" : "inherit",
-    })
-)
+export const TransparentTableCell = styled(TableCell, {
+    shouldForwardProp: (prop) => prop !== "isFailed",
+})<TransparentTableCellProps>(({isFailed}) => ({
+    "padding": "6px 0",
+    "fontSize": "14px",
+    "lineHeight": "20px",
+    "letterSpacing": "normal",
+    "verticalAlign": "top",
+    "overflowWrap": "anywhere",
+    "color": isFailed ? "darkred" : "inherit",
+    "&.date-col": {
+        width: "1%",
+        paddingRight: "10px",
+        whiteSpace: "nowrap",
+    },
+}))

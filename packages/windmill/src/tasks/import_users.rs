@@ -7,7 +7,10 @@ use crate::postgres::maintenance::vacuum_analyze_direct;
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::ElectoralLogAdminContext;
-use crate::services::import::import_users::{import_users_file, ImportUsersPrivileges};
+use crate::services::import::import_users::{
+    import_users_file, ImportUsersPrivileges, CREATING_END_PERCENTAGE,
+};
+use crate::services::task_progress::{ProgressMessage, TaskProgressReporter};
 use crate::services::tasks_execution::*;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context};
@@ -147,6 +150,7 @@ pub async fn import_users(body: ImportUsersBody, task_execution: TasksExecution)
         }
     }
 
+    let progress = TaskProgressReporter::new(&task_execution);
     match import_users_file(
         &hasura_transaction,
         &voters_file,
@@ -157,21 +161,34 @@ pub async fn import_users(body: ImportUsersBody, task_execution: TasksExecution)
         body.may_write_secret_attributes,
         body.secret_write_initiator.as_ref(),
         body.privileges,
+        &progress,
     )
     .await
     {
         Ok(_) => {
             // Execute database maintenance
             info!("Performing mainteinance after users import.");
+            progress.phase(
+                ProgressMessage {
+                    key: "importVoters.optimizing",
+                    text: "Optimizing the database",
+                    unit: "voters",
+                    log: "Optimizing the database".to_string(),
+                },
+                CREATING_END_PERCENTAGE..=100,
+                None,
+            );
             vacuum_analyze_direct().await?;
             ()
         }
         Err(err) => {
+            progress.finish().await;
             update_fail(&task_execution, &err.to_string()).await?;
             return Err(Error::String(format!("Error importing users file: {err}")));
         }
     }
 
+    progress.finish().await;
     update_complete(&task_execution, Some(body.document_id.clone()))
         .await
         .context("Failed to update task execution status to COMPLETED")?;

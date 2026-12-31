@@ -14,6 +14,7 @@ export const GET_TASK_BY_ID = gql`
             start_at
             end_at
             logs
+            progress
             annotations
             executed_by_user
         }

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {act, cleanup, render, screen} from "@testing-library/react"
+import {act, cleanup, fireEvent, render, screen} from "@testing-library/react"
 import {createTheme, ThemeProvider} from "@mui/material/styles"
 import {ETaskExecutionStatus} from "@sequentech/ui-core"
 import {ETasksExecution} from "@/types/tasksExecution"
@@ -12,18 +12,12 @@ import {WidgetsContextProvider, useWidgetStore} from "@/providers/WidgetsContext
 
 const TASK_ID = "task-1"
 
-let mockTask: {type: string; execution_status: string; logs: Array<unknown>} | undefined
+let mockTask:
+    | {type: string; execution_status: string; logs: Array<unknown>; progress?: unknown}
+    | undefined
 // Like Apollo, return the same result object while the task is unchanged.
 let mockData: {sequent_backend_tasks_execution: Array<unknown>} | undefined
 
-jest.mock("@sequentech/ui-core", () => ({
-    ETaskExecutionStatus: {
-        STARTED: "STARTED",
-        IN_PROGRESS: "IN_PROGRESS",
-        SUCCESS: "SUCCESS",
-        FAILED: "FAILED",
-    },
-}))
 jest.mock("@apollo/client", () => ({
     useQuery: (_query: unknown, options: {skip: boolean}) => {
         if (options.skip || !mockTask) {
@@ -47,7 +41,9 @@ jest.mock("@/providers/SettingsContextProvider", () => ({
 jest.mock("@/resources/Tasks/ViewTask", () => ({ViewTask: () => null}))
 jest.mock("@/resources/User/DownloadDocument", () => ({DownloadDocument: () => null}))
 jest.mock("react-admin", () => ({Button: "button"}))
-jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
+jest.mock("react-i18next", () => ({
+    useTranslation: () => ({t: (key: string) => key, i18n: {language: "en"}}),
+}))
 jest.mock("./StatusChip", () => ({
     StatusChip: ({status}: {status: string}) =>
         require("react").createElement("span", {"data-testid": "widget-status"}, status),
@@ -90,6 +86,10 @@ describe("Widget", () => {
         })
         expect(screen.getByTestId("widget-status").textContent).toBe(
             ETaskExecutionStatus.IN_PROGRESS
+        )
+        // Screen readers find the task's name and status as one heading.
+        expect(screen.getByRole("heading", {level: 3}).textContent).toBe(
+            `tasksScreen.widget.taskTitle${ETaskExecutionStatus.IN_PROGRESS}`
         )
 
         act(() => updateWidgetFail(identifier))
@@ -134,5 +134,71 @@ describe("Widget", () => {
         act(() => updateWidgetFail(identifier))
 
         expect(screen.getByTestId("widget-status").textContent).toBe(ETaskExecutionStatus.SUCCESS)
+    })
+
+    it.each([
+        [ETaskExecutionStatus.IN_PROGRESS, "false"],
+        [ETaskExecutionStatus.FAILED, "true"],
+    ])("shows the progress of a task that is %s without opening it", (status, expanded) => {
+        renderWidgets()
+        const [addWidget, setWidgetTaskId] = store
+        mockTask = {
+            type: ETasksExecution.GENERATE_BALLOT_PUBLICATION,
+            execution_status: status,
+            logs: [],
+            progress: {percentage: 47, message: {text: "Uploading ballot files"}},
+        }
+
+        act(() => {
+            const {identifier} = addWidget(ETasksExecution.GENERATE_BALLOT_PUBLICATION, undefined)
+            setWidgetTaskId(identifier, TASK_ID)
+        })
+
+        expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("47")
+        expect(screen.getByText("Uploading ballot files")).toBeTruthy()
+        expect(screen.getByText("47%")).toBeTruthy()
+        expect(screen.getAllByRole("button", {expanded: expanded === "true"})).toHaveLength(1)
+    })
+
+    it("shows a moving bar while the task reports nothing, and opens its logs", () => {
+        renderWidgets()
+        act(() => {
+            store[0](ETasksExecution.EXPORT_ELECTION_EVENT, undefined)
+        })
+
+        expect(screen.getByRole("progressbar").hasAttribute("aria-valuenow")).toBe(false)
+        expect(screen.queryByText("widget.logs")).toBeNull()
+        fireEvent.click(screen.getByRole("button", {name: "tasksScreen.widget.showLogs"}))
+        expect(screen.getByText("widget.logs")).toBeTruthy()
+        expect(screen.getByRole("button", {name: "tasksScreen.widget.hideLogs"})).toBeTruthy()
+    })
+
+    it("shows the latest log line, also when another one arrives", () => {
+        const height = jest
+            .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+            .mockImplementation(function (this: HTMLElement) {
+                return this.querySelectorAll("tr").length * 32
+            })
+        const log = {created_date: "2026-12-23T10:02:11Z", log_text: "Built 7,000 ballots"}
+        const running = {
+            type: ETasksExecution.GENERATE_BALLOT_PUBLICATION,
+            execution_status: ETaskExecutionStatus.IN_PROGRESS,
+        }
+        mockTask = {...running, logs: [log, log, log, log]}
+        const {container} = renderWidgets()
+        act(() => {
+            const {identifier} = store[0](ETasksExecution.GENERATE_BALLOT_PUBLICATION, undefined)
+            store[1](identifier, TASK_ID)
+        })
+
+        fireEvent.click(screen.getByRole("button", {name: "tasksScreen.widget.showLogs"}))
+        expect(container.querySelector(".logs-box")?.scrollTop).toBe(4 * 32)
+
+        mockTask = {...running, logs: [log, log, log, log, log]}
+        act(() => {
+            store[0](ETasksExecution.IMPORT_USERS, undefined)
+        })
+        expect(container.querySelector(".logs-box")?.scrollTop).toBe(5 * 32)
+        height.mockRestore()
     })
 })

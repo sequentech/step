@@ -3,6 +3,7 @@
 
 use anyhow::{bail, Result};
 use windmill::services::ballot_styles::ballot_style::update_election_event_ballot_styles;
+use windmill::services::task_progress::TaskProgressReporter;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -10,7 +11,8 @@ async fn main() -> Result<()> {
     if args.len() != 3 {
         bail!("Usage: prepare_ballot_files TENANT_ID EVENT_ID PUBLICATION_ID");
     }
-    update_election_event_ballot_styles(&args[0], &args[1], &args[2]).await?;
+    let progress = TaskProgressReporter::disabled();
+    update_election_event_ballot_styles(&args[0], &args[1], &args[2], &progress).await?;
     println!("Publication files are ready");
     Ok(())
 }

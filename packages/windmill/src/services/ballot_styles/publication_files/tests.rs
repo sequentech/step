@@ -365,13 +365,14 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let failed_id = failed_publication.to_string();
         pool.get().await?.execute("INSERT INTO sequent_backend.ballot_publication(id,tenant_id,election_event_id,election_ids) VALUES ($1,$2,$3,$4)", &[&failed_publication,&tenant,&event,&vec![election]]).await?;
         pool.get().await?.execute("INSERT INTO sequent_backend.ballot_style(id,tenant_id,election_event_id,election_id,area_id,ballot_publication_id,ballot_eml) VALUES ($1,$2,$3,$4,$5,$6,$7)", &[&Uuid::new_v4(),&tenant,&event,&election,&area,&failed_publication,&eml]).await?;
+        let progress = TaskProgressReporter::disabled();
         let first_data = generation_data(&pool, &t, &ev, &failed_id).await?;
         let first_lease = claim(&pool, &t, &ev, &failed_id).await?;
         let failed_root = format!("tenant-{tenant}/event-{event}/publication-{failed_publication}/{}",first_lease.value);
         // Fail after the other objects upload; neither a reference nor readiness may commit.
         client.put_object().bucket(&bucket).key(format!("{failed_root}/event.json"))
             .body(ByteStream::from_static(b"{}")).send().await?;
-        let upload_result = prepare_publication_files(&pool,&t,&ev,&failed_id,&first_lease,first_data).await;
+        let upload_result = prepare_publication_files(&pool,&t,&ev,&failed_id,&first_lease,first_data,&progress).await;
         assert!(upload_result.is_err());
         let task_id = Uuid::new_v4();
         let task: sequent_core::types::hasura::core::TasksExecution = serde_json::from_value(json!({
@@ -402,7 +403,13 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
             assert!(lock_generation(&tx, &first_lease).await.is_err());
             tx.rollback().await?;
         }
-        tokio::time::timeout(Duration::from_secs(30), prepare_publication_files(&pool,&t,&ev,&p,&lease,generation_data(&pool,&t,&ev,&p).await?)).await??;
+        let (counted, current) = TaskProgressReporter::in_memory();
+        tokio::time::timeout(Duration::from_secs(30), prepare_publication_files(&pool,&t,&ev,&p,&lease,generation_data(&pool,&t,&ev,&p).await?,&counted)).await??;
+        // Every uploaded object is counted: 66 ballots, two elections and the event.
+        let (uploaded, lines) = current();
+        let uploaded = uploaded.context("progress")?;
+        assert_eq!((uploaded.done,uploaded.total,uploaded.percentage),(Some(135),Some(135),Some(100)));
+        assert_eq!(lines,["Built 66 ballots","Uploading 135 ballot files"]);
         let root = format!("tenant-{tenant}/event-{event}/publication-{publication}/{}",lease.value);
         let event_object = object(&client,&bucket,&format!("{root}/event.json")).await?;
         assert_eq!(event_object["description"], "after");
@@ -429,7 +436,7 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let uncommitted = Uuid::nil();
         let document = Uuid::from_u128(u128::MAX).to_string();
         let padding = (0..1001).map(|i| (format!("{prefix}document-{uncommitted}/{i:04}.json"), json!({})));
-        upload_batch(&client,&bucket,padding.collect()).await?;
+        upload_batch(&client,&bucket,padding.collect(),&progress).await?;
         upload(&client,&bucket,&format!("{prefix}document-{document}/export.json"),&json!({"document":true})).await?;
         let archive = sequent_core::services::s3::get_files_from_s3(bucket.clone(),prefix,&HashSet::from([document.clone()])).await?;
         assert_eq!(archive.len(),1);
@@ -459,7 +466,7 @@ async fn publication_objects_and_authorized_references() -> Result<()> {
         let partial_id = partial.to_string();
         let partial_data = generation_data(&pool,&t,&ev,&partial_id).await?;
         let partial_lease = claim(&pool,&t,&ev,&partial_id).await?;
-        prepare_publication_files(&pool,&t,&ev,&partial_id,&partial_lease,partial_data).await?;
+        prepare_publication_files(&pool,&t,&ev,&partial_id,&partial_lease,partial_data,&progress).await?;
         assert_eq!(files(&pool,&t,&ev,&a,&ids).await?["files"][0]["id"],json!(style));
         {
             let mut db = pool.get().await?;

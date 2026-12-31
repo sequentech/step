@@ -40,7 +40,9 @@ jest.mock("react-admin", () => ({
     useRecordContext: () => mockRecord,
     useGetOne: () => ({refetch: mockRefetch, data: mockPublication}),
 }))
-jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT})}))
+jest.mock("react-i18next", () => ({
+    useTranslation: () => ({t: mockT, i18n: {language: "en"}}),
+}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
@@ -50,14 +52,10 @@ jest.mock("@/providers/AuthContextProvider", () => ({
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_POLL_INTERVAL_MS: 100},
+        globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 100},
     }),
 }))
 jest.mock("@/lib/helpers", () => ({convertToNumber: () => undefined}))
-jest.mock("@sequentech/ui-core", () => ({
-    ETaskExecutionStatus: {SUCCESS: "SUCCESS", FAILED: "FAILED"},
-    EVotingStatus: {NOT_STARTED: "NOT_STARTED"},
-}))
 jest.mock("./PublishList", () => ({
     PublishList: ({onGenerate}: {onGenerate: () => void}) =>
         require("react").createElement("button", {onClick: onGenerate}, "Publish changes"),
@@ -77,6 +75,8 @@ jest.mock("./PublishGenerate", () => ({
             )
         ),
 }))
+// CI runs tests before the workspace UI package is built.
+jest.mock("@sequentech/ui-essentials", () => ({Dialog: () => null}), {virtual: true})
 jest.mock("./EditPreview", () => ({EditPreview: () => null}))
 jest.mock("@/components/FormDialog", () => ({__esModule: true, default: () => null}))
 

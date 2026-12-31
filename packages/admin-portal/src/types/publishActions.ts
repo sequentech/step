@@ -7,6 +7,7 @@ export enum EPublishActions {
     PENDING_PAUSE_VOTING = "pendingPauseVotingPeriod",
     PENDING_STOP_VOTING = "pendingStopVotingPeriod",
     PENDING_PUBLISH_ACTION = "pendingPublishAction",
+    PENDING_PUBLISH_REVIEW = "pendingPublishReview",
     PENDING_STOP_KIOSK_ACTION = "pendingStopKioskAction",
     PENDING_GENERATE_INITIALIZATION_REPORT = "pendingGenerateInitializationReport",
 }

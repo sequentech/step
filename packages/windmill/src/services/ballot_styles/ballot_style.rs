@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::publication_files;
+use super::publication_files::{self, BUILDING_END_PERCENTAGE};
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
@@ -16,6 +16,7 @@ use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::database::get_hasura_pool;
 use crate::services::datafix::utils::remove_datafix_annotations;
 use crate::services::election_dates::get_election_dates;
+use crate::services::task_progress::{format_amount, ProgressMessage, TaskProgressReporter};
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use chrono::Duration;
@@ -283,11 +284,12 @@ fn area_ballot_styles(
     Ok(styles)
 }
 
-#[instrument(err)]
+#[instrument(skip(progress), err)]
 pub async fn update_election_event_ballot_styles(
     tenant_id: &str,
     election_event_id: &str,
     ballot_publication_id: &str,
+    progress: &TaskProgressReporter,
 ) -> AnyhowResult<()> {
     let lock = PgLock::acquire(
         format!("create_ballot_style-{tenant_id}-{election_event_id}-{ballot_publication_id}"),
@@ -302,6 +304,7 @@ pub async fn update_election_event_ballot_styles(
             election_event_id,
             ballot_publication_id,
             &lock,
+            progress,
         )
         .await?
         else {
@@ -315,6 +318,7 @@ pub async fn update_election_event_ballot_styles(
             ballot_publication_id,
             &lock,
             data,
+            progress,
         )
         .await
     }
@@ -340,6 +344,7 @@ async fn generate_election_event_ballot_styles(
     election_event_id: &str,
     ballot_publication_id: &str,
     lease: &PgLock,
+    progress: &TaskProgressReporter,
 ) -> AnyhowResult<Option<publication_files::PublicationData>> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -381,6 +386,7 @@ async fn generate_election_event_ballot_styles(
         tenant_id,
         election_event_id,
         &ballot_publication,
+        progress,
     )
     .await?;
     let data = publication_files::publication_data(
@@ -406,6 +412,7 @@ async fn insert_publication_ballot_styles(
     tenant_id: &str,
     election_event_id: &str,
     ballot_publication: &BallotPublication,
+    progress: &TaskProgressReporter,
 ) -> AnyhowResult<()> {
     let (
         election_event,
@@ -458,9 +465,24 @@ async fn insert_publication_ballot_styles(
         Uuid::parse_str(&ballot_publication.id).context("Invalid ballot publication id")?,
         INSERT_BATCH_SIZE,
     );
+    let area_count = areas.len() as u64;
+    progress.phase(
+        ProgressMessage {
+            key: "ballotPublication.building",
+            text: "Building ballots",
+            unit: "areas",
+            log: format!(
+                "Building ballots for {}",
+                format_amount(area_count, "area", "areas")
+            ),
+        },
+        0..=BUILDING_END_PERCENTAGE,
+        Some(area_count),
+    );
     for area in &areas {
         let styles = area_ballot_styles(area, &index, &voter_election_event, &contests, &inputs)?;
         writer.write(transaction, styles).await?;
+        progress.advance(1);
     }
     writer.finish(transaction).await?;
     Ok(())

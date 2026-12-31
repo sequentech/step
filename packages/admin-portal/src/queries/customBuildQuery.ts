@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {buildQuery, buildVariables} from "ra-data-hasura"
-import {IntrospectionObjectType, IntrospectionOutputTypeRef} from "graphql"
+import {IntrospectionObjectType, IntrospectionOutputTypeRef, visit} from "graphql"
 import {getPgauditVariables, getPgAudit} from "./ListPgAudit"
 import {getElectoralLogVariables, getElectoralLog} from "./ListElectoralLog"
 import {LIST_USERS, customBuildGetUsersVariables} from "./GetUsers"
@@ -234,6 +234,12 @@ export const customBuildQuery =
                     )
                 )
             }
+            // The list shows none of these, and they can be large: the log of every step, or the
+            // rows that failed. Opening a task reads its own.
+            const unusedFields = ["annotations", "labels", "logs"]
+            ret.query = visit(ret.query, {
+                Field: (node) => (unusedFields.includes(node.name.value) ? null : undefined),
+            })
             return ret
         } else if (
             resourceName === "sequent_backend_scheduled_event" &&

@@ -59,6 +59,7 @@ const LOCKDOWN_OPERATIONS = [
     ...SHELL_OPERATIONS,
     "sequent_backend_ballot_publication",
     "GetTaskById",
+    "GetPublicationTasks",
     "GenerateBallotPublication",
     "PublishBallot",
     "GetDocument",
@@ -187,7 +188,7 @@ describe("task reads", () => {
 })
 
 describe("publication reads", () => {
-    const reads = ["GetTaskById", "GetBallotPublicationChange"]
+    const reads = ["GetTaskById", "GetPublicationTasks", "GetBallotPublicationChange"]
 
     it.each(reads)("runs %s as publish-read for a user with both profiles", (operation) => {
         const roles = [IPermissions.TRUSTEE_CEREMONY, IPermissions.PUBLISH_READ]

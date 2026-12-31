@@ -16,7 +16,7 @@ import {
     useGetList,
 } from "react-admin"
 import {ListActions} from "../../components/ListActions"
-import {Button, Chip, Tooltip, Typography} from "@mui/material"
+import {Button, Chip, Typography} from "@mui/material"
 import {
     ReviewTallySheetMutation,
     Sequent_Backend_Contest,
@@ -229,21 +229,13 @@ export const ListTallySheet: React.FC<TTallySheetList> = (props) => {
 
     const actions: (record: Sequent_Backend_Tally_Sheet) => Action[] = (record) => [
         {
-            icon: (
-                <Tooltip title={String(t("tallysheet.common.add"))}>
-                    <Add />
-                </Tooltip>
-            ),
+            icon: <Add />,
             action: addAction,
             showAction: () => canCreate,
             label: String(t("tallysheet.common.add")),
         },
         {
-            icon: (
-                <Tooltip title={String(t("tallysheet.common.versions"))}>
-                    <WorkHistory />
-                </Tooltip>
-            ),
+            icon: <WorkHistory />,
             action: versionsTableAction,
             showAction: () => canView,
             label: String(t("tallysheet.common.versions")),
