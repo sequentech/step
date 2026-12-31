@@ -1,0 +1,94 @@
+{
+  "valid": [
+    {
+      "name": "lists, ranges and generated rows",
+      "table": "# area = region:precinct\n\narea-1 = 09:0001..0420, 09:0500\r\narea-2 = 09:0421..09:0499\n10:0001,area-3\n",
+      "case": "NONE",
+      "size": 4,
+      "lookups": {
+        "09:0001": "area-1",
+        "09:0420": "area-1",
+        "09:0500": "area-1",
+        "09:0450": "area-2",
+        "10:0001": "area-3",
+        "09:7": null,
+        "09:0999": null,
+        "10": null
+      }
+    },
+    {
+      "name": "an exact key wins over a range",
+      "table": "area-1 = 1..9\narea-2 = 5",
+      "case": "NONE",
+      "size": 2,
+      "lookups": {"4": "area-1", "5": "area-2"}
+    },
+    {
+      "name": "bounds of different widths accept any width",
+      "table": "area-1 = p7..12",
+      "case": "NONE",
+      "size": 1,
+      "lookups": {"p7": "area-1", "p007": "area-1", "p12": "area-1", "p13": null}
+    },
+    {
+      "name": "a superscript is part of the prefix",
+      "table": "area-1 = zone\u00b21..3",
+      "case": "NONE",
+      "size": 1,
+      "lookups": {"zone\u00b22": "area-1", "zone2": null}
+    },
+    {
+      "name": "ranges of different fixed widths may overlap",
+      "table": "area-1 = 001..420\narea-2 = 0001..0420",
+      "case": "NONE",
+      "size": 2,
+      "lookups": {"007": "area-1", "0007": "area-2", "7": null}
+    },
+    {
+      "name": "keys follow the case setting, values don't",
+      "table": "Area-1 = Ab, xY1..3",
+      "case": "UPPER",
+      "size": 2,
+      "lookups": {"AB": "Area-1", "XY2": "Area-1"}
+    },
+    {
+      "name": "a repeated key with the same value is one row",
+      "table": "area-1 = a, a\na,area-1",
+      "case": "NONE",
+      "size": 1,
+      "lookups": {"a": "area-1"}
+    },
+    {
+      "name": "everything after the first equals sign is keys",
+      "table": "area-1 = k=1",
+      "case": "NONE",
+      "size": 1,
+      "lookups": {"k=1": "area-1"}
+    },
+    {
+      "name": "comments only",
+      "table": "# nothing yet",
+      "case": "NONE",
+      "size": 0,
+      "lookups": {"a": null}
+    }
+  ],
+  "invalid": [
+    {"name": "no value", "table": " = 1", "case": "NONE"},
+    {"name": "no keys", "table": "area-1 =", "case": "NONE"},
+    {"name": "empty key in a list", "table": "area-1 = 1,,2", "case": "NONE"},
+    {"name": "too many fields", "table": "1,2,3", "case": "NONE"},
+    {"name": "neither format", "table": "area-1", "case": "NONE"},
+    {"name": "blank field", "table": "1, ", "case": "NONE"},
+    {"name": "one key, two values", "table": "area-1 = 1\narea-2 = 1", "case": "NONE"},
+    {"name": "one key after changing case", "table": "area-1 = a\narea-2 = A", "case": "LOWER"},
+    {"name": "overlapping ranges", "table": "area-1 = 1..5\narea-2 = 5..9", "case": "NONE"},
+    {"name": "any-width range over a fixed one", "table": "area-1 = 7..12\narea-2 = 10..20", "case": "NONE"},
+    {"name": "reversed range", "table": "area-1 = 9..1", "case": "NONE"},
+    {"name": "reversed range with digits of two scripts", "table": "area-1 = p\u06612..3", "case": "NONE"},
+    {"name": "range without digits", "table": "area-1 = a..b", "case": "NONE"},
+    {"name": "range across prefixes", "table": "area-1 = a1..b2", "case": "NONE"},
+    {"name": "open range", "table": "area-1 = 1..", "case": "NONE"},
+    {"name": "number too long", "table": "area-1 = 1..1234567890123456789", "case": "NONE"}
+  ]
+}

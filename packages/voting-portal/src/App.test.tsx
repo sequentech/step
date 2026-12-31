@@ -43,6 +43,7 @@ jest.mock("./providers/ApolloContextProvider", () => ({
 jest.mock("./components/WaterMark/Watermark", () => ({__esModule: true, default: () => null}))
 jest.mock("./hooks/useElectionClassName", () => ({useElectionClassName: () => []}))
 jest.mock("./services/ElectionEventConfig", () => ({
+    ...jest.requireActual("./services/ElectionEventConfig"),
     createElectionEventConfigLoader: () => async () => ({
         id: "config",
         tenant_id: "tenant",

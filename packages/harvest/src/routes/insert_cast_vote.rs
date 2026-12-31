@@ -82,6 +82,7 @@ pub async fn insert_cast_vote(
                     .clone()
                     .map(|country_code| country_code.to_string()),
                 &claims.preferred_username,
+                claims.hasura_claims.authorized_election_ids.as_deref(),
             )
             .await
         },

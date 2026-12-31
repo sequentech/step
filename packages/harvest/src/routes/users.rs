@@ -33,7 +33,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::env;
-use tracing::{info, instrument};
+use tracing::{error, info, instrument};
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::services::cast_votes::get_users_with_vote_info;
@@ -42,8 +42,9 @@ use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
 use windmill::services::datafix::utils::datafix_annotations;
 use windmill::services::election::is_election_event_locked_down;
 use windmill::services::electoral_log::{
-    post_voter_password_change, ElectoralLogAdminContext,
-    VoterPasswordChangeSource,
+    post_voter_password_change, record_log_events, voter_delete_event,
+    voter_edit_event, with_entry_error, ElectoralLogAdminContext,
+    VoterChangeSource, VoterChanges, VoterEdit, VoterPasswordChangeSource,
 };
 use windmill::services::electoral_log::{
     post_voter_secret_attribute_audit, VoterSecretAttributeAction,
@@ -97,7 +98,7 @@ async fn event_permitted(
     }
 }
 
-async fn ensure_election_event_not_locked(
+pub(super) async fn ensure_election_event_not_locked(
     tenant_id: &str,
     election_event_id: &str,
 ) -> Result<(), (Status, String)> {
@@ -112,6 +113,48 @@ async fn ensure_election_event_not_locked(
             format!("Failed to check election event lockdown: {err}"),
         )),
     }
+}
+
+/// Records an Admin Portal voter edit in the electoral log, if it changed
+/// anything.
+async fn record_voter_edit(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    changes: &VoterChanges,
+) -> anyhow::Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let event = voter_edit_event(
+        tenant_id,
+        election_event_id,
+        voter_id,
+        voter_username,
+        admin,
+        VoterChangeSource::AdminPortal,
+        changes,
+    )?;
+    record_log_events(tenant_id, election_event_id, vec![event]).await
+}
+
+/// Records an Admin Portal voter delete in the electoral log.
+async fn record_voter_delete(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    admin: &ElectoralLogAdminContext,
+) -> anyhow::Result<()> {
+    let event = voter_delete_event(
+        tenant_id,
+        election_event_id,
+        voter_id,
+        None,
+        admin,
+    )?;
+    record_log_events(tenant_id, election_event_id, vec![event]).await
 }
 
 async fn get_event_secret_attribute_config(
@@ -301,6 +344,21 @@ pub async fn delete_user(
                 format!("Error deleting the user: {:?}", e),
             )
         })?;
+    if let Some(election_event_id) = input.election_event_id.as_deref() {
+        record_voter_delete(
+            &input.tenant_id,
+            election_event_id,
+            &input.user_id,
+            &ElectoralLogAdminContext::from_claims(&claims),
+        )
+        .await
+        .map_err(|error| {
+            (
+                Status::InternalServerError,
+                format!("Voter deleted, but its electoral-log entry failed: {error:#}"),
+            )
+        })?;
+    }
     Ok(Json(Default::default()))
 }
 
@@ -473,6 +531,7 @@ pub async fn delete_users(
             if select_all { None } else { input.users_id },
             filter,
             task_execution.clone(),
+            Some(ElectoralLogAdminContext::from_claims(&claims)),
         ))
         .await
     {
@@ -1710,6 +1769,9 @@ pub async fn edit_user(
     })?;
     drop(hasura_db_client);
 
+    // The voter before the edit, read once for the email/tlf scope check
+    // and for the electoral-log entry of the edit.
+    let mut previous_user: Option<User> = None;
     if edit_scope == VoterEditScope::EmailTlfOnly {
         let client = KeycloakAdminClient::new()
             .await
@@ -1737,6 +1799,7 @@ pub async fn edit_user(
                 .into());
         }
         keep_only_email_tlf(&mut input, &mut new_attributes);
+        previous_user = Some(current_user);
     }
 
     if let (Some(election_event_id), Some(secret_attributes)) = (
@@ -1834,6 +1897,37 @@ pub async fn edit_user(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
+    // The voter before the edit, for its electoral-log entry. A password-only
+    // edit has its own entry.
+    let previous_user = match previous_user {
+        Some(user) => Some(user),
+        None if input.election_event_id.is_some() && !password_only => {
+            let user = client.get_user(&realm, &input.user_id).await.map_err(
+                |error| {
+                    EditUserError::from_keycloak(
+                        error,
+                        "Error reading user in Keycloak",
+                    )
+                },
+            )?;
+            Some(user)
+        }
+        None => None,
+    };
+    let changes = previous_user.as_ref().map(|previous_user| {
+        VoterChanges::from_edit(
+            previous_user,
+            &VoterEdit {
+                enabled: input.enabled,
+                attributes: Some(&new_attributes),
+                email: input.email.as_deref(),
+                first_name: input.first_name.as_deref(),
+                last_name: input.last_name.as_deref(),
+                username: input.username.as_deref(),
+            },
+        )
+    });
+
     let mut user = client
         .edit_user(
             &realm,
@@ -1859,6 +1953,29 @@ pub async fn edit_user(
             }
         })?;
 
+    // The edit is in Keycloak whatever happens next, so a failed voter-edit
+    // entry does not stop the password-change entry: it is reported once that
+    // has run.
+    let edit_entry_error =
+        match (input.election_event_id.as_deref(), changes.as_ref()) {
+            (Some(election_event_id), Some(changes)) => record_voter_edit(
+                &input.tenant_id,
+                election_event_id,
+                &input.user_id,
+                user.username.as_deref(),
+                &ElectoralLogAdminContext::from_claims(&claims),
+                changes,
+            )
+            .await
+            .err()
+            .map(|error| {
+                format!(
+                "Voter edited, but its electoral-log entry failed: {error:#}"
+            )
+            }),
+            _ => None,
+        };
+
     if let (Some(election_event_id), Some(_)) =
         (input.election_event_id.as_deref(), input.password.as_ref())
     {
@@ -1883,10 +2000,16 @@ pub async fn edit_user(
         .map_err(|error| -> EditUserError {
             (
                 Status::InternalServerError,
-                format!("Voter password changed, but its electoral-log entry failed: {error:#}"),
+                with_entry_error(
+                    format!("Voter password changed, but its electoral-log entry failed: {error:#}"),
+                    edit_entry_error.as_deref(),
+                ),
             )
                 .into()
         })?;
+    }
+    if let Some(error) = edit_entry_error {
+        return Err((Status::InternalServerError, error).into());
     }
 
     redact_user(&mut user, &secret_names);
@@ -2133,20 +2256,37 @@ pub async fn import_users_f(
         .then(|| ElectoralLogAdminContext::from_claims(&claims));
     task_input.privileges = import_users_privileges(&claims, &input.tenant_id);
 
-    let _celery_task = match celery_app
+    if let Err(err) = celery_app
         .send_task(import_users::import_users::new(
             task_input,
             task_execution.clone(),
         ))
         .await
     {
-        Ok(celery_task) => celery_task,
-        Err(_) => {
-            return Ok(Json(ImportUsersOutput {
-                task_execution: task_execution.clone(),
-            }));
-        }
-    };
+        error!(
+            "Failed to send IMPORT_USERS task {}: {err:?}",
+            task_execution.id
+        );
+        // The send may have failed after the task reached the queue, so only a
+        // task still in progress is failed and a worker's final status is kept.
+        // The portal's task widget reads the task by id and shows this log.
+        update_export_fail(
+            &task_execution,
+            &format!(
+                "Could not send the Import Voters task to the task queue: {err:?}. It is not known whether the task reached the queue, so check the voters before importing the file again."
+            ),
+        )
+        .await
+        .map_err(|update_error| {
+            (
+                Status::InternalServerError,
+                format!(
+                    "Error sending Import Voters task: {err:?}; failed to mark the task as failed: {update_error:?}"
+                ),
+            )
+        })?;
+        return Ok(Json(ImportUsersOutput { task_execution }));
+    }
 
     info!("Sent IMPORT_USERS task {}", task_execution.id);
 

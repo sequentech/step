@@ -1,0 +1,9 @@
+query GetVoteNotificationReconciliation(
+    $election_event_id: uuid!
+    ) {
+    vote_notification_reconciliation(
+      election_event_id: $election_event_id
+      ) {
+          document
+      }
+    }

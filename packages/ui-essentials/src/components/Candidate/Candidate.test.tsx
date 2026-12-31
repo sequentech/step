@@ -10,7 +10,6 @@ import {ThemeProvider} from "@mui/material/styles"
 import Candidate from "./Candidate"
 import {theme} from "../../services/theme"
 
-jest.mock("../LinkBehavior/LinkBehavior", () => "a")
 jest.mock(
     "@sequentech/ui-core",
     () => jest.requireActual("../../../../ui-core/src/types/ContestPresentation"),

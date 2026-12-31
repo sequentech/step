@@ -334,6 +334,113 @@ const frenchTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Format de Clé de Compte de Service Google Calendar invalide",
             },
+            voteNotifications: {
+                title: "Notifications de votes",
+                subtitle:
+                    "Envoie une notification signée à un destinataire externe lorsque les électeurs déposent leurs bulletins, selon la politique de notifications de votes de chaque événement électoral.",
+                loadError:
+                    "Les paramètres des notifications de votes n'ont pas pu être chargés : {{error}}",
+                noAnswer: "Le serveur n'a pas répondu",
+                save: "Enregistrer les paramètres des notifications de votes",
+                saved: "Paramètres des notifications de votes enregistrés",
+                saveError:
+                    "Les paramètres des notifications de votes n'ont pas pu être enregistrés : {{error}}",
+                errors: {
+                    missingReceiver:
+                        "Le point de terminaison, l'émetteur et l'audience sont obligatoires.",
+                    invalidRetryWindow:
+                        "La fenêtre de nouvelles tentatives doit être un nombre entier de secondes.",
+                },
+                policy: {
+                    label: "Politique du locataire",
+                    helperText:
+                        "Tant qu'elle est désactivée, aucun événement électoral du locataire n'envoie de notifications et les paramètres sont conservés. Tant qu'elle est activée, chaque événement électoral notifie selon sa propre politique de notifications de votes.",
+                    options: {
+                        disabled: "Désactivées",
+                        enabled: "Activées",
+                    },
+                },
+                receiver: {
+                    title: "Destinataire",
+                    endpoint: "Point de terminaison",
+                    endpointHelp: "Adresse HTTPS à laquelle les notifications sont envoyées.",
+                    issuer: "Émetteur",
+                    issuerHelp:
+                        "La claim iss de chaque notification, convenue avec le destinataire.",
+                    audience: "Audience",
+                    audienceHelp:
+                        "La claim aud de chaque notification, convenue avec le destinataire.",
+                    retryWindow: "Fenêtre de nouvelles tentatives (secondes)",
+                    retryWindowHelp:
+                        "Durée pendant laquelle une notification est retentée, comptée à partir de son vote. Vide signifie {{seconds}} secondes (un jour).",
+                    retryableCodes: "Codes 401 à retenter",
+                    retryableCodesHelp:
+                        "Codes des réponses 401 qui sont retentées, séparés par des virgules ou des retours à la ligne. Vide signifie que toute réponse 401 est retentée.",
+                    retryableCodesNoneHelp:
+                        "La liste enregistrée est vide : aucune réponse 401 n'est retentée. Saisissez les codes de celles à retenter, séparés par des virgules ou des retours à la ligne.",
+                    trustedCertificates: "Certificats de confiance (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificats auxquels le point de terminaison est confié en plus des autorités de certification publiques, pour un point de terminaison dont le certificat est auto-signé ou émis par une autorité privée. Sinon, laissez vide.",
+                },
+                keys: {
+                    title: "Clés de signature",
+                    helperText:
+                        "Les notifications sont signées avec la clé la plus récente déjà active. Remettez au destinataire la clé publique de chaque clé. Les clés privées ne sont jamais affichées.",
+                    empty: "Aucune clé de signature pour l'instant.",
+                    kid: "ID de clé",
+                    alg: "Algorithme",
+                    activeFrom: "Active à partir de",
+                    fingerprint: "Empreinte SHA-256",
+                    actions: "Actions",
+                    copy: "Copier la clé publique",
+                    download: "Télécharger la clé publique",
+                    copied: "Clé publique copiée",
+                    copyError: "La clé publique n'a pas pu être copiée",
+                    importButton: "Importer une clé",
+                },
+                importDialog: {
+                    title: "Importer une clé de signature",
+                    generateHelp: "Générez la clé sur votre propre machine, par exemple avec :",
+                    secretNotice:
+                        "La clé privée est envoyée une seule fois et conservée dans les secrets de la plateforme. Elle ne peut être ni relue ni remplacée.",
+                    kidHelp:
+                        "De 1 à 64 lettres, chiffres, '-', '_' ou '.'. Un ID de clé ne peut pas être réutilisé.",
+                    activeFromHelp:
+                        "Moment où la clé commence à signer les notifications, dans votre heure locale.",
+                    privateKey: "Clé privée (PEM)",
+                    chooseFile: "Charger depuis un fichier",
+                    fileReadError: "Le fichier n'a pas pu être lu",
+                    invalidKid:
+                        "L'ID de clé doit comporter de 1 à 64 lettres, chiffres, '-', '_' ou '.'.",
+                    invalidActiveFrom: "Choisissez quand la clé devient active.",
+                    missingPrivateKey: "Collez ou chargez la clé privée.",
+                    submit: "Importer",
+                    error: "La clé n'a pas pu être importée : {{error}}",
+                    success:
+                        "Clé {{kid}} importée. Elle prend effet lorsque les paramètres des notifications de votes sont enregistrés.",
+                },
+                status: {
+                    title: "État de livraison",
+                    electionEvent: "Événement électoral",
+                    pending: "En attente",
+                    delivered: "Livrées",
+                    failed: "En échec",
+                    expired: "Expirées",
+                    notDue: "Non dues",
+                    oldestPending: "Plus ancien vote en attente",
+                    none: "Aucun",
+                    refresh: "Actualiser",
+                    loadError: "L'état n'a pas pu être chargé : {{error}}",
+                    eventsLoadError:
+                        "Les événements électoraux n'ont pas pu être chargés : {{error}}",
+                },
+                reconciliation: {
+                    download: "Télécharger le rapprochement",
+                    helperText:
+                        "Le rapprochement est un document signé avec la clé active qui liste les notifications correspondant aux votes de l'événement électoral, pour les comparer avec ce que le destinataire a reçu.",
+                    error: "Le rapprochement n'a pas pu être téléchargé : {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -607,6 +714,25 @@ const frenchTranslation: TranslationType = {
                     options: {
                         disabled: "Désactivée",
                         enabled: "Activée",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Notifications de votes",
+                    helperText:
+                        "Indique si les votes de cet événement électoral sont notifiés au destinataire du locataire par une notification signée. Tous les bulletins déposés : une notification par électeur, une fois qu'il a déposé tous les bulletins qui lui sont disponibles dans l'événement. Chaque élection : une notification par électeur et par élection, lorsqu'il y dépose un bulletin. Les votes ne sont notifiés que si les notifications de votes du locataire sont aussi activées (Paramètres → Intégrations).",
+                    options: {
+                        "disabled": "Désactivées",
+                        "all-ballots-cast": "Tous les bulletins déposés",
+                        "each-election": "Chaque élection",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Notifications de votes en cas de nouveau vote",
+                    helperText:
+                        "Premier vote : un électeur qui vote à nouveau n'est pas notifié à nouveau. Chaque vote : chaque vote valide ultérieur envoie aussi sa propre notification. Ne s'applique que lorsque les notifications de votes sont actives.",
+                    options: {
+                        "first-vote": "Premier vote",
+                        "every-vote": "Chaque vote",
                     },
                 },
                 showCastVoteLogs: {
@@ -933,6 +1059,58 @@ const frenchTranslation: TranslationType = {
                         "Vous ne pouvez pas continuer la cérémonie car aucune élection n'est sélectionnée ou les élections ne sont pas publiées.",
                     ceremonyDisabled:
                         "Vous ne pouvez pas continuer la cérémonie car la session de dépouillement n'est pas connectée ou le début de la cérémonie n'est pas autorisé.",
+                },
+            },
+            idpAreaMapping: {
+                title: "Affectation des zones par IdP",
+                subtitle: "Zone des électeurs qui se connectent via un fournisseur d'identité",
+                empty: "Aucun fournisseur d'identité de cet événement électoral n'affecte ses électeurs à des zones. Ajoutez d'abord un mappeur de zones au fournisseur d'identité dans Keycloak.",
+                loadError: "Erreur lors du chargement de l'affectation des zones",
+                keyFormat: "Format de la clé :",
+                summary:
+                    "Clés et plages : {{keys}}. Zones avec une clé : {{areas}}. Zones sans clé : {{unmapped}}.",
+                unmappedAreas: "Sans clé : {{areas}}.",
+                moreAreas: "Et {{areas}} de plus.",
+                keycloakTooOld:
+                    "Keycloak doit être mis à jour avant d'importer une affectation. Sa version actuelle attribuerait une zone incorrecte aux électeurs.",
+                invalidTable:
+                    "Les électeurs ne peuvent pas se connecter avec cette affectation : {{error}}",
+                unknownAreas:
+                    "Zones de cette affectation absentes de l'événement électoral : {{areas}}.",
+                storedInMapper:
+                    "Chaque connexion lit cette affectation dans la base de données, ce qui est lent si elle est volumineuse. Pour la conserver en mémoire, exportez-la puis importez-la à nouveau.",
+                export: "Exporter en CSV",
+                exportUnmapped: "Exporter les zones sans clé",
+                exportError: "Erreur lors de l'exportation de l'affectation des zones",
+                import: "Importer un CSV",
+                importError: "Erreur lors de l'importation de l'affectation des zones",
+                importSuccess: "Affectation des zones remplacée",
+                fileFormat:
+                    "Le fichier CSV doit contenir une colonne key et une colonne area_id. Une clé peut être une plage, par exemple 09:0001..0420.",
+                fileErrors:
+                    "Le fichier contient des erreurs, rien n'a donc été modifié. Erreurs : {{errors}}.",
+                line: "Ligne {{line}} :",
+                confirm: {
+                    title: "Remplacer l'affectation des zones ?",
+                    changes:
+                        "Par rapport à l'affectation actuelle, clés et plages ajoutées : {{added}}, supprimées : {{removed}}, déplacées vers une autre zone : {{moved}}.",
+                    replaces: "Le fichier remplace toute l'affectation.",
+                    loggedInVoters:
+                        "Les électeurs déjà connectés peuvent recevoir une zone différente à leur prochaine connexion. Évitez de remplacer l'affectation pendant le vote.",
+                    everyKeycloakNode:
+                        "Continuez uniquement si tous les nœuds Keycloak ont été mis à jour. Un nœud avec une version antérieure attribuerait une zone incorrecte aux électeurs.",
+                    ok: "Remplacer",
+                },
+                errors: {
+                    MISSING_COLUMNS:
+                        "Le fichier doit contenir une colonne key et une colonne area_id.",
+                    MALFORMED_ROW: "La ligne doit contenir une clé et une zone.",
+                    INVALID_KEY: "La clé '{{value}}' n'est pas valide.",
+                    CONFLICTING_KEY: "La clé '{{value}}' est déjà affectée à une autre zone.",
+                    OVERLAPPING_RANGE: "La plage '{{value}}' chevauche une autre plage.",
+                    UNKNOWN_AREA:
+                        "La zone '{{value}}' ne fait pas partie de cet événement électoral.",
+                    EMPTY_FILE: "Le fichier ne contient aucune ligne.",
                 },
             },
             importAreas: {
@@ -1397,6 +1575,7 @@ const frenchTranslation: TranslationType = {
                 "tenant-create": "Créer Locataire",
                 "tenant-read": "Lire Locataire",
                 "tenant-write": "Éditer Locataire",
+                "vote-notification-write": "Configurer les Notifications de Votes",
                 "tenant-delete": "Supprimer Locataire",
                 "election-event-create": "Créer Événement Électoral",
                 "election-event-read": "Lire Événement Électoral",

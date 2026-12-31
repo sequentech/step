@@ -126,13 +126,17 @@ interface ITranslationConfiguration {
 }
 
 /**
- * Minimal fallback used during app bootstrap before the WASM module is ready.
+ * Minimal fallback used during app bootstrap before the WASM module is ready,
+ * and by pages that never load it.
  * The only current frontend/internal mismatch is Catalan (`ca` vs `cat`).
  */
 const normalizeLanguageCodeFallback = (lang: string): string => {
     const primary = lang.toLowerCase().split("-")[0]
     return primary === "ca" ? "cat" : primary
 }
+
+/** The other direction of `normalizeLanguageCodeFallback`. */
+const toBCP47Fallback = (lang: string): string => (lang === "cat" ? "ca" : lang)
 
 /**
  * Normalizes external locale inputs (query params, cookies, Keycloak locale
@@ -152,17 +156,15 @@ export const normalizeLanguageCode = (lang?: string): string | undefined => {
 
 /**
  * Converts an ISO 639-2/T code to a BCP 47-compliant tag via the WASM function
- * defined in sequent-core. If WASM is not yet initialised (e.g. during module
- * evaluation at startup), returns the input unchanged and the BCP 47 normalisation
- * will be applied again on the next `languageChanged` event.
+ * defined in sequent-core. If WASM is not initialised (e.g. during module
+ * evaluation at startup), converts only the codes used by the frontends.
  */
 export const toBCP47 = (lang: string): string => {
     let candidate: string
     try {
         candidate = iso_639_2t_to_bcp47_js(lang)
     } catch {
-        // WASM not yet initialised; return the input unchanged.
-        return lang
+        return toBCP47Fallback(lang)
     }
     const parts = candidate.split("-")
     if (parts.length === 1) {

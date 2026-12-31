@@ -25,7 +25,6 @@ import ElectionSelectionScreen from "./routes/ElectionSelectionScreen"
 import LoginScreen from "./routes/LoginScreen"
 import RegisterScreen from "./routes/RegisterScreen"
 import SupportMaterialsScreen from "./routes/SupportMaterialsScreen"
-import PublicBallotLocator from "./routes/PublicBallotLocator"
 import {WasmWrapper} from "./providers/WasmWrapper"
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement)
@@ -81,15 +80,6 @@ const router = createBrowserRouter(
                 {
                     path: "/preview/:tenantId/:documentId/:areaId/:publicationId",
                     element: <PreviewPublicationEvent />,
-                },
-                // Outside TenantEvent: anyone with a Ballot ID can use it without logging in.
-                {
-                    path: "/tenant/:tenantId/event/:eventId/election/:electionId/public-ballot-locator",
-                    element: (
-                        <Suspense fallback={<Loader />}>
-                            <PublicBallotLocator />
-                        </Suspense>
-                    ),
                 },
                 {
                     path: "/tenant/:tenantId/event/:eventId",

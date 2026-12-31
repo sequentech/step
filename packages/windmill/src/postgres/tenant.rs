@@ -5,6 +5,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::Tenant;
+use serde_json::Value;
 use tokio_postgres::row::Row;
 use tracing::{event, instrument, Level};
 use uuid::Uuid;
@@ -365,4 +366,70 @@ pub async fn get_tenant_by_slug_if_exist(
         .map(|tenant| tenant.clone())
         .context("Error obtaining Tenant")?;
     Ok(Some(tenant))
+}
+
+/// The value under `key` in a tenant's settings, or `None` when the tenant does
+/// not exist or its settings have no such key.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_tenant_setting(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    key: &str,
+) -> Result<Option<Value>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT
+                settings->$2::text AS setting
+            FROM
+                sequent_backend.tenant
+            WHERE
+                id = $1;
+            "#,
+        )
+        .await
+        .context("Error reading the tenant's settings")?;
+
+    let row = hasura_transaction
+        .query_opt(&statement, &[tenant_id, &key])
+        .await
+        .context("Error reading the tenant's settings")?;
+    match row {
+        Some(row) => Ok(row.try_get("setting")?),
+        None => Ok(None),
+    }
+}
+
+/// Writes `value` under `key` in a tenant's settings and leaves its other
+/// settings as they are. Returns whether the tenant exists.
+#[instrument(skip(hasura_transaction, value), err)]
+pub async fn set_tenant_setting(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    key: &str,
+    value: &Value,
+) -> Result<bool> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            UPDATE
+                sequent_backend.tenant
+            SET
+                settings = jsonb_set(
+                    CASE WHEN jsonb_typeof(settings) = 'object' THEN settings ELSE '{}'::jsonb END,
+                    ARRAY[$2::text],
+                    $3::jsonb
+                )
+            WHERE
+                id = $1;
+            "#,
+        )
+        .await
+        .context("Error writing the tenant's settings")?;
+
+    let written = hasura_transaction
+        .execute(&statement, &[tenant_id, &key, value])
+        .await
+        .context("Error writing the tenant's settings")?;
+    Ok(written > 0)
 }

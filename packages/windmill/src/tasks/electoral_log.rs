@@ -859,21 +859,10 @@ mod chunk_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::database::test_database_pool;
 
     async fn database() -> DbClient {
-        let mut config = deadpool_postgres::Config::new();
-        config.url = Some(
-            std::env::var("CAST_VOTE_TEST_DATABASE_URL").expect("CAST_VOTE_TEST_DATABASE_URL"),
-        );
-        config
-            .create_pool(
-                Some(deadpool_postgres::Runtime::Tokio1),
-                tokio_postgres::NoTls,
-            )
-            .unwrap()
-            .get()
-            .await
-            .unwrap()
+        test_database_pool().get().await.unwrap()
     }
 
     #[tokio::test]

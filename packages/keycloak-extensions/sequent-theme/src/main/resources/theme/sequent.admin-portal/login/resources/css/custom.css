@@ -590,7 +590,7 @@ button#resend-otp-btn:hover {
 }
 
 /* ── OID4VP wallet page ──────────────────────────────────────────────────
-   Scoped via #oid4vpForm, a unique ID rendered by login-oid4vp-idp.ftl.
+   Scoped via #oid4vp-login, a unique ID rendered by login-oid4vp-idp.ftl.
    Now that our oid4vp-template.ftl delegates to template.ftl, the page
    shares the standard admin-portal HTML structure. */
 
@@ -608,26 +608,10 @@ button#resend-otp-btn:hover {
     margin-right: auto;
 }
 
-#oid4vpForm ~ div p {
+#oid4vp-login p {
     text-align: center;
 }
 
-/* Alternative-provider list in OID4VP: override default grid/inline-flex layout
-   so each <li> becomes block and the pf-m-block <a> inside it fills to 270px. */
-#oid4vpForm ~ div ul {
-    display: block;
-    padding-left: 0;
-    list-style: none;
-}
-
-#oid4vpForm ~ div ul li a {
-    display: block;
-    max-width: 270px;
-    margin-left: auto;
-    margin-right: auto;
-    padding: 6px 10px;
-    text-align: center;
-}
 
 /* ── End OID4VP wallet page ─────────────────────────────────────────────── */
 
