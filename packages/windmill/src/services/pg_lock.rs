@@ -203,8 +203,9 @@ pub fn heartbeat_action(
 #[derive(Debug)]
 pub enum LeaseOutcome<T> {
     Finished(T),
-    /// The lock was lost; the task was cancelled and has been dropped, so
-    /// everything it owned (temporary files and directories) is cleaned up.
+    /// The lock was lost; the task was cancelled and has been dropped, and
+    /// with it the temporary files and directories it owned. Work it left on a
+    /// blocking thread goes on until it ends, and has to own what it writes.
     Lost,
 }
 

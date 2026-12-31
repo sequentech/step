@@ -15,6 +15,7 @@ mod signing_pki;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -763,9 +764,9 @@ async fn the_tally_refuses_a_template_the_configuration_did_not_approve() {
         TallyType::ELECTORAL_RESULTS,
         TallyType::INITIALIZATION_REPORT,
     ] {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = Arc::new(tempfile::tempdir().unwrap());
         let refused = run_velvet_tally(
-            directory.path().to_path_buf(),
+            &directory,
             &Vec::new(),
             &Vec::new(),
             &Vec::new(),

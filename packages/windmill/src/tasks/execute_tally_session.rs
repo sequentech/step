@@ -1710,11 +1710,11 @@ pub async fn execute_tally_session_wrapped(
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
 
     // base temp folder
-    let base_tempdir = tempdir()?;
+    let base_tempdir = Arc::new(tempdir()?);
 
     let status = if !plaintexts_data.is_empty() {
         match run_velvet_tally(
-            base_tempdir.path().to_path_buf(),
+            &base_tempdir,
             &plaintexts_data,
             &cast_votes_count,
             &tally_sheets,
