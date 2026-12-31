@@ -23,6 +23,7 @@ use deadpool_postgres::Transaction;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use strum_macros::{Display, EnumString};
 use tracing::{instrument, warn};
 use uuid::Uuid;
@@ -133,6 +134,35 @@ impl KeyRing {
         ring
     }
 
+    /// Reads the keys of settings that are about to be saved. A key that
+    /// cannot be read is an error unless `stored`, the keys saved before, has
+    /// it: a key that has lost its secret is left out, as in [`Self::load`],
+    /// and stops neither the other settings from being changed nor the
+    /// notifications from being turned off. A key ID used twice is always an
+    /// error.
+    #[instrument(skip(transaction, configs, stored), err)]
+    pub(super) async fn load_to_save(
+        transaction: &Transaction<'_>,
+        tenant_id: &Uuid,
+        configs: &[KeyConfig],
+        stored: &[KeyConfig],
+    ) -> Result<Self> {
+        let mut ring = Self::default();
+        let mut kids = HashSet::new();
+        for config in configs {
+            if !kids.insert(&config.kid) {
+                bail!("Key ID {} is configured twice", config.kid);
+            }
+            match ring.load_key(transaction, tenant_id, config).await {
+                Err(err) if stored.contains(config) => {
+                    warn!(kid = %config.kid, "Vote notification key left out: {err:#}");
+                }
+                loaded => loaded.with_context(|| format!("Error loading key {}", config.kid))?,
+            }
+        }
+        Ok(ring)
+    }
+
     async fn load_key(
         &mut self,
         transaction: &Transaction<'_>,
@@ -212,7 +242,7 @@ impl KeyRing {
         self.jws_sign_at(payload, typ, Utc::now())
     }
 
-    fn public_keys(&self) -> Vec<PublicKey> {
+    pub(super) fn public_keys(&self) -> Vec<PublicKey> {
         self.keys
             .iter()
             .map(|key| PublicKey {

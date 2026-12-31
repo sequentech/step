@@ -5,19 +5,18 @@
 //! The fixture of the vote notification tests against a real PostgreSQL and
 //! a mock endpoint, with synthetic data only: settings in a tenant's
 //! settings, keys in the secrets and synthetic votes with their notification
-//! state. Run
-//! the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
-//! services::vote_notifications -- --include-ignored --test-threads=1`. The
-//! database has no foreign keys enforced: the votes name areas that have no
-//! row.
+//! state. Run the tests with `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p
+//! windmill --lib services::vote_notifications -- --include-ignored
+//! --test-threads=1`. The database has no foreign keys enforced: the votes
+//! name areas that have no row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
-use super::event::{Areas, Vote};
+use super::event::{notification_id, Areas, Vote};
 use super::keys::{store, testing, KeyAlgorithm, KeyConfig, PublicKey};
-use super::notify::{http_client, notification_id, notify_voter, Notified, Voter};
+use super::notify::{http_client, notify_voter, Notified, Voter};
 use super::reconcile::notifications;
 use super::settings::{self, Settings, SETTINGS_KEY};
-use super::status::{self, Status, GRACE};
+use super::status::{self, State, Status, GRACE};
 use super::webhook::Notification;
 use crate::postgres::cast_vote::{
     get_due_vote_notification_voters, get_valid_cast_votes_for_notification,
@@ -30,6 +29,10 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::{GenericClient, Pool};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use sequent_core::ballot::VotingStatusChannel;
+use sequent_core::types::vote_notification::{
+    TenantVoteNotificationPolicy, VoteNotificationPolicy, VoteNotificationRevotePolicy,
+    VOTE_NOTIFICATION_POLICY_KEY, VOTE_NOTIFICATION_REVOTE_POLICY_KEY,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -68,8 +71,11 @@ impl MockEndpoint {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut data = Vec::new();
                 let mut chunk = [0u8; 4096];
-                let (head, body) = loop {
+                let request = loop {
                     let read = stream.read(&mut chunk).await.unwrap();
+                    if read == 0 {
+                        break None;
+                    }
                     data.extend_from_slice(&chunk[..read]);
                     let text = String::from_utf8_lossy(&data).to_string();
                     let Some((head, body)) = text.split_once("\r\n\r\n") else {
@@ -83,9 +89,12 @@ impl MockEndpoint {
                                 .map(|value| value.trim().parse::<usize>().unwrap())
                         })
                         .unwrap_or(0);
-                    if body.len() >= length || read == 0 {
-                        break (head.to_string(), body.to_string());
+                    if body.len() >= length {
+                        break Some((head.to_string(), body.to_string()));
                     }
+                };
+                let Some((head, body)) = request else {
+                    continue;
                 };
                 received.lock().unwrap().push(Received { head, body });
                 let (status, body) = script
@@ -117,8 +126,9 @@ impl MockEndpoint {
     }
 }
 
-/// An election event of a tenant with vote notifications, open online, with
-/// one area and one open election published for it.
+/// An election event of a tenant with vote notifications, open online, that
+/// notifies of voters who cast all their ballots, with one area and one open
+/// election published for it.
 pub(super) struct Fixture {
     pub(super) pool: Pool,
     pub(super) client: deadpool_postgres::Client,
@@ -167,6 +177,7 @@ impl Fixture {
             );
         }
         let settings = json!({
+            "policy": TenantVoteNotificationPolicy::Enabled,
             "retry_window_secs": retry_window_secs,
             "keys": keys,
             "webhook": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
@@ -219,9 +230,13 @@ impl Fixture {
             .client
             .execute(
                 "INSERT INTO sequent_backend.election_event \
-                 (id, tenant_id, encryption_protocol, status) \
-                 VALUES ($1, $2, 'synthetic', '{\"voting_status\":\"OPEN\"}')",
-                &[&fixture.event, &fixture.tenant],
+                 (id, tenant_id, encryption_protocol, status, presentation) \
+                 VALUES ($1, $2, 'synthetic', '{\"voting_status\":\"OPEN\"}', $3)",
+                &[
+                    &fixture.event,
+                    &fixture.tenant,
+                    &json!({ VOTE_NOTIFICATION_POLICY_KEY: VoteNotificationPolicy::AllBallotsCast }),
+                ],
             )
             .await
             .unwrap();
@@ -366,53 +381,56 @@ impl Fixture {
         self.vote_as(voter, election, CastVoteStatus::Valid).await
     }
 
-    /// The notification state of a vote: its status and its next attempt.
-    pub(super) async fn state(&self, vote: Uuid) -> (Option<Status>, Option<DateTime<Utc>>) {
+    /// The notification state of a vote.
+    pub(super) async fn state(&self, vote: Uuid) -> State {
         let row = self
             .client
             .query_one(
-                "SELECT notification_status, notification_next_attempt_at \
+                "SELECT notification_status, notification_next_attempt_at, notification_id \
                  FROM sequent_backend.cast_vote WHERE id = $1",
                 &[&vote],
             )
             .await
             .unwrap();
         let status: Option<String> = row.get(0);
-        (status.map(|status| status.parse().unwrap()), row.get(1))
+        State {
+            status: status.map(|status| status.parse().unwrap()),
+            next_attempt_at: row.get(1),
+            id: row.get(2),
+        }
     }
 
     /// The notification status of a vote.
     pub(super) async fn status(&self, vote: Uuid) -> Option<Status> {
-        self.state(vote).await.0
+        self.state(vote).await.status
     }
 
     /// Sets the notification state of a vote.
-    pub(super) async fn set_state(
-        &self,
-        vote: Uuid,
-        status: Option<Status>,
-        next_attempt_at: Option<DateTime<Utc>>,
-    ) {
+    pub(super) async fn set_state(&self, vote: Uuid, state: &State) {
         self.client
             .execute(
                 "UPDATE sequent_backend.cast_vote \
-                 SET notification_status = $2, notification_next_attempt_at = $3 \
+                 SET notification_status = $2, notification_next_attempt_at = $3, \
+                     notification_id = $4 \
                  WHERE id = $1",
                 &[
                     &vote,
-                    &status.map(|status| status.to_string()),
-                    &next_attempt_at,
+                    &state.status.map(|status| status.to_string()),
+                    &state.next_attempt_at,
+                    &state.id,
                 ],
             )
             .await
             .unwrap();
     }
 
-    /// Leaves a vote pending, never attempted: as its casting left it, or as
-    /// a vote that was decided on before the notifications had their own
-    /// columns.
+    /// Leaves a vote pending, not decided on: as its casting left it.
     pub(super) async fn reopen(&self, vote: Uuid) {
-        self.set_state(vote, Some(Status::Pending), None).await;
+        let undecided = State {
+            status: Some(Status::Pending),
+            ..State::default()
+        };
+        self.set_state(vote, &undecided).await;
     }
 
     /// Brings the next attempt of a pending vote to now, as the time passing
@@ -498,15 +516,26 @@ impl Fixture {
         let completion = Areas::default()
             .completion(&transaction, &valid)
             .await
-            .unwrap();
+            .unwrap()
+            .map(|vote| vote.id);
         transaction.commit().await.unwrap();
-        completion.map(|completion| completion.vote_id)
+        completion
     }
 
-    /// The ID of the notification of `voter`, whom the webhook keys
-    /// notifications by.
-    pub(super) fn notification_id(&self, voter: &str) -> String {
-        notification_id(&self.event, voter).to_string()
+    /// The ID of the notification of `voter` having cast all their ballots.
+    pub(super) fn notification_id(&self, voter: &str) -> Uuid {
+        notification_id(&self.event, voter, None, None)
+    }
+
+    /// The ID of the notification of `voter` in `election`, of the vote
+    /// `again` when it is one cast after they had been notified of.
+    pub(super) fn election_notification_id(
+        &self,
+        voter: &str,
+        election: Option<Uuid>,
+        again: Option<Uuid>,
+    ) -> Uuid {
+        notification_id(&self.event, voter, election.as_ref(), again.as_ref())
     }
 
     /// The settings of the fixture's tenant.
@@ -538,14 +567,42 @@ impl Fixture {
         self.set_tenant_settings(tenant_settings).await;
     }
 
-    /// Whether `tenant` has vote notifications, read in a transaction of
-    /// its own.
+    /// Whether `tenant` enables vote notifications, read in a transaction
+    /// of its own.
     pub(super) async fn is_enabled(&self, tenant: &Uuid) -> bool {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let enabled = settings::is_enabled(&transaction, tenant).await.unwrap();
+        let enabled = settings::tenant_is_enabled(&transaction, tenant)
+            .await
+            .unwrap();
         transaction.commit().await.unwrap();
         enabled
+    }
+
+    /// Sets the vote notification policy of the fixture's election event.
+    pub(super) async fn set_event_policy(&self, policy: VoteNotificationPolicy) {
+        self.set_event_policies(policy, VoteNotificationRevotePolicy::default())
+            .await;
+    }
+
+    pub(super) async fn set_event_policies(
+        &self,
+        policy: VoteNotificationPolicy,
+        revote: VoteNotificationRevotePolicy,
+    ) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.election_event SET presentation = $2 WHERE id = $1",
+                &[
+                    &self.event,
+                    &json!({
+                        VOTE_NOTIFICATION_POLICY_KEY: policy,
+                        VOTE_NOTIFICATION_REVOTE_POLICY_KEY: revote,
+                    }),
+                ],
+            )
+            .await
+            .unwrap();
     }
 
     /// The settings of `tenant`, read in a transaction of its own.
@@ -576,21 +633,33 @@ impl Fixture {
     ) -> Vec<Notification> {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let notifications = notifications(&transaction, votes, usernames).await.unwrap();
+        let policies = settings::event_policies(&transaction, &self.tenant, &self.event)
+            .await
+            .unwrap();
+        let notifications = notifications(&transaction, votes, usernames, &policies)
+            .await
+            .unwrap();
         transaction.commit().await.unwrap();
         notifications
+    }
+
+    /// Deletes the votes, for those that would come first in other tests.
+    pub(super) async fn delete_votes(&self) {
+        self.client
+            .execute(
+                "DELETE FROM sequent_backend.cast_vote WHERE election_event_id = $1",
+                &[&self.event],
+            )
+            .await
+            .unwrap();
     }
 
     /// What one review finds: up to `limit` voters with a due vote, of the
     /// fixture's election event.
     pub(super) async fn due(&self, limit: i64) -> Vec<String> {
-        let mut client = self.pool.get().await.unwrap();
-        let transaction = client.transaction().await.unwrap();
-        let due = get_due_vote_notification_voters(&transaction, GRACE, limit)
+        let mut voters: Vec<String> = self
+            .due_anywhere(limit)
             .await
-            .unwrap();
-        transaction.commit().await.unwrap();
-        let mut voters: Vec<String> = due
             .into_iter()
             .filter(|voter| voter.election_event_id == self.event)
             .inspect(|voter: &DueVoter| assert_eq!(voter.tenant_id, self.tenant))
@@ -599,19 +668,17 @@ impl Fixture {
         voters.sort();
         voters
     }
-}
 
-impl Fixture {
-    /// How many voters with a due vote one review finds, of any election
+    /// The voters with a due vote that one review finds, of any election
     /// event, when it lists up to `limit`.
-    pub(super) async fn due_anywhere(&self, limit: i64) -> usize {
+    pub(super) async fn due_anywhere(&self, limit: i64) -> Vec<DueVoter> {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
         let due = get_due_vote_notification_voters(&transaction, GRACE, limit)
             .await
             .unwrap();
         transaction.commit().await.unwrap();
-        due.len()
+        due
     }
 }
 

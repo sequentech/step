@@ -117,7 +117,7 @@ async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vo
     sending.vote("unscoped", sending.election).await;
     assert_eq!(
         sending.notify("unscoped").await,
-        Notified::Nothing("not_finished")
+        Notified::Nothing("no_notification")
     );
     let authorized = [sending.election.to_string()];
     sending
@@ -248,7 +248,7 @@ async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
         let expected = if last {
             Notified::Delivered
         } else {
-            Notified::Nothing("not_finished")
+            Notified::Nothing("no_notification")
         };
         assert_eq!(fixture.notify("voter-1").await, expected);
     }
@@ -278,7 +278,7 @@ async fn only_valid_votes_count() {
     fixture.come_due(pending).await;
     assert_eq!(
         fixture.notify("voter-1").await,
-        Notified::Nothing("not_finished")
+        Notified::Nothing("no_notification")
     );
 
     // A revote that is still in progress does not take the voter's earlier

@@ -399,3 +399,37 @@ pub async fn get_tenant_setting(
         None => Ok(None),
     }
 }
+
+/// Writes `value` under `key` in a tenant's settings and leaves its other
+/// settings as they are. Returns whether the tenant exists.
+#[instrument(skip(hasura_transaction, value), err)]
+pub async fn set_tenant_setting(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    key: &str,
+    value: &Value,
+) -> Result<bool> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            UPDATE
+                sequent_backend.tenant
+            SET
+                settings = jsonb_set(
+                    CASE WHEN jsonb_typeof(settings) = 'object' THEN settings ELSE '{}'::jsonb END,
+                    ARRAY[$2::text],
+                    $3::jsonb
+                )
+            WHERE
+                id = $1;
+            "#,
+        )
+        .await
+        .context("Error writing the tenant's settings")?;
+
+    let written = hasura_transaction
+        .execute(&statement, &[tenant_id, &key, value])
+        .await
+        .context("Error writing the tenant's settings")?;
+    Ok(written > 0)
+}

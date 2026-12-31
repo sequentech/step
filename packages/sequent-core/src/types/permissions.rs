@@ -20,6 +20,8 @@ pub enum Permissions {
     TENANT_WRITE,
     #[strum(serialize = "tenant-delete")]
     TENANT_DELETE,
+    #[strum(serialize = "vote-notification-write")]
+    VOTE_NOTIFICATION_WRITE,
     #[strum(serialize = "election-event-create")]
     ELECTION_EVENT_CREATE,
     #[strum(serialize = "election-event-read")]

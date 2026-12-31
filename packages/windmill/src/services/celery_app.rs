@@ -209,18 +209,24 @@ pub fn get_is_app_active() -> bool {
 /// built separately from the Broker because it handles task routing/scheduling.
 static CELERY_APP: OnceCell<Arc<Celery>> = OnceCell::const_new();
 
-/// Returns the global Celery app.
+/// Returns the global Celery app. Panics when it cannot be created: see
+/// [`try_get_celery_app`].
 #[instrument(skip_all)]
 pub async fn get_celery_app() -> Arc<Celery> {
+    try_get_celery_app().await.unwrap_or_else(|err| {
+        tracing::error!("{:#}", err);
+        panic!("{:#}", err);
+    })
+}
+
+/// Returns the global Celery app, or why it cannot be created, as when no
+/// broker can be reached. The next call tries again.
+#[instrument(skip_all)]
+pub async fn try_get_celery_app() -> Result<Arc<Celery>> {
     CELERY_APP
-        .get_or_init(|| async {
-            generate_celery_app().await.unwrap_or_else(|err| {
-                tracing::error!("{:#}", err);
-                panic!("{:#}", err);
-            })
-        })
+        .get_or_try_init(generate_celery_app)
         .await
-        .clone()
+        .cloned()
 }
 
 /// The AMQP URL without its credentials (`amqp://user:pass@host` becomes

@@ -19,6 +19,8 @@ use openssl::x509::{X509Name, X509};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// A self-signed certificate for `127.0.0.1`, as PEM, with its key.
 fn self_signed() -> (String, X509, PKey<Private>) {
@@ -55,38 +57,50 @@ fn self_signed() -> (String, X509, PKey<Private>) {
     (pem, certificate, key)
 }
 
-/// A TLS endpoint that answers `202` to every request it can read.
-fn tls_endpoint(certificate: &X509, key: &PKey<Private>) -> String {
+/// A TLS endpoint that answers `202` to every request it can read, and
+/// counts the connections it accepted.
+fn tls_endpoint(certificate: &X509, key: &PKey<Private>) -> (String, Arc<AtomicUsize>) {
     let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
     acceptor.set_private_key(key).unwrap();
     acceptor.set_certificate(certificate).unwrap();
     let acceptor = acceptor.build();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("https://{}/notifications", listener.local_addr().unwrap());
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let connections = accepted.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             // A client that does not trust the certificate ends the handshake.
             let Ok(mut stream) = acceptor.accept(stream.unwrap()) else {
                 continue;
             };
-            let mut data = Vec::new();
-            let mut chunk = [0u8; 4096];
-            while !data.ends_with(b"a.b.c") {
-                match stream.read(&mut chunk) {
-                    Ok(read) if read > 0 => data.extend_from_slice(&chunk[..read]),
-                    _ => break,
+            connections.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let mut data = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while let Ok(read) = stream.read(&mut chunk) {
+                    if read == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&chunk[..read]);
+                    if !data.ends_with(b"a.b.c") {
+                        continue;
+                    }
+                    data.clear();
+                    let body = r#"{"code":"accepted"}"#;
+                    let response = format!(
+                        "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if stream.write_all(response.as_bytes()).is_err() {
+                        break;
+                    }
                 }
-            }
-            let body = r#"{"code":"accepted"}"#;
-            let response = format!(
-                "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes());
+            });
         }
     });
-    url
+    (url, accepted)
 }
 
 fn settings(endpoint: &str, trusted_certificates: Option<&str>) -> Settings {
@@ -100,7 +114,7 @@ fn settings(endpoint: &str, trusted_certificates: Option<&str>) -> Settings {
 #[tokio::test]
 async fn an_endpoint_with_a_self_signed_certificate_is_reached_only_when_it_is_trusted() {
     let (pem, certificate, key) = self_signed();
-    let url = tls_endpoint(&certificate, &key);
+    let (url, connections) = tls_endpoint(&certificate, &key);
     let shared = http_client().unwrap();
 
     let untrusted = settings(&url, None);
@@ -108,10 +122,14 @@ async fn an_endpoint_with_a_self_signed_certificate_is_reached_only_when_it_is_t
     let error = send(&http, &url, "a.b.c".to_string()).await.unwrap_err();
     assert!(!format!("{error:#}").contains("127.0.0.1"));
 
-    let trusted = settings(&url, Some(&pem));
-    let http = endpoint_client(&shared, &trusted.webhook).unwrap();
-    let response = send(&http, &url, "a.b.c".to_string()).await.unwrap();
-    assert_eq!(response.status, 202);
+    // The requests of a tenant share a connection.
+    for _ in 0..3 {
+        let trusted = settings(&url, Some(&pem));
+        let http = endpoint_client(&shared, &trusted.webhook).unwrap();
+        let response = send(&http, &url, "a.b.c".to_string()).await.unwrap();
+        assert_eq!(response.status, 202);
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
 
     // Another certificate does not make the endpoint's own trusted.
     let (other, _, _) = self_signed();

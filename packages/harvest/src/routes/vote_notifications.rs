@@ -17,6 +17,9 @@ use tracing::instrument;
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id_if_exist;
 use windmill::services::database::get_hasura_pool;
+use windmill::services::vote_notifications::admin::{
+    counts, save_settings, stored_settings, SaveError, StoredSettings,
+};
 use windmill::services::vote_notifications::keys::{
     exists, store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
 };
@@ -69,6 +72,47 @@ pub struct VoteNotificationReconciliationOutput {
     document: String,
 }
 
+/// No `Debug`: the settings can hold a secret path in their endpoint.
+#[derive(Deserialize)]
+pub struct SaveVoteNotificationSettingsInput {
+    settings: serde_json::Value,
+}
+
+/// The tenant's settings, or none, with the public keys of their keys.
+#[derive(Serialize)]
+pub struct VoteNotificationSettingsOutput {
+    settings: Option<serde_json::Value>,
+    keys: Vec<VoteNotificationPublicKey>,
+}
+
+impl From<Option<StoredSettings>> for VoteNotificationSettingsOutput {
+    fn from(stored: Option<StoredSettings>) -> Self {
+        let (settings, keys) = match stored {
+            Some(stored) => (Some(stored.settings), stored.keys),
+            None => (None, Vec::new()),
+        };
+        Self {
+            settings,
+            keys: keys.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct VoteNotificationStatusInput {
+    election_event_id: Uuid,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct VoteNotificationStatusOutput {
+    pending: i64,
+    delivered: i64,
+    failed: i64,
+    expired: i64,
+    not_due: i64,
+    oldest_pending: Option<String>,
+}
+
 /// Errors are JSON: Hasura passes an action's refusal on to the caller only
 /// when it can read its message.
 type RouteError = JsonError;
@@ -85,15 +129,15 @@ fn unauthorized((status, message): (Status, String)) -> RouteError {
     ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
 }
 
-/// The caller's tenant, once the caller is known to configure election
-/// events in it.
+/// The caller's tenant, once the caller is known to configure its vote
+/// notifications.
 fn authorized_tenant(claims: &JwtClaims) -> Result<Uuid, RouteError> {
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     authorize(
         claims,
         true,
         Some(tenant_id.clone()),
-        vec![Permissions::ELECTION_EVENT_WRITE],
+        vec![Permissions::VOTE_NOTIFICATION_WRITE],
     )
     .map_err(unauthorized)?;
     Uuid::parse_str(&tenant_id).map_err(|error| {
@@ -261,6 +305,81 @@ pub async fn vote_notification_reconciliation(
         .map_err(internal)?;
     let document = String::from_utf8(document).map_err(internal)?;
     Ok(Json(VoteNotificationReconciliationOutput { document }))
+}
+
+/// The tenant's vote notification settings and the public keys of the keys
+/// they name.
+#[instrument(skip(claims))]
+#[post("/vote-notification-settings")]
+pub async fn vote_notification_settings(
+    claims: JwtClaims,
+) -> Result<Json<VoteNotificationSettingsOutput>, RouteError> {
+    let tenant_id = authorized_tenant(&claims)?;
+    let mut client: DbClient =
+        get_hasura_pool().await.get().await.map_err(internal)?;
+    let transaction = client.transaction().await.map_err(internal)?;
+    let stored = stored_settings(&transaction, &tenant_id)
+        .await
+        .map_err(internal)?;
+    Ok(Json(stored.into()))
+}
+
+/// Saves the tenant's vote notification settings. Settings a notification
+/// could not be sent with are refused.
+#[instrument(skip(claims, input))]
+#[post("/save-vote-notification-settings", format = "json", data = "<input>")]
+pub async fn save_vote_notification_settings(
+    claims: JwtClaims,
+    input: Json<SaveVoteNotificationSettingsInput>,
+) -> Result<Json<VoteNotificationSettingsOutput>, RouteError> {
+    let tenant_id = authorized_tenant(&claims)?;
+    let mut client: DbClient =
+        get_hasura_pool().await.get().await.map_err(internal)?;
+    let transaction = client.transaction().await.map_err(internal)?;
+    let saved = save_settings(&transaction, &tenant_id, &input.settings)
+        .await
+        .map_err(|error| match error {
+            SaveError::Invalid(_) => ErrorResponse::new(
+                Status::BadRequest,
+                &error.to_string(),
+                ErrorCode::InvalidVoteNotificationSettings,
+            ),
+            SaveError::NoTenant | SaveError::Internal(_) => internal(error),
+        })?;
+    transaction.commit().await.map_err(internal)?;
+    Ok(Json(Some(saved).into()))
+}
+
+/// How the notifications of an election event went.
+#[instrument(skip(claims))]
+#[post("/vote-notification-status", format = "json", data = "<input>")]
+pub async fn vote_notification_status(
+    claims: JwtClaims,
+    input: Json<VoteNotificationStatusInput>,
+) -> Result<Json<VoteNotificationStatusOutput>, RouteError> {
+    let tenant_id = authorized_tenant(&claims)?;
+    let election_event_id = input.into_inner().election_event_id;
+    let mut client: DbClient =
+        get_hasura_pool().await.get().await.map_err(internal)?;
+    let transaction = client.transaction().await.map_err(internal)?;
+    authorize_election_event(
+        &transaction,
+        &claims,
+        &tenant_id,
+        &election_event_id,
+    )
+    .await?;
+    let counts = counts(&transaction, &tenant_id, &election_event_id)
+        .await
+        .map_err(internal)?;
+    Ok(Json(VoteNotificationStatusOutput {
+        pending: counts.pending,
+        delivered: counts.delivered,
+        failed: counts.failed,
+        expired: counts.expired,
+        not_due: counts.not_due,
+        oldest_pending: counts.oldest_pending.as_ref().map(rfc3339_timestamp),
+    }))
 }
 
 #[cfg(test)]

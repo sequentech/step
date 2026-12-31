@@ -293,12 +293,11 @@ struct CastVoteIds<'a> {
     tenant_id: &'a str,
     voter_id: &'a str,
     area_id: &'a str,
-    /// Whether the vote's tenant has vote notifications: the vote is then
-    /// inserted with a pending notification.
+    /// Whether the vote's tenant and election event notify of its votes: the
+    /// vote is then inserted with a pending notification.
     notification_pending: bool,
-    /// What the vote's notification needs from the cast, when its tenant
-    /// has vote notifications and the session was not authorized for every
-    /// election.
+    /// What the vote's notification needs from the cast, when the session was
+    /// not authorized for every election.
     vote_notification: Option<&'a serde_json::Value>,
 }
 
@@ -475,9 +474,11 @@ pub async fn try_insert_cast_vote(
     let tenant_uuid = parse_uuid_v4(tenant_id)
         .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "tenant_id".to_string()))?;
     let notification_pending =
-        vote_notification_settings::is_enabled(&hasura_transaction, &tenant_uuid)
-            .await
-            .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
+        vote_notification_settings::EventPolicies::of(election_event.presentation.as_ref())
+            .is_enabled()
+            && vote_notification_settings::tenant_is_enabled(&hasura_transaction, &tenant_uuid)
+                .await
+                .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
     let vote_notification = notification_pending
         .then(|| vote_notification_status::annotation(authorized_election_ids))
         .flatten();

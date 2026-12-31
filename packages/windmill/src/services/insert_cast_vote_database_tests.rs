@@ -447,6 +447,26 @@ async fn a_vote_is_inserted_with_its_pending_vote_notification() {
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
+async fn a_vote_that_is_not_notified_of_does_not_need_the_notification_columns() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    // As before the columns' migrations. Rolled back with the test.
+    transaction
+        .batch_execute(
+            "ALTER TABLE sequent_backend.cast_vote \
+                 DROP COLUMN notification_status, \
+                 DROP COLUMN notification_next_attempt_at, \
+                 DROP COLUMN notification_id",
+        )
+        .await
+        .unwrap();
+    fixture.insert(&transaction, "content", &[]).await.unwrap();
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn channel_enablement_and_pause_are_rechecked_from_the_writer() {
     let mut client = test_client().await;
     let transaction = client.transaction().await.unwrap();

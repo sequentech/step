@@ -1671,6 +1671,15 @@
         "attributes": {}
       },
       {
+        "id": "1f4da5ab-3a13-4ee6-a605-ee7cb1a9cb8d",
+        "name": "vote-notification-write",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "124788ff-8306-4e31-968c-77e49d9d24fa",
         "name": "trustee-ceremony",
         "description": "",
@@ -2457,6 +2466,7 @@
         "election-event-areas-tab",
         "tenant-create",
         "tenant-delete",
+        "vote-notification-write",
         "communication-template-read",
         "tenant-write",
         "election-event-logs-tab",
